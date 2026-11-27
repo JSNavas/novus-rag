@@ -1,0 +1,22 @@
+#!/bin/zsh
+# Reinicia SOLO el servidor novus_mcp de ESTE cliente.
+#
+# Por que existe: tras tocar novus_mcp.py el proceso en marcha sigue con el
+# modulo viejo, y toda prueba posterior mide codigo que ya no esta en disco.
+# Y por que filtra por ppid: en esta maquina suele haber varias sesiones de
+# Claude Code a la vez, cada una con SU servidor. Un `pkill -f novus_mcp.py`
+# mata tambien el de la sesion del vecino, que se queda sin RAG a mitad de
+# tarea. El cliente relanza el suyo en la siguiente tool call.
+#
+# Uso: novus-mcp-restart <pid-del-cliente>
+#   (desde un agente: el PPID del shell es el cliente)
+_cliente="${1:?falta el pid del cliente (en un agente: $PPID)}"
+_pids=$(pgrep -P "$_cliente" -f novus_mcp.py)
+if [[ -z "$_pids" ]]; then
+  print -r -- "no hay servidor novus_mcp hijo de $_cliente (lo relanzara la proxima llamada)"
+  exit 0
+fi
+print -r -- "matando: $_pids"
+kill $_pids
+sleep 1
+print -r -- "vivos ahora: $(pgrep -f novus_mcp.py | tr '\n' ' ')"

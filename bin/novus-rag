@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Lanzador de la CLI de NOVUS RAG: usa el Python del venv del repo si existe, si no el del sistema.
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")")/.." && pwd)"
+PY="${NOVUS_PYTHON:-}"
+# install.sh deja anotado el venv que creó (puede estar fuera del repo: NOVUS_VENV).
+if [ -z "$PY" ] && [ -f "$DIR/.novus-venv" ]; then
+  _v="$(cat "$DIR/.novus-venv")"; [ -x "$_v/bin/python" ] && PY="$_v/bin/python"
+fi
+if [ -z "$PY" ]; then
+  for c in "$DIR/venv_v9/bin/python" "$DIR/.venv/bin/python" "$DIR/venv/bin/python"; do
+    [ -x "$c" ] && PY="$c" && break
+  done
+fi
+exec "${PY:-python3}" "$DIR/novus_cli.py" "$@"

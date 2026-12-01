@@ -5,13 +5,13 @@ para que una base compartida, otro transporte o varios workspaces sean cambiar v
 configuración, no refactorizar el motor.
 
 Precedencia (de más a menos fuerte):
-    variables de entorno  >  .novus.toml del proyecto  >  ~/.novus/workspaces/<ws>.toml  >
-    ~/.novus/config.toml  >  valores por defecto
+    variables de entorno  >  .novus-rag.toml del proyecto  >  ~/.novus-rag/workspaces/<ws>.toml  >
+    ~/.novus-rag/config.toml  >  valores por defecto
 
 Las variables `NOVUS_*` históricas siguen funcionando igual (NOVUS_RAG_DB, NOVUS_RAG_HASHES,
 NOVUS_EMBED_MODEL...): el fichero de configuración es opcional.
 
-Ejemplo de ~/.novus/config.toml:
+Ejemplo de ~/.novus-rag/config.toml:
 
     [storage]
     uri = "file://~/.novus_rag_db"
@@ -32,18 +32,47 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
     _toml = None
 
+def _user_dir() -> str:
+    """El directorio del usuario: ~/.novus-rag (el nombre del producto). Hereda, migrada,
+    la instalación anterior en ~/.novus: mismo contenido, mismo modo, un solo rename."""
+    if os.environ.get("NOVUS_HOME"):
+        return os.path.expanduser(os.environ["NOVUS_HOME"])
+    nuevo, viejo = os.path.expanduser("~/.novus-rag"), os.path.expanduser("~/.novus")
+    if not os.path.isdir(viejo):
+        return nuevo
+    if os.path.isdir(nuevo) and (os.path.exists(os.path.join(nuevo, "config.toml"))
+                                 or os.path.exists(os.path.join(nuevo, ".env"))):
+        return nuevo           # ya migrado y con contenido propio
+    try:
+        if os.path.isdir(nuevo):
+            import shutil
+            for item in os.listdir(viejo):          # el nuevo existe pero está vacío (relicario):
+                shutil.move(os.path.join(viejo, item), os.path.join(nuevo, item))
+            os.rmdir(viejo)
+        else:
+            os.rename(viejo, nuevo)                 # atómico: conserva claves, modo 600 y todo
+        return nuevo
+    except OSError:
+        return viejo                # otro proceso ganó la carrera o no se pudo: se lee el viejo
+
+
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
-USER_DIR = os.path.expanduser(os.environ.get("NOVUS_HOME") or "~/.novus")
+USER_DIR = _user_dir()
 USER_CONFIG = os.path.join(USER_DIR, "config.toml")
-PROJECT_CONFIG_NAME = ".novus.toml"
+PROJECT_CONFIG_NAME = ".novus-rag.toml"
+PROJECT_CONFIG_LEGACY = ".novus.toml"   # nombre anterior en los proyectos: se sigue leyendo
 
 DEFAULTS = {
     "storage": {"uri": "file://~/.novus_rag_db"},
     "mcp": {"transport": "stdio", "host": "127.0.0.1", "port": 8765},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
-    "embeddings": {"model": "openai/text-embedding-3-small"},
-    "llm": {},
+    # El perfil free de los docs (README/INSTALL/DECISIONS): OpenCode con beam-free
+    # y nomic local en Ollama. Lo de pago (OpenRouter, base_url) es opción del wizard.
+    "embeddings": {"model": "nomic-embed-text",
+                   "base_url": "http://localhost:11434/v1", "dim": 768},
+    "llm": {"provider": "opencode", "model": "opencode_go/beam-free",
+            "fallback_models": ["opencode_go/deepseek-v4.1-flash"]},
 }
 
 
@@ -72,14 +101,15 @@ WORKSPACES_DIR = os.path.join(USER_DIR, "workspaces")
 
 def capas(proyecto_dir: str | None = None) -> list[tuple[str, dict]]:
     """Las capas de configuración en orden de menos a más fuerte:
-    usuario (~/.novus/config.toml) < workspace/empresa (~/.novus/workspaces/<nombre>.toml)
+    usuario (~/.novus-rag/config.toml) < workspace/empresa (~/.novus-rag/workspaces/<nombre>.toml)
     < proyecto (.novus.toml)."""
     usuario = _leer_toml(USER_CONFIG)
     nombre = os.environ.get("NOVUS_WORKSPACE") or (usuario.get("workspace") or {}).get("name") or "default"
     out = [("usuario", usuario),
            ("workspace", _leer_toml(os.path.join(WORKSPACES_DIR, f"{nombre}.toml")))]
     if proyecto_dir:
-        out.append(("proyecto", _leer_toml(os.path.join(proyecto_dir, PROJECT_CONFIG_NAME))))
+        _pc = PROJECT_CONFIG_NAME if os.path.isfile(os.path.join(proyecto_dir, PROJECT_CONFIG_NAME)) else PROJECT_CONFIG_LEGACY
+        out.append(("proyecto", _leer_toml(os.path.join(proyecto_dir, _pc))))
     return out
 
 
@@ -100,7 +130,7 @@ def valor(seccion: str, clave: str, env: str | None = None, proyecto_dir: str | 
 
 # ── Embeddings y almacenamiento ───────────────────────────────────────────────
 def embed_model() -> str:
-    return str(valor("embeddings", "model", "NOVUS_EMBED_MODEL") or "openai/text-embedding-3-small")
+    return str(valor("embeddings", "model", "NOVUS_EMBED_MODEL") or "nomic-embed-text")
 
 
 def embed_slug() -> str:
@@ -109,7 +139,7 @@ def embed_slug() -> str:
 
 def _por_embed(stem: str, ext: str = "") -> str:
     """Cada modelo de embeddings tiene sus propios datos: cambiar de ruta nunca pisa los de otra.
-    El modelo por defecto conserva las rutas históricas."""
+    El modelo histórico (text-embedding-3-small) conserva las rutas sin sufijo."""
     if embed_slug() == "text-embedding-3-small":
         return stem + ext
     return f"{stem}_{embed_slug()}{ext}"
@@ -154,10 +184,11 @@ def indexer_path() -> str:
 # config.toml cuando NO están en el entorno (el entorno siempre gana). Así elegir proveedor
 # es configuración, no código, y un proveedor nuevo es un adaptador en llm.py.
 _MAPA_ENTORNO = {
-    ("llm", "provider"): "NOVUS_LLM_PROVIDER",          # "opencode" | "" (OpenRouter) | proxy por base_url
+    ("llm", "provider"): "NOVUS_LLM_PROVIDER",          # "opencode" (default, free) | "openrouter" | "endpoint" (base_url)
     ("llm", "model"): "NOVUS_LLM_MODEL",
     ("llm", "fallback_models"): "NOVUS_LLM_FALLBACK_MODELS",
     ("llm", "base_url"): "NOVUS_LLM_BASE_URL",           # proxy Anthropic-compatible (ruta B)
+    ("llm", "api"): "NOVUS_LLM_API",                     # "anthropic" (default) | "openai": what base_url speaks
     ("llm", "primary_timeout"): "NOVUS_LLM_PRIMARY_TIMEOUT",
     ("llm", "max_parallel"): "NOVUS_OPENCODE_MAX_PARALLEL",
     ("embeddings", "model"): "NOVUS_EMBED_MODEL",
@@ -166,7 +197,7 @@ _MAPA_ENTORNO = {
     ("mcp", "query_timeout"): "NOVUS_RAG_QUERY_TIMEOUT",
     ("llm", "summarizer_model"): "NOVUS_SUMMARIZER_MODEL",   # solo ruta OpenRouter
 }
-# Las CLAVES nunca van en config.toml: viven en el entorno o en ~/.novus/.env.
+# Las CLAVES nunca van en config.toml: viven en el entorno o en ~/.novus-rag/.env.
 
 
 ENV_FILE = os.path.join(USER_DIR, ".env")
@@ -188,13 +219,13 @@ def leer_env(ruta: str) -> dict[str, str]:
 
 
 def secretos() -> dict[str, str]:
-    """Claves del usuario: ~/.novus/.env manda sobre el .env antiguo del repo. Fuera del repo para
+    """Claves del usuario: ~/.novus-rag/.env manda sobre el .env antiguo del repo. Fuera del repo para
     que una instalación con pip (repo = site-packages) y un repo público no las lleven dentro."""
     return {**leer_env(REPO_ENV_FILE), **leer_env(ENV_FILE)}
 
 
 def aplicar_entorno() -> None:
-    """Rellena las variables que falten: primero ~/.novus/.env, luego config.toml. El entorno gana."""
+    """Rellena las variables que falten: primero ~/.novus-rag/.env, luego config.toml. El entorno gana."""
     for k, v in secretos().items():
         # Las OPENCODE_API_KEY_* las lee llm.py del fichero en cada llamada (orden de respaldo
         # dinámico); no se copian al entorno del proceso.

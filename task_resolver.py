@@ -20,6 +20,8 @@ import re
 import time
 import unicodedata
 
+import naming as _naming
+
 # ── Glosario es -> en del dominio (se amplía sin tocar la lógica) ──────────
 GLOSARIO_ES_EN: dict[str, list[str]] = {
     "tienda": ["store", "shop", "package", "payment", "purchase"],
@@ -116,6 +118,27 @@ for _k, _v in {
     "cola": ["queue", "job"], "evento": ["event"], "eventos": ["event"],
 }.items():
     GLOSARIO_ES_EN[_k] = list(dict.fromkeys(GLOSARIO_ES_EN.get(_k, []) + _v))
+# Common words of any app's interface (generic vocabulary, nothing about one project). Measured:
+# "libreta", "portapapeles" and "papelera" showed up as absent from the code that names them
+# notebook, clipboard and trash.
+GLOSARIO_ES_EN.update({
+    "libreta": ["notebook"], "libretas": ["notebook"], "cuaderno": ["notebook"], "cuadernos": ["notebook"],
+    "portapapeles": ["clipboard"], "copiar": ["copy", "clipboard"], "pegar": ["paste"],
+    "mover": ["move"], "papelera": ["trash", "bin"], "archivar": ["archive", "archived"],
+    "archivada": ["archived", "archive"], "archivadas": ["archived", "archive"], "imprimir": ["print"],
+    "contenido": ["content"], "etiqueta": ["tag", "label"], "etiquetas": ["tag", "label"],
+    "plantilla": ["template"], "plantillas": ["template"], "recordatorio": ["reminder"],
+    "recordatorios": ["reminder"], "fijar": ["pin", "pinned"], "fijada": ["pinned", "pin"],
+    "fijadas": ["pinned", "pin"], "favorito": ["favorite"], "favorita": ["favorite"], "favoritas": ["favorite"],
+    "buscar": ["search", "find"], "busqueda": ["search"], "filtro": ["filter"], "filtrar": ["filter"],
+    "ordenar": ["sort", "order"], "exportar": ["export"], "importar": ["import"], "descargar": ["download"],
+    "subir": ["upload"], "adjunto": ["attachment"], "adjuntos": ["attachment"], "historial": ["history"],
+    "version": ["version"], "versiones": ["version"], "tarea": ["task"], "tareas": ["task", "todo"],
+    "nota": ["note"], "notas": ["note"], "boton": ["button"], "tarjeta": ["card"], "lista": ["list"], "editor": ["editor"],
+    "contador": ["count", "counter"], "cuantas": ["count"], "cuantos": ["count"],
+    "duplicar": ["duplicate", "copy"], "restaurar": ["restore"], "borrar": ["delete", "remove"],
+    "eliminar": ["delete", "remove"], "vaciar": ["empty", "clear"], "masivo": ["bulk"], "masiva": ["bulk"],
+})
 GLOSARIO_ES_EN["proveedor"] = list(dict.fromkeys(GLOSARIO_ES_EN.get("proveedor", []) + ["supplier", "provider", "vendor"]))
 
 _STOP = set("""
@@ -128,6 +151,8 @@ diferencias versus frente cual cuales asi
 manera desde hasta entre sobre tal caso ejemplo ie etc no si ni muy bien mismo misma
 solos solo sola mismos misma este esta estos estas ese esa esos esas aqui alli ahi tambien
 contrarrestar automaticamente automatico partir dentro fuera hacia segun mientras luego
+tener tiene tienen tenga tengan deben deberan deberian haber hay ser sea sean estar estan este esten
+despues usar usando necesita necesitan
 add create update change new make allow should must
 """.split())
 
@@ -199,7 +224,8 @@ def _en_glosario(base: str) -> str | None:
             for inf in ("ar", "er", "ir"):
                 if raiz + inf in GLOSARIO_ES_EN:
                     return raiz + inf
-    for n in (6, 5):
+    # Only a 6-letter prefix: with 5, "contenido" became "conteo" and "archivadas" became "archivo".
+    for n in (6,):
         if len(base) > n:
             hits = [k for k in GLOSARIO_ES_EN if k[:n] == base[:n]]
             if len(set(tuple(GLOSARIO_ES_EN[k]) for k in hits)) == 1:
@@ -346,6 +372,29 @@ def _ruta_casa(llamada: str, ruta: str) -> bool:
 _CACHE: dict[str, tuple[float, dict]] = {}
 
 
+_RX_MONTAJE = re.compile(r"\b\w+\.use\(\s*['\"`](/[^'\"`]*)['\"`]\s*,\s*(?:[\w.]+\s*,\s*)*(\w+)\s*\)")
+
+
+def _prefijar_rutas_montadas(rutas: list[dict], codigo: list[dict]) -> None:
+    """Express/Koa routers are written relative to where they are mounted:
+    `app.use('/api/notes', notesRouter)` makes `GET /:id` of notes.routes.ts `GET /api/notes/:id`.
+    Without the prefix a route could not be matched with the frontend call that uses it."""
+    montajes: dict[str, str] = {}
+    for c in codigo:
+        for m in _RX_MONTAJE.finditer(c["body"]):
+            base = re.sub(r"(Router|Routes|Routing|Controller|Api)$", "", m.group(2), flags=re.I).lower()
+            if base:
+                montajes.setdefault(base, m.group(1).rstrip("/"))
+    if not montajes:
+        return
+    for r in rutas:
+        stem = r["path"].rsplit("/", 1)[-1].split(".")[0].lower().replace("-", "")
+        pref = montajes.get(stem)
+        if pref and not r["route"].startswith(pref):
+            r["route_local"] = r["route"]
+            r["route"] = pref + ("" if r["route"] == "/" else r["route"])
+
+
 def cargar(table, project: str) -> dict:
     hit = _CACHE.get(project)
     if hit and time.time() - hit[0] < 300:
@@ -434,6 +483,7 @@ def cargar(table, project: str) -> dict:
                            "body": txt[ml.end():] if ml else txt})
         elif t == "conventions":
             conv = txt
+    _prefijar_rutas_montadas(rutas, codigo)
     data = {"project": project, "branch": rama, "metodos": metodos, "rutas": rutas, "bd": bd,
             "cruces": cruces, "tests": tests, "codigo": codigo, "conv": conv, "ctor": ctor,
             "identidad": list(dict.fromkeys(x for x in ident if x))[:8],
@@ -706,6 +756,20 @@ def resolver(table, projects: list[str], task: str) -> dict:
                 carpetas = set(c["path"].lower().split("/")[:-1])
                 if carpetas & sitios:
                     c["score"] = round(c["score"] * 2.0, 2)
+        # "un botón EN CADA libreta", "on each notebook": la tarea dice DÓNDE va el cambio. El
+        # componente que lleva ese sitio en su NOMBRE (NotebookManager) va por delante del que
+        # solo lo menciona en el cuerpo (NoteCard lista `notebooks` como prop).
+        lugares = re.findall(r"\b(?:en|a|de|para) (?:cada|todas? (?:las?|los)|el|la|los|las) ([a-z]{4,})"
+                             r"|\b(?:on|in|to|for) (?:each|every|the|all) ([a-z]{4,})", t_low)
+        lugares = {w for par in lugares for w in par if w}
+        sitio = {b for b, vs in terms.items() if b not in _VERBOS_GENERICOS
+                 and any(w == b or any(w.startswith(v) for v in vs if len(v) >= 4) for w in lugares)}
+        if sitio:
+            for c in cands:
+                partes_n = set(_partes(c["name"])) | set(_partes(c["path"].rsplit("/", 1)[-1].split(".")[0]))
+                if any(v in partes_n for b in sitio for v in terms[b]):
+                    c["score"] = round(c["score"] * 2.0, 2)
+                    c["sitio"] = True
         # Un DTO que encaja con la tarea arrastra a los métodos que lo RECIBEN:
         # `EditPlayerDto` (isInjured) -> `editPlayer(dto: EditPlayerDto)`, que es donde
         # se aplica, por delante de quien solo copia el campo.
@@ -993,14 +1057,26 @@ def _proyecto_nombrado(task: str, proyectos: list[str], prefijo: str) -> str | N
 def definicion(d: dict, nombre: str, path: str) -> tuple[int | None, str]:
     rx = re.compile(r"^\s*(?:export\s+)?(?:(?:public|private|protected|static|async|function|def|const|readonly)\s+)*"
                     + re.escape(nombre) + r"\s*(?:=\s*(?:async\s*)?\(|[(<])")
-    for c in sorted((c for c in d.get("codigo", []) if c["path"] == path), key=lambda c: c["line"]):
+    trozos = sorted((c for c in d.get("codigo", []) if c["path"] == path), key=lambda c: c["line"])
+    for k, c in enumerate(trozos):
         lines = c["body"].splitlines()
         for i, l in enumerate(lines):
             if rx.match(l):
-                # cuerpo: hasta cerrar llaves (TS/PHP) o dedent (Python)
+                # Body: until the braces close (TS/PHP). A long component is split into several chunks
+                # of the index; the body goes on in the next ones of the same file, so it is followed
+                # across them instead of stopping where the first chunk ends (a planner got a
+                # component without its render this way).
+                sig = lines[i:]
+                fin = c["line"] + len(lines)
+                for c2 in trozos[k + 1:]:
+                    l2s = c2["body"].splitlines()
+                    if c2["line"] + len(l2s) <= fin:
+                        continue
+                    sig += l2s[max(0, fin - c2["line"]):]
+                    fin = c2["line"] + len(l2s)
                 prof, out = 0, []
                 abierto = False
-                for l2 in lines[i:i + 90]:
+                for l2 in sig[:250]:
                     out.append(l2)
                     prof += l2.count("{") - l2.count("}")
                     abierto = abierto or "{" in l2
@@ -1285,6 +1361,60 @@ def _reglas_php(php: dict[str, str]) -> list[str]:
     return reglas
 
 
+def patrones_de_nombres(d: dict) -> dict[str, dict]:
+    return _naming.patrones(d.get("metodos", []))
+
+
+def patrones_del_proyecto(d: dict) -> dict:
+    """Every naming pattern of the project, measured on its own index (cached with `d`),
+    with the user's own conventions from Engram on top (they win)."""
+    if "_patrones" in d and time.time() - d.get("_patrones_t", 0) < 30:
+        return d["_patrones"]
+    d["_patrones_t"] = time.time()
+    esquemas = [b["raw"] for b in d.get("bd", []) if b["kind"] == "DB_SCHEMA"]
+    paths = [c["path"] for c in d.get("codigo", [])] + [m["path"] for m in d.get("metodos", [])]
+    d["_patrones"] = {
+        "metodos": patrones_de_nombres(d),
+        "bd": _naming.patron_bd(esquemas),
+        "booleanas": _naming.patron_booleanas(_naming.booleanas(esquemas)),
+        "ficheros": _naming.patron_ficheros(paths),
+        "rutas": _naming.patron_rutas([r["route"] for r in d.get("rutas", [])]),
+    }
+    try:
+        import memory as _mem
+        _naming.aplicar_reglas_usuario(d["_patrones"], _mem.reglas_usuario(d.get("project", "")))
+    except Exception:
+        pass  # without Engram the measured pattern is the only one
+    return d["_patrones"]
+
+
+def _nombres(d: dict) -> list[str]:
+    P = patrones_del_proyecto(d)
+    pats = P["metodos"]
+    varios = len(pats) > 1
+    out: list[str] = []
+    for fam, pat in pats.items():
+        out += _naming.instrucciones(pat, fam if varios else None)
+    out += _naming.instrucciones_bd(P["bd"])
+    b = P["booleanas"]
+    if b and b["share"] >= 0.7:
+        out.append(f"- **Columnas booleanas:** {b['value'] if b['value'] != 'sin prefijo' else 'sin prefijo'} "
+                   f"({b['share']:.0%}), p. ej. " + ", ".join(f"`{e}`" for e in b["examples"]) + ".")
+    for fam, st in P["ficheros"]["styles"].items():
+        if st["n"] >= 5 and st["share"] >= 0.7 and fam != "other":
+            out.append(f"- **Ficheros{f' ({fam})' if len(P['ficheros']['styles']) > 1 else ''}:** "
+                       f"{st['value']} ({st['share']:.0%}).")
+    sufs = P["ficheros"]["suffixes"]
+    if sufs:
+        out.append("- **Sufijo por carpeta:** " + ", ".join(f"`{k}/` → `*.{v}.*`" for k, v in list(sufs.items())[:8])
+                   + (" …" if len(sufs) > 8 else "") + ".")
+    r = P["rutas"]
+    if r and r["share"] >= 0.7:
+        out.append(f"- **Rutas HTTP:** segmentos en {r['value']} ({r['share']:.0%}), p. ej. "
+                   + ", ".join(f"`{e}`" for e in r["examples"][:2]) + ".")
+    return out
+
+
 def convenciones_por_mayoria(d: dict) -> list[str]:
     por_fichero: dict[str, str] = {}
     for c in d.get("codigo", []):
@@ -1298,7 +1428,7 @@ def convenciones_por_mayoria(d: dict) -> list[str]:
     if len(php) * 2 >= len(fuentes):
         # Proyecto PHP (un monolito Symfony): `any` y `console.*` no aplican al backend; medirlos
         # sobre los .vue del front daba "mayoría con console.*" a un Symfony con Monolog.
-        return _reglas_php(php)
+        return _reglas_php(php) + _nombres(d)
     reglas = []
     con_any = cuenta(r":\s*any\b|\bas any\b|<any>")
     reglas.append(f"- **Tipado:** {len(con_any)} de {n} ficheros usan `any` ({100 * len(con_any) // n}%). "
@@ -1315,7 +1445,7 @@ def convenciones_por_mayoria(d: dict) -> list[str]:
     serv_q = [p for p, t in serv.items() if re.search(r"createQueryBuilder|\.query\(|\bSELECT\b", t)]
     if serv:
         reglas.append(f"- **Capas:** {len(serv) - len(serv_q)} de {len(serv)} servicios no arman queries. "
-                      + ("Regla: **las queries van en el repository**; el service orquesta; el controller solo "
+                      + ("Regla: **las queries van en el repository**; el service orchestrator; el controller solo "
                          "recibe el DTO y delega." if len(serv_q) * 3 < len(serv) else
                          "Varios servicios arman queries; seguir el patrón del módulo que se toca."))
     ctrl = {p: t for p, t in fuentes.items() if re.search(r"\.controller\.", p)}
@@ -1333,13 +1463,7 @@ def convenciones_por_mayoria(d: dict) -> list[str]:
     if dtos:
         reglas.append(f"- **DTOs:** {len(valid)} de {len(dtos)} con class-validator. Regla: todo DTO de entrada valida "
                       "con decoradores `@Is*` y documenta con `@ApiProperty`.")
-    # idioma de identificadores
-    ids = re.findall(r"\b(?:const|let|private|public|readonly|function)\s+([a-zA-Z_]\w+)", "\n".join(fuentes.values()))
-    es = [i for i in ids if re.search(r"(cion|mient|usuario|cliente|cuenta|precio|nombre|fecha|valor|estado)", i.lower())]
-    if ids:
-        reglas.append(f"- **Idioma:** {len(ids) - len(es)} de {len(ids)} identificadores en inglés. Regla: "
-                      + ("**nombres en inglés**, usando el vocabulario existente (ver glosario)." if len(es) * 10 < len(ids)
-                         else "mezcla; seguir el idioma del módulo."))
+    reglas += _nombres(d)
     return reglas
 
 
@@ -1500,6 +1624,46 @@ def comparacion(table, res: dict, task: str) -> str:
     return "\n".join(out)
 
 
+_RX_MIGRACION = re.compile(r"(^|/)(migrations?|db/migrations|database/migrations|prisma/migrations)/[^/]+$")
+
+
+def _siguiente(nombre: str) -> str:
+    """The name the next migration would take, from the last one's numbering."""
+    m = re.match(r"(\d+)", nombre)
+    if not m:
+        return "con el mismo formato de nombre"
+    num = m.group(1)
+    if len(num) >= 8:            # a timestamp (Laravel, Prisma, TypeORM): same format, newer date
+        return "con el mismo formato de fecha en el nombre"
+    return f"`{str(int(num) + 1).zfill(len(num))}_…`"
+
+
+def migraciones_de(datos: dict, proyectos: list[str], tablas: list[str]) -> list[str]:
+    """How each project changes its schema: the migration folder, the last migration and which
+    migration creates each table of the task. Without this a model that only reads the entity
+    adds the column there and forgets the migration (measured with a small model)."""
+    out = []
+    for p in proyectos:
+        d = datos.get(p) or {}
+        rutas = sorted({c["path"] for c in d.get("codigo", []) if _RX_MIGRACION.search(c["path"])})
+        if not rutas:
+            continue
+        carpeta = rutas[-1].rsplit("/", 1)[0]
+        ultima = rutas[-1]
+        crea = []
+        for tb in tablas:
+            rx = re.compile(r"\b(CREATE|ALTER)\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?[`\"']?%s\b|create\(\s*['\"]%s['\"]"
+                            % (re.escape(tb), re.escape(tb)), re.I)
+            donde = sorted({c["path"] for c in d.get("codigo", []) if c["path"] in rutas and rx.search(c["body"])})
+            if donde:
+                crea.append(f"`{tb}` en " + ", ".join(f"`{x}`" for x in donde[:3]))
+        out.append(f"- 🧱 `{p}` cambia el esquema con **migraciones** en `{carpeta}/` ({len(rutas)}; la última "
+                   f"`{ultima}`)" + (f". Tablas de la tarea: {'; '.join(crea)}" if crea else "")
+                   + f". **Un cambio de columnas lleva una migración nueva** ({_siguiente(ultima.rsplit('/', 1)[-1])}) "
+                   "además de la entidad.")
+    return out
+
+
 def secciones(table, res: dict, primary: str, projects: list[str], task: str) -> str:
     pp = res.get("por_proyecto") or {}
     if not pp:
@@ -1536,7 +1700,13 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
                 _tb_txt.append(f"`{t}`" + (f" (modelo `{_m}`)" if _m else ""))
             partes.append("tablas " + ", ".join(_tb_txt))
         en = [v for v in variantes if v != base][:3]
-        glos.append(f"- **{base}**" + (f" (en el código: {', '.join(en)})" if en else "") + " → " + "; ".join(partes))
+        # Tarea en inglés: el término se muestra como lo escribió la tarea, no por su clave del glosario.
+        _palabras = set(re.findall(r"[a-z]{3,}", _sin_tildes(task or "").lower()))
+        etiqueta = base if base in _palabras else next(
+            (w for w in sorted(_palabras) if any(w.startswith(v) for v in variantes if len(v) >= 4)), base)
+        if etiqueta != base:
+            en = [v for v in en if v != etiqueta]
+        glos.append(f"- **{etiqueta}**" + (f" (en el código: {', '.join(en)})" if en else "") + " → " + "; ".join(partes))
     if ausentes:
         glos.append("- Sin rastro en el código (lógica nueva o palabra de la descripción): "
                     + ", ".join(f"*{a}*" for a in ausentes))
@@ -1596,6 +1766,7 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
                 compart.setdefault(mt.group(1), set()).add(l.split("`")[1])
         notas = [f"- ⚠️ `{t}` está definida en {len(ps)} proyectos ({', '.join(sorted(ps))}): **base compartida** — "
                  "un cambio de columnas se aplica en las entidades de todos." for t, ps in compart.items() if len(ps) > 1]
+        notas += migraciones_de(datos, res["orden"], list(compart))
         out.append("## 🗄️ Esquema actual de las tablas de la tarea (entidades, literal)\n\n"
                    + "\n".join(dict.fromkeys(esq[:10] + notas)))
 
@@ -1638,9 +1809,18 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
         out.append("## 📌 Lo que pide la tarea frente a lo que hace hoy el código\n\n" + "\n".join(tvc))
     if cuerpos:
         bloques = []
-        for r, b, c in cuerpos[:2]:
+        for i_c, (r, b, c) in enumerate(cuerpos[:2]):
             lineas = b.splitlines()
-            txt = "\n".join(lineas[:60]) + ("\n// … (sigue; pedir el cuerpo completo)" if len(lineas) > 60 else "")
+            # The main change point is where the new code goes: a planner needed one more query because
+            # NotebookManager came cut at line 60, before its row buttons. The second one is context.
+            tope = 160 if i_c == 0 else 60
+            # A cut body must say exactly what is missing: a planner judged a feature absent from the
+            # first 60 lines of a component whose render (line 172) already had it.
+            ruta, ini = r.rsplit(":", 1)
+            ini = int(ini) if ini.isdigit() else 1
+            txt = "\n".join(lineas[:tope]) + (
+                f"\n// … RECORTADO: faltan las líneas {ini + tope}-{ini + len(lineas) - 1} ({ruta}). Antes de dar "
+                "algo por inexistente en este símbolo, lee ese tramo exacto." if len(lineas) > tope else "")
             # `r` es "path:línea": endswith(".php") nunca casaba y todo salía como ```ts.
             ext = ("php" if ".php:" in r else "python" if ".py:" in r else "vue" if ".vue:" in r
                    else "tsx" if ".tsx:" in r else "ts")
@@ -1649,7 +1829,12 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
 
     # 6. Reglas del proyecto por mayoría (H17)
     if primary in datos:
-        reglas = convenciones_por_mayoria(datos[primary])
+        nombres = _nombres(datos[primary])
+        if nombres:
+            out.append(f"## ✍️ Cómo nombrar lo que crees en `{primary}` (patrón medido en su propio código)\n\n"
+                       + "\n".join(nombres)
+                       + "\n- Cada método nuevo sigue este patrón; `review_change` lo comprueba y señala el que no.")
+        reglas = [r for r in convenciones_por_mayoria(datos[primary]) if r not in nombres]
         if reglas:
             out.append(f"## 📏 Reglas de `{primary}` (medidas sobre todo el proyecto: la mayoría manda)\n\n"
                        + "\n".join(reglas))
@@ -1657,8 +1842,36 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
 
 
 # ── Revisión de un cambio antes de subirlo (H17) ───────────────────────────
-_ES_IDENT = re.compile(r"(cion|mient|usuario|cliente|cuenta|precio|nombre|fecha|valor|cantidad|"
-                       r"valor|puntos|partido|cuenta|pago|anuncio)", re.I)
+
+
+_LITERAL = re.compile(r"""^(?:-?\d+(?:\.\d+)?|true|false|null|undefined|None|True|False|''|""|\[\]|\{\}|'[^']*'|"[^"]*")$""")
+
+
+def campos_repetidos(texto: str) -> list[tuple[int, str, str]]:
+    """Keys of one object literal that get the very same value (`a: x.y, b: x.y`).
+
+    An agent that does not know which name the code expects tends to return the
+    same value under several names; it compiles and follows the naming pattern,
+    so nothing else catches it. Only property reads count: literals and shared
+    variables (`createdAt: now, updatedAt: now`) repeat for good reasons. Returns (line, key, key it repeats)."""
+    out: list[tuple[int, str, str]] = []
+    bloque: dict[str, str] = {}
+    for i, l in enumerate(texto.splitlines(), 1):
+        m = re.match(r"^\s*([A-Za-z_$][\w$]*)\s*:\s*(.+?)\s*,?\s*$", l)
+        if not m or m.group(2).endswith((";", "{", "(", "[")) or "=>" in m.group(2):
+            if re.search(r"[{}]", l):
+                bloque = {}
+            continue
+        clave, valor = m.group(1), re.sub(r"\s+", "", m.group(2))
+        # Only a property read (`streak.current`, `row.total`) under two names is the smell:
+        # a shared variable (`createdAt: now, updatedAt: now`) or a literal repeats for a reason.
+        if _LITERAL.match(valor) or not re.fullmatch(r"[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+", valor):
+            continue
+        if valor in bloque:
+            out.append((i, clave, bloque[valor]))
+        else:
+            bloque[valor] = clave
+    return out
 
 
 def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
@@ -1678,6 +1891,10 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
     serv = [t for p, t in fuentes.items() if ".service." in p]
     serv_sin_q = sum(1 for t in serv if not re.search(r"createQueryBuilder|\.query\(", t))
     repo_rule = serv and serv_sin_q * 3 >= len(serv) * 2
+    pats = patrones_del_proyecto(d)["metodos"]
+    existentes = {m["name"] for m in d.get("metodos", [])}
+    conocidos = {c["path"] for c in d.get("codigo", [])}
+    tablas_existentes = {t for b in d.get("bd", []) if b["kind"] == "DB_SCHEMA" for t in b["tables"]}
     hallazgos: list[str] = []
     for path, texto in archivos.items():
         rel = path
@@ -1695,22 +1912,51 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
                 hallazgos.append(f"- ❌ `{rel}:{i}` acceso a datos en el controller; va en service/repository.")
             if ".service." in path and repo_rule and re.search(r"createQueryBuilder|\.query\(", l):
                 hallazgos.append(f"- ⚠️ `{rel}:{i}` query en el service; en este proyecto las queries van en el repository.")
-            for ident in re.findall(r"\b(?:const|let|var|private|public|readonly|function)\s+([a-zA-Z_]\w+)", l):
-                if _ES_IDENT.search(ident):
-                    hallazgos.append(f"- ⚠️ `{rel}:{i}` identificador en español `{ident}`; el proyecto nombra en inglés.")
+        for ln, clave, otra in campos_repetidos(texto):
+            hallazgos.append(f"- ❌ `{rel}:{ln}` `{clave}` repite el valor de `{otra}` en el mismo objeto: un dato, "
+                             "un campo. Quita el duplicado y usa el nombre que ya existe (o uno solo nuevo).")
+        P = patrones_del_proyecto(d)
+        if rel not in conocidos:
+            for f in _naming.revisar_fichero(rel, P["ficheros"]):
+                hallazgos.append(f"- ❌ {f}")
+        tablas_n, cols_n = _naming.bd_nuevas(texto)
+        for t, ln in tablas_n:
+            if t not in tablas_existentes:
+                for f in _naming.revisar_tabla(t, P["bd"]):
+                    hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
+        for c, ln in cols_n:
+            for f in _naming.revisar_columna(c, P["bd"]):
+                hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
+        for c, ln in _naming.booleanas_nuevas(texto):
+            for f in _naming.revisar_booleana(c, P["booleanas"]):
+                hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
+        for r, ln in _naming.rutas_nuevas(texto):
+            for f in _naming.revisar_ruta(r, P["rutas"]):
+                hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
+        pat = pats.get(_naming.familia(path)) or pats.get("other")
+        if pat:
+            for nombre, linea in _naming.definidos(texto, path):
+                if nombre in existentes:
+                    continue  # already in the index: renaming it is a different change
+                if nombre.startswith(("test_", "Test")) and re.search(r"(\.(spec|test)\.|(^|/)tests?/|test_\w+\.py$)", rel):
+                    continue  # the test runner names tests, not the project's pattern
+                for f in _naming.revisar_nombre(nombre, pat):
+                    hallazgos.append(f"- ❌ `{rel}:{linea}` {f}")
         if ".dto." in path:
             props = re.findall(r"^\s*(\w+)\s*[?!]?\s*:\s*[^;]+;", texto, re.M)
             if props and not re.search(r"@Is[A-Z]\w*\(", texto):
                 hallazgos.append(f"- ❌ `{rel}`: DTO sin validación `@Is*` (el proyecto valida los DTOs de entrada).")
         # Impacto: métodos definidos en el fichero -> llamadores fuera de los editados
-        nombres = re.findall(r"^\s*(?:export\s+)?(?:(?:public|private|protected|static|async)\s+)*([a-zA-Z_]\w*)\s*\([^)]*\)\s*(?::[^{]+)?\{",
-                             texto, re.M)
-        for nombre in dict.fromkeys(nombres):
+        # Definitions only (the old regex also took calls like `print(f"{x}")` for one).
+        linea_de: dict[str, int] = {}
+        for n, ln in _naming.definidos(texto, path):
+            linea_de.setdefault(n, ln)
+        for nombre in linea_de:
             if nombre in ("if", "for", "while", "switch", "constructor", "catch"):
                 continue
             fuera = [c for c in llamadores(d, nombre, rel) if c.rsplit(":", 1)[0] not in archivos]
             if fuera:
-                hallazgos.append(f"- 🔎 `{nombre}` (en `{rel}`) lo llaman también: " + ", ".join(f"`{c}`" for c in fuera[:5])
+                hallazgos.append(f"- 🔎 `{nombre}` (en `{rel}:{linea_de[nombre]}`) lo llaman también: " + ", ".join(f"`{c}`" for c in fuera[:5])
                                  + " — revisa que sigan funcionando con el cambio.")
         t = d["tests"].get(rel)
         if t:
@@ -1718,6 +1964,11 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
             if specs and not any(sp in archivos for sp in specs):
                 hallazgos.append(f"- 🧪 `{rel}` tiene tests ({', '.join(f'`{x}`' for x in specs[:2])}) y no se tocaron: "
                                  "actualízalos para cubrir el cambio.")
+    try:
+        import memory as _mem
+        hallazgos += _mem.aviso_ficheros(project, list(archivos))
+    except Exception:
+        pass  # without Engram there is nothing remembered about these files
     return hallazgos or ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]
 
 

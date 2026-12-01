@@ -1,40 +1,47 @@
 # Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 venv/
-venv_v9/
+venv_v9
+.venv/
+.graphify-venv
+.novus-venv
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
 
-# Novus artefactos locales
+# Secrets (keys live in ~/.novus/.env, never here)
+.env
+.env.*
+
+# Generated per indexed project
 repomix-output.xml
 graph.json
-# Backups locales de parches en caliente (redes de seguridad, no codigo)
-*.bak-nov*
 graphify-out/
 .graphify_analysis.json
+.novus-reindex.lock
+.novus-reindex.log
+*.log
 
-# RAG DB local
-~/.novus_rag_db
-~/.novus_rag_hashes.json
-
-# Rules generadas (se regeneran con novus-sync)
+# Rules files some agents generate
 .roocoderules
 .clinerules
 CLAUDE.md
 
-# OS
+# Local tooling and editors
+.claude/
+.cursor/
+.vscode/
+.idea/
+.private/
+*.bak
+*.bak-*
+*.swp
 .DS_Store
 
-# keys de OpenCode del RAG (OPENCODE_API_KEY, _2, _3...)
-.env
-
-# bin/ lleva el lanzador de la CLI (novus-rag): sí se versiona.
+# The CLI launcher in bin/ is versioned
 !bin/
 !bin/novus-rag
-.novus-venv
-
-# Local tooling
-.claude/
-.pytest_cache/
-.ruff_cache/
-.graphify-venv/

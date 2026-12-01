@@ -1,276 +1,242 @@
-[← Volver al README](../README.md)
+[← Back to README](../README.md)
 
-# 🔄 Operación y configuración
+# 🔄 Operations and configuration
 
-El flujo de trabajo del día a día (frescura, hook post-merge), los comandos de mantenimiento, la configuración por capas y las exclusiones.
+The daily workflow (freshness, post-merge hook), maintenance commands, layered configuration and
+exclusions.
 
-## 🔄 Flujo de trabajo
+## 🔄 Workflow
 
-La pregunta que resuelve este flujo es una sola: **¿cuándo el índice deja de
-describir la realidad?** La respuesta no es "cuando editas un fichero", es
-"cuando el tip de la rama indexada se mueve".
+This workflow answers one question: **when does the index stop describing reality?** Not "when you
+edit a file", but "when the tip of the indexed branch moves".
 
-### Puesta en marcha, una vez por máquina
-
-```bash
-cd ~/NOVUS-STACK && ./venv_v9/bin/python novus_hooks.py install
-```
-
-Instala el `post-merge` **global** (esta máquina tiene `core.hooksPath`, así que
-`.git/hooks` es papel mojado) y no lleva ningún proyecto dentro: en cada merge
-pregunta si `proyecto::rama` está en `~/.novus_rag_hashes.json`. Instalado una
-vez, vale para todos tus repos presentes y futuros, y no hace nada en los que no
-usan el RAG. `novus_hooks.py status` para verlo, `uninstall` para quitarlo.
-
-### Por proyecto, una vez
+### Once per machine
 
 ```bash
-cd ~/mi-proyecto && novus-rag sync     # en la rama que quieras indexar (normalmente main)
+novus-rag hooks install      # the init wizard already offers it
 ```
 
-Eso deja el proyecto dado de alta: a partir de ahí el hook lo reconoce.
+It installs five **global** git hooks (in your `core.hooksPath`, or `~/.novus-rag/git-hooks` if you have
+none) that contain no project: each one asks `novus-rag indexed` whether this `project::branch` is
+in the index and does nothing otherwise. Installed once, they work for all your present and future
+repos and never block a repo that does not use the RAG.
 
-### El día a día
+- **`pre-commit`** runs on any branch of an indexed project (work happens on feature branches,
+  which are never indexed) and runs `novus-rag review --staged`: the project's compiler/linter, its own
+  naming pattern and the hygiene, security and operations checks of `review_change`, only on the
+  lines you changed. A ❌ or `VERIFY_FAILED` blocks the commit, with
+  the name to use. `[review] mode = "warn"` in the project's `.novus-rag.toml` only warns; for an
+  emergency, `git commit --no-verify`.
+- **`commit-msg`** checks the message against the style the repo already follows, measured on its
+  last 40 commits: Conventional Commits when the repo uses them, the same language, no
+  `Co-Authored-By` when the repo has none, a short subject. Same `warn` mode and `--no-verify`.
+- **`post-merge`** re-indexes in the background and marks as done, in the project memory, the
+  tasks in progress that the merged commits clearly describe.
+- **`post-rewrite`** does the same re-index after a rebase (`git pull --rebase`, `git rebase`),
+  which moves the branch without running `post-merge`. Not after `commit --amend`.
+- **`pre-push`** keeps the memory mirroring the repository: what each pushed branch carries (the
+  indexed branch is the shared reality; a feature branch is parked future, there if needed), the
+  plans those commits advanced and what is left — saved as the rolling «state at last push» entry
+  the next session reads first. It never blocks a push; `git config novus-rag.pushstate off` turns it
+  off for a repo.
 
-1. **Trabajas**: sacas tu rama de `main`, editas 20 ficheros, commiteas, pusheas
-   a tu rama. **No toques nada del RAG.** El índice sigue describiendo `main`, que
-   es la verdad que necesitas de referencia. El RAG responde con normalidad:
-   - en tu rama, con la chapa 🌿 *"OTRA RAMA — verificado contra el índice"*,
-     diciéndote qué rama describe;
-   - en la rama indexada con cambios sin commitear, con la chapa ✅ *"RAG
-     FRESCO"* más el aviso de qué ficheros tienes tocados, para que el agente los
-     relea antes de editarlos.
-   No hace falta indexar tu rama: si no tiene chunks, el RAG responde contra la
-   rama indexada y te lo dice. Solo se niega si el proyecto no tiene **ninguna**
-   rama indexada.
-2. **Mergeas a `main`** (o `git pull`): el hook se dispara solo, toma un lock
-   atómico en `.git/novus-reindex.lock`, lanza `novus-rag sync` en segundo plano y
-   escribe el log en `$repo/.novus-reindex.log`. Sin comandos extra.
-3. **Si el hook falla** (sin red, sin key, repomix roto): el `commit_sha` del
-   índice ya no coincide con `git rev-parse main`, y entonces —y solo
-   entonces— el RAG **se niega a responder** y te dice `abc12345 → def67890`
-   con el comando que lo arregla.
+**Agents with another `HOME`.** A second account of an agent (or any tool run with another `HOME`)
+reads another `~/.gitconfig`, has no global `core.hooksPath` and would skip the global hooks. So
+`novus-rag sync` and `novus-rag update` also write them into the project's own `.git/hooks` (when you installed the
+hooks), and they call the CLI with your real `HOME`. When a global `hooksPath` is active, the repo
+copy steps aside, so the review never runs twice. `novus-rag hooks repo` does it by hand.
 
-### Cuándo tocar cada comando a mano
+Because a global `core.hooksPath` makes git ignore `.git/hooks`, the hooks run the repo's own
+`.git/hooks/<name>` first. A repo with its own local `core.hooksPath` (husky) keeps its hooks:
+`novus-rag hooks status` tells you, and you add `novus-rag review --staged` to its pre-commit.
+In a clone or sandbox of an indexed project, `git config novus-rag.postmerge off` turns off the
+re-index and the task closing (so it does not overwrite the shared index); the pre-commit review
+stays on. `novus-rag hooks status` to see them, `uninstall` to remove them.
 
-| Situación | Comando |
+### Once per project
+
+```bash
+cd ~/my-project && novus-rag sync     # on the branch you want to index (usually main)
+```
+
+From then on the hook recognizes the project.
+
+### Day to day
+
+1. **You work**: branch off `main`, edit 20 files, commit, push your branch. **Do not touch the
+   RAG.** The index keeps describing `main`, which is the reference you need. The RAG answers
+   normally:
+   - on your branch, with the 🌿 *"OTHER BRANCH — verified against the index"* badge, telling you
+     which branch it describes;
+   - on the indexed branch with uncommitted changes, with the ✅ *"FRESH RAG"* badge plus the list
+     of files you touched, so the agent re-reads them before editing.
+   You do not need to index your branch. The RAG only refuses if the project has **no** indexed
+   branch at all.
+2. **You merge into `main`** (or `git pull`): the hook fires, takes an atomic lock in
+   `.git/novus-reindex.lock`, runs `novus-rag update` + `novus-rag graph` in the background and logs
+   to `$repo/.novus-reindex.log`.
+3. **If the hook fails** (no network, no key): the index's `commit_sha` no longer matches
+   `git rev-parse main`, and then — and only then — the RAG **refuses to answer** and shows
+   `abc12345 → def67890` with the command that fixes it.
+
+### When to run each command by hand
+
+| Situation | Command |
 |---|---|
-| Merge a la rama indexada | **nada** — el hook |
-| El hook falló y el RAG se niega | `novus-rag sync` (merge: el grafo cambió) |
-| Commiteaste directo en la rama indexada, sin merge | `novus-rag update` (o `novus-rag sync` si moviste ficheros) |
-| Quieres frescura continua mientras editas | `novus-watch` (opcional; ya no hace falta para que el RAG responda) |
-| Cambiaste el extractor de UN lenguaje (p.ej. PHP) | `novus-rag relang php` desde la carpeta del proyecto: reprocesa solo esos ficheros ya indexados (medido: 156 ficheros PHP en ~7 min frente a ~86 min de un `novus-rag sync` completo). Nunca toca `graph.json`, el grafo ni las convenciones |
-| Cambiaste la versión de repomix | `./venv_v9/bin/python test/test_repomix_contract.py` **antes** de confiar en el índice |
+| Merge into the indexed branch | **nothing** — the hook |
+| The hook failed and the RAG refuses | `novus-rag sync` |
+| You committed straight to the indexed branch | `novus-rag update` (or `sync` if you moved files) |
+| You want continuous freshness while editing | `novus-rag watch` (optional) |
+| You changed the extractor of ONE language (e.g. PHP) | `novus-rag relang php` from the project folder: reprocesses only those indexed files (156 PHP files in ~7 min vs ~86 min for a full sync). Never touches the graph or conventions |
+| You upgraded repomix | `./venv_v9/bin/python -m pytest test/test_repomix_contract.py` **before** trusting the index |
 
-### Antes de dar por bueno un cambio del resolver (no regresiones)
+### Before accepting a change (no regressions)
 
 ```bash
-./venv_v9/bin/python -m pytest -q test                 # suite
-./venv_v9/bin/python test/eval_implementation_guide.py # guía de punta a punta (casos del repo)
-./venv_v9/bin/python test/eval_casos_locales.py        # tareas REALES del usuario (~/.novus/casos_reales.json)
+novus-rag eval
 ```
 
-`eval_casos_locales.py` lee los casos de un fichero local que no se versiona (tareas de los
-proyectos de cada usuario). Cada caso nuevo que se arregla se añade ahí: así ningún cambio
-posterior puede bajarlo sin que se note.
+It runs the test suite and `test/eval_local_cases.py`, which reads **your own real tasks** from a
+local file that is never versioned (`~/.novus-rag/casos_reales.json`). Every case you fix goes there,
+so no later change can break it without you noticing.
 
-### Lo que ya NO hay que hacer
+### What you no longer need to do
 
-- **No** hace falta un `novus-rag sync` tras cada tanda de edits: editar no desfasa.
-- **No** hace falta reindexar al cambiar de rama: el RAG te dice qué rama
-  describe y responde igual.
-- **No** hace falta acordarse de nada tras un merge: lo hace el hook.
+- **No** `sync` after every batch of edits: editing does not make the index stale.
+- **No** re-indexing when you switch branches: the RAG tells you which branch it describes.
+- **Nothing** to remember after a merge: the hook does it.
 
-## 🛠️ Aliases de mantenimiento
+## 🛠️ Maintenance commands
 
-Consulta también la [referencia de comandos](COMMANDS.md).
+See also the [command reference](COMMANDS.md).
 
-Todos son subcomandos de `novus-rag`; los nombres con guion (`novus-rag sync`, `novus-rag clean-cache`…) son
-atajos opcionales del shell (ver *Lo mínimo en el shell*).
-
-| Comando | Qué hace |
+| Command | What it does |
 |---|---|
-| `novus-rag` | Muestra el menú de comandos y el contrato. |
-| `novus-list` | Proyectos indexados en la base activa: ramas, chunks y fecha. La base depende del modelo de embeddings (`~/.novus_rag_db_nomic-embed-text` con Nomic; `~/.novus_rag_db` con el modelo por defecto). |
-| `novus-rag sync` | **Sync total**: limpia artefactos, extrae el grafo, empaqueta (`novus_pack.py`) y re-indexa todo. **No** escribe `CLAUDE.md`: el contrato lo entrega el MCP (`novus_rules.py`). Por `proyecto::rama`. |
-| `novus-rag update` | **Incremental (`--smart-all`)**: compara el hash de disco con el `file_hash` de LanceDB e indexa SOLO lo que cambió; borra de la base lo que ya no existe en disco. Usa las mismas exclusiones que el sync. Requiere un sync inicial. |
-| `novus_hooks.py install` | Hook `post-merge` **global** (si hay `core.hooksPath`): en cada merge pregunta si `proyecto::rama` está indexado y, si lo está, lanza en segundo plano `novus-rag update` + `novus-rag graph`. `status` / `uninstall`. |
-| `novus-rag watch` | Incremental en bucle con debounce (`--debounce`, `--intervalo`, `--once`); vigila exactamente lo que el indexador indexa (mismas exclusiones). |
-| **Frescura** | El índice describe **la rama commiteada**, no tu árbol de trabajo: editar sin commitear no lo desfasa (el RAG avisa de qué ficheros tienes tocados). Lo desfasa que el tip de la rama se **mueva** (merge, pull, commit), y eso se detecta comparando con el `commit_sha` de la rama indexada. |
-| `novus-rag clean` | Elimina artefactos locales (`repomix-output.xml`, `graph.json`, `.graphify_analysis.json`). **No** toca `graphify-out/` (cache del AST del grafo). |
-| `novus-rag clean-cache` | **Solo caches** de la ruta de embeddings activa (embeddings del indexador y del MCP, summarizer, hashes, log). Detiene el MCP. **El índice queda intacto: no hay que reindexar.** No toca engram. |
-| `novus-rag clean-db --yes` | **Destructivo**: borra la base **activa** (la de `novus-rag status`) y sus caches; después hay que reindexar todo. Sin `--yes` solo avisa. Una base remota (fase 2) no se borra desde la CLI. |
-| `novus-rag restart [--cliente PID]` | Detiene el MCP; se relanza en la próxima consulta. Con `--cliente` solo el de esa sesión (no tumba el de otra sesión abierta). |
-| `novus-rag stats` | Líneas y tokens del `repomix-output.xml` actual. |
+| `novus-rag list` | Indexed projects in the active database: branches, chunks and date. The database depends on the embeddings model. |
+| `novus-rag sync` | **Full sync**: cleans artifacts, extracts the graph, packs and re-indexes everything, per `project::branch`. Does **not** write `CLAUDE.md`: the contract is delivered by the MCP. |
+| `novus-rag update` | **Incremental**: compares the disk hash with LanceDB's `file_hash` and indexes ONLY what changed; removes from the index what no longer exists on disk. Same exclusions as the sync. Needs an initial sync. |
+| `novus-rag watch` | Incremental in a loop with debounce (`--debounce`, `--intervalo`, `--once`); watches exactly what the indexer indexes. |
+| `novus-rag clean` | Removes local artifacts (`repomix-output.xml`, `graph.json`, `.graphify_analysis.json`). Does **not** touch `graphify-out/` (the graph's AST cache). |
+| `novus-rag clean-cache` | **Caches only** for the active embeddings route (indexer and MCP embeddings, summarizer, cached implementation guides, hashes, log). Stops the MCP. **The index is untouched: no re-indexing needed.** |
+| `novus-rag clean-db --yes` | **Destructive**: deletes the **active** database (the one in `novus-rag status`) and its caches; you must re-index everything afterwards. Without `--yes` it only warns. |
+| `novus-rag restart [--cliente PID]` | Stops the MCP; it restarts on the next query. With `--cliente`, only the one of that session. |
+| `novus-rag stats` | Lines and tokens of the current `repomix-output.xml`. |
 
-### `clean-cache` vs `clean-db` — cuál usar
-
-- **`novus-rag clean-cache`**: liberar espacio o forzar respuestas frescas **sin perder el índice**.
-- **`novus-rag clean-db --yes`**: solo si quieres tirar la base activa entera. Cambiar de modelo de
-  embeddings **no** requiere borrar nada: cada modelo tiene su propia base.
+**`clean-cache` vs `clean-db`:** use `clean-cache` to free space or force fresh answers **without
+losing the index**. Use `clean-db --yes` only to throw the whole active database away. Switching
+embeddings models does **not** require deleting anything: each model has its own database.
 
 ---
 
-## ⚙️ Configuración
+## ⚙️ Configuration
 
-**La lógica vive en el repo** (`novus-rag`,
-`novus_cli.py`, `novus_pack.py`), no en el shell. La configuración va en ficheros:
+**The logic lives in the repo** (`novus-rag`, `novus_cli.py`, `novus_pack.py`), not in your shell.
+Configuration lives in files:
 
-| Dónde | Qué |
+| Where | What |
 |---|---|
-| `~/.novus/workspaces/<nombre>.toml` | Lo común de una empresa/workspace (el `[workspace] name` activo). |
-| `~/.novus/config.toml` | Lo crea el asistente `novus-rag init`; un valor suelto se cambia con `novus-rag config set sección.clave valor`. Tus valores: almacenamiento, embeddings, proveedor de LLM, idioma de salida (`[output] language = "en" | "es"` (por defecto `en`)), exclusiones extra. Lo crea `novus-rag init` con todo comentado. |
-| `.novus.toml` (en un proyecto) | Lo que ese proyecto necesite distinto (opcional). |
-| `~/.novus/.env` | **Claves** (`OPENCODE_API_KEY_1.._N`, etc.). Nunca en `config.toml`. |
-| Variables `NOVUS_*` | Siguen funcionando y **ganan** a los ficheros. |
+| `~/.novus-rag/config.toml` | Written by `novus-rag init`; change a single value with `novus-rag config set section.key value`. Storage, embeddings, LLM provider, output language (`[output] language = "en" \| "es"`, default `en`), extra exclusions. |
+| `~/.novus-rag/workspaces/<name>.toml` | What a company or workspace shares (the active `[workspace] name`). |
+| `.novus-rag.toml` (in a project) | What that project needs differently (optional). |
+| `~/.novus-rag/.env` | **Keys** (`OPENCODE_API_KEY_1.._N`, `NOVUS_OPENROUTER_KEY`…). Never in `config.toml`. |
+| `NOVUS_*` variables | Still work and **win** over the files. |
 
-Precedencia: entorno > `.novus.toml` del proyecto > `~/.novus/workspaces/<ws>.toml` > `~/.novus/config.toml` > valores por defecto.
-`novus-rag status` muestra la configuración efectiva.
+Precedence: environment > project `.novus-rag.toml` > `~/.novus-rag/workspaces/<ws>.toml` >
+`~/.novus-rag/config.toml` > defaults. `novus-rag status` shows the effective configuration.
 
-### Lo mínimo en el shell
+**Language.** `[output] language` (`en` by default, or `es`) sets everything a person or an agent reads: CLI and indexer messages, the agent contract, the tool descriptions, the answers, and the summaries and conventions the LLM writes while indexing. After changing it, `novus-rag restart`; summaries and conventions change on the next `novus-rag sync`.
 
-```zsh
-export PATH="$HOME/.local/bin:$PATH"          # install.sh enlaza ahí `novus-rag`
-# Atajos opcionales con los nombres de siempre:
-novus-rag sync()   { novus-rag sync "$@"; }
-novus-rag update() { novus-rag update "$@"; }
-novus-rag relang() { novus-rag relang "$@"; }
-novus-graph()  { novus-rag graph "$@"; }
-novus-watch()  { novus-rag watch "$@"; }
-novus-rag clean()  { novus-rag clean "$@"; }
-mix()          { novus-rag pack "$@"; }
-# Tests de integración contra un proyecto tuyo ya indexado (opcional):
-export NOVUS_TEST_PROJECT="$HOME/ruta/a/un/proyecto-indexado"
-```
+The only thing your shell needs is `~/.local/bin` on the PATH (`install.sh` links `novus-rag`
+there).
 
-### Exclusiones del pack
+### What goes into the pack
 
-**Una sola lista** para el pack y para el indexador (`sync`, `update`, auto-parche): `novus_pack.ignore_list()`.
-Por defecto, `novus_pack.DEFAULT_IGNORE` (dependencias, builds, tests, fuentes, SVG, CSS, changelogs,
-plantillas de PR, `.gitignore`, `DataFixtures/`, `PHPUnit/`, `lang/vendor/`, `database/factories/`…).
-Cada capa la ajusta en `[pack]`, de menos a más fuerte:
+Each stack has its template (NestJS: `src/`, Laravel: `app/`, `routes/`, `database/migrations/`…).
+On top of it, whatever the stack, the folders where a project defines its tables enter too when
+they exist (`migrations/`, `db/migrations/`, `database/migrations/`, `database/schema/`, `prisma/`,
+`sql/`, `schema/`), and so do the Markdown docs. Top-level calls of a module (`onMounted(...)`,
+`watch(...)`, `app.use(...)`) are indexed as code, so a view that loads its data there shows up as
+a caller of the API function.
 
-| Capa | Fichero | Para |
+### Pack exclusions
+
+**One list** for the pack and the indexer (`sync`, `update`, auto-patch): `novus_pack.ignore_list()`.
+By default `novus_pack.DEFAULT_IGNORE` (dependencies, builds, tests, fonts, SVG, CSS, changelogs, PR
+templates, `.gitignore`, `DataFixtures/`, `PHPUnit/`, `lang/vendor/`, `database/factories/`…). Each
+layer adjusts it in `[pack]`, from weakest to strongest:
+
+| Layer | File | For |
 |---|---|---|
-| Usuario | `~/.novus/config.toml` | Tus exclusiones personales |
-| Empresa / workspace | `~/.novus/workspaces/<nombre>.toml` (el `[workspace] name` activo) | Las comunes de una empresa |
-| Proyecto | `.novus.toml` en la raíz del repo | Lo propio de ese proyecto |
+| User | `~/.novus-rag/config.toml` | Your personal exclusions |
+| Company / workspace | `~/.novus-rag/workspaces/<name>.toml` | What a company shares |
+| Project | `.novus-rag.toml` at the repo root | What belongs to that project |
 
 ```toml
 [pack]
-ignore_extra  = ["**/legacy/**"]     # añade
-ignore_remove = ["**/tests/**"]      # quita una de las anteriores (p. ej. indexar tests)
-# ignore = [...]                     # reemplaza la lista entera desde esta capa
+ignore_extra  = ["**/legacy/**"]     # add
+ignore_remove = ["**/tests/**"]      # remove one of the previous ones (e.g. to index tests)
+# ignore = [...]                     # replace the whole list from this layer
 ```
 
-`NOVUS_MASTER_IA_IGNORE`, si existe en el entorno, **reemplaza** todo (compatibilidad). `novus-rag pack
---dry-run` muestra cuántos patrones aplican.
+`NOVUS_MASTER_IA_IGNORE`, if set, **replaces** everything (compatibility). `novus-rag pack
+--dry-run` shows how many patterns apply.
 
-## Modelos de chat: principal, respaldos y cuentas (ruta C)
+## Chat models: primary, fallbacks and accounts (OpenCode)
 
-Desde el 26-nov-2026 el RAG llama a **OpenCode Go directamente**, sin FCC
-(`llm.py`, `NOVUS_LLM_PROVIDER=opencode`). Motivo medido: con la key 1 agotada
-(`GoUsageLimitError`, cuota semanal) FCC ponía el proveedor entero en
-"recovery" ~50 min (3155 s en su log) y la key 2, que respondía en <1 s, nunca
-se usaba; cada llamada del RAG se quedaba colgada 60–100 s.
+With `provider = "opencode"` the RAG calls OpenCode directly (`llm.py`), with no gateway in
+between.
 
-**Keys** — `~/.novus/.env` (ignorado por git, permisos `600`):
+**Keys** — `~/.novus-rag/.env` (mode 600):
 
 ```bash
 OPENCODE_API_KEY_1=...
 OPENCODE_API_KEY_2=...
-# OPENCODE_API_KEY_3=...   ← añade las cuentas que tengas; el número es el orden
+# OPENCODE_API_KEY_3=...   ← add the accounts you have; the number is the order
 ```
 
-`OPENCODE_API_KEY` sin número cuenta como la 1, un hueco en la numeración no
-corta la lista, y una variable de entorno con el mismo nombre manda sobre el `.env`.
+`OPENCODE_API_KEY` without a number counts as 1, a gap in the numbering does not cut the list, and
+an environment variable with the same name wins over the `.env`.
 
-**Modelos** — en `~/.novus/config.toml` (`[llm]`); el equivalente en variables de entorno, que ganan al fichero:
+**Models** — in `~/.novus-rag/config.toml` (`[llm]`); the environment equivalent wins over the file:
 
 ```bash
 export NOVUS_LLM_PROVIDER="opencode"
-export NOVUS_LLM_MODEL="opencode_go/beam-free"                     # principal
-export NOVUS_LLM_FALLBACK_MODELS="opencode_go/deepseek-v4.1-flash" # coma, hasta 5
-export NOVUS_LLM_PRIMARY_TIMEOUT="60"                               # plazo por intento
+export NOVUS_LLM_MODEL="opencode_go/beam-free"                     # primary
+export NOVUS_LLM_FALLBACK_MODELS="opencode_go/deepseek-v4.1-flash" # comma separated, up to 5
+export NOVUS_LLM_PRIMARY_TIMEOUT="60"                               # per attempt
 ```
 
-**Orden de fallback: modelo × key.** Con 2 cuentas:
-`beam-free#1 → beam-free#2 → deepseek-v4.1-flash#1 → deepseek-v4.1-flash#2`.
-Cada intento tiene su plazo (`NOVUS_LLM_PRIMARY_TIMEOUT`) y la primera
-respuesta válida se devuelve en cuanto llega. Según el error, esa key/modelo
-queda en pausa:
+**Fallback order: model × key.** With 2 accounts:
+`beam-free#1 → beam-free#2 → deepseek-v4.1-flash#1 → deepseek-v4.1-flash#2`. Each attempt has its
+own deadline and the first valid answer is returned as soon as it arrives. Depending on the error,
+that key/model is paused:
 
-| Error de OpenCode | Qué significa | Pausa |
+| OpenCode error | Meaning | Pause |
 |---|---|---|
-| 429 `rate_limit_error` | demasiadas peticiones por minuto (ritmo) | **20 s**, y si toda la cadena está en ese caso se **espera y reintenta** en vez de rendirse |
-| 429 `GoUsageLimitError` | cuota semanal/mensual de la cuenta agotada | 1 h |
-| 401 / 403 | key inválida o revocada | 1 h |
-| sin respuesta en el plazo | modelo lento o caído | 5 min |
+| 429 `rate_limit_error` | too many requests per minute | **20 s**; if the whole chain is in that state, it **waits and retries** instead of giving up |
+| 429 `GoUsageLimitError` | the account's weekly/monthly quota is used up | 1 h |
+| 401 / 403 | invalid or revoked key | 1 h |
+| no answer in time | slow or down model | 5 min |
 
-El mensaje final distingue los casos ("cuota agotada", "limite de peticiones
-(429)", "key invalida o sin permiso").
+**Parallelism.** In OpenCode mode the indexer runs at most **6** calls at once
+(`NOVUS_OPENCODE_MAX_PARALLEL`). With 24, the account throttled the burst with rate-limit 429s and
+the sync aborted.
 
-**Paralelismo.** En modo OpenCode el indexador lanza como máximo **6**
-llamadas a la vez (`NOVUS_OPENCODE_MAX_PARALLEL`, por defecto 6). Con 24
-—el valor del modo endpoint— la cuenta frenaba la ráfaga con 429 de ritmo y el
-sync abortaba (medido 26-nov en un microservicio NestJS).
+**Cost.** `beam-free` is free; `deepseek-v4.1-flash` counts against your plan's quota. That is why
+beam-free goes first: while any account serves it, no quota is spent.
 
-**Coste.** `beam-free` es gratuito en OpenCode Go; `deepseek-v4.1-flash`
-descuenta de la cuota del plan (solo cobra si activas Extra Usage). Por eso
-beam-free va primero: mientras alguna cuenta lo sirva, no se gasta cuota.
-
-**Qué cuenta y modelo se están usando.** Cada salto de la cadena queda en el
-log del sync o del MCP:
+**Which account and model are answering.** Every hop of the chain is logged (to stderr):
 
 ```
-⚠️ LLM opencode:beam-free#1 no disponible dentro del plazo; usando opencode:beam-free#2.
+⚠️ LLM opencode:beam-free#1 not available in time; using opencode:beam-free#2.
 ```
 
-`#N` es el número de la key. Sin ninguna línea así, está respondiendo el
-primer eslabón (beam-free con la key 1). Para contarlo en un sync:
-`grep -o "usando opencode:[^ ]*" <log> | sort | uniq -c`.
+`#N` is the key number. With no such line, the first link (beam-free on key 1) is answering. To
+count them in a sync: `grep -o "using opencode:[^ ]*" <log> | sort | uniq -c`.
 
-**Si se agotan todas**, el error lo dice por cuenta, por ejemplo:
+**If every account fails**, the error says why, account by account, and suggests adding another
+`OPENCODE_API_KEY_N` or waiting for the quota to renew.
 
-> OpenCode: las cuentas 1 y 2 estan agotadas o no responden; ningun fallback
-> quedo. Detalle: cuenta 1 -> beam-free: cuota agotada, deepseek-v4.1-flash:
-> cuota agotada; cuenta 2 -> beam-free: limite de peticiones (429), …
-> Añade otra OPENCODE_API_KEY_N al .env o espera a que se renueve la cuota.
-
-Comprobar qué responde cada cuenta (sin imprimir las keys):
-
-```bash
-cd ~/NOVUS-STACK && venv_v9/bin/python -c "
-import asyncio, llm
-print(len(llm._opencode_keys()), 'keys')
-print(asyncio.run(llm.complete('di hola', timeout=120, openrouter=None, openrouter_model='')).text)"
-```
-
-FCC ya no se usa (apagado el 26-nov-2026). El grafo se extrae del AST sin LLM
-(`GRAPHIFY_NO_SEMANTIC=1`); solo si reactivas la fase semántica hace falta un backend de chat en
-`GRAPHIFY_LLM_BASE_URL`. Al cambiar modelos o cuentas no hace falta reindexar; sí reiniciar el MCP
-(`novus-rag restart`, o `./novus-mcp-restart $PPID` desde un agente para no tocar otras sesiones).
-Los embeddings Nomic y su base son independientes de esta selección.
-
-
-### Validación del fallback (26-nov-2026)
-
-Se comprobó la generación directa con DeepSeek por FCC, la sincronización
-completa de AuraTagger con Nomic y la suite de chat/protección del índice
-(28 pruebas aprobadas). El indexador limita el tiempo total de cada resumen,
-incluidos los reintentos del SDK, y aborta antes del grafo cuando demasiados
-archivos quedan sin resumen, conservando el índice anterior.
-
-`NOVUS_LLM_PRIMARY_RETRY_AFTER` permite omitir el principal hasta una fecha
-Unix conocida; no está activo en la configuración temporal DeepSeek primero.
-Cada modelo dispone de su propio plazo. En el indexador son hasta 90 segundos
-para el principal y otros 90 para el respaldo; el límite externo permite ambos.
-Los clientes con un plazo global menor pueden cancelar antes. La pausa de cinco minutos vive en cada proceso;
-las solicitudes que ya estaban en vuelo pueden agotar su propio plazo.
-
-
-Las rutas exactas no requieren nuevas llamadas de síntesis; los roles se leen
-de los resúmenes ya generados en el sync. Reinicia el MCP para cargar el cambio.
-
-Las constantes requieren reindexación de los archivos afectados (`novus-rag update` o el modo
-parche con la lista de ficheros).
+The graph is extracted from the AST without an LLM. Changing models or accounts does not require
+re-indexing; restart the MCP (`novus-rag restart`). The Nomic embeddings and their database are
+independent of this choice.

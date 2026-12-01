@@ -1,0 +1,238 @@
+"""Planner and executors: roles, the user's executors, plans with tickets, the review limit."""
+import re
+import sqlite3
+
+import pytest
+
+import memory
+import orchestrator
+
+
+@pytest.fixture
+def engram(tmp_path, monkeypatch):
+    db = tmp_path / "engram.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY, type TEXT, title TEXT, content TEXT, "
+                "project TEXT, topic_key TEXT, updated_at TEXT, deleted_at TEXT)")
+    con.commit()
+    monkeypatch.setenv("NOVUS_ENGRAM_DB", str(db))
+    memory._CACHE.clear()
+
+    # `engram save --topic` upserts by topic: emulate it on the same table
+    def guardar(project, kind, title, detail="", replace=False, _limpiar=True, **campos):
+        lineas = [f"{k.upper()}: {v}" for k, v in campos.items() if v]
+        contenido = "\n".join(lineas) + (f"\n\n{detail}" if detail else "")
+        proj = project.lower()
+        topic = f"novus/{proj}/{kind}/{memory.slug(title)}"
+        cur = con.execute("UPDATE observations SET content=?, updated_at=datetime('now') WHERE topic_key=?",
+                          (contenido, topic))
+        if not cur.rowcount:
+            con.execute("INSERT INTO observations (type,title,content,project,topic_key,updated_at) "
+                        "VALUES (?,?,?,?,?,datetime('now'))", (kind, title, contenido, proj, topic))
+        con.commit()
+        memory._CACHE.clear()
+        return "#1"
+    monkeypatch.setattr(memory, "guardar", guardar)
+    monkeypatch.setattr(orchestrator, "_INTENTOS", str(tmp_path / "attempts.json"))
+    yield con
+    con.close()
+
+
+def test_role_from_the_text_and_explicit():
+    assert orchestrator.rol("¿Cómo podemos exportar las notas a PDF?") == "planner"
+    assert orchestrator.rol("Planifica la migración de pagos") == "planner"
+    assert orchestrator.rol("Trabaja SOLO dentro de /x. Tarea: añade Y. Crea una rama, implementa…") == "executor"
+    assert orchestrator.rol("Eres el ejecutor de la subtarea P3-B") == "executor"
+    assert orchestrator.rol("¿Cómo lo hago?", explicito="executor") == "executor"
+    # a ticket always means executor, whatever the caller says
+    assert orchestrator.rol("P2-A: cómo hago la ruta?", explicito="planner") == "executor"
+    assert orchestrator.rol("Añadir un botón al gestor") == "executor"          # doubt: the safe side
+
+
+def test_executor_never_gets_the_rules_to_launch_agents(monkeypatch):
+    import novus_config as cfg
+    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {})          # no mode set: the chain decides
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
+    ej = orchestrator.politica("executor", "ticket P4-C")
+    assert "P4-C" in ej and "register_plan" not in ej and ("No lances" in ej or "Never launch" in ej)
+    pl = orchestrator.politica("planner")
+    # the whole playbook, not a summary: memory, what exists, approval, copies, brief as is, diff, merge, close
+    # WHAT it takes, not one way to do it: the hands are the agent's
+    for paso in ("register_plan", "`a/x`", "**3**", "plan_status", "review_change", "update_subtask"):
+        assert paso in pl, paso
+    assert ("TAL CUAL" in pl or "AS IS" in pl) and ("aprobación" in pl or "approval" in pl)
+
+
+def test_the_user_asks_for_a_plan_in_plain_words():
+    assert orchestrator.rol("usa el rag para crear o implementar un plan") == "planner"
+    assert orchestrator.rol("make a plan to add PDF export") == "planner"
+
+
+def test_solo_mode_by_config_or_by_request(monkeypatch):
+    import novus_config as cfg
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
+    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "solo"}})
+    solo = orchestrator.politica("planner", "crea un plan")
+    assert ("aislado" not in solo and "isolated" not in solo) and "register_plan" in solo and "update_subtask" in solo
+    # the request wins over the configuration, both ways
+    assert ("aislado" in (x := orchestrator.politica("planner", "crea un plan con subagentes")) or "isolated" in x)
+    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    assert "isolated" not in (x := orchestrator.politica("planner", "crea un plan sin subagentes")) and "aislado" not in x
+
+
+def test_no_chain_and_no_mode_means_solo(monkeypatch):
+    import novus_config as cfg
+    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {})
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 0, "primary": [], "fallback": []})
+    assert orchestrator.modo("crea un plan") == ("solo", "config")
+
+
+def test_plan_tickets_states_and_summary(engram):
+    r = orchestrator.register_plan("notas", "Actividad y PDF", "Registro de actividad + exportar a PDF", [
+        {"title": "Tabla de actividad", "files": ["src/db.ts"]},
+        {"title": "Endpoint de actividad", "files": ["src/activity.routes.ts"], "depends_on": ["P1-A"]},
+        {"title": "Exportar a PDF", "files": ["src/pdf.ts"]}])
+    assert r["plan"] == "P1" and [t["ticket"] for t in r["tickets"]] == ["P1-A", "P1-B", "P1-C"]
+    orchestrator.actualizar("notas", "P1-A", status="in_progress", thread="t3://a", model="opencode-go/beam-free")
+    orchestrator.actualizar("notas", "P1-A", status="done", commit="abc123")
+    orchestrator.actualizar("notas", "P1-C", status="blocked")
+    out = orchestrator.estado_plan("notas", "P1")
+    assert "1 de 3 subtareas hechas" in out or "1 of 3" in out
+    assert "opencode-go/beam-free" in out and "abc123" in out and "t3://a" in out
+    assert "P1-B: Endpoint de actividad" in out and "🧱" in out
+    # the next plan gets the next number
+    assert orchestrator.register_plan("notas", "Otro", "x", [{"title": "y"}])["plan"] == "P2"
+
+
+def test_review_attempts_limit_and_reset(engram):
+    assert [orchestrator.contar_intento("p:P1-A", True) for _ in range(3)] == [1, 2, 3]
+    assert orchestrator.contar_intento("p:P1-A", False) == 0
+    assert orchestrator.contar_intento("p:P1-A", True) == 1
+
+
+def test_brief_is_written_by_the_rag(engram, tmp_path):
+    import subprocess
+    repo = tmp_path / "wt"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for i in range(6):
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                        "--allow-empty", "-m", f"feat: add thing {i}"], check=True)
+    r = orchestrator.register_plan("notas", "Racha", "Racha de escritura", [
+        {"title": "Racha de escritura", "detail": "Racha actual y mejor.", "files": ["src/server/stats.repo.ts"],
+         "workdir": str(repo), "branch": "feat/writing-streak"}])
+    t = r["tickets"][0]
+    b = t["brief"]
+    # its OWN guide question (not the planner's), the ticket in the review, the workdir and the measured style
+    assert t["query"].startswith("P1-A: Racha de escritura.") and "stats.repo.ts" in t["query"]
+    assert f'analyze_implementation_task("{t["query"]}"' in b and 'role="executor"' in b
+    assert 'ticket="P1-A"' in b and str(repo) in b and "feat/writing-streak" in b
+    assert "Conventional Commits" in b and ("inglés" in b or "English" in b)
+    assert orchestrator.rol(t["query"]) == "executor"
+
+
+def test_commit_style_without_history_is_generic(tmp_path):
+    assert "Conventional" not in orchestrator.estilo_commits(str(tmp_path), "en")
+
+
+def test_update_reads_fresh_and_done_needs_commit_or_reason(engram):
+    orchestrator.register_plan("notas", "X", "x", [{"title": "Uno", "workdir": "/tmp/wt-uno"},
+                                                {"title": "Dos"}])
+    orchestrator.actualizar("notas", "P1-A", status="in_progress", thread="t3:a", model="m/x")
+    # another process wrote it: a stale cache must not drop the planner's thread and model
+    memory._CACHE["notas"] = (9e18, [dict(e, thread="", model="") for e in memory.leer("notas")])
+    orchestrator.actualizar("notas", "P1-A", status="done", commit="abc")
+    e = orchestrator._entrada("notas", "P1-A")
+    assert (e["thread"], e["model"], e["commit"], e["workdir"]) == ("t3:a", "m/x", "abc", "/tmp/wt-uno")
+    with pytest.raises(ValueError):
+        orchestrator.actualizar("notas", "P1-B", status="done")
+    orchestrator.actualizar("notas", "P1-B", status="done", reason="ya existía")
+    assert "— (ya existía)" in orchestrator.estado_plan("notas", "P1")
+
+
+def test_brief_asks_for_absolute_paths(engram):
+    b = orchestrator.register_plan("notas", "X", "x", [{"title": "Uno"}])["tickets"][0]["brief"]
+    assert "ABSOLUTAS" in b or "ABSOLUTE" in b
+    assert "reason=" in b
+
+
+def test_generic_ui_words_reach_the_code_names():
+    import task_resolver as t
+    r = t.terminos("copiar al portapapeles, cuántas notas tiene cada libreta, mover a la papelera las archivadas")
+    assert "notebook" in r["libreta"] and "clipboard" in r["portapapeles"] and "trash" in r["papelera"]
+    assert "archived" in r["archivadas"] and "move" in r["mover"]
+    assert "content" in t.terminos("el contenido")["contenido"]           # not "count" by prefix
+
+
+def test_the_plan_closes_when_its_last_subtask_does(engram):
+    orchestrator.register_plan("notas", "Dos cosas", "x", [{"title": "Una"}, {"title": "Otra"}])
+    cab = lambda: next(e for e in memory.leer("notas") if e["title"].startswith("P1:"))
+    orchestrator.actualizar("notas", "P1-A", status="done", commit="a1")
+    assert cab().get("status") != "done"
+    orchestrator.actualizar("notas", "P1-B", status="cancelled")
+    assert cab().get("status") == "done"
+
+
+def test_a_title_with_its_own_prefix_is_not_doubled(engram):
+    orchestrator.register_plan("notas", "P1: Algo", "x", [{"title": "P1-A: Una"}])
+    titulos = [e["title"] for e in memory.leer("notas")]
+    assert "P1: Algo" in titulos and "P1-A: Una" in titulos
+
+
+def test_the_playbook_says_nothing_is_written_before_approval():
+    for lang in ("es", "en"):
+        txt = " ".join(x if isinstance(x, str) else " ".join(x) for x in orchestrator._T[lang]["inicio"])
+        assert "remember" in txt and "register_plan" in txt
+
+
+def test_the_mode_is_not_asked(monkeypatch):
+    import novus_config as cfg
+    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
+    txt = orchestrator.politica("planner", "Usa el RAG para crear un plan para X")
+    assert "no lo preguntes" in txt or "do not ask" in txt
+
+
+def test_the_brief_carries_the_planners_queries(engram):
+    r = orchestrator.register_plan("notas", "Avatar", "x", [
+        {"title": "Servidor", "queries": ["show me the snippet of auth.routes.ts",
+                                          {"query": "tables reads of users", "type_filter": "db_impact"}]},
+        {"title": "Cliente"}])
+    b0, b1 = r["tickets"][0]["brief"], r["tickets"][1]["brief"]
+    assert 'search_novus_knowledge("show me the snippet of auth.routes.ts")' in b0
+    assert 'type_filter="db_impact"' in b0 and ("SOLO si" in b0 or "ONLY if" in b0)
+    assert "search_novus_knowledge(" not in b1
+
+
+def test_brief_includes_first_model_of_chain(engram, monkeypatch):
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["opencode-go/beam-free"], "fallback": ["b/y"]})
+    r = orchestrator.register_plan("notas", "Avatar", "x", [{"title": "Servidor"}])
+    b = r["tickets"][0]["brief"]
+    assert "opencode-go/beam-free" in b
+    assert ("primer modelo de la cadena" in b or "first model of the configured chain" in b)
+    assert "hereda" in b or "inherit" in b
+
+
+def test_brief_has_no_model_step_when_there_is_no_chain(engram, monkeypatch):
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 0, "primary": [], "fallback": []})
+    r = orchestrator.register_plan("notas", "Avatar", "x", [{"title": "Servidor"}])
+    b = r["tickets"][0]["brief"]
+    assert "primer modelo de la cadena" not in b and "first model of the configured chain" not in b
+
+
+def test_the_launch_step_sets_the_first_model(monkeypatch):
+    import novus_config as cfg
+    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": ["b/y"]})
+    txt = orchestrator.politica("planner", "Usa el RAG para crear un plan para X")
+    assert "hereda tu modelo" in txt or "inherits your model" in txt
+
+
+def test_planner_policy_warns_about_model_chain(monkeypatch):
+    import novus_config as cfg
+    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": ["b/y"]})
+    txt = orchestrator.politica("planner", "Usa el RAG para crear un plan para X")
+    # the formatted text has `**primer**` / `**first**` around the adjective
+    assert re.search(r"primer\*\* modelo de la cadena|first\*\* model of the chain", txt)
+    assert "hereda tu modelo" in txt or "inherits your model" in txt

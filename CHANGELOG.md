@@ -1,0 +1,172 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [1.0.0] — Unreleased
+
+First public release.
+
+- Naming unified: the contract tool is `novus_rag_contract` and the per-repo switches are
+  `git config novus-rag.postmerge off` / `novus-rag.pushstate off` (the old `novus.*` keys are
+  still honored).
+
+- A task that reports a failure ("falla", "no funciona", "stopped working"…) and matches a task the
+  memory says is DONE with a commit now gets a **possible regression** hint in the guide, with the
+  exact `git log <commit>..HEAD` to find what broke it — the agent catches its own regressions
+  against the last pushed state instead of waiting for the user to report them.
+
+- The conventions chunk opens with the project's **PURPOSE** (what it is and for whom, deduced by
+  the indexing LLM pass — no per-project setup), and `project_memory` shows it at the top, so an
+  agent in a new chat knows what the project is before asking anything else.
+
+- The corrected chain measured live (BENCHMARK.md Result 6): a planner on glm-5.3-flash launched its
+  sub-agents with the chain's first model read from the brief; when `beam-free` came out
+  geo-unavailable the planner fell to the next of the chain by itself and wrote it to the memory.
+  Two subtasks, two commits, merged in 8 minutes of wall time for $0.079 (the executors ran free).
+
+- `review_change` and the pre-commit extend the docs check: a new CLI command (`add_parser`) or a new
+  MCP tool the docs would enumerate (they already list several of the kind) and that is missing from
+  them is flagged, so code and docs ship together. The user directory is `~/.novus-rag` (an existing
+  `~/.novus` migrates itself on first run) and a project's config file is `.novus-rag.toml` (the old
+  `.novus.toml` is still read).
+- The wizard asks how many sub-agents run at once (`executors.max_parallel`, 3 by default, 1-20; on
+  free accounts more than 3-4 buys 429s and waits — scale accounts, not just the number). The
+  effective configuration printout (`novus-rag status`) shows the whole config: chains, executors,
+  review checks and timeouts; `embeddings` shows just the model when it is the local Ollama, and the
+  `llm url` row appears only when an endpoint is configured. `status` opens with the banner and no
+  longer duplicates the projects list (`novus-rag list` is the command).
+
+- MCP server with twelve tools: `analyze_implementation_task`, `analyze_feature`, `review_change`,
+  `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`, `register_plan`, `update_subtask`, `plan_status`.
+- Project memory in Engram: tasks and their state, postponements, decisions, the user's conventions
+  (they win over the measured pattern) and relations between projects, back in every new chat.
+  A contradicting rule or a near-duplicate entry is refused until the user chooses (`replace`).
+  Entries can be tied to files (`files=`) and show up in `review_change` and in the implementation
+  guide when those files are touched.
+- Measured on a real plan with three sub-agents, and fixed:
+  - `update_subtask` read a cached copy of the memory and dropped the planner's thread and model;
+    it now reads fresh, and `done` needs the commit or a `reason` when nothing had to change.
+  - `review_change` with a ticket resolves relative paths in the sub-agent's own copy (`workdir`),
+    and the brief asks for absolute paths.
+  - A cut body in the guide now says which lines are missing; the playbook says a fragment does
+    not prove something is absent (a planner sent a sub-agent to build a counter that existed).
+  - A done task that only shares words with the task's detail (or quantifiers like "each") is a hint,
+    not a stop.
+  - Common interface words reach the code's names (libreta → notebook, portapapeles → clipboard,
+    papelera → trash); a 5-letter prefix no longer turns "contenido" into "count".
+  - After a merge, `review_change` lists the callers of the methods that changed, not of every
+    method in the file.
+- Measured again from a fresh thread, with a planner and a free sub-agent, and fixed:
+  - `novus_rag_contract` in Spanish served an old contract (872 lines) that pushed a mandatory "graph
+    communities" section; it is now the same contract as in English, and both point planners to the
+    playbook in the guide.
+  - In a new copy of the repo without `node_modules`, `review_change` ran npm's joke `tsc` package
+    and reported a made-up failure that spent an attempt. It is now a skip that names where the
+    main copy's dependencies are (`copy_without_dependencies`) and does not count as an attempt;
+    the playbook says a copy needs its dependencies before launching.
+  - "A button on each notebook" now ranks the component named after that place (`NotebookManager`)
+    above one that only mentions it (`NoteCard`).
+  - The brief asks for the cached guide before reading any file.
+  - A planner on one provider launched its sub-agent on its own models instead of the user's chain;
+    the playbook now says the chain is the user's choice, to launch it across providers when the
+    client can, and to ask before using another model.
+  - On a quota error the planner first relaunches the same model on another account of that
+    provider: quota belongs to the account, not the model.
+  - The guide follows a long component's body across the index chunks it was split into, and
+    gives the main change point up to 160 lines: the render with its buttons now arrives whole.
+  - A plan closes itself in the memory when its last subtask is done or cancelled (finished plans
+    stayed in progress), and a title that already carries `P3:` is no longer doubled.
+  - When a file's blocks do not fit in one answer, the hint names the line where the rest starts and
+    a query that returns it (it carried a literal `<función>` placeholder that brought back the same
+    blocks).
+  - `novus-rag update` also writes the hooks into the repo, so an agent running with another HOME
+    (a second OpenCode account) re-indexes after a merge; a repo indexed before that never had them.
+- Before the user approves a plan nothing is written: the playbook says so, a planner's guide opens
+  with it, and `remember` refuses `P<n>:` titles (they belong to `register_plan`). Two planners had
+  saved unapproved plans and one implemented and committed a whole feature.
+- The RAG serves several calls at once (`max_parallel` + 1, at least 4): three sub-agents took 10 s
+  instead of 29 s in a queue. The one-at-a-time limit and the 800 ms pause on cached answers came
+  from an early IDE client; both stay available under `[server]`. The contract no longer forbids
+  independent queries together.
+- `review_change` and the pre-commit add hygiene, security and operations checks on the changed lines:
+  keys in the code, a real `.env`, env vars missing from `.env.example`, branch prefix, SQL with
+  pasted values (tagged `sql` templates pass), TLS off, `eval`, raw HTML, shell commands built from
+  variables, debug leftovers, schema changes outside the migrations, hard-coded localhost. Measured
+  on 25 local repos: 48 blocking findings, the sampled ones real.
+- The whole security list in `review_change`: per route handler, another user's id in the URL, the role
+  taken from the body at sign-up, `/admin` with no role check, a price from the client, a payment
+  webhook without signature check, read-then-write races on coupons, balances or stock, logins
+  without attempt limits and unchecked uploads; per line, prompt injection, dropped databases and
+  swallowed errors; and a `.env` that `.gitignore` does not cover. Route findings name the handler's
+  span and show when any line inside it changed.
+- A sub-agent that asks for its guide while `register_plan` is still preparing it waits for that build
+  instead of computing it again (one did, and waited 49 s); the guides of all subtasks are prepared
+  at once. `register_plan` takes each subtask's `queries` (the RAG queries the planner already ran)
+  and the brief hands them over, to repeat from the cache only when the guide lacks something.
+- The playbook says to set the chain's first model in the launch call: a planner left it out and its
+  sub-agents inherited the planner's own model; the rest of the chain is only a fallback.
+- Every review check is on by default and has a name (`novus-rag review-checks` lists them). Any
+  layer (user, company workspace, project) turns some off with `[review] disable` or adds its own
+  rules with `[[review.rules]]` (pattern, message, block or warn, files); `novus-rag init` asks
+  which to turn off.
+- A `commit-msg` hook (`novus-rag review-msg`) checks the message against the repo's last 40 commits:
+  Conventional Commits, language, no `Co-Authored-By` when the repo has none, a short subject. And
+  `review_change` warns about a route or env var missing from docs that already list the others.
+- Review, commit and close go inside each subtask, not as a subtask of their own (a planner made
+  one just for "review and close").
+- Without sub-agents the commits land on the branch with no merge, so nothing re-indexed: the solo
+  playbook now ends with `novus-rag update`.
+- The planner no longer asks whether to use sub-agents: the configured mode decides, and it works
+  without them only when the user asks.
+- `type_filter="db_read"` (suggested by the RAG itself for cut DB sections) is now `db_impact`,
+  where the reads live; it was rejected as INTENT NO DETECTADO.
+- Planner benchmark (BENCHMARK, Result 5): fourteen models planning the same task one at a time;
+  glm-5.3-flash matches glm-5.3 for about 40 times less.
+- The planner gets its whole playbook with the guide (memory, what exists, approval, copies,
+  briefs, diffs, relaunches, merge, close), and works with sub-agents (`multi`) or alone (`solo`):
+  `[executors] mode`, asked by `novus-rag init`, or said in the task. "Use the RAG to create a
+  plan" is now recognized as a planner.
+- `register_plan` writes each sub-agent's brief: the guide call of its own subtask (prepared in
+  the cache meanwhile), the review with its ticket, the project's commit style measured on its
+  history, and what to return. Measured: a hand-written brief handed over the guide of a dropped
+  idea and the sub-agent explored on its own.
+- `review_change` flags one property read returned under several names in the same object
+  (`currentStreak: streak.current, currentStreakDays: streak.current`): it compiled and followed
+  the naming pattern, so nothing caught it.
+- A planner and its sub-agents (docs/ORCHESTRATION.md): `role` on the implementation guide
+  (inferred from the text when omitted), the planner's and the executor's rules, the user's
+  `[executors]` chain, plans with tickets in the memory (`register_plan`, `update_subtask`,
+  `plan_status`) and a limit of 3 review attempts before a subtask goes back to the planner.
+- The implementation guide is cached on disk for every agent: the same task on the same index comes
+  back at once, so the sub-agents of a plan start from exactly what the planner saw.
+- `novus-rag init` asks what you use (OpenCode Go, OpenRouter, Claude, OpenAI/Codex, another
+  endpoint) and writes the right `[llm]`, `[embeddings]` (always local nomic or
+  text-embedding-3-small) and `[executors]`. The RAG talks to one URL in Anthropic or OpenAI format
+  (`[llm] api`), whatever sits behind it.
+- References to two local endpoints that put one URL in front of your models:
+  [Clauxy](https://github.com/JSNavas/clauxy) (Claude subscriptions; traffic only through a VPN or a proxy, and nothing is sent if they drop) and
+  [free-claude-code](https://github.com/alishahryar1/free-claude-code) (~60 providers with fallback).
+- Found and fixed by a benchmark with small models as executors (see docs/BENCHMARK.md): hooks for
+  agents with another HOME and on feature branches, `review_change` judging only what changed, the
+  memory matching a task by meaning in any language, Express routes with their mount prefix, the
+  code of a whole file on request, and shared words ("id") no longer deciding a name's language.
+- The implementation guide says how a project changes its schema: migration folder, last migration,
+  which one creates each table of the task and the name of the next one.
+- Schema folders (`migrations/`, `prisma/`, `sql/`…) enter the pack whatever the stack, and
+  top-level module calls (`onMounted`, `watch`, `app.use`) are indexed, so views that load data
+  there show up as callers. Auxiliary verbs of a task ("tener", "deben") no longer match identifiers.
+- "Why the code is like this": the implementation guide lists the commits of the task's files that
+  explain something (a body or a reason, PR descriptions included), read from git when asked.
+- `review_change` is the one check after editing: the project's compiler/linter plus its own naming
+  pattern (methods, tables, columns, foreign keys, dates, booleans, files, folder suffixes, routes)
+  measured on its index, with the name to use for each new name that breaks it.
+- From a real task to the code: where each concept lives, projects to touch, propagation map across
+  services (routes, gateway, shared tables, events, observers, policies), current schema, literal
+  bodies and the project's rules by majority.
+- Business rules indexed from the Markdown docs in each project's `docs/` folder.
+- Validated with real tasks on NestJS, Symfony, Laravel, Remix, Vue and KrakenD.
+- `novus-rag` CLI with an interactive setup wizard, layered configuration and English/Spanish output.
+- Free by default: OpenCode models with automatic fallback across accounts, and local embeddings with
+  Ollama (`nomic-embed-text`).

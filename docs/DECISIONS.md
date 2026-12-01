@@ -1,258 +1,219 @@
-[← Volver al README](../README.md)
+[← Back to README](../README.md)
 
-# 🎯 Decisiones clave (los WHY no obvios)
+# 🎯 Key decisions (the non-obvious whys)
 
-Por qué cada pieza es como es, con las mediciones que lo sostienen. Útil antes de tocar cualquier cosa: casi cada línea se pagó con un bug real.
+Why each piece is the way it is, with the measurements behind it. Worth reading before you touch
+anything: almost every line was paid for with a real bug.
 
-## 🎯 Decisiones clave (los WHY no obvios)
+### Why is freshness measured against the commit and not against the disk?
 
-### ¿Por qué la frescura se mide contra el commit y no contra el disco?
+Because the index does not describe your working tree: it describes **the committed branch**. A
+developer branches from `main`, edits 20 files and asks the RAG: the right answer is still the one
+for `main`, because those edits are not the reality of any branch yet (a `git checkout --` undoes
+them and nothing changes for anyone else). An earlier version read and hashed up to 200 files from
+disk and, finding them different, **refused to answer**: the RAG switched off exactly while you
+were programming.
 
-Porque el índice no describe tu árbol de trabajo: describe **la rama
-commiteada**. Un dev saca su rama de `main`, edita 20 ficheros y le pregunta al
-RAG: la respuesta correcta sigue siendo la de `main`, porque esos edits no son
-la realidad de ninguna rama todavía —un `git checkout --` los deshace y no
-cambia nada para nadie más—. La versión anterior leía y hasheaba hasta 200
-ficheros del disco y, al encontrarlos distintos, **se negaba a responder**: el
-RAG se apagaba justo cuando más se usa, mientras programas.
+Now every chunk stores `commit_sha` and the check is **one `git rev-parse <branch>`**: if the tip
+did not move, the index is faithful.
 
-Ahora cada chunk guarda `commit_sha` y la comprobación es **un
-`git rev-parse <rama>`**: si el tip no se movió, el índice es fiel, punto. Eso
-cambia tres cosas a la vez:
+> **The seal belongs to the branch, not to the chunk.** The column lives in every chunk, but the
+> value is the same for the whole branch: `resellar_rama()` rewrites it at the end of every index
+> run, incremental included. Before that, a `novus-rag update` left untouched files with the sha of
+> their last indexing, and the check compared a historical seal against HEAD: rejections after
+> every commit. If you read this column, the invariant is **one sha per indexed branch**.
 
-> **El sello es de la rama, no del chunk** (V11.9.101). La columna vive en cada
-> chunk, pero el valor es el mismo para toda la rama: `resellar_rama()` lo
-> re-escribe entero al cerrar cada indexado, también el incremental. Mientras no
-> lo hacía, un `novus-rag update` dejaba los ficheros no tocados con el sha de su
-> último indexado y la comprobación comparaba un sello histórico contra HEAD:
-> rechazo tras cada commit, intermitente según qué fichero ganara la consulta.
-> Si lees esta columna, el invariante es ese — **un sha por rama indexada**.
+- **No more false refusals.** Editing, even a lot, does not switch the RAG off.
+- **It is cheaper**: one git call instead of up to 200 `open()` + md5.
+- **The refusals that remain are real**: the tip moved (merge, pull, commit) and re-indexing did not
+  happen. That is the only case where an answer could send you to a `path:line` that no longer
+  exists.
 
-- **Deja de haber negativas falsas.** Editar, incluso mucho, no apaga el RAG.
-- **Es más barato**: una llamada a git en vez de hasta 200 `open()` + md5.
-- **Las negativas que quedan son reales**: el tip se movió (merge, pull,
-  commit) y la reindexación no llegó. Ese es el único caso en que una respuesta
-  del RAG puede mandarte a un `path:line` que ya no existe.
+Uncommitted edits are not ignored, they are **downgraded to a warning**: the answer comes with the
+list of files you have touched, so the agent re-reads them before editing. Old indexes without the
+`commit_sha` column fall back to the disk hash check, so nothing already indexed is invalidated.
 
-Los edits sin commitear no se ignoran, se **degradan a aviso**: la respuesta
-llega con la lista de ficheros que tienes tocados, para que el agente los relea
-antes de editar. Y los índices viejos, sin la columna `commit_sha`, siguen
-cayendo al respaldo por hash de disco: el mecanismo nuevo no invalida nada ya
-indexado.
+### Why a `post-merge` hook and not a watcher?
 
-### ¿Por qué un hook `post-merge` y no un watcher?
+Because what has to be detected is a discrete event — *a merge landed on the indexed branch* — and a
+watcher only knows about files changing: it would have to poll `git rev-parse` in a loop to learn
+something git already announces. Non-obvious details:
 
-Porque lo que hay que detectar es un evento discreto —*un merge aterrizó en la
-rama indexada*—, y un watcher solo sabe de ficheros que cambian: tendría que
-sondear `git rev-parse` en bucle para enterarse de algo que git ya sabe
-anunciar. Detalles que no son obvios:
+- **`post-push` does not exist.** Git only has `pre-push`, which runs *before* knowing whether the
+  push was accepted. `post-merge` covers `git merge` and `git pull`, which is exactly when the
+  branch content changes locally.
+- **It runs `update` and then rebuilds the graph**, because a merge moves structure and only
+  `graphify` regenerates the dependency graph.
+- **It is global and repo-agnostic.** With `core.hooksPath` set to a global folder, git **ignores
+  `.git/hooks` in every repo**, so a per-project hook would never fire. The global hook decides at
+  run time by asking the hash file whether this branch of this project is indexed, and stays quiet
+  if it is not.
 
-- **`post-push` no existe.** Git solo tiene `pre-push`, que corre *antes* de
-  saber si el push fue aceptado. `post-merge`, en cambio, cubre `git merge` y
-  `git pull`, que es exactamente cuando el contenido de la rama cambia en local.
-- **Es sync total, no incremental.** Un merge mueve estructura, y el grafo de
-  dependencias solo lo regenera `graphify` — `novus-rag update` no lo toca.
-- **Es global y agnóstico del repo.** Esta máquina tiene `core.hooksPath`
-  apuntando a `~/.git-hooks`, así que git **ignora `.git/hooks` en todos los
-  repos**: un hook por proyecto no se dispararía nunca. El hook global decide en
-  caliente, preguntándole a `~/.novus_rag_hashes.json` si esta rama de este
-  proyecto está indexada, y si no lo está se calla.
+### Why a strict `intent` in single-project queries?
 
-### ¿Por qué `intent` estricto en single-project?
+A query like `"OrderService createOrder"` used to return ~12 KB with architecture + snippets +
+URLs + DB + gaps mixed together. That flooded the client and hung the extension.
 
-Antes, una query como `"OrderService createOrder"` devolvía ~12 KB con
-arch + snippets + URLs + DB + gaps mezclados. Eso saturaba al cliente VS Code
-y colgaba la extensión.
+The fix: **8 strict intents** with a required keyword (or an explicit `type_filter`). The MCP
+rejects queries without one. Each answer drops to ~2 KB, and the agent runs N focused queries in
+series.
 
-Solución: **8 intents** estrictos con keyword obligatoria. El MCP rechaza
-queries sin keyword. Cada respuesta cae a ~2 KB. El agente lanza N queries
-enfocadas en serie. El cliente respira.
+### Why does the RAG answer several calls at once?
 
-### ¿Por qué RAG en SERIE y no en paralelo?
+One server serves every agent of its client: a planner and three sub-agents ask it at the same
+time. It used to answer one call at a time, because an early IDE client hung on cascading answers
+(`MCP error -32000`). That queued every sub-agent behind the others: three queries took 29 s in a
+row and 10 s at once. Now it answers `max_parallel` + 1 at once (at least 4), and the contract only
+asks that a query built from another one's answer goes after it. A client that still hangs gets the
+old limit back with `[server] max_concurrent = 1`.
 
-El MCP tiene un semáforo interno (`_RAG_GLOBAL_SEM = 1`) por una razón: el
-cliente VS Code procesa el stream `stdio` serialmente. Responses en cascada
-saturan el buffer y producen `MCP error -32000: Connection closed`.
-Paralelizar NO ahorra tiempo y rompe el cliente. El contrato
-(`novus_rules.py`) prohíbe explícitamente lanzar ≥2 RAG calls juntas.
+### Why local embeddings (`nomic-embed-text`) by default?
 
-### ¿Por qué `text-embedding-3-small` y no Ollama? — **revisado el 26-nov-2026**
+The cloud model (`text-embedding-3-small`) costs fractions of a cent per project and needs no local
+service. But we measured `nomic-embed-text` on Ollama against it on real queries: **the same
+retrieval quality** (5/6 identical top-1 results, 78% top-8 overlap), 32.6 texts/s and 325 MB of
+RAM. Free and private beat a fraction of a cent, so it is the default; the cloud model remains an
+option and the quality reference. The only cost of Ollama is having the service running.
 
-La respuesta original era: Ollama agrega complejidad de ops (servicio local +
-memoria + restart manual) y el cloud cuesta fracciones de centavo (~$0.10 por
-proyecto grande, una vez — el cache persistente cubre el resto).
+### Why LanceDB and not Chroma/Pinecone/Qdrant?
 
-**Se revisó con un bake-off medido**: `nomic-embed-text` local dio **paridad de recuperación** con el cloud
-(5/6 top-1 idénticos en queries reales, 78% de solape top-8), 32,6 txt/s y
-325MB de RAM. Para quien el $0 absoluto manda, la **ruta C** lo usa en
-producción; el cloud queda como default de la ruta A y como referencia de
-calidad. El costo de Ollama es uno: tener el servicio local corriendo.
+LanceDB is an **embedded, serverless** database (no daemon, no Docker, no service). Apache Arrow
+storage, native full-text + hybrid vector search, accessed as a Python library. Zero ops: right for
+a local developer tool that should not install production infrastructure on your machine.
 
-### ¿Por qué LanceDB y no Chroma/Pinecone/Qdrant?
+### Why a summarizer instead of returning raw chunks?
 
-LanceDB es **serverless embebida** (no daemon, no docker, no servicio).
-Apache Arrow para storage, soporta FTS nativo + vector híbrido, y se accede
-como una librería Python. Cero ops. Perfecto para una herramienta de desarrollo
-local que no quiere meter infra de producción en la máquina del dev.
+Raw chunks give the agent 30-50 KB of context and the model gets lost. A summarizer turns that into
+~2-5 KB of structure (MAP + MATRIX + SNIPPETS + GAPS): the agent reads less and understands more.
+It is model-agnostic: the free default uses the same OpenCode chain as the indexer, and any
+provider works. What the summarizer may **not** do is write facts: code bodies, schemas and routes
+go literally from the index (see below). Its cache answers repeated queries in under 2 seconds.
 
-### ¿Por qué un Summarizer (Claude Haiku) y no devolver chunks crudos?
+### Why compiler-in-the-loop (inside `review_change`) and not just a prompt?
 
-Devolver chunks crudos hace que el agente reciba 30-50 KB de contexto y el
-modelo se pierde. Con summarizer Haiku 5.5 el output cae a ~2-5 KB estructurados
-(MAPA + MATRIZ + SNIPPETS + GAPS). El agente lee menos y entiende más. El
-cache del summarizer mantiene queries repetidas en <2s.
+The contract said "after Edit/Write, run tsc". Agents lie: they claimed "verified" without running
+anything, or hid errors with `@ts-ignore`. So `review_change` runs a deterministic step that
+runs the verifier in a subprocess and returns `[VERIFY_OK]` or the raw errors. **The only way to
+claim success is for the MCP to emit VERIFY_OK.**
 
-### ¿Por qué Compiler-in-the-Loop (`verify_file`) y no solo prompt?
+For the same reason the verifier **must not be wrong in the other direction**. If the agent cannot
+ignore it, an invented error sends it to "fix" correct code, and the contract forbids the escape
+hatches (`@ts-ignore`, `any`). Hence three decisions:
 
-El contrato decía "tras Edit/Write, correr tsc". Los agentes
-mienten — declaraban "verificado" sin haber corrido nada, o tapaban errores
-con `@ts-ignore`. Solución: tool MCP determinista `verify_file(path)` que
-corre el verificador en subprocess y devuelve `[VERIFY_OK]` o errores crudos.
-**La única forma de declarar éxito es que el MCP emita VERIFY_OK**.
+- **Compiler options come from the project, not from us.** Passing a single file to `tsc` drops the
+  tsconfig, so the options have to be re-injected, and fixed values (`--module commonjs`) gave a
+  bogus `TS1343` on `import.meta` in any ESM project.
+- **Verification goes through a bridge tsconfig**, not translated flags: `paths` cannot be passed on
+  the command line, and without it every alias (`@core/*`) was a false `TS2307`. The bridge
+  `extends` the tsconfig that governs that file (it may not be `tsconfig.json`) and narrows with
+  `files` so it stays cheap.
+- **A missing verifier is `VERIFY_SKIP`, never a failure.** There is an npm package named `tsc` that
+  is not the compiler; if it is installed globally, `npx` finds it and its `rc=1` looked like a
+  compile error. We check `--version` before believing it.
 
-Y por eso mismo el verificador **no puede equivocarse al revés**. Si el agente
-no tiene permiso para ignorarlo, un error inventado lo manda a "arreglar"
-código que está bien, y el contrato le prohíbe la salida (`@ts-ignore`,
-`any`). De ahí tres decisiones que no son obvias (V11.9.71):
+### Why business rules from `docs/` and not just code?
 
-- **Las opciones del compilador las manda el proyecto, no nosotros.** Pasar un
-  fichero suelto a `tsc` hace que descarte el tsconfig, así que hay que
-  reinyectarlas — pero con valores fijos (`--module commonjs`) cualquier
-  proyecto ESM daba un `TS1343` sobre `import.meta` perfectamente válido.
-- **La verificación va por un tsconfig puente**, no por flags traducidos:
-  `paths` no se puede pasar por CLI, y sin él todo alias (`@core/*`) era un
-  `TS2307` falso. El puente `extends` el tsconfig que gobierna ese fichero
-  —puede no ser `tsconfig.json`: el reparto cliente/servidor se hace con varios
-  y un `include` por ruta— y acota con `files` para que siga siendo barato.
-- **Un verificador ausente es `VERIFY_SKIP`, nunca un fallo.** Existe un
-  paquete `tsc` en npm que no es el compilador; si está global, `npx` lo
-  encuentra y su `rc=1` parecía un error de compilación. Se comprueba el
-  `--version` antes de creerle.
+Code is the **implementation**; the rules written by the people who own the product are the
+**source of truth**. When an agent refactors a legacy validation without them, it deletes guards it
+does not understand. With them, the RAG shows the rule next to the code and the agent finds real
+gaps: "the code uses a fixed limit of 30 days, but *Refunds > Limits* says it depends on the
+customer tier → confirmed gap".
 
-### ¿Por qué Pillar 6 (`B-LOGIC.md`) y no solo código?
+The rules are read from the project's `docs/` folder, and only from the docs that look like business
+logic (by name or by content). A project does not need a special file, and the indexer does not read
+thousands of unrelated documents: if nothing qualifies, the pillar is skipped.
 
-El código es la **implementación**. El B-LOGIC.md es la **fuente de verdad**.
-Cuando el agente refactoriza una validación legacy, sin Pillar 6 borra parches
-de seguridad que no entiende. Con Pillar 6 el RAG le muestra la regla del PRD
-junto al código, y el agente detecta GAPs reales: "el código usa `budget=N`
-fijo pero §7.1.2 dice 'varía por competición' → GAP confirmado".
+### Why are `conventions` always first?
 
-### ¿Por qué `conventions` siempre en posición 0?
+Without it, the agent gets TypeScript snippets while the project is Laravel (PascalCase.php), or
+assumes `private readonly` when the project uses `@Inject`. The `conventions` chunk travels with a
+minimum score of 4: it **always reaches the summarizer**, even when vector search would not have
+retrieved it.
 
-Sin esto, el agente recibe snippets en TypeScript pero el proyecto usa Laravel
-(PascalCase.php), o asume `private readonly` cuando el proyecto usa `@Inject`.
-El chunk `conventions` viaja con score mínimo 4 — **siempre llega al
-summarizer**, aunque la query vectorial no lo habría traído.
+### Why does the index write the code bodies and not the summarizer?
 
-### ¿Por qué el cuerpo lo escribe el índice y no el summarizer?
+Because a written body is indistinguishable from a real one, and it is signed with the right
+`path:line`. Measured on a test project: three calls about `bulkTrashAction` returned **three
+different bodies**, all pointing to `notes.repo.ts:317`, one with the fields of `BulkTagResult` and
+another with a `{success, processed, failed}` that does not exist in the project. Warning that it
+"may differ" is not enough: the pen has to be taken away.
 
-Porque un cuerpo redactado es indistinguible de uno real, y se firma con el
-`path:line` correcto. Medido en un proyecto de prueba: tres llamadas a `bulkTrashAction`
-devolvieron **tres cuerpos distintos**, todos apuntando a `notes.repo.ts:317`,
-uno con los campos de `BulkTagResult` y otro con un `{success, processed,
-failed}` inexistente en el proyecto. Avisar de que "puede diferir" no sirve:
-hay que quitarle la pluma.
+What the answer does today, in order:
 
-Qué hace hoy la respuesta, en orden:
+1. **Retry by exact name** (`_rescue_bodies`). The name comes from the answer itself (matrix, method
+   table, the gap's `Run:`). It is a projection query against the same index. Only a chunk whose
+   **first line** declares the symbol counts as a candidate; a chunk that calls it is not its body.
+   Homonyms are resolved with the path the answer wrote next to it, and the homonym is declared.
+2. **Pointer** (`_body_to_pointer`). The written body is replaced by
+   `[LITERAL BODY → path:line, code in 📎 LITERAL BODIES]`, and **the signature is replaced by the
+   literal's too**. A pointer cannot be wrong; a written body can.
+3. **Cleaning what the LLM already said.** Reasons and gap bullets are written before the retry, so
+   a delivered body could carry its own `Run: ...` next to it. Only the false clause is trimmed; a
+   `Run:` for a real gap is left alone.
+4. If the retry fails, the marker says `[BODY NOT RECOVERED]`, not `NOT INDEXED`: two different
+   states, and the agent acts differently on each ("not indexed" means go to the filesystem, "not
+   recovered" means ask again).
 
-1. **Reintento por nombre exacto** (`_rescue_bodies`). El nombre lo da la
-   propia respuesta (matriz, tabla de métodos, el `Lanzar:` del GAP). Es una
-   query de proyección contra el mismo índice: no mueve el `dt` de la macro.
-   Solo cuenta como candidato el chunk cuya **primera línea** declara el
-   símbolo — un chunk que lo invoca no es su cuerpo. Si hay homónimos
-   (`emptyTrash` en el repo y en el wrapper `api/notes.ts`), se desempata con
-   el path que la respuesta escribió al lado, y el homónimo se declara.
-2. **Puntero** (`_body_to_pointer`). El cuerpo redactado se sustituye por
-   `[CUERPO LITERAL → path:line, código en 📎 CUERPOS LITERALES]`, y **la firma
-   también se reemplaza por la del literal**. Un puntero no puede estar mal;
-   un cuerpo redactado sí.
-3. **Limpieza de lo que el LLM ya había dicho.** Los `# Reason:` y los bullets
-   de `**GAPS:**` se escriben antes del reintento, así que un cuerpo entregado
-   llevaba al lado su `Lanzar: ...`. Se limpia por bloques y recortando solo la
-   cláusula falsa (`community_id=3 pero sin chunk CODE` → `community_id=3`).
-   Un `Lanzar:` de un hueco real no se toca.
-4. Si el reintento falla, el marcador dice `[CUERPO NO RECUPERADO]`, no
-   `NO INDEXADO`: son dos estados distintos y el agente actúa distinto en cada
-   uno — "no indexado" significa ir al filesystem, "no recuperado" significa
-   volver a preguntar.
+Type tables and reasons are still LLM prose and cannot be verified, so the section says so in one
+line: if they contradict the literal, the literal wins.
 
-Las tablas de tipos y los `# Reason:` siguen siendo prosa del LLM y no se
-pueden verificar, así que la sección lo declara en una línea: si contradicen
-al literal, manda el literal.
+### Why `[BODY NOT INDEXED]` does not mean the body is missing
 
-### ¿Por qué `[CUERPO NO INDEXADO]` no significa que falte el cuerpo?
+The **summarizer** writes that label when the method does not appear in the `CODE INDEX` block it
+receives, not when the chunk is missing. The CODE INDEX is built by matching `_DEF_RE` against the
+`code` chunks in context, so a regex that does not recognize one way of declaring functions produces
+a false negative **with the code right there**.
 
-Esa etiqueta la escribe el **summarizer**, y la escribe cuando el método no
-aparece en el bloque `CODE INDEX` que se le pasa — no cuando falta el chunk.
-El CODE INDEX se construye casando `_DEF_RE` contra los chunks `code` del
-contexto, así que un regex que no reconozca una forma de declarar funciones
-produce un falso negativo **con el código delante**.
+That is exactly what happened: `_DEF_RE` only recognized class methods. Neither `function foo()` nor
+`export function foo()` matched. Measured over indexed chunks: in a React test project, visible
+functions went from 35 to 119; in a NestJS project, from 300 to 306. That is why the bug was
+invisible for so long: in NestJS almost everything is a class method, in React almost nothing is.
 
-Pasó exactamente eso: `_DEF_RE` solo reconocía métodos de clase (nombre al
-principio de línea, precedido como mucho de `async`/`public`/`static`…). Ni
-`function foo()` ni `export function foo()` casaban. Medido sobre los chunks
-ya indexados: en **un proyecto de prueba pasaban de 35 a 119** las funciones visibles; en un
-proyecto NestJS, de 300 a 306. Por eso el fallo fue invisible durante meses —
-en NestJS casi todo son métodos de clase, y en React casi nada lo es.
+Two consequences for whoever touches this:
 
-Dos consecuencias para quien toque esto:
+- If you add a way of declaring functions (new decorators, another language), **measure how many
+  symbols the CODE INDEX sees before and after**; do not trust a single query.
+- There is a second, legitimate cause: the `code` chunk did not make it into the context. That is
+  what contract back-filling is for: if a method's `CONTRACT` arrives without its body, the body is
+  looked up in LanceDB before calling the summarizer.
 
-- Si añades una forma de declarar (decoradores nuevos, otro lenguaje),
-  **mide cuántos símbolos ve el CODE INDEX antes y después**, no te fíes de
-  una query suelta.
-- Hay un segundo origen posible, legítimo: que el chunk `code` no entrara en
-  el contexto. Para eso está el relleno por contrato — si llega el `CONTRACT`
-  de un método sin su cuerpo, se busca en LanceDB antes de llamar al
-  summarizer.
+### Why a substitute gets a warning and an empty section does not
 
-### ¿Por qué un sustituto se avisa y una sección vacía no?
+Because they are two different failures and only one of them is noise. An empty section is
+omitted **on purpose**: one gap per intent with no data fills the answer with warnings that change
+nothing. The opposite case is the serious one.
 
-Porque son dos fallos distintos y solo uno es ruido. La sección vacía se omite
-en silencio **a propósito**: un GAP por cada intent sin datos llena la
-respuesta de avisos que no cambian nada. El caso contrario es el grave.
+Measured on a test project: `analyze_feature('note templates')` returned **seven sections** —
+communities, technical matrix, flow, schema, routes, literal bodies — all about notebooks and tags,
+because the templates code was **unmerged** and the index was of `main`. The word `template` did not
+appear once. The six other sections read like an answer when they were only **the closest thing
+there was**.
 
-Medido en un proyecto de prueba: `analyze_feature('note templates')` devolvió **siete
-secciones** —comunidades, matriz técnica, flujo, esquema, rutas, cuerpos
-literales— todas sobre cuadernos y etiquetas, porque el código de plantillas
-estaba **sin fusionar** y el índice es de `main`. La palabra `template` no
-aparece ni una vez: ni fichero, ni símbolo, ni tabla. El único aviso quedó
-enterrado en una de las siete secciones, y las otras seis se leen como una
-respuesta cuando son **lo más parecido que había**. Salió bien solo porque
-quien preguntaba ya sabía por `git` que la rama estaba sin mergear; sin ese
-dato previo, se planifica contra cuadernos creyendo que son plantillas.
+Two pieces, neither of which invents anything:
 
-Las dos piezas no requieren inventar nada:
+- **Branch and date in the header** (`_index_stamp()`). It turns "I cannot find templates" into "of
+  course, I index `main` and that lives in another branch".
+- **Zero matches, at the top and once** (`_kw_sin_match()`). For each keyword of the feature, two
+  `count_rows` with `LIKE` on `path` and `text` **of the queried branch** (~10 ms, no embedding, no
+  LLM). It matches the stem (`templates` matches `template`) and skips words under 4 letters and
+  generic ones (`flow`, `system`, `module`, `view`…).
 
-- **Rama y fecha en la cabecera** (`_index_stamp()`). El dato ya existía en
-  `list_indexed_projects()`; está donde se lee. Es lo que convierte "no
-  encuentro plantillas" en "claro, indexo `main` y eso vive en otra rama".
-- **Cero coincidencias, arriba y una vez** (`_kw_sin_match()`). Por cada
-  palabra clave de la feature, dos `count_rows` con `LIKE` sobre `path` y
-  `text` **de la rama consultada** (~10 ms, sin embedding ni LLM). Se busca la
-  raíz, así que `templates` casa con `template`, y se descartan las palabras
-  de menos de 4 letras y las genéricas (`flow`, `system`, `module`, `view`…):
-  avisar de que falta `flow` sería justo el ruido que el silencio evita.
+The rule: **silence is for what is not there, not for what looks similar.** An unlabeled substitute
+is worse than a declared gap.
 
-La regla que queda: **el silencio es para lo que no hay, no para lo que se
-parece.** Un sustituto sin etiqueta es peor que un hueco declarado.
+### Why incremental deletion is decided by the disk and not by the walk
 
-### ¿Por qué el borrado incremental lo manda el disco y no el recorrido?
+`--smart-all` invariant: **a file is only deleted from the index if it does not exist on disk**,
+never because it fell outside the walk.
 
-Invariante de `--smart-all`: **un archivo solo se borra del índice si no existe
-en disco** (`not os.path.exists(p)`), nunca por quedar fuera del walk.
+The full sync and the incremental define the file set in two different ways: the full sync takes it
+from the Repomix pack (whose globs include `package.json`, `index.html`, `index.css`), and the
+incremental from an `os.walk` filtered by `valid_exts` (code only). When the deletion criterion was
+"not in my walk", `novus-rag update` **deleted files that were on disk**, reporting
+`0 indexed, 3 deleted`. A silent loss: the next full sync brought them back, so it only showed up
+when querying.
 
-El full sync y el incremental definen el conjunto de archivos de dos formas
-distintas: el full lo toma del pack de Repomix (cuyos globs decide el alias,
-e incluyen `package.json`, `index.html`, `index.css`), y el incremental de un
-`os.walk` filtrado por `valid_exts` (solo código). Cuando el criterio de
-borrado era "no está en mi recorrido", `novus-rag update` **borraba del índice
-archivos que estaban en disco** — reportando `0 indexados, 3 borrados`. Pérdida
-silenciosa: el full los volvía a traer, así que solo se notaba al consultar.
-
-Por eso el diff hace dos cosas: rescata a `fs_paths` todo path ya indexado que
-siga siendo un archivo real (para que sus cambios también se detecten) y exige
-ausencia en disco para borrar. Si mañana cambia `valid_exts`, lo peor que puede
-pasar es que algo deje de indexarse — nunca que se borre estando presente.
-
----
-
+So the diff does two things: it rescues into `fs_paths` every indexed path that is still a real file
+(so its changes are detected too), and it requires absence from disk to delete. If `valid_exts`
+changes tomorrow, the worst case is that something stops being indexed — never that it is deleted
+while present.

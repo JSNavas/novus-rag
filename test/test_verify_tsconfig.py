@@ -250,13 +250,13 @@ else:
        "y tambien caza el error")
 
 print("\n[8] Sin TypeScript de verdad: SKIP, no un fallo inventado")
-_antes = M._TSC_GLOBAL_OK
+_antes = dict(M._TSC_GLOBAL_OK)
 try:
-    M._TSC_GLOBAL_OK = False
     raiz10 = proyecto({
         "tsconfig.json": json.dumps({"compilerOptions": {"module": "ESNext"}}),
         "src/a.ts": "export const a = 1;\n",
     })
+    M._TSC_GLOBAL_OK[raiz10] = False
     spec10 = M._verifier_for_typescript(os.path.join(raiz10, "src/a.ts"), raiz10)
     ok(spec10 is None,
        "no se devuelve verificador, para que el flujo emita VERIFY_SKIP")
@@ -266,7 +266,8 @@ try:
     ok(razon == "verifier_not_installed" and "no es TypeScript" in detalle,
        "el motivo del skip nombra el paquete broma")
 finally:
-    M._TSC_GLOBAL_OK = _antes
+    M._TSC_GLOBAL_OK.clear()
+    M._TSC_GLOBAL_OK.update(_antes)
 
 print("\n[9] El `tsc` global de esta maquina")
 real = M._tsc_global_es_typescript()

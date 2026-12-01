@@ -238,3 +238,25 @@ def test_jerga_del_proyecto_se_aprende_del_indice():
 def test_enumeracion_por_forma_sin_lista_de_marcas():
     t = tr.terminos("Configurar los proveedores Alpha, Beta, Gamma y Delta en el panel")
     assert "alpha" not in t and "delta" in t["proveedores"]
+
+
+def test_schema_section_says_how_the_project_migrates():
+    d = {"api": {"codigo": [
+        {"path": "migrations/001_crear_clientes.sql", "line": 1, "body": "CREATE TABLE clientes (id serial);"},
+        {"path": "migrations/002_crear_pedidos.sql", "line": 1, "body": "CREATE TABLE pedidos (id serial);"},
+        {"path": "src/pedidos/pedido.entity.ts", "line": 1, "body": "@Entity('pedidos')"}]}}
+    lineas = tr.migraciones_de(d, ["api"], ["pedidos"])
+    assert len(lineas) == 1
+    assert "`migrations/002_crear_pedidos.sql`" in lineas[0] and "(`003_…`)" in lineas[0]
+    assert tr.migraciones_de({"web": {"codigo": []}}, ["web"], ["pedidos"]) == []
+
+
+def test_express_routes_get_the_prefix_they_are_mounted_on():
+    rutas = [{"verb": "GET", "route": "/:id", "path": "src/server/notes.routes.ts"},
+             {"verb": "GET", "route": "/", "path": "src/server/tags.routes.ts"},
+             {"verb": "GET", "route": "/health", "path": "src/server/misc.ts"}]
+    codigo = [{"path": "src/server/app.ts", "line": 1,
+               "body": "app.use('/api/notes', notesRouter);\napp.use('/api/tags', requireAuth, tagsRouter);"}]
+    tr._prefijar_rutas_montadas(rutas, codigo)
+    assert [r["route"] for r in rutas] == ["/api/notes/:id", "/api/tags", "/health"]
+    assert rutas[0]["route_local"] == "/:id"

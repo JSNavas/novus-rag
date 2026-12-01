@@ -306,7 +306,7 @@ def test_endpoint_con_conexion_rechazada_da_error_claro_sin_fallback(
         asyncio.run(llm.complete("p", timeout=2.0, openrouter=_openrouter(openrouter_endpoint.url),
                                  openrouter_model="x"))
 
-    assert str(err.value) == f"LLM endpoint {url} no responde: error de conexión"
+    assert str(err.value) == f"LLM endpoint {url} is not answering: connection error"
     assert openrouter_endpoint.requests == []
 
 
@@ -324,7 +324,7 @@ def test_endpoint_lento_da_timeout(monkeypatch: pytest.MonkeyPatch, serve: Calla
     endpoint = serve(_always(200, ANTHROPIC_OK, delay=2.0))
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", endpoint.url)
 
-    with pytest.raises(llm.LLMUnavailableError, match="no responde: timeout"):
+    with pytest.raises(llm.LLMUnavailableError, match="is not answering: timeout"):
         asyncio.run(llm.complete("p", timeout=0.2, openrouter=_openrouter(endpoint.url), openrouter_model="x"))
 
 
@@ -335,7 +335,7 @@ def test_endpoint_5xx_agota_los_reintentos_y_luego_falla(
     endpoint = serve(_error(code))
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", endpoint.url)
 
-    with pytest.raises(llm.LLMUnavailableError, match=f"no responde: HTTP {code}"):
+    with pytest.raises(llm.LLMUnavailableError, match=f"is not answering: HTTP {code}"):
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(endpoint.url), openrouter_model="x"))
 
     # 1 intento + los reintentos del SDK. Se deriva de la constante: los
@@ -352,7 +352,7 @@ def test_endpoint_credenciales_o_cuota_dan_error_claro_sin_volcar_la_clave(
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", endpoint.url)
     monkeypatch.setenv("NOVUS_LLM_API_KEY", "clave-secreta-123")
 
-    with pytest.raises(llm.LLMUnavailableError, match=f"no responde: HTTP {code}") as err:
+    with pytest.raises(llm.LLMUnavailableError, match=f"is not answering: HTTP {code}") as err:
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(endpoint.url), openrouter_model="x"))
 
     assert "clave-secreta-123" not in str(err.value)
@@ -371,14 +371,14 @@ def test_endpoint_error_de_peticion_no_se_disfraza_de_caida(
 def test_openrouter_caido_da_el_mismo_tipo_de_error() -> None:
     url = _refused_url()
 
-    with pytest.raises(llm.LLMUnavailableError, match="OpenRouter no responde: error de conexión"):
+    with pytest.raises(llm.LLMUnavailableError, match="OpenRouter is not answering: connection error"):
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(url), openrouter_model="x"))
 
 
 def test_openrouter_sin_saldo_da_error_claro(serve: Callable[[Responder], _Endpoint]) -> None:
     endpoint = serve(_error(402))
 
-    with pytest.raises(llm.LLMUnavailableError, match="OpenRouter no responde: HTTP 402"):
+    with pytest.raises(llm.LLMUnavailableError, match="OpenRouter is not answering: HTTP 402"):
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(endpoint.url), openrouter_model="x"))
 
 
@@ -529,9 +529,9 @@ def test_opencode_keys_dinamicas_y_mensaje_final(monkeypatch, tmp_path):
     with pytest.raises(llm.LLMUnavailableError) as e:
         asyncio.run(llm.complete("t", timeout=5, openrouter=None, openrouter_model=""))
     msg = str(e.value)
-    assert "las cuentas 1 y 2 estan agotadas" in msg
-    assert "cuenta 1 -> beam-free: cuota agotada, deepseek-v4.1-flash: cuota agotada" in msg
-    assert "cuenta 2 -> beam-free: limite de peticiones (429)" in msg
+    assert "accounts 1 and 2 are used up" in msg
+    assert "account 1 -> beam-free: quota used up, deepseek-v4.1-flash: quota used up" in msg
+    assert "account 2 -> beam-free: rate limit (429)" in msg
 
 
 def test_429_de_ritmo_espera_y_reintenta(monkeypatch, tmp_path):
@@ -572,7 +572,7 @@ def test_mensaje_de_solo_ritmo_no_dice_cuota():
     import llm
     m = llm._resumen_cuentas({"opencode_go/beam-free#2": "HTTP 429 rate limit",
                               "opencode_go/deepseek-v4.1-flash#2": "HTTP 429 rate limit"})
-    assert "ritmo" in m and "agotadas" not in m
+    assert "requests per minute" in m and "used up" not in m
 
 
 def test_llm_nunca_escribe_en_stdout():

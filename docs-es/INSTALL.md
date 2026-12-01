@@ -1,0 +1,407 @@
+[← Volver al README](../README.es.md)
+
+# 🛠️ Instalación
+
+Requisitos, instalación paso a paso, proveedores de LLM y embeddings, registro del MCP en cada cliente
+y verificación posterior con los problemas más comunes.
+
+## Requisitos
+
+- **Python lo gestiona `install.sh`**: usa [`uv`](https://docs.astral.sh/uv/) para instalar
+  Python 3.12 automáticamente, incluso si el sistema trae 3.13+. No hace falta instalar Python
+  a mano.
+- **Node.js 18+**, para Repomix (el empaquetador).
+- **`git`**, para detectar la rama actual y su commit.
+- **Ollama** con `nomic-embed-text`, para los embeddings locales gratuitos
+  (`ollama pull nomic-embed-text`). No hace falta si eliges embeddings en la nube.
+- **`ruff`** (opcional), el verificador de Python que usa `review_change`
+  (`brew install ruff` o `pipx install ruff`). Debe estar en el PATH global: sin él, los `.py` pasan
+  `review_change` **sin analizarse** (`VERIFY_SKIP`).
+- Sin Docker, sin Postgres, sin Redis: todo lo demás corre embebido.
+
+## Instalación
+
+```bash
+git clone https://github.com/JSNavas/novus-rag.git
+cd novus-rag && ./install.sh
+```
+
+`install.sh` crea los venvs bajo `~/.novus-rag` (Python 3.12 con `uv`), instala `requirements.txt`,
+instala `graphify` en su propio venv (`~/.novus-rag/.graphify-venv/`), enlaza
+`novus-rag` en `~/.local/bin` y lanza `novus-rag init`, un
+**asistente interactivo** que pregunta idioma, proveedor de LLM, claves, embeddings, cuántos
+subagentes van a la vez y workspace (sin terminal interactiva escribe la plantilla comentada).
+Termina con dos preguntas más, que también hace cuando conservas tu configuración:
+
+- **Hooks de git** (recomendado): un `pre-commit` global que ejecuta `novus-rag review --staged` (el
+  compilador del proyecto y su propio patrón de nombres sobre las líneas que cambiaste; un ❌
+  bloquea el commit) y un `post-merge` global que reindexa y cierra en la memoria las tareas
+  terminadas. Se instalan una vez por máquina y solo actúan en proyectos indexados. Funcionan
+  igual haga el commit quien lo haga: Claude Code, Codex, Cursor, OpenCode o una persona.
+  `novus-rag hooks status|uninstall`.
+- **Engram** (memoria entre chats): se instala con Homebrew o Go si falta. Ver
+  [ENGRAM.md](ENGRAM.md).
+
+Después:
+
+```bash
+novus-rag status                     # configuración efectiva
+novus-rag mcp-config claude          # registro del MCP (o codex / opencode)
+cd ~/mi-proyecto && novus-rag sync   # indexar
+novus-rag eval                       # tests + evaluaciones (sin regresiones)
+```
+
+Sin ninguna clave, el MCP y la CLI arrancan igual; `sync` se detiene al principio y te dice que
+ejecutes `novus-rag init`.
+
+**Reinstalar o actualizar es seguro.** Con una instalación existente, `install.sh` reutiliza el venv,
+actualiza dependencias y la CLI, y **no toca** tu configuración, tus claves ni tu índice (base
+vectorial, hashes, cachés). `novus-rag init` pregunta antes de reconfigurar (Enter = no); si dices que
+sí, parte de tu configuración actual (Enter conserva cada valor, lo no preguntado se mantiene y guarda
+una copia `.bak`) y avisa si cambiar de embeddings te llevaría a otra base.
+
+## Proveedores de LLM y embeddings
+
+Todo esto va en `~/.novus-rag/config.toml` (`[llm]`, `[embeddings]` y `[executors]`), que escribe el
+asistente. Las variables de entorno siguen funcionando y ganan al fichero. Las claves nunca van en
+el fichero: entorno o `~/.novus-rag/.env` (permisos 600).
+
+`novus-rag init` pregunta qué usas y escribe la configuración adecuada:
+
+```
+¿Qué usas para los modelos?
+  1) OpenCode Go (por defecto)
+  2) OpenRouter (clave API)
+  3) Claude (suscripción vía Clauxy/FCC, o clave API)
+  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)
+  5) Otro endpoint (URL)
+```
+
+| Perfil | LLM para indexar | Embeddings (tú eliges) |
+|---|---|---|
+| OpenCode Go | `beam-free` → `deepseek-v4.1-flash`, directo con tus claves | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| OpenRouter | un modelo de su catálogo | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| Claude | `claude-haiku-5-5` por tu endpoint local (Clauxy, FCC…) o la API de Anthropic | `nomic-embed-text` local (Anthropic no tiene embeddings) o `text-embedding-3-small` por OpenRouter |
+| OpenAI / Codex | `gpt-6-luna` por tu endpoint local o la API de OpenAI | `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
+| Otro endpoint | lo que sirva esa URL | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+
+Las dos opciones de embeddings son las dos que se midieron: local y gratis, o
+`text-embedding-3-small` (1536 dimensiones) del proveedor que ya tienes. Una instalación nueva no
+tiene nada que reindexar; solo cambiar el modelo de embeddings de un índice existente obliga a
+reindexar, porque cada modelo tiene su propia base vectorial.
+
+**Una URL para cualquier cosa.** Con un endpoint local (Clauxy, FCC, LiteLLM, Ollama…) el RAG solo
+necesita su URL y el formato que habla: `[llm] base_url = "http://127.0.0.1:4000"` y
+`api = "anthropic"` u `"openai"`. Lo que haya detrás (una suscripción, OpenRouter, OpenCode, una
+clave) es cosa del endpoint; si ya salta entre modelos, el RAG no necesita su propia cadena. Pasar el
+token de una suscripción por un proxy, y sobre todo juntar varias cuentas, puede chocar con los
+términos de servicio del proveedor: es decisión tuya, nunca algo por defecto.
+
+**Endpoints locales de referencia.** Dos proxies de código abierto que le dan al RAG (y a tus
+agentes) una sola URL delante de tus modelos:
+
+| Proyecto | Qué hace | Habla |
+|---|---|---|
+| [Clauxy](https://github.com/JSNavas/clauxy) | Junta una o varias **suscripciones de Claude** detrás de una URL y pasa a la siguiente cuenta cuando una se queda sin cuota. Su tráfico solo sale por una **ruta VPN verificada o un proxy configurado** (HTTP CONNECT o SOCKS5), sin modo directo desprotegido: **si se cae la VPN o el proxy, no envía nada a Claude** en vez de pasar a tu conexión directa | Anthropic (Messages) |
+| [free-claude-code (FCC)](https://github.com/alishahryar1/free-claude-code) | Un endpoint local delante de ~60 proveedores (OpenRouter, OpenCode Go, DeepSeek, modelos locales, una suscripción de ChatGPT…) con respaldo de modelos y claves; además asigna los niveles opus/sonnet/haiku de Claude Code a cualquier modelo | Anthropic, OpenAI, Gemini |
+
+Apunta `[llm] base_url` a cualquiera de los dos (Clauxy por defecto en `http://127.0.0.1:4000`, FCC
+en `http://127.0.0.1:8082`) y pon en `api` el formato que uses. Son proyectos independientes: lee
+sus docs y sus términos antes de pasar una suscripción por ellos.
+
+**Clauxy no necesita clave en el RAG.** Normalmente cada petición lleva una credencial que le dice
+al proveedor quién eres. Con Clauxy en medio, la credencial que manda tu herramienta se descarta:
+Clauxy elige una de *tus* cuentas que todavía tenga cuota y pone en la petición el token de esa
+cuenta antes de enviarla a Claude. Esos tokens salen de iniciar sesión en cada cuenta con
+`clauxy add`. Así que, cuando el asistente pida la clave del endpoint, pulsa Enter. Si alguna
+herramienta no arranca sin una clave, vale cualquier texto (`placeholder`): Clauxy la descarta
+igualmente. Tus credenciales reales viven solo dentro de Clauxy, nunca en los ficheros del RAG.
+
+**Ejecutores.** El asistente pregunta si las tareas grandes usan subagentes (`mode = "multi"`) o el
+mismo agente planifica y ejecuta (`mode = "solo"`; ver [ORCHESTRATION.md](ORCHESTRATION.md)), y
+**cuántos van a la vez** (`max_parallel`, 3 por defecto: las cuentas free limitan el ritmo, así que
+más de 3-4 con 2 cuentas compra 429 y esperas, no velocidad — escala cuentas, no solo el número).
+También escribe la cadena de modelos que usan (nombres genéricos `proveedor/modelo`; el
+planificador los traduce a las cuentas que tengas). Para OpenCode Go es la cadena medida en
+[BENCHMARK.md](BENCHMARK.md):
+
+```toml
+[executors]
+mode = "multi"
+max_parallel = 3
+primary  = ["opencode-go/beam-free", "opencode-go/hy4-flash-free", "opencode-go/hungerg-free"]
+fallback = ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+```
+
+**Llamadas a la vez.** Un servidor del RAG atiende a todos los agentes de su cliente, así que un
+planificador y sus subagentes le preguntan a la vez. Por defecto atiende `max_parallel` + 1
+llamadas a la vez (mínimo 4): tres subagentes midieron 10 s en vez de 29 s uno detrás de otro.
+Solo si un cliente se cuelga con respuestas rápidas, bájalo:
+
+```toml
+[server]
+max_concurrent = 1        # o NOVUS_MAX_CONCURRENT
+cache_hit_pause_ms = 800   # pausa antes de las respuestas en caché; 0 por defecto
+```
+
+### Tus propias comprobaciones de la revisión
+
+`review_change` y el pre-commit corren todas las comprobaciones por defecto (`novus-rag review-checks`
+las lista, activas o no). Cualquier capa quita alguna o añade las suyas: tu `~/.novus-rag/config.toml`,
+el workspace de la empresa o el `.novus-rag.toml` de un proyecto. Las listas se suman entre capas.
+
+```toml
+[review]
+disable = ["idor", "hardcoded-localhost"]   # nombres de `novus-rag review-checks`
+mode = "warn"                                # solo en un proyecto: avisar en vez de bloquear
+
+[[review.rules]]
+id = "no-moment"
+pattern = "from ['\"]moment['\"]"
+message = "usamos date-fns, no moment"
+level = "block"                              # o "warn" (por defecto)
+files = "src/*"                              # glob opcional
+```
+
+`novus-rag init` pregunta qué comprobaciones quitar; Enter las deja todas.
+
+### Gratis (por defecto): OpenCode + embeddings locales
+
+El RAG llama a OpenCode directamente con tus claves `OPENCODE_API_KEY_N`, y los embeddings corren en
+local con Ollama. No hace falta clave de OpenRouter. **De dónde salen las claves:** en OpenCode,
+**Settings → Account → Personal API keys** — ahí se crea una clave por cada cuenta que tengas; ese
+valor es el que va en `~/.novus-rag/.env`:
+
+```bash
+# ~/.novus-rag/.env — tantas cuentas como tengas; el número es el orden de respaldo
+OPENCODE_API_KEY_1=...
+OPENCODE_API_KEY_2=...
+```
+
+```toml
+# ~/.novus-rag/config.toml
+[llm]
+provider = "opencode"
+model = "opencode_go/beam-free"
+fallback_models = ["opencode_go/deepseek-v4.1-flash"]
+
+[embeddings]
+model = "nomic-embed-text"
+base_url = "http://localhost:11434/v1"
+dim = 768
+
+[mcp]
+query_timeout = 150      # beam-free es ~2x más lento que los modelos de pago
+```
+
+Los mismos valores como variables de entorno (mandan sobre el fichero): `NOVUS_EMBED_MODEL`,
+`NOVUS_EMBED_BASE_URL`, `NOVUS_EMBED_DIM` y `NOVUS_EMBED_API_KEY` (para Ollama local vale cualquier
+texto como clave; `ollama` es la convención).
+
+La cadena de respaldo es modelo × cuenta (beam-free en la cuenta 1 → cuenta 2 → … → deepseek en la
+cuenta 1 → …). Un `429` es límite de ritmo, no cuota agotada: la cadena espera a la primera opción que
+vuelve. Si fallan todas las cuentas, el error dice por qué, cuenta por cuenta.
+
+### OpenRouter (de pago)
+
+Una clave (`NOVUS_OPENROUTER_KEY`) cubre embeddings (`openai/text-embedding-3-small`, 1536d) y chat.
+Se saca en [openrouter.ai/keys](https://openrouter.ai/keys). Elige "OpenRouter" en el asistente
+(escribe `provider = "openrouter"`, para que el default free no lo intercepte), o ponlo a mano en
+`[llm]`. El modelo del summarizer se fija con `[llm] summarizer_model` (o
+`NOVUS_SUMMARIZER_MODEL`); después, `novus-rag restart`.
+
+> ⚠️ **Por qué `NOVUS_OPENROUTER_KEY` y no `OPENROUTER_API_KEY`.** `OPENROUTER_API_KEY` es un nombre
+> muy común: muchos proyectos lo exportan, a veces apuntando a **otro proveedor** compatible con el
+> SDK de OpenAI. Si pasa, el indexador manda un token que OpenRouter no reconoce y **todas** las
+> llamadas mueren con `401 - Missing Authentication header`. NOVUS lee su propia variable y solo usa
+> la común si la suya no existe. El valor debe ser una clave real de OpenRouter (empieza por
+> `sk-or-v1-`).
+
+### Cualquier endpoint (formato Anthropic u OpenAI)
+
+`[llm] base_url` (o `NOVUS_LLM_BASE_URL`) manda todo el chat a ese endpoint. `[llm] api` (o
+`NOVUS_LLM_API`) dice qué formato habla: `"anthropic"` (por defecto: API de mensajes, p. ej. Clauxy, FCC o
+un proxy de Anthropic) u `"openai"` (Chat Completions: OpenRouter, la API de OpenAI, Ollama, LiteLLM,
+FCC). `NOVUS_LLM_API_KEY` si el endpoint la pide, `[llm] model` para el modelo.
+
+### Cuando el LLM no responde
+
+- **Sin respaldo silencioso a un proveedor de pago.** Un fallo es un error que dice qué endpoint
+  falló y por qué (conexión, timeout, 5xx, 401/403, 429).
+- **El MCP sigue respondiendo.** El triage puntúa sin guardar en caché y el summarizer devuelve un
+  aviso en lugar de una sección.
+- **El indexado no te deja peor.** Si demasiados ficheros se quedan sin resumen, se conserva el
+  índice anterior y el sync lo dice; esos ficheros se reintentan en el siguiente `novus-rag update`.
+- **Thinking apagado.** Todo lo que el RAG pide al LLM es transcribir, puntuar o reformular. `llm.py`
+  apaga el thinking (o baja el esfuerzo donde no se puede apagar), porque con el thinking encendido los
+  tokens de razonamiento se comían el presupuesto y las llamadas pequeñas volvían vacías.
+
+## Qué se instala y para qué
+
+| Paquete | Instalación | Para qué sirve |
+|---|---|---|
+| **`lancedb`** | `requirements.txt` | Base vectorial local (Apache Arrow). Cada modelo de embeddings tiene la suya (`~/.novus_rag_db_nomic-embed-text`, `~/.novus_rag_db`). Búsqueda vectorial + full-text en la misma consulta. |
+| **`openai`**, **`anthropic`** (SDKs) | `requirements.txt` | Clientes HTTP async para OpenRouter, Ollama (compatible con OpenAI) y endpoints compatibles con Anthropic. |
+| **`mcp` + `fastmcp`** | `requirements.txt` | Servidor Model Context Protocol sobre stdio. |
+| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Parser AST multilenguaje (gramáticas modulares). Soporta Python 3.11, 3.12 y 3.13. |
+| **packer nativo** | (incluido en Python) | Empaqueta los ficheros del proyecto en memoria (sin Node ni XML). Reemplaza a repomix; `test_repomix_contract.py` se mantiene como oráculo mientras sea posible. |
+| **`graphify`** | `install.sh` lo deja en `~/.novus-rag/.graphify-venv/` (o `pipx install graphifyy`) | Extrae el grafo de dependencias a `graph.json` desde el AST local (sin claves). De ahí salen las comunidades Louvain de los chunks `architecture`. Va en su propio venv porque necesita un tree-sitter más nuevo. |
+| **`ruff`** | `brew install ruff` / `pipx install ruff` | Verificador de Python que ejecuta `review_change`. Global, se resuelve por el PATH. |
+| **`engram`** (opcional, MCP aparte) | Ver [ENGRAM.md](ENGRAM.md) | Memoria entre sesiones. No forma parte de este repo. |
+
+> ℹ️ Las gramáticas de tree-sitter son ahora modulares (`tree-sitter-language-pack`); el extractor mantiene paridad con el conjunto anterior fijado. No mezcles el paquete legacy `tree-sitter-languages` con el nuevo.
+
+## Registro del MCP
+
+`novus-rag mcp-config <cliente>` imprime el registro exacto para tu máquina (con tus rutas ya
+puestas). Clientes: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`,
+`claude-desktop`. **No** hace falta incrustar variables de entorno: el MCP lee
+`~/.novus-rag/config.toml` y `~/.novus-rag/.env` por su cuenta, aunque el cliente se abra desde el Dock sin
+shell. Las variables `NOVUS_*` en un registro siguen funcionando y ganan al fichero.
+
+Abajo, `PY` es `/ruta/a/novus-rag/venv_v9/bin/python` y `SRV` es `/ruta/a/novus-rag/novus_mcp.py`.
+
+### Claude Code
+
+```bash
+claude mcp add novus-rag --scope user -- PY -u SRV
+```
+
+Para no aprobar cada llamada, permite las tools en `~/.claude/settings.json` → `permissions.allow`
+(`mcp__novus-rag__analyze_implementation_task`, `mcp__novus-rag__review_change`,
+`mcp__novus-rag__remember`, `mcp__novus-rag__project_memory`, …).
+
+### Codex — `~/.codex/config.toml`
+
+```toml
+[mcp_servers.novus-rag]
+command = "PY"
+args = ["-u", "SRV"]
+```
+
+### OpenCode (v2)
+
+```bash
+opencode mcp add --global novus-rag -- PY -u SRV
+```
+
+Escribe `~/.config/opencode/opencode.json` con el servidor dentro de `mcp.servers`:
+
+```json
+{ "mcp": { "servers": { "novus-rag": { "type": "local", "command": ["PY", "-u", "SRV"] } } } }
+```
+
+OpenCode solo arranca sus servidores MCP al iniciar su servicio: reinícialo después de añadirlo y
+tras actualizar NOVUS RAG (`novus-rag restart` para los servidores, pero OpenCode no los relanza
+hasta reiniciar su servicio).
+
+### Cursor, Cline, Antigravity, Gemini CLI, Claude Desktop
+
+Comparten la forma `mcpServers`; solo cambia el fichero:
+
+| Cliente | Fichero |
+|---|---|
+| Cursor | `~/.cursor/mcp.json` |
+| Cline | `cline_mcp_settings.json` (Cline → MCP Servers → Configure) |
+| Antigravity | `~/.gemini/antigravity/mcp_config.json` (MCP → Manage → View raw config) |
+| Gemini CLI | `~/.gemini/settings.json` |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+
+```json
+{ "mcpServers": { "novus-rag": { "command": "PY", "args": ["-u", "SRV"] } } }
+```
+
+### Varias cuentas del mismo agente
+
+Dos cuentas de un agente (dos cuentas de OpenCode, dos perfiles de Claude o de Codex) suelen
+correr con **otro `HOME`** o carpeta de config, por ejemplo `~/.local/share/opencode-2`. De ahí
+salen dos cosas:
+
+1. **Cada cuenta tiene su propio config**: registra el MCP en cada cuenta, dentro del `HOME` de esa
+   cuenta (en OpenCode: `HOME=<ese home> opencode mcp add --global …`).
+2. **El servidor tiene que ver tu `HOME` real**: si no, busca `~/.novus`, tu índice y Engram dentro
+   de la carpeta de la cuenta y no encuentra nada. Pasa `HOME=$HOME` en el entorno del
+   servidor. `novus-rag mcp-config <cliente> --home <ese home>` lo imprime ya puesto:
+
+```bash
+novus-rag mcp-config opencode --home ~/.local/share/opencode-2
+# opencode mcp add --global --env HOME=$HOME novus-rag -- PY -u SRV
+```
+
+Así todas las cuentas comparten un solo índice y una sola memoria del proyecto.
+
+### Engram
+
+El agente guarda y lee la memoria del proyecto con `remember`, `forget` y `project_memory`, así que
+**no hace falta el MCP de Engram**: solo el binario `engram` (lo instala el asistente `init`).
+Registra el MCP propio de Engram solo si además quieres sus herramientas de memoria genéricas.
+
+> **Por qué `-u`**: `stdout`/`stderr` sin buffer. Sin él, Python acumula las respuestas largas y el
+> cliente muestra `MCP error -32000: Connection closed`.
+
+> **Tras cambiar de proveedor o modelo**, un cliente ya abierto conserva el proceso viejo en memoria:
+> `novus-rag restart` lo detiene y cada cliente relanza el suyo en la siguiente consulta.
+
+## Verificación tras instalar
+
+```bash
+# 1. Configuración efectiva, herramientas y dónde están las claves
+novus-rag status
+
+# 2. Tests (no necesitan claves ni índice)
+novus-rag eval
+
+# 3. ¿Están los verificadores de review_change? (su ausencia es SILENCIOSA)
+which ruff || echo "⚠️ sin ruff: los .py pasan review_change sin analizarse"
+which tsc  || echo "ℹ️ sin tsc global: se usa el del proyecto (node_modules/.bin)"
+
+# 4. Indexar un proyecto real
+cd /tu-proyecto && novus-rag sync
+# Debe terminar con: 💎 ESTRUCTURA CONSOLIDADA: ...
+```
+
+### Problemas comunes
+
+#### `Falta configurar: LLM` al ejecutar `sync`
+
+No hay un proveedor de LLM o de embeddings utilizable. Ejecuta `novus-rag init`, o mira con
+`novus-rag status` dónde está el fichero de claves.
+
+#### Fallan los embeddings con la configuración gratuita
+
+Ollama no está corriendo o falta el modelo: `ollama serve` y `ollama pull nomic-embed-text`.
+
+#### `401 - Missing Authentication header` en cada fichero (OpenRouter)
+
+Siempre es un problema de clave, no de OpenRouter caído:
+
+```bash
+# a) ¿Qué clave ve realmente el indexador?
+printenv NOVUS_OPENROUTER_KEY OPENROUTER_API_KEY | cut -c1-12
+# Debe empezar por 'sk-or-v1-'. Si ves 'nvapi-', 'gsk_' o 'sk-proj-',
+# la variable apunta a otro proveedor: define NOVUS_OPENROUTER_KEY.
+
+# b) ¿La clave sigue viva y con crédito?
+curl -s https://openrouter.ai/api/v1/key -H "Authorization: Bearer $NOVUS_OPENROUTER_KEY"
+```
+
+Tras cambiar la clave, `novus-rag restart`.
+
+#### `404 - Provider returned error` / `Model not exist` (OpenRouter)
+
+No es la clave ni el modelo: **ese proveedor concreto** dejó de servir el modelo. La lista de
+proveedores se envía como **preferencia**, así que OpenRouter pasa al siguiente que lo sirva. Para ver
+quién lo sirve hoy:
+
+```bash
+curl -s https://openrouter.ai/api/v1/models/<modelo>/endpoints | jq -r '.data.endpoints[].provider_name'
+```
+
+## Compatibilidad
+
+- **Python** 3.11, 3.12 o 3.13 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
+- **Embeddings**: `nomic-embed-text` (768d, Ollama local) u `openai/text-embedding-3-small` (1536d,
+  OpenRouter)
+- **LLM**: OpenCode (`beam-free` → `deepseek-v4.1-flash`), OpenRouter o cualquier endpoint compatible
+  con Anthropic
+- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular, Python 3.11-3.13)

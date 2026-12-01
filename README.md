@@ -1,148 +1,200 @@
-# 🧠 NOVUS RAG — El Cerebro Unificado de Novus Core Tech
+<h1 align="center">🧠 NOVUS RAG</h1>
 
-Stack de inteligencia para agentes de IA. Indexa un proyecto en una base
-vectorial local + grafo de dependencias + reglas de negocio del documento de
-producto, y lo expone a Claude Code (u otros clientes MCP) como contexto
-estructural instantáneo.
+<p align="center"><b>Your agents hallucinate schemas and lie about compilation. NOVUS RAG stops them.</b></p>
 
-No es un buscador de código. Es un **arquitecto senior virtual** que ya se
-sabe cada rincón del proyecto: dependencias reales (no semánticas),
-comunidades del grafo, tablas que escribe cada método, deuda técnica, y
-reglas de negocio del PRD. Con eso, un agente que llega frío al repo deja de
-inferir y empieza a ejecutar.
+NOVUS RAG is an MCP server that indexes your projects and hands your agent a structural map —
+real dependencies (not "semantically similar" ones), graph communities, the tables each method
+reads and writes, routes from the front through the gateway to the microservice, events and
+observers, and the business rules documented in your project — before it touches a single file.
+Every fact comes with a verifiable `path:line`.
 
-> **Validado con tareas reales**: NestJS · Symfony · Laravel · Remix · Vue · KrakenD.
-> **Indexa además**: Next.js · React Router 7 · React · Angular · Django · Node genérico.
+**The brain** knows your code and each project's own patterns. **The memory** keeps what you
+decided: tasks and their state, postponements, your conventions, how your projects relate — in
+every new chat. Your agents (Claude Code, Codex, Cursor…) do the typing; NOVUS RAG tells them
+where, how, and whether they should.
 
----
+It is not a code search engine. It is a structural map read from the index, not written by an LLM.
 
-## ✨ Qué lo hace distinto
+**Runs for free:** free LLM models through OpenCode and local embeddings with Ollama
+(`nomic-embed-text`). Paid providers (OpenRouter, any Anthropic-compatible endpoint) are an
+option, not a requirement.
 
-- **No es un buscador de código: es el mapa estructural.** Dependencias reales
-  (no semánticas), comunidades del grafo, tablas que escribe cada método,
-  contratos y deuda técnica — con `path:line` verificable.
-- **Una llamada, siete secciones.** `analyze_feature("<feature>")` devuelve
-  business + conventions + architecture + deps + snippets + tables + urls en
-  paralelo, antes de tocar código.
-- **Datos duros literales.** Esquema DDL, rutas HTTP y cuerpos de métodos se
-  emiten desde el índice — el LLM no los redacta (y lo que redacta va marcado).
-- **Multi-proyecto real.** Un mapa por proyecto con atribución, cross-calls HTTP
-  entre servicios y frescura por rama commiteada.
-- **Tres rutas de costo, un solo stack.** OpenRouter (pago), proxy de suscripción
-  compatible con Anthropic o **$0** con OpenCode Go directo (tus keys, fallback entre cuentas) + embeddings locales (Ollama).
-- **Cualquier cliente MCP.** Claude Code, OpenCode, Codex, Antigravity, Cline,
-  Cursor — el contrato viaja dentro del servidor, no en archivos del proyecto.
-- **De la tarea del tablero al código.** `analyze_implementation_task("<tarea>", projects)`
-  recibe el texto del ticket tal cual (en español, sin nombres de método) y devuelve, leído
-  del índice: dónde vive cada concepto, qué proyecto tocar (por evidencia, por lo que el propio
-  proyecto declara de sí mismo —`package.json`, Swagger— y por el sitio que nombra la tarea), el
-  mapa de qué más se puede romper (llamadores, rutas, front → gateway → microservicio, tablas y
-  quién las escribe y las **lee**, cadenas de eventos y su orden, observers, policies), el esquema
-  actual, si es código, configuración o solo infra, lo que pide la tarea frente a lo que hace hoy
-  el código, los cuerpos a modificar y las reglas del proyecto medidas por mayoría (propias de
-  cada framework: NestJS, Symfony, Laravel).
-- **Preguntas de comparación.** "¿Cómo se hacía antes en X frente a cómo se hace ahora en Y?"
-  devuelve cada proyecto por separado, con código literal y lo que no existe en cada lado.
-- **Dinámico para cualquier usuario.** Nada de un proyecto concreto vive en el código: la jerga de
-  cada proyecto ("power ups" → `consumable`) se aprende de su propio índice al consultar.
-- **Revisión antes de subir.** `review_change(paths)` compara lo editado con las reglas del
-  proyecto (tipado sin `any`, nombres en inglés, capas, DTOs validados) y lista quién más llama
-  al código cambiado y qué tests no se tocaron.
-- **Compiler-in-the-loop.** `verify_file(path)` corre el verificador real:
-  la única forma de declarar éxito es `[VERIFY_OK]`.
-- **Memoria entre sesiones.** Engram guarda decisiones, bugs y convenciones.
+> Español: [README.es.md](README.es.md)
 
----
+<p align="center">
+  <img src="docs/img/demo.gif" alt="From a task to the exact places to change, in one call" width="900">
+</p>
 
-## 🔌 Rutas del RAG — un stack, tres opciones
+## The numbers (real runs, not marketing)
 
-El RAG es el mismo en cualquier ruta: `novus-rag sync`, el indexer y el MCP no
-cambian. Lo que cambia es un bloque de env; cada ruta aísla SOLA sus datos
-(DB, hashes y caches se namespacen por modelo de embeddings).
+Above the fold, because they are the only claim that matters:
 
-| Ruta | Qué usa | Costo | Datos |
-|---|---|---|---|
-| **A** — OpenRouter | chat por defecto + `openai/text-embedding-3-small` | paga por token | `~/.novus_rag_db` |
-| **B** — proxy con suscripción (compatible con la API de Anthropic) | `NOVUS_LLM_BASE_URL` → tu proxy; embeddings como A | suscripción | igual que A |
-| **C** — OpenCode free | OpenCode Go **directo** con tus keys (`OPENCODE_API_KEY_1.._N` en `~/.novus/.env`) → `beam-free`, respaldo `deepseek-v4.1-flash`, + `nomic-embed-text` local (Ollama) | **$0** (tu plan OpenCode Go) | `~/.novus_rag_db_nomic-embed-text` |
+| What the run measured | Result |
+|---|---|
+| Models that **stopped** a task the project memory had postponed (7 of 7) | **7 / 7** |
+| Activity-log feature: 11 files, compiled, reviewed, merged, by a free model | **$0** |
+| Small/free models reaching big-model quality on the same tasks | **all 7** |
 
-Reglas de la ruta C: `NOVUS_LLM_PROVIDER=opencode` y las keys en
-`~/.novus/.env`; el fallback es modelo × key (beam-free K1 → K2 → … →
-deepseek K1 → K2 …) y si se agotan todas las cuentas el error lo dice cuenta por
-cuenta. `[mcp] query_timeout = 150` (beam-free es ~2x más lento). Todo esto va en
-`~/.novus/config.toml` y las claves en `~/.novus/.env`: el MCP los lee solo, también si el cliente
-se abre desde el Dock sin pasar por el shell. Detalle en
-[docs/OPERATIONS.md](docs/OPERATIONS.md).
+Source and method: [docs/BENCHMARK.md](docs/BENCHMARK.md). Reproducible with `bench/make_demo.py`,
+`bench/tasks.json` and `bench/measure.py`.
 
----
+<p align="center">
+  <img src="docs/img/before-after.gif" alt="Without the RAG the agent implements a postponed task; with NOVUS RAG it stops before writing a line" width="900">
+</p>
 
-## 🚀 Quickstart
+*The before/after, same task, same free model: without the RAG it implements a task the project
+memory had postponed; with the RAG it stops before writing a line. Real transcripts and how to
+reproduce them: [docs/COMPARATIVE.md](docs/COMPARATIVE.md).*
 
-```bash
-git clone git@github.com:JSNavas/novus-rag.git ~/NOVUS-STACK
-cd ~/NOVUS-STACK && ./install.sh     # venv, dependencias, CLI `novus-rag`, ~/.novus/config.toml
-
-novus-rag mcp-config claude          # registra el MCP en tu agente (o codex / opencode)
-cd /tu-proyecto && novus-rag sync    # indexa el proyecto (rama actual)
+```
+┌──────────────┐     ┌─────────────────┐     ┌──────────────────┐     ┌──────────────┐
+│ Your projects│ ──► │ novus-rag sync  │ ──► │  Local index     │ ──► │ Your agent   │
+│ (supported   │     │ AST + graph +   │     │  (LanceDB)       │     │ via MCP      │
+│  stacks)     │     │ conventions     │     │  per branch      │     │ (any client) │
+└──────────────┘     └─────────────────┘     └──────────────────┘     └──────────────┘
 ```
 
-Elige proveedor de LLM y embeddings en `~/.novus/config.toml` (claves en el entorno o en
-`~/.novus/.env`). Detalle: **[docs/INSTALL.md](docs/INSTALL.md)**; configuración y flujo
-diario: **[docs/OPERATIONS.md](docs/OPERATIONS.md)**.
+## Quickstart
 
----
+```bash
+git clone https://github.com/JSNavas/novus-rag.git
+cd novus-rag && ./install.sh          # venv, dependencies, the `novus-rag` CLI and a setup wizard
+novus-rag doctor                      # checks the environment and prints the exact fix for anything missing
+novus-rag demo                        # optional: see a real analysis on a demo project in /tmp, no keys needed
 
-## 📚 Documentación
+novus-rag mcp-config claude           # register the MCP in your agent (or codex, opencode, cursor…)
+cd ~/code/your-project && novus-rag sync
+```
 
-| Doc | Qué encontrarás |
+`sync` is progressive: in about a minute the structural index (AST, schema,
+business rules) is queryable and you can start working; the LLM phases
+(summaries, graph, conventions) finish in the background on their own, and an
+interrupted indexing RESUMES where it stopped — it never starts from zero.
+
+```bash
+novus-rag status your-project         # indexing level per pillar + whether the background is still running
+```
+
+Or, with `uv` (no clone needed once published):
+
+```bash
+uv tool install novus-rag
+novus-rag mcp-config claude
+```
+
+The wizard (`novus-rag init`, run it again at any time) asks for your language, LLM provider,
+keys and embeddings. Keys are stored in `~/.novus-rag/.env` (mode 600), never in the repo.
+
+### The free setup
+
+| Piece | What | Cost |
+|---|---|---|
+| LLM | OpenCode with `beam-free`, falling back to `deepseek-v4.1-flash`; several accounts rotate automatically | $0 |
+| Embeddings | `nomic-embed-text` on [Ollama](https://ollama.com), 768 dimensions, local | $0 |
+| Index | LanceDB on your disk | $0 |
+
+```bash
+ollama pull nomic-embed-text
+novus-rag init     # OpenCode and local embeddings are the defaults
+```
+
+Prefer a paid provider? Pick OpenRouter, or point `[llm] base_url` to any Anthropic-compatible
+endpoint. Each embeddings model keeps its own index, so switching never mixes vectors.
+
+## What it gives your agent
+
+- **From the task to the code.** `analyze_implementation_task("<ticket text>", projects)` takes
+  the task as written (English or Spanish, no method names) and returns where each concept lives,
+  which project to touch, the propagation map (callers, routes, front → gateway → service, tables
+  and who writes and **reads** them, event chains, observers, policies), the current schema, the
+  literal bodies to change and the project's own rules.
+- **One call, every angle.** `analyze_feature("<feature>")` returns business rules, conventions,
+  architecture, dependencies and snippets in parallel.
+- **Literal facts.** Schema, HTTP routes and method bodies come straight from the index. What an
+  LLM writes is marked as such.
+- **Multi-project for real.** Cross-service HTTP calls, shared tables and per-branch freshness.
+  Comparison questions ("how was this done in X versus Y?") answer each project separately.
+- **Your business rules.** Markdown docs in `docs/` describing rules, requirements or policies are
+  indexed section by section and shown next to the code that implements them.
+- **Learns your vocabulary.** Nothing about a specific project lives in the code: each project's
+  jargon is learned from its own index.
+- **Your project's own patterns, enforced.** If your methods are `editUser`/`createUser`, a new
+  `userDelete` or `removeUser` is flagged with the name to use (`deleteUser`); if they are
+  `editarUsuario`, so is `eliminarUsuario`. Same for tables, columns, foreign keys, date and
+  boolean columns, file names, folder suffixes and route segments — all measured on the project
+  itself.
+- **Knows why the code is like this.** The commits of the files a task touches that explain
+  something (including PR descriptions merged with squash) come with the implementation guide.
+- **One check after editing.** `review_change(paths)` runs the real compiler or linter, checks the
+  naming pattern and the majority rules, flags keys, SQL injection, another user's id in the URL,
+  prices from the client, unsigned webhooks, uploads, races and debug leftovers, and lists who
+  else calls the changed code and which tests were not touched.
+- **Any MCP client.** Claude Code, Codex, OpenCode, Cursor, Cline, Antigravity. The agent contract
+  travels inside the server, not in files you have to copy.
+
+**Validated with real tasks:** NestJS · Symfony · Laravel (+ DDD) · Remix · Vue · KrakenD.
+**Also indexes:** Next.js · React Router 7 · React · Angular · Nuxt · Svelte · Express · Python · Rust.
+Full list and what each level means: [docs/STACKS.md](docs/STACKS.md).
+
+## Advanced
+
+<details>
+<summary><b>Memory across chats (Engram)</b> — optional, recommended</summary>
+
+With [Engram](docs/ENGRAM.md), what you decide (tasks and their state, postponements, your own
+conventions, which project is the front of which back) is saved and comes back in every new chat.
+Ask to run a phase you postponed and the RAG stops to ask. The memory is read-only from NOVUS RAG's
+side; it is written through Engram's own CLI.
+
+- A memory across chats: tasks, decisions, conventions, project relations.
+- Ask to run a postponed phase and the RAG stops to ask before writing a line.
+- The memory belongs to the RAG's view of the project; Engram is the memory, NOVUS RAG is the brain.
+
+See [docs/ENGRAM.md](docs/ENGRAM.md) and [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md).
+
+</details>
+
+<details>
+<summary><b>Orchestration: a planner and its sub-agents</b> — advanced</summary>
+
+NOVUS RAG is not only an executor's tool. A planner can break a feature into subtasks, each with a
+cached guide, and hand them to sub-agents that run in their own threads and copies of the project.
+Roles, tickets, the cached guide and the commit style travel inside the brief.
+
+- `register_plan`, `update_subtask`, `plan_status` drive the plan.
+- Each subtask's guide is prepared in the cache while the planner works.
+- Sub-agents never merge into the main branch; they commit on their own branch.
+- See [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md).
+
+</details>
+
+## Documentation
+
+| Doc | What you will find |
 |---|---|
-| **[docs/INSTALL.md](docs/INSTALL.md)** | Requisitos, setup, LLM provider, Engram, verificación, troubleshooting |
-| **[docs/OPERATIONS.md](docs/OPERATIONS.md)** | Flujo diario, frescura/hook post-merge, configuración por capas y exclusiones |
-| **[docs/COMMANDS.md](docs/COMMANDS.md)** | Referencia de comandos |
-| **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | Componentes, tipos de chunk, 6 pillars, pipeline, detector de stack |
-| **[docs/MCP-TOOLS.md](docs/MCP-TOOLS.md)** | Las 7 tools, modos, catálogo de intents, tests |
-| **[docs/AGENT-CONTRACT.md](docs/AGENT-CONTRACT.md)** | Contrato del agente, marcas de garantía, guía de uso |
-| **[docs/INTERNALS.md](docs/INTERNALS.md)** | Anti-cuelgue, caches versionados, banner |
-| **[docs/ENGRAM.md](docs/ENGRAM.md)** | Memoria persistente entre sesiones |
-| **[docs/DECISIONS.md](docs/DECISIONS.md)** | Los WHY no obvios, con mediciones |
-| **[test/](test/)** | Suites de contrato (pytest) + evaluación con tareas reales (`eval_*.py`) |
+| [docs/INSTALL.md](docs/INSTALL.md) | Requirements, providers, MCP registration, verification, troubleshooting |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Daily flow, freshness and git hooks, layered configuration, exclusions |
+| [docs/STACKS.md](docs/STACKS.md) | Supported stacks and languages |
+| [docs/COMMANDS.md](docs/COMMANDS.md) | Command reference |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, chunk types, the six pillars, pipeline, stack detection |
+| [docs/MCP-TOOLS.md](docs/MCP-TOOLS.md) | The twelve tools, modes and intent catalog |
+| [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) | A planner and its sub-agents: roles, tickets, the cached guide |
+| [docs/BENCHMARK.md](docs/BENCHMARK.md) | Small and free models as executors, with and without the RAG |
+| [docs/AGENT-CONTRACT.md](docs/AGENT-CONTRACT.md) | The contract every agent follows, guarantee markers |
+| [docs/INTERNALS.md](docs/INTERNALS.md) | Hang protection, versioned caches |
+| [docs/ENGRAM.md](docs/ENGRAM.md) | Optional memory across sessions |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | The non-obvious whys, with measurements |
 
----
+## Compatibility
 
-## 🔧 Compatibilidad
+- Python 3.11+ · macOS and Linux
+- MCP clients: Claude Code · Codex · OpenCode · Cursor · Cline · Antigravity
 
-- **Python** 3.11+ · **Node** 18+ · **macOS** (Apple Silicon validado) / **Linux**
-- **Stacks validados con tareas reales**: NestJS · Symfony · Laravel (+ DDD) · Remix · Vue · KrakenD
-- **Stacks que indexa sin validar aún con tareas reales**: Next.js · React Router 7 · React
-  (Vite/CRA) · Angular · Django · Node genérico
-- **Embeddings**: cloud 1536d (ruta A/B) o `nomic-embed-text` 768d local (ruta C)
-- **Clientes MCP**: Claude Code · OpenCode · Codex · Antigravity · Cline · Cursor
+## Contributing
 
----
+Bug reports with a reproducible task are the most valuable contribution. See
+[CONTRIBUTING.md](CONTRIBUTING.md) and, for security issues, [SECURITY.md](SECURITY.md).
 
-## 💡 Por qué existe este RAG
+## License
 
-La mayoría de los agentes llegan ciegos a un proyecto. Tienen que leer todo
-desde cero, inferir estructuras, adivinar dependencias.
-
-Este RAG existe para cambiar eso.
-
-No es un buscador de código. Es el arquitecto senior que ya se sabe cada
-rincón del proyecto — cada dependencia real, cada comunidad del grafo, cada
-tabla que escribe cada método, cada archivo que viola la Regla 500.
-
-La diferencia entre un agente con este RAG y uno sin él:
-
-- **Sin RAG**: llega al proyecto, lee archivos uno por uno, infiere conexiones,
-  propone código con inyecciones incorrectas, toca archivos estables con la
-  misma confianza que archivos que han fallado en producción.
-- **Con RAG**: llega con contexto estructural instantáneo en ~131ms. Sabe qué
-  existe, cómo se conecta realmente (no semánticamente — estructuralmente),
-  dónde está la deuda, qué escribe en qué tabla, qué comunidad del grafo toca
-  cada cambio. Y con `indexed_at`, sabe cuándo confiar ciegamente y cuándo
-  verificar contra el código local.
-
-El RAG no da código. Da contexto. Y con contexto, el código es trivial.
-
-Eso es lo que hace la diferencia entre una herramienta y un cerebro.
-
+[MIT](LICENSE)

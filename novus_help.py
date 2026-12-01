@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Menú de comandos de NOVUS RAG (`novus-rag` / `novus-rag help`), en el idioma configurado."""
 import sys
 
@@ -12,17 +11,32 @@ SECCIONES = [
     (("Uso diario", "Daily use"), [
         ("novus-rag sync", "indexar el proyecto y la rama actuales", "index the current project and branch"),
         ("novus-rag update", "actualizar solo los archivos cambiados", "update only the changed files"),
+        ('novus-rag ask "<tarea>" -p a,b', "dónde cambiar el código para una tarea (lo mismo que ve el agente)",
+         "where to change the code for a task (what the agent sees)"),
+        ("novus-rag review --staged", "revisar compilador y patrones del proyecto (lo que hace el pre-commit)",
+         "check the compiler and the project's patterns (what the pre-commit does)"),
+        ("novus-rag review-checks", "las comprobaciones de la revisión: cuáles están activas y las reglas propias",
+         "the review checks: which are on, and your own rules"),
+        ("novus-rag review-msg <fichero>", "revisar el mensaje de commit contra el estilo del repo (hook commit-msg)",
+         "check a commit message against the repo's style (the commit-msg hook)"),
+        ("novus-rag memory [consulta]", "la memoria del proyecto: tareas, decisiones, convenciones",
+         "the project memory: tasks, decisions, conventions"),
         ("novus-rag relang <ext>", "reprocesar un lenguaje (tras cambiar su extractor)", "reprocess one language (after changing its extractor)"),
         ("novus-rag graph", "rehacer el grafo y sus comunidades", "rebuild the graph and its communities"),
         ("novus-rag watch", "actualizar el índice mientras editas", "keep the index updated while you edit"),
-        ("novus-list", "proyectos, ramas y chunks de la base activa", "projects, branches and chunks in the active base"),
+        ("novus-rag list", "proyectos, ramas y chunks de la base activa", "projects, branches and chunks in the active base"),
     ]),
     (("Configuración", "Configuration"), [
         ("novus-rag status", "configuración efectiva, herramientas y claves", "effective configuration, tools and keys"),
+        ("novus-rag telemetry", "telemetría local del cumplimiento del contrato del RAG", "local telemetry of RAG contract compliance"),
         ("novus-rag init", "asistente: idioma, proveedor, claves, embeddings", "wizard: language, provider, keys, embeddings"),
         ("novus-rag config set <s.clave> <v>", "cambiar un valor (p. ej. output.language en)", "change one value (e.g. output.language en)"),
-        ("novus-rag mcp-config <cliente>", "registro del MCP (claude | codex | opencode)", "MCP registration (claude | codex | opencode)"),
+        ("novus-rag hooks install|status", "hooks de git globales (revisión y reindexado)", "global git hooks (review and re-index)"),
+        ("novus-rag indexed", "¿está indexado este proyecto y rama? (lo usan los hooks)", "is this project and branch indexed? (used by the hooks)"),
+        ("novus-rag mcp-config <cliente>", "registro del MCP (claude, codex, opencode, cursor, cline, antigravity, gemini…)", "MCP registration (claude, codex, opencode, cursor, cline, antigravity, gemini…)"),
         ("novus-rag eval", "tests y evaluaciones (control de regresiones)", "tests and evaluations (regression check)"),
+        ("novus-rag doctor", "verifica el entorno (Python, venvs, repomix, graphify, Ollama, .env)", "check the environment (Python, venvs, repomix, graphify, Ollama, .env)"),
+        ("novus-rag demo", "crea el proyecto demo en /tmp, lo indexa y ejecuta un análisis real (sale con error si falla un paso)", "create the demo project in /tmp, index it and run a real analysis (non-zero exit on failure)"),
     ]),
     (("Mantenimiento", "Maintenance"), [
         ("novus-rag restart", "detener el MCP (se relanza en la próxima consulta)", "stop the MCP (it restarts on the next query)"),
@@ -41,13 +55,13 @@ TEXTOS = {
     "es": {
         "lema": "Tu índice de código y conocimiento",
         "pie": ("Ejecuta los comandos de indexación desde el directorio del proyecto, en la rama que quieras\n"
-                "indexar. Configuración: ~/.novus/config.toml (idioma: [output] language = \"es\" | \"en\")."),
+                "indexar. Configuración: ~/.novus-rag/config.toml (idioma: [output] language = \"es\" | \"en\")."),
         "uso": "Uso: novus-rag [comando]   ·   novus-rag <comando> --help",
     },
     "en": {
         "lema": "Your code and knowledge index",
         "pie": ("Run the indexing commands from the project directory, on the branch you want to index.\n"
-                "Configuration: ~/.novus/config.toml (language: [output] language = \"es\" | \"en\")."),
+                "Configuration: ~/.novus-rag/config.toml (language: [output] language = \"es\" | \"en\")."),
         "uso": "Usage: novus-rag [command]   ·   novus-rag <command> --help",
     },
 }

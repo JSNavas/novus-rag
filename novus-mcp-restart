@@ -17,6 +17,6 @@ if [[ -z "$_pids" ]]; then
   exit 0
 fi
 print -r -- "matando: $_pids"
-kill $_pids
+kill ${(f)_pids}   # zsh does not word-split: one pid per line
 sleep 1
 print -r -- "vivos ahora: $(pgrep -f novus_mcp.py | tr '\n' ' ')"

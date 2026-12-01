@@ -1,352 +1,325 @@
-[← Volver al README](../README.md)
+[← Back to README](../README.md)
 
-# 📜 Contrato del agente y uso del RAG
+# 📜 The agent contract and how to use the RAG
 
-El contrato que gobierna a los agentes (canales MCP, bloques literales, marcas de garantía) y la guía práctica de uso: intents, scoring y pipeline de consulta.
+The contract that governs agents (MCP channels, literal blocks, guarantee markers) and the
+practical guide: intents, scoring and the query pipeline.
 
-## 📜 El contrato del agente (`novus_rules.py`)
+## 📜 The agent contract (`novus_rules.py`)
 
-Las reglas que gobiernan el uso del RAG **son la mitad del producto**: sin
-ellas el agente recibe cinco herramientas y sigue leyendo archivos a mano.
-Viven en `novus_rules.py` y viajan **dentro del MCP**, así que funcionan igual
-en Claude Code, Cursor, Cline, Codex o una flota de subagentes.
+The rules that govern how the RAG is used **are half of the product**: without them the agent gets
+a set of tools and keeps reading files by hand. They live in `novus_rules.py` and travel **inside
+the MCP**, so they work the same in Claude Code, Cursor, Cline, Codex or a fleet of subagents.
 
-### Lo que el cliente hace realmente con un MCP (medido)
+### What a client really does with an MCP (measured)
 
-Esto no es teoría: son mediciones contra **Claude Code 2.1.314**, comparando
-`input + cache` de `claude --print --output-format json` con y sin servidor.
+Measured against Claude Code, comparing `input + cache` of `claude --print --output-format json`
+with and without the server:
 
-| Qué se midió | Coste |
+| What was measured | Cost |
 |---|---|
-| Stub con 1 tool y `instructions` vacío | +32 tokens |
-| Stub con los **4 docstrings reales** (5.457 chars), sin `instructions` | **+65 tokens** |
-| Stub con `instructions` de 45 KB | +1.887 tokens |
+| Stub with 1 tool and empty `instructions` | +32 tokens |
+| Stub with the **real docstrings** (5,457 chars), no `instructions` | **+65 tokens** |
+| Stub with 45 KB of `instructions` | +1,887 tokens |
 
-Dos conclusiones que cambian el diseño:
+Two conclusions that change the design:
 
-1. **Los esquemas de las tools van diferidos.** 5.457 chars de docstrings
-   cuestan 65 tokens: solo viajan los *nombres*. El esquema (y por tanto las
-   reglas que lleve el docstring) llega cuando el agente carga la tool, no
-   antes. Es buen sitio para reglas *de esa tool*, no para el contrato.
-2. **`instructions` se ingiere, pero truncado a ~4.100 chars.** Curva medida
-   con el propio contrato: 2.000 chars → 811 tokens · 4.000 → 1.514 ·
-   8.000 → 1.542 · 45.086 → 1.546. Satura.
+1. **Tool schemas are deferred.** 5,457 chars of docstrings cost 65 tokens: only the *names*
+   travel. The schema (and any rules in the docstring) arrives when the agent loads the tool. A
+   good place for rules *of that tool*, not for the contract.
+2. **`instructions` is ingested, but truncated at ~4,100 chars.** Measured curve: 2,000 chars →
+   811 tokens · 4,000 → 1,514 · 8,000 → 1,542 · 45,086 → 1,546. It saturates.
 
-Mandar los 45 KB por ahí entregaba **88 de 796 líneas (9%)** y se perdía en
-silencio lo esencial: la regla del filesystem, Ronda 2 y el compiler-in-the-loop.
+Sending 45 KB that way delivered **88 of 796 lines (9%)** and silently dropped the essentials: the
+filesystem rule, Round 2 and compiler-in-the-loop.
 
-### Los tres canales, ya con el reparto correcto
+### The three channels
 
-| Canal | Qué lleva | Límite |
+| Channel | What it carries | Limit |
 |---|---|---|
-| `instructions` del `initialize` | `CORE_CONTRACT` — 2.808 chars: filesystem vs RAG, qué tool usar, keywords de intent, subagentes, serie-no-paralelo | ~4.100 chars, por eso el núcleo cabe entero |
-| Tool `novus_contract(section=None)` | `AGENT_CONTRACT` — las 802 líneas completas, o una sección suelta | Ninguno: viaja en el cuerpo de una respuesta |
-| `TOOL_DIRECTIVE` | Pie de cada respuesta del RAG, 515 chars | El único que el modelo no puede no leer |
+| `instructions` of `initialize` | `CORE_CONTRACT` — ~2,800 chars: filesystem vs RAG, which tool to use, intent keywords, subagents, serial-not-parallel | ~4,100 chars, so the core fits whole |
+| Tool `novus_rag_contract(section=None)` | `AGENT_CONTRACT` — the full contract, or a single section | None: it travels in the body of an answer |
+| `TOOL_DIRECTIVE` | Footer of every RAG answer, ~500 chars | The one channel the model cannot skip |
 
-El pie se añade con un decorador (`_with_directive`) **debajo** de `@mcp.tool()`
-y con `functools.wraps`, para que FastMCP siga leyendo la firma y el docstring
-reales al construir el esquema.
+The footer is added by a decorator (`_with_directive`) **below** `@mcp.tool()` with
+`functools.wraps`, so FastMCP still reads the real signature and docstring when it builds the
+schema.
 
-### Subagentes y flotas (Task/Agent, equipos de roles)
+### Subagents and fleets
 
-El contrato ya **no prohíbe** delegar: prohíbe delegar el RAG a un agente que
-no lo haya leído. La regla es una sola, igual para el agente principal y para
-cualquier subagente:
+The contract does **not forbid** delegating: it forbids delegating the RAG to an agent that has not
+read it. One rule, the same for the main agent and any subagent:
 
-> Antes de la primera llamada a `search_novus_knowledge` / `analyze_feature`,
-> llamá `novus_contract()` y seguí lo que diga.
+> Before the first call to `search_novus_knowledge` / `analyze_feature`, call `novus_rag_contract()`
+> and follow what it says.
 
-Funciona con contexto corto: `novus_contract(section="COMPILER-IN-THE-LOOP")`
-devuelve esa sección y nada más (verificado con un agente Haiku: 67 líneas).
-Un nombre que no existe devuelve el índice de las 29 secciones.
+It works with short contexts: `novus_rag_contract(section="COMPILER-IN-THE-LOOP")` returns that section
+and nothing else. An unknown name returns the index of sections.
 
-Coste real de conectar el servidor a un agente que **no** va a usar el RAG:
-**~1.024 tokens** (núcleo + nombres de las 5 tools). Si aun así sobra, no lo
-quites con `--disallowedTools` —eso bloquea la llamada, no la conexión, y el
-contexto se paga igual—: dale a ese agente un `--mcp-config` propio sin
-`novus-rag`, con `--strict-mcp-config`.
+The real cost of connecting the server to an agent that will **not** use the RAG is about **1,000
+tokens** (core + tool names). If even that is too much, do not remove it with
+`--disallowedTools` (that blocks the call, not the connection, and the context is paid anyway): give
+that agent its own `--mcp-config` without `novus-rag`, with `--strict-mcp-config`.
 
-### No se genera ningún `CLAUDE.md`
+### No `CLAUDE.md` is generated
 
-`novus-rag sync` **no escribe** un `CLAUDE.md` en los proyectos. Para cambiar o
-añadir reglas: **se edita `novus_rules.py` y ya** — si lo que añades es una
-regla dura que todo agente debe conocer sin pedirla, va al `CORE_CONTRACT`
-respetando el tope; si es procedimiento de detalle, al `AGENT_CONTRACT`.
+`novus-rag sync` **does not write** a `CLAUDE.md` into your projects. To change or add rules, edit
+`novus_rules.py`: a hard rule every agent must know without asking goes into `CORE_CONTRACT`
+(respecting the limit); detailed procedure goes into `AGENT_CONTRACT`.
 
-`novus-rag clean` ya no borra el `CLAUDE.md`: si el proyecto tiene uno, se respeta.
-
-> Un `CLAUDE.md` escrito a mano con reglas **propias de ese repo** sigue siendo
-> perfectamente válido y conviven sin pisarse.
+> A hand-written `CLAUDE.md` with rules **specific to that repo** is still perfectly valid; both
+> live together.
 
 ---
 
-## 🧱 Bloques literales: lo que NO pasa por el summarizer
+## 🧱 Literal blocks: what does NOT go through the summarizer
 
-Tres partes de la respuesta se emiten **tal cual desde el índice**, sin que el
-LLM las toque:
+Three parts of the answer are emitted **as they are in the index**, untouched by the LLM:
 
-| Bloque | Qué trae |
+| Block | What it contains |
 |---|---|
-| 🗄️ `ESQUEMA Y ESCRITURAS` | DDL con columnas, tipos, PRIMARY KEY (compuesta incluida) y FKs, más las sentencias SQL reales (`INSERT INTO note_tags (note_id, tag_id) VALUES (?, ?)`) |
-| 🛣️ `RUTAS EN ORDEN DE DECLARACIÓN` | Cada endpoint con verbo, path, `fichero:línea`, **la línea literal** (`router.post('/', (req, res) => {`), el handler al que llama y el comentario que lo precede |
-| 🔏 `SUPERFICIE DE LOS FICHEROS` | Firmas por fichero, interfaces incluidas — las props de un componente, que es lo que hace falta para tocarlo |
+| 🗄️ `SCHEMA AND WRITES` | DDL with columns, types, PRIMARY KEY (composite included) and FKs, plus the real SQL statements (`INSERT INTO note_tags (note_id, tag_id) VALUES (?, ?)`) |
+| 🛣️ `ROUTES IN DECLARATION ORDER` | Each endpoint with verb, path, `file:line`, **the literal line** (`router.post('/', (req, res) => {`), the handler it calls and the comment above it |
+| 🔏 `FILE SURFACE` | Signatures per file, interfaces included — a component's props, which is what you need to touch it |
 
-**Por qué no pasan por el summarizer.** Porque medimos que no sobreviven.
-Con la lista de rutas en su contexto y la instrucción explícita de no
-resumirla, el summarizer devolvía **4 de 17**: filtra por relevancia. Y el
-`PRIMARY KEY` compuesto de `note_tags` desapareció entre dos versiones sin
-que cambiara nada del índice. Una lista de hechos no es una síntesis: va
-literal o no llega.
+**Why they skip the summarizer:** because we measured that they do not survive it. With the route
+list in its context and an explicit instruction not to summarize it, the summarizer returned **4 of
+17**: it filters by relevance. A composite `PRIMARY KEY` disappeared between two versions without
+any change in the index. A list of facts is not a synthesis: it goes literal or it does not arrive.
 
-### La regla que ordena todo esto
+### The rule behind all of this
 
-> **Cada cosa que quitas de la respuesta y al agente le hace falta reaparece
-> como una lectura de fichero.**
+> **Everything you remove from the answer that the agent needs comes back as a file read.**
 
-Es la métrica que importa, y es barata de medir: cuenta las lecturas de
-código en la traza. Un recorte que baja 7 KB la respuesta y añade un `sed` a
-un fichero no es un ahorro. Pasó, está medido, y por eso los datos duros van
-literales y lo que se recorta es prosa:
+It is the metric that matters, and it is cheap to measure: count the code reads in the trace. A cut
+that saves 7 KB of answer and adds a `sed` on a file is not a saving. So hard facts go literal and
+what gets trimmed is prose:
 
-| | Antes | Después |
+| | Before | After |
 |---|---|---|
-| Catálogo de convenciones repetido entero | 2.940 chars | 1.026 |
-| Flujo narrado en ASCII | 11.016 | 1.843 |
-| Respuesta completa de `analyze_feature` | 37.584 | ~25.000 |
-| Lecturas de código del agente en la tarea | 3 | **0** |
+| Conventions catalog repeated in full | 2,940 chars | 1,026 |
+| Flow narrated in ASCII | 11,016 | 1,843 |
+| Full `analyze_feature` answer | 37,584 | ~25,000 |
+| Agent code reads in the task | 3 | **0** |
 
-> ⚠️ Al medir un cambio que afecta a QUÉ entra en la respuesta, **sube la
-> versión en `_version.py`**. Sin el bump, las mediciones salen idénticas al
-> carácter porque son respuestas cacheadas — pasó tres veces en una tarde.
+> ⚠️ When you measure a change that affects WHAT goes into the answer, **bump the version in
+> `_version.py`**. Without it, the measurements are identical to the character because they are
+> cached answers.
 
 ---
 
-### 📖 Guía de uso para agentes — cómo usar el RAG correctamente
+## 📖 Usage guide for agents
 
-#### Auto-detección de tipo por keywords (cuando `type_filter="auto"`)
+### Type auto-detection by keywords (`type_filter="auto"`)
 
-El MCP infiere el tipo automáticamente si la query contiene estas palabras:
-
-| Keywords en la query | Tipo inferido |
+| Keywords in the query | Inferred type |
 |---|---|
-| `firma` / `signature` / `return type` / `contract` / `interface` / `dto` | `contract` |
-| `constructor` / `inject` / `inyecta` / `depends on` / `dependencia` / `deps` | `dependencies` |
-| `deuda` / `debt` / `regla 500` / `god service` / `líneas` / `lines` | `health` |
-| `tabla` / `table` / `escribe` / `writes` / `columna` / `db` / `save` / `update` | `db_impact` |
-| `comunidad` / `community` / `community_id` / `módulo` / `arch` / `flujo` / `flow` | `architecture` |
-| `regla` / `business rule` / `fórmula` / `PRD` / `comisión` | `business_rule` |
-| Query con keywords de múltiples tipos | sin filtro (busca en todo) |
-| Sin match | sin filtro (busca en todo) |
+| `signature` / `return type` / `contract` / `interface` / `dto` | `contract` |
+| `constructor` / `inject` / `depends on` / `deps` | `dependencies` |
+| `debt` / `500 lines` / `god service` / `lines` | `health` |
+| `table` / `writes` / `column` / `db` / `save` / `update` | `db_impact` |
+| `community` / `community_id` / `module` / `arch` / `flow` | `architecture` |
+| `rule` / `business rule` / `formula` / `PRD` / `fee` | `business_rule` |
+| Keywords of several types, or no match | no filter (searches everything) |
 
-**Cuándo confiar en `auto` vs forzar el tipo:**
-- ✅ **Confía en `auto`** cuando tu query contiene las keywords de dominio en inglés.
-- ⚠️ **Fuerza el tipo** cuando la query es semántica/conceptual y NO contiene esas keywords.
-  - Ejemplo: `"¿qué depende de OrderStatusService?"` → fuerza `type_filter="dependencies"` (no contiene `"inject"`).
-  - Ejemplo: `"providers del AutomaticPaymentsQueueModule"` → fuerza `type_filter="dependencies"` (módulos no tienen keywords de inyección).
+**When to trust `auto` and when to force the type:**
+- ✅ **Trust `auto`** when your query contains the domain keywords in English.
+- ⚠️ **Force the type** when the query is conceptual and has none of them.
+  - `"what depends on OrderStatusService?"` → force `type_filter="dependencies"` (no `inject`).
+  - `"providers of PaymentsQueueModule"` → force `type_filter="dependencies"` (modules have no
+    injection keywords).
 
-#### Tabla de referencia rápida — cuándo forzar cada tipo
+### Quick reference — when to force each type
 
-| Necesito saber... | type_filter | Cuándo forzarlo |
+| I need to know… | type_filter | When to force it |
 |---|---|---|
-| Rol de comunidades/módulos, community_id del grafo | `"architecture"` | Siempre en la call 1 de la ronda inicial |
-| Qué inyecta una clase en el constructor | `"dependencies"` | Query sin palabras `inject/constructor` |
-| Qué providers/imports tiene un `*.module.ts` | `"dependencies"` | Siempre — módulos no tienen keywords de inyección |
-| Firma de métodos, parámetros, tipo de retorno | `"contract"` | Query sin `firma/signature/return type` |
-| Cuerpo completo de un método, lógica interna | `"code"` | Query semántica sin nombre exacto del método |
-| Resumen de responsabilidad de un archivo | `"summary"` | Rara vez — `auto` lo resuelve |
-| Patrones de naming, convenciones del proyecto | `"conventions"` | El MCP lo inyecta automáticamente siempre |
-| Tablas DB, métodos que escriben, columnas afectadas | `"db_impact"` | Query sin `tabla/table/save/update` |
-| Deuda técnica, God Services, Regla 500 | `"health"` | Query sin `deuda/debt/líneas/lines` |
-| Regla de negocio del PRD (B-LOGIC.md) | `"business_rule"` | Para auditorías código↔negocio |
-| Exploración amplia de un flujo completo | `"all"` o sin filtro | Consultas multi-dominio |
+| Role of communities/modules, graph community_id | `"architecture"` | Always in the first call |
+| What a class injects in its constructor | `"dependencies"` | Query without `inject/constructor` |
+| Providers/imports of a `*.module.ts` | `"dependencies"` | Always |
+| Method signatures, parameters, return type | `"contract"` | Query without `signature/return type` |
+| Full body of a method | `"code"` | Conceptual query without the exact method name |
+| Project naming and conventions | `"conventions"` | The MCP always injects them |
+| DB tables, writing methods, columns | `"db_impact"` | Query without `table/save/update` |
+| Technical debt, god services | `"health"` | Query without `debt/lines` |
+| Business rules from the project's docs | `"business_rule"` | For code ↔ business audits |
+| Broad exploration of a full flow | `"all"` or none | Multi-domain questions |
 
-#### Pipeline de consulta recomendado para agentes
+### Recommended query pipeline
 
-**Caso 0 — tarea del tablero (ticket real, en lenguaje natural):**
-
-```python
-analyze_implementation_task("<texto del ticket>", projects=[...])  # plan de cambio con evidencia
-# ... editar ...
-review_change(["src/.../archivo.ts", ...])                          # antes de subir
-verify_file("src/.../archivo.ts")                                    # compila / lint
-```
-
-**Caso A — tarea de feature completa (≥2 secciones del catálogo):**
+**Case 0 — a real ticket, in natural language:**
 
 ```python
-analyze_feature("<nombre>")  # UNA call, 7 secciones en paralelo (~35s interno)
+project_memory()                                              # new chat: where we left it (Engram)
+analyze_implementation_task("<ticket text>", projects=[...])  # change plan with evidence (+ 🧠 memory, ⛔ stops)
+# ... edit ...
+review_change(["src/.../file.ts", ...])                        # compiler + naming pattern + rules, after every edit
+remember(kind="task", title="<the task>", status="done")       # keep the memory true
 ```
 
-Resultado: el agente recibe business + conventions + architecture + deps +
-snippets en un solo reporte y puede empezar a implementar sin más queries
-(verificado en benchmarks: cero Ronda 2, cero filesystem).
+The git `pre-commit` runs the same review on the changed lines, whatever agent commits.
 
-> Engram en paralelo SÍ permitido: `mem_search #[Proyecto]` puede ir junto con
-> la call a `analyze_feature` (es otro servidor MCP, no compite por el stdio
-> del MCP novus-rag).
+**Case A — full feature task (≥2 sections of the catalog):**
 
-**Caso B — query puntual (1 sola sección, sin contexto adicional):**
+```python
+analyze_feature("<name>")  # ONE call, 7 sections in parallel
+```
 
-Aplica solo cuando el agente sabe que necesita EXACTAMENTE una sección. En
-ese caso usa `search_novus_knowledge` con su intent en la query.
+The agent gets business + conventions + architecture + deps + snippets in one report and can start
+implementing without more queries.
 
-**Ronda 1 (puntual) — SERIE OBLIGATORIA (una RAG call a la vez):**
+> Engram in parallel IS allowed: `mem_search #[Project]` can go together with `analyze_feature`
+> (it is another MCP server; it does not compete for the novus-rag stdio).
+
+**Case B — a single question (exactly one section):** use `search_novus_knowledge` with the intent
+in the query.
+
+**Round 1 — one that depends on another goes after it; independent ones may go together:**
 ```
 search_novus_knowledge(
-  query="show me the snippet of NombreClase.metodo",  # keyword intent obligatoria
+  query="show me the snippet of ClassName.method",  # intent keyword required
   type_filter="auto"
 )
-→ Esperar respuesta. Emitir texto al usuario (respiro) antes de la siguiente.
+→ Wait for the answer. Write to the user before the next call.
 ```
 
-**Ronda 2 — solo si Ronda 1 puntual dejó gap específico:**
+**Round 2 — only if Round 1 left a specific gap:**
 ```
 search_novus_knowledge(
-  query="[NombreClase] constructor inject dependencies",
+  query="[ClassName] constructor inject dependencies",
   type_filter="dependencies"
 )
-→ Un GAP de inyección solo es válido si esta búsqueda tampoco retorna el chunk.
+→ An injection GAP is only valid if this search does not return the chunk either.
 ```
 
-> **Ronda 2 NO aplica después de `analyze_feature`**. La macro ya ejecutó las 5
-> subqueries con intent estricto interno; si una sección vino vacía, es GAP
-> real (no falta búsqueda).
+> **Round 2 does NOT apply after `analyze_feature`**: the macro already ran its subqueries with
+> strict intents; an empty section is a real gap.
 
-> **Regla anti-gap falso**: Nunca declarar un GAP de inyección sin haber lanzado
-> una Ronda 2 con `type_filter="dependencies"`. El 90% de los gaps de inyección
-> son falsos negativos por queries sin keywords de constructor.
+> **No false gaps:** never declare an injection GAP without a Round 2 with
+> `type_filter="dependencies"`. Most injection gaps are false negatives from queries without
+> constructor keywords.
 
-**Anti-patrón explícito (DEPRECADO desde V11.9.42):**
+**Explicit anti-pattern:**
 
 ```
-❌ MAL — pipeline serial viejo (5 calls en serie, ~110s, +30% tokens):
+❌ WRONG — old serial pipeline (5 calls in a row):
 1. search_novus_knowledge("conventions of X")
 2. search_novus_knowledge("business rule X")
 3. search_novus_knowledge("architecture of X")
 4. search_novus_knowledge("deps of X")
 5. search_novus_knowledge("snippet of X")
 
-✅ BIEN — macro paralela (1 call, ~20s):
+✅ RIGHT — parallel macro (1 call):
 analyze_feature("X")
 ```
 
-#### Fallback automático del MCP
+### Automatic fallback
 
-Si con el `type_filter` especificado se obtienen < 5 resultados, el MCP amplía
-automáticamente a búsqueda general sin filtro. No es necesario hacer nada — el
-agente lo recibe como si hubiera buscado sin filtro.
+If the given `type_filter` yields fewer than 5 results, the MCP widens to an unfiltered search on
+its own.
 
-#### Sistema de scoring del triaje (1-5)
+### Triage scoring (1-5)
 
-| Score | Criterio |
+| Score | Criterion |
 |---|---|
-| 5 | Identidad total — método exacto, CONTRACT/DEPS/DB_IMPACT del elemento pedido |
-| 4 | Vínculo directo — lógica que consume el contrato, o ARCH MAP cuyos MEMBERS contienen archivos de la query |
-| 3 | Mapa necesario — INTENT/ARCH MAP relevante, DEBT de archivo involucrado |
-| 2 | Contexto débil — metadatos de archivos periféricos (`architecture` y `dependencies` pasan con score ≥ 2) |
-| 1 | Ruido — boilerplate, archivos de otro proyecto, sin relación semántica |
+| 5 | Exact identity — the requested method, its CONTRACT/DEPS/DB_IMPACT |
+| 4 | Direct link — logic that consumes the contract, or an ARCH MAP whose MEMBERS contain the query's files |
+| 3 | Necessary map — relevant INTENT/ARCH MAP, DEBT of an involved file |
+| 2 | Weak context — metadata of peripheral files (`architecture` and `dependencies` pass with ≥ 2) |
+| 1 | Noise — boilerplate, files of another project |
 
-Solo pasan al contexto final los chunks con score ≥ 3. Excepción: `architecture`
-y `dependencies` pasan con score ≥ 2 para no perder contexto estructural.
+Only chunks with score ≥ 3 reach the final context, except `architecture` and `dependencies`, which
+pass with ≥ 2 so structural context is not lost.
 
-#### Pipeline interno de búsqueda
-
-```
-query → detect_type_hint() → filtro tipo en LanceDB
-      → get_embedding_async() [AsyncOpenAI, no bloquea event loop]
-      → asyncio.gather() lanza en paralelo:
-          · arch chunks:    vectorial WHERE type='architecture' (top 30)
-          · vector_results: vectorial WHERE type != 'architecture' (top 45)
-          · fts_results:    FTS     WHERE type != 'architecture' (top 45)
-          · conv_chunks:    vectorial WHERE type='conventions' (top 1) — SIEMPRE
-      → fallback a búsqueda general si < 5 resultados (en parallel gather)
-      → asyncio.gather() lanza en paralelo:
-          · triage (Gemini Flash Lite, semáforo 40, timeout 5s) — IO-bound
-          · arch scoring (member match exacto contra filenames) — CPU en executor
-      → conventions prepended en posición 0 si no llegó por vector
-      → Conflict Detector: cruces de comunidad sin EXTERNAL_DEP + violaciones de convención
-      → ordenar por prioridad: conventions > arch > contract > deps > db_impact > health > code > summary
-      → summarize_with_api_async() [AsyncOpenAI, no bloquea event loop]
-      → auto-inject business rules (P3.x) — anexa al final si aplica
-      → respuesta: 🚨 CONFLICT (si aplica) + COMUNIDADES + MATRIZ + SNIPPETS + DB + GAPS + 🧠 BUSINESS
-```
-
-#### Estructura de respuesta del summarizer
+### Internal search pipeline
 
 ```
-### 🕸️ COMUNIDADES DEL GRAFO
-community_id=12 → MEMBERS: [...] → Orquestación del payout
-community_id=7  → MEMBERS: [...] → Proveedor externo
+query → detect_type_hint() → type filter in LanceDB
+      → embedding (async)
+      → in parallel:
+          · arch chunks:    vector WHERE type='architecture' (top 30)
+          · vector_results: vector WHERE type != 'architecture' (top 45)
+          · fts_results:    full-text WHERE type != 'architecture' (top 45)
+          · conv_chunks:    vector WHERE type='conventions' (top 1) — ALWAYS
+      → general search fallback if < 5 results
+      → in parallel:
+          · triage (fast LLM, bounded concurrency and timeout)
+          · arch scoring (exact member match against file names)
+      → conventions first if they did not arrive by vector
+      → conflict detector: community crossings without EXTERNAL_DEP + convention violations
+      → order: conventions > arch > contract > deps > db_impact > health > code > summary
+      → summarizer
+      → auto-inject business rules when it applies
+      → answer: 🚨 CONFLICT (if any) + COMMUNITIES + MATRIX + SNIPPETS + DB + GAPS + 🧠 BUSINESS
+```
 
-### 🔍 URL DE GUIA
-### 🔍 URL DE IMPLEMENTACION
-### ⚙️ MATRIZ TÉCNICA
+### Summarizer answer structure
+
+```
+### 🕸️ GRAPH COMMUNITIES
+community_id=12 → MEMBERS: [...] → Payout orchestration
+community_id=7  → MEMBERS: [...] → External provider
+
+### 🔍 GUIDE URL
+### 🔍 IMPLEMENTATION URL
+### ⚙️ TECHNICAL MATRIX
 ### 📦 SNIPPETS
-### 🗄️ TABLAS DB
+### 🗄️ DB TABLES
 ### ⚠️ GAPS
-### 🧠 BUSINESS RULES RELACIONADAS (si auto-inject aplica)
+### 🧠 RELATED BUSINESS RULES (when auto-inject applies)
 ```
 
-> **Regla 9 del Summarizer**: Si el contexto contiene chunks `ARCH MAP: community_id=`, TODOS los `community_id` numéricos se listan explícitamente. Nunca omitidos.
-> **Regla 10 del Summarizer**: Si el contexto contiene chunks `DEPS: X depends on [...]`, se usan para resolver si la interacción entre dos servicios es DIRECTA (X inyecta Y en constructor) o INDIRECTA (X → Z → Y). Si el chunk DEPS no está, se declara GAP explícito.
+> **Summarizer rule 9**: if the context has `ARCH MAP: community_id=` chunks, EVERY numeric
+> `community_id` is listed explicitly. Never omitted.
+> **Summarizer rule 10**: if the context has `DEPS: X depends on [...]` chunks, they decide whether
+> two services interact DIRECTLY (X injects Y in its constructor) or INDIRECTLY (X → Z → Y). Without
+> the DEPS chunk, an explicit GAP is declared.
 
-#### Formato de chunks de arquitectura
+### Architecture chunk format
 
 ```
 ARCH MAP: community_id=12
-MEMBERS: completeOrder [src/orders/orders-status.service.ts:142], PaymentService [src/payments/payment.service.ts:8], order-payments.service.ts, order-manage.repository.ts, ...
+MEMBERS: completeOrder [src/orders/orders-status.service.ts:142], PaymentService [src/payments/payment.service.ts:8], order-payments.service.ts, ...
 EXTERNAL_DEPS: payout.service.ts -> payout-provider.service.ts (community 7)
-SUMMARY: Este módulo orquesta el ciclo de vida del payout automático...
+SUMMARY: This module orchestrates the automatic payout lifecycle...
 ```
 
-> Cada miembro que el indexer pudo cruzar con su AST trae `[path:line]`. Si el
-> símbolo no se localizó (arrow fn asignada a const, alias, nodo del grafo que
-> es un archivo) se emite tal cual el label original. El `[path:line]` es
-> **información de ubicación**, no autorización para `Read` — la regla 1.2
-> (filesystem solo para mutación) prohíbe `Read`/`grep` para entender código.
-> Para ver el cuerpo del método, lanzar `intent=snippets` al RAG.
+> Each member the indexer could match with its AST carries `[path:line]`. That is **location
+> information**, not permission to `Read`: the filesystem is for mutation only. To see a method's
+> body, query the RAG with `intent=snippets`.
 
 ---
 
-## 🛡️ Qué garantiza una respuesta (y qué no)
+## 🛡️ What an answer guarantees (and what it does not)
 
-El RAG puede equivocarse. Lo que **no** puede hacer es equivocarse **en
-silencio**: cada cosa que una respuesta no sostiene va marcada en el sitio, no
-en una nota al pie. Esta es la tabla de marcas y qué hacer con cada una.
+The RAG can be wrong. What it cannot do is be wrong **silently**: everything an answer does not
+support is marked in place, not in a footnote.
 
-| Marca | Qué significa | Qué hacer |
+| Marker | Meaning | What to do |
 |---|---|---|
-| ✅ **RAG FRESCO** | El `commit_sha` indexado es el tip de la rama. El índice describe la realidad commiteada. | Fiarse. No cotejar contra el disco. |
-| ✅ **RAG FRESCO + ✏️ ficheros** | El índice está al día; lo que cambió es tu copia **sin commitear**. | Releer SOLO esos ficheros antes de editarlos. |
-| 🌿 **OTRA RAMA** | Estás en una rama distinta de la indexada. La respuesta describe la indexada y es fiel a ella. | Usarla como referencia. No hace falta indexar tu rama. |
-| ⛔ **No hay respuesta** | El tip de la rama se movió (merge/pull/commit) y la reindexación no llegó. | `novus-rag sync` si fue un merge, `novus-rag update` si solo ficheros. **No** es permiso para ir al filesystem. |
-| ⚠️ **[DESMENTIDO POR EL ÍNDICE]** | Una sección declaró ausente algo que el índice **sí** tiene. Cada subquery ve su propio contexto; la macro las pega. | Ignorar el GAP: la marca dice dónde está la prueba. |
-| ⚠️ **[FIRMA INCOMPLETA]** | La firma publicada (chunk `contract`) no coincide con el cuerpo real (chunk `code`). | Usar la firma de la marca, no la de la superficie. |
-| ⚠️ **[CÓDIGO DEL MODELO, NO DEL ÍNDICE]** | Ese bloque **no** lleva puntero a 📎 CUERPOS LITERALES: lo escribió el LLM. | **No copiarlo.** Pedirlo con la query que la propia marca da. |
-| ⚠️ **[PUNTERO DESCARTADO]** | Un `[CUERPO LITERAL → path:line]` que no corresponde a ningún literal adjunto. | Pedir el cuerpo por nombre. El `path:line` era inventado. |
-| ⚠️ **[RESPUESTA CORTADA POR PRESUPUESTO]** | El summarizer agotó sus tokens; la sección acaba a media frase. | Lo que falta **no** es un hueco del índice: pedir esa parte acotada. |
-| ⚠️ **convenciones no indexadas** | El proyecto no tiene chunk `conventions` (Pillar 5). Lo que sigue lo **dedujo** el modelo del código. | `novus-rag sync`. Y no tomarlo por el catálogo real. |
+| ✅ **FRESH RAG** | The indexed `commit_sha` is the branch tip. The index describes committed reality. | Trust it. No need to check the disk. |
+| ✅ **FRESH RAG + ✏️ files** | The index is up to date; what changed is your **uncommitted** copy. | Re-read ONLY those files before editing them. |
+| 🌿 **OTHER BRANCH** | You are on a different branch than the indexed one. The answer describes the indexed one faithfully. | Use it as a reference. |
+| ⛔ **No answer** | The branch tip moved (merge/pull/commit) and re-indexing did not happen. | `novus-rag sync` after a merge, `novus-rag update` for file changes. This is **not** permission to go to the filesystem. |
+| ⚠️ **[CONTRADICTED BY THE INDEX]** | A section declared missing something the index **does** have. | Ignore the gap: the marker says where the proof is. |
+| ⚠️ **[INCOMPLETE SIGNATURE]** | The published signature (`contract`) does not match the real body (`code`). | Use the marker's signature. |
+| ⚠️ **[MODEL CODE, NOT FROM THE INDEX]** | That block has **no** pointer to 📎 LITERAL BODIES: the LLM wrote it. | **Do not copy it.** Ask for it with the query the marker gives. |
+| ⚠️ **[POINTER DISCARDED]** | A `[LITERAL BODY → path:line]` that matches no attached literal. | Ask for the body by name. The `path:line` was invented. |
+| ⚠️ **[ANSWER CUT BY BUDGET]** | The summarizer ran out of tokens; the section ends mid-sentence. | What is missing is **not** a gap in the index: ask for that part. |
+| ⚠️ **conventions not indexed** | The project has no `conventions` chunk (Pillar 5). What follows was **inferred** by the model. | `novus-rag sync`, and do not take it as the real catalog. |
 
-**La regla que ordena todo esto:** *la única prueba de procedencia es el
-puntero.* Un cuerpo viene del índice si —y solo si— lleva
-`[CUERPO LITERAL → path:line]`. Que el símbolo esté rescatado no basta: la
-sustitución se salta a propósito cuando las llaves no cuadran, y entonces lo
-que se ve es prosa del LLM. Todo fence sin puntero va marcado, tenga símbolo
-reconocible o sea un fragmento suelto.
+**The rule:** *the only proof of origin is the pointer.* A body comes from the index if and only if
+it carries `[LITERAL BODY → path:line]`. Every code fence without a pointer is marked.
 
-**La cabecera lleva huella del build** (`V11.9.83+5a71a3b`): los 7 primeros del
-md5 del módulo. El número de versión sube al cerrar, no en cada arreglo, así
-que sin la huella dos respuestas de código distinto se ven iguales — y
-comparar pasadas es como se prueba esto.
+**The header carries a build fingerprint** (`V11.9.126+5a71a3b`): the first 7 characters of the
+module's md5. The version number goes up at release, not on every fix, so without the fingerprint
+two answers from different code look the same.
 
-**Lo que NO está garantizado**, dicho claro:
+**What is NOT guaranteed:**
 
-- **Qué items concretos nombra la prosa varía entre llamadas.** El catálogo de
-  convenciones siempre está (va literal); qué ejemplos específicos de la
-  feature cita la sección de arriba depende de qué recuperó esa subquery.
-- **Los GAPs acotados a un artefacto** (*"no aparece en el DDL, no es
-  columna"*) **no se desmienten**, porque suelen ser ciertos. Solo se
-  desmiente la negación general.
-- **El `Lanzar:` que el modelo escribe en su prosa** puede repetirse entre dos
-  temas distintos: lo redacta él, no el motor.
-
+- **Which specific items the prose names varies between calls.** The conventions catalog is
+  always there (it is literal); which examples of the feature the section cites depends on what
+  that subquery retrieved.
+- **Gaps scoped to one artifact** ("not in the DDL, not a column") **are not contradicted**,
+  because they are usually true. Only the general denial is.
+- **The `Run:` that the model writes in its prose** may repeat between two topics: the model wrote
+  it, not the engine.

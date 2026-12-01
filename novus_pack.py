@@ -14,7 +14,10 @@ import json
 import os
 import re
 import subprocess
-from i18n import print_i18n as print  # noqa: E402,A001 — mensajes en el idioma configurado
+
+from i18n import (
+    print_i18n as print,
+)
 
 # Exclusiones por defecto (genéricas: valen para cualquier proyecto). Cada usuario, empresa
 # (workspace) o proyecto las ajusta en su config: `[pack] ignore_extra / ignore_remove / ignore`.
@@ -263,6 +266,10 @@ def _hay_markdown(raiz: str) -> bool:
     return False
 
 
+# Folders where a project defines its tables, wherever its stack template does not reach.
+_ESQUEMA = ("migrations", "db/migrations", "database/migrations", "database/schema", "prisma", "sql", "schema")
+
+
 def includes(raiz: str = ".", log=None) -> tuple[list[str], str]:
     """(includes, etiqueta). Lista vacía = el pack entero menos las exclusiones (fallback total)."""
     log = log or print
@@ -273,6 +280,14 @@ def includes(raiz: str = ".", log=None) -> tuple[list[str], str]:
         if auto:
             log("🔍 Autodetectados directorios de codigo fuera de la plantilla del stack:")
             inc += auto
+        esquema = [f"{d}/**/*" for d in _ESQUEMA if _existe(raiz, d) and f"{d}/**/*" not in inc]
+        if esquema:
+            # Tables are defined there (SQL migrations, Prisma schema): without them the
+            # agent does not know how this project creates or alters a table.
+            log("🗄️ Esquema y migraciones fuera de la plantilla del stack:")
+            for e in esquema:
+                log(f"   + {e}")
+            inc += esquema
         if _hay_markdown(raiz):
             log("📚 Documentacion del proyecto (se indexa como type=documentation):")
             log("   + **/*.md (menos plans/, logs/ y demas descartes)")
@@ -328,3 +343,340 @@ def _colapsar_binarios(txt: str) -> str:
             continue
         out.append(l)
     return "\n".join(out)
+
+
+# ── Native packer (P5-A): devuelve [(ruta, contenido)] sin pasar por repomix ──
+# Reemplaza la cadena `empaquetar()` -> repomix-output.xml -> parse_repomix_xml().
+# Respeta: inclusiones por stack (includes()), ignore_list(), .gitignore, defaults de
+# repomix, binarios, symlinks y encodings. El orden de rutas replica el sortPaths de
+# repomix (directorios antes que ficheros, case-insensitive).
+
+REPOMIX_DEFAULT_IGNORE = [
+    '.git/**', '.hg/**', '.hgignore', '.svn/**', '**/node_modules/**',
+    '**/bower_components/**', '**/jspm_packages/**', 'vendor/**', '**/.bundle/**',
+    '**/.gradle/**', 'target/**', 'logs/**', '**/*.log', '**/npm-debug.log*',
+    '**/yarn-debug.log*', '**/yarn-error.log*', 'pids/**', '*.pid', '*.seed',
+    '*.pid.lock', 'lib-cov/**', 'coverage/**', '.nyc_output/**', '.grunt/**',
+    '.lock-wscript', 'build/Release/**', 'typings/**', '**/.npm/**', '.eslintcache',
+    '.rollup.cache/**', '.webpack.cache/**', '.parcel-cache/**', '.sass-cache/**',
+    '*.cache', '.node_repl_history', '*.tgz', '**/.yarn/**', '**/.yarn-integrity',
+    '.env', '.next/**', '.nuxt/**', '.vuepress/dist/**', '.serverless/**',
+    '.fusebox/**', '.dynamodb/**', 'dist/**', '**/.DS_Store', '**/Thumbs.db',
+    '.idea/**', '.vscode/**', '**/*.swp', '**/*.swo', '**/*.swn', '**/*.bak',
+    'build/**', 'out/**', 'tmp/**', 'temp/**', '**/repomix-output.*',
+    '**/repopack-output.*', '**/package-lock.json', '**/yarn-error.log',
+    '**/yarn.lock', '**/pnpm-lock.yaml', '**/bun.lockb', '**/bun.lock',
+    '**/__pycache__/**', '**/*.py[cod]', 'venv/**', '**/venv/**', '**/.venv/**',
+    '**/.pytest_cache/**', '**/.mypy_cache/**', '**/.ipynb_checkpoints/**',
+    'Pipfile.lock', 'poetry.lock', 'uv.lock', 'Cargo.lock', 'Cargo.toml.orig',
+    'target/**', '**/*.min.js', '**/*.min.css', '**/*.map', '**/*.gz', '**/*.zip',
+    '**/*.tar', '**/*.tgz', '**/*.rar', '**/*.7z', '**/*.exe', '**/*.dll',
+    '**/*.so', '**/*.dylib', '**/*.bin', '**/*.o', '**/*.a', '**/*.class',
+    '**/*.jar', '**/*.war', '**/*.ear', '**/*.pyc', '**/*.pyo', '**/*.pyd',
+]
+
+
+def _is_binary_file(path: str) -> bool:
+    """Replica isbinaryfile (repomix) con MAX_BYTES=512."""
+    try:
+        with open(path, "rb") as f:
+            buf = f.read(512 + 3)
+    except OSError:
+        return True
+    n = len(buf)
+    if n == 0:
+        return False
+    total = min(n, 512 + 3)
+    scan = min(total, 512)
+    # BOMs -> texto
+    if n >= 3 and buf[0] == 0xEF and buf[1] == 0xBB and buf[2] == 0xBF:
+        return False
+    if n >= 4 and buf[0] == 0x00 and buf[1] == 0x00 and buf[2] == 0xFE and buf[3] == 0xFF:
+        return False
+    if n >= 4 and buf[0] == 0xFF and buf[1] == 0xFE and buf[2] == 0x00 and buf[3] == 0x00:
+        return False
+    if n >= 4 and buf[0] == 0x84 and buf[1] == 0x31 and buf[2] == 0x95 and buf[3] == 0x33:
+        return False
+    if total >= 5 and buf[:5] == b"%PDF-":
+        return True
+    if n >= 2 and buf[0] == 0xFE and buf[1] == 0xFF:
+        return False
+    if n >= 2 and buf[0] == 0xFF and buf[1] == 0xFE:
+        return False
+    suspicious = 0
+    i = 0
+    while i < scan:
+        b = buf[i]
+        if b == 0:
+            return True
+        if (b < 7 or b > 14) and (b < 32 or b > 127):
+            adv = 0
+            if 0xC0 <= b <= 0xDF and i + 1 < total:
+                if 0x80 <= buf[i + 1] <= 0xBF:
+                    adv = 1
+            elif 0xE0 <= b <= 0xEF and i + 2 < total:
+                if 0x80 <= buf[i + 1] <= 0xBF and 0x80 <= buf[i + 2] <= 0xBF:
+                    adv = 2
+            elif 0xF0 <= b <= 0xF7 and i + 3 < total:
+                if (0x80 <= buf[i + 1] <= 0xBF and 0x80 <= buf[i + 2] <= 0xBF
+                        and 0x80 <= buf[i + 3] <= 0xBF):
+                    adv = 3
+            if adv:
+                i += adv + 1
+                continue
+            suspicious += 1
+            if i >= 32 and (suspicious * 100) / scan > 10:
+                return True
+        i += 1
+    if (suspicious * 100) / scan > 10:
+        return True
+    return False
+
+
+def _glob_to_regex(pattern: str, match_base: bool = False):
+    """Convierte un glob (con **, *, ?, []) a regex. match_base=True permite
+    que un patron sin '/' case contra el basename en cualquier nivel."""
+    p = pattern.rstrip("/")
+    dir_only = pattern.endswith("/")
+    if match_base and "/" not in p.lstrip("!"):
+        p2 = p
+    else:
+        p2 = p
+    # negation handling done by caller; here assume plain
+    regex = "^"
+    if match_base and "/" not in p.lstrip("!").rstrip("/"):
+        regex += "(?:.*/)?"
+    i = 0
+    n = len(p2)
+    while i < n:
+        c = p2[i]
+        if c == "*":
+            if i + 1 < n and p2[i + 1] == "*":
+                if i + 2 < n and p2[i + 2] == "/":
+                    regex += "(?:.*/)?"
+                    i += 3
+                    continue
+                else:
+                    regex += ".*"
+                    i += 2
+                    continue
+            else:
+                regex += "[^/]*"
+                i += 1
+                continue
+        elif c == "?":
+            regex += "[^/]"
+            i += 1
+        elif c == "[":
+            j = p2.find("]", i)
+            if j == -1:
+                regex += re.escape(c)
+                i += 1
+            else:
+                regex += p2[i:j + 1]
+                i = j + 1
+        else:
+            regex += re.escape(c)
+            i += 1
+    regex += "$"
+    return re.compile(regex)
+
+
+def _match_glob(path: str, pattern: str) -> bool:
+    """True si `path` (posix) casa con el patron glob."""
+    if not pattern:
+        return False
+    neg = pattern.startswith("!")
+    pat = pattern[1:] if neg else pattern
+    pat = pat.strip()
+    if not pat:
+        return False
+    rx = _glob_to_regex(pat, match_base=True)
+    res = bool(rx.match(path))
+    return (not res) if neg else res
+
+
+def _collect_gitignore(root: str):
+    """Lista de (base_rel, lista_de_patrones) para cada .gitignore del arbol."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        if ".gitignore" in filenames:
+            base = os.path.relpath(dirpath, root)
+            base = "" if base == "." else base.replace(os.sep, "/")
+            try:
+                with open(os.path.join(dirpath, ".gitignore"), "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                lines = []
+            pats = []
+            for ln in lines:
+                s = ln.strip()
+                if not s or s.startswith("#"):
+                    continue
+                pats.append(s)
+            out.append((base, pats))
+    return out
+
+
+def _gitignore_ignored(relpath: str, gitignores, is_dir: bool) -> bool:
+    """Aplica patrones .gitignore con semantica basica (negacion incluida)."""
+    ignored = False
+    # ordenar por profundidad de base (raiz primero)
+    ordered = sorted(gitignores, key=lambda x: (x[0].count("/"), x[0]))
+    for base, pats in ordered:
+        # solo aplica si base es ancestro (o igual) de relpath
+        if base and not (relpath == base or relpath.startswith(base + "/")):
+            continue
+        # path relativo a la base del gitignore
+        if base:
+            rel_to_base = relpath[len(base) + 1:] if relpath.startswith(base + "/") else relpath
+        else:
+            rel_to_base = relpath
+        if not rel_to_base:
+            continue
+        for pat in pats:
+            neg = pat.startswith("!")
+            p = pat[1:].strip() if neg else pat.strip()
+            if not p:
+                continue
+            dir_only = p.endswith("/")
+            p = p.rstrip("/")
+            # anchoring: si el patron contiene '/' (aparte del trailing) es relativo a la base
+            anchored = "/" in p
+            # convertir a regex
+            # match_base: si no anchored, puede casar en cualquier nivel del rel_to_base
+            if anchored:
+                target = rel_to_base
+                match_base_local = False
+            else:
+                target = rel_to_base
+                match_base_local = True
+            if dir_only and not is_dir:
+                # patron de directorio no aplica a ficheros, pero los ficheros dentro
+                # ya se filtran por el directorio; aqui solo marcamos directorios
+                # Para ficheros, ignoramos la regla dir_only (no aplica directamente)
+                pass
+            rx = _glob_to_regex(p, match_base=match_base_local)
+            if rx.match(target):
+                if dir_only and not is_dir:
+                    # no marcar el fichero directamente; el directorio ya se poda
+                    continue
+                ignored = (not neg)
+    return ignored
+
+
+def _sort_paths(paths):
+    """Replica sortPaths de repomix."""
+    def parts(p):
+        return p.replace("\\", "/").split("/")
+    decorated = [(p, parts(p)) for p in paths]
+
+    def cmp(a, b):
+        pa, pb = a[1], b[1]
+        for i in range(min(len(pa), len(pb))):
+            if pa[i] != pb[i]:
+                is_last_a = (i == len(pa) - 1)
+                is_last_b = (i == len(pb) - 1)
+                if (not is_last_a) and is_last_b:
+                    return -1
+                if is_last_a and (not is_last_b):
+                    return 1
+                la, lb = pa[i].lower(), pb[i].lower()
+                if la < lb:
+                    return -1
+                if la > lb:
+                    return 1
+                return 0
+        return len(pa) - len(pb)
+
+    import functools
+    decorated.sort(key=functools.cmp_to_key(lambda x, y: cmp(x, y)))
+    return [d[0] for d in decorated]
+
+
+def pack_files(raiz: str = ".", log=None) -> list:
+    """Packer nativo: devuelve [(ruta_rel_posix, contenido)] del repo, sin generar XML.
+
+    Respeta inclusiones por stack (novus_pack.includes), ignore_list(), defaults de
+    repomix, .gitignore, binarios, symlinks y encodings. Ordena como repomix.
+    """
+    if log is None:
+        log = lambda *a, **k: None
+    root = os.path.abspath(raiz)
+    inc, etiqueta = includes(root, log=log)
+    if not inc:
+        inc = ["**/*"]
+    ig_list = list(REPOMIX_DEFAULT_IGNORE) + list(ignore_list(root))
+    gitignores = _collect_gitignore(root)
+
+    # Candidatos
+    collected = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        rel_dir = os.path.relpath(dirpath, root)
+        rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
+        # podar directorios ignorados / symlinks
+        new_dirs = []
+        for d in sorted(dirnames):
+            full = os.path.join(dirpath, d)
+            if os.path.islink(full):
+                continue
+            rel = (rel_dir + "/" + d) if rel_dir else d
+            # ignore check for dir
+            ignored_dir = False
+            for pat in ig_list:
+                if _match_glob(rel, pat):
+                    ignored_dir = True
+                    break
+            if not ignored_dir:
+                if _gitignore_ignored(rel, gitignores, True):
+                    ignored_dir = True
+            if ignored_dir:
+                continue
+            new_dirs.append(d)
+        dirnames[:] = new_dirs
+
+        for fn in filenames:
+            full = os.path.join(dirpath, fn)
+            if os.path.islink(full):
+                continue
+            rel = (rel_dir + "/" + fn) if rel_dir else fn
+            rel_posix = rel.replace(os.sep, "/")
+            # include check
+            if not any(_match_glob(rel_posix, p) for p in inc):
+                continue
+            # ignore globs
+            ignored = False
+            for pat in ig_list:
+                if _match_glob(rel_posix, pat):
+                    ignored = True
+                    break
+            if ignored:
+                continue
+            # gitignore
+            if _gitignore_ignored(rel_posix, gitignores, False):
+                continue
+            # binary
+            if _is_binary_file(full):
+                continue
+            # read content
+            try:
+                with open(full, "r", encoding="utf-8", errors="replace") as f:
+                    content = f.read()
+            except OSError:
+                continue
+            if not content.endswith("\n"):
+                content = content + "\n"
+            collected.append((rel_posix, content))
+
+    # ordenar rutas
+    ordered_paths = _sort_paths([c[0] for c in collected])
+    path_to_content = {c[0]: c[1] for c in collected}
+    return [(p, path_to_content[p]) for p in ordered_paths]
+
+
+# Aliases for compatibility with possible names used by tests / callers
+native_pack = pack_files
+pack_native = pack_files
+collect_files = pack_files
+read_pack = pack_files
+pack_repo = pack_files

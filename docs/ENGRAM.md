@@ -1,25 +1,59 @@
-[← Volver al README](../README.md)
+[← Back to README](../README.md)
 
-# 🧠 Engram — memoria persistente
+# 🧠 Engram — persistent memory (optional)
 
-El servidor MCP de memoria que sobrevive entre sesiones: qué guarda, cómo se configura y cómo se combina con el RAG.
+[Engram](https://github.com/Gentleman-Programming/engram) is an MCP memory server that survives
+across sessions. NOVUS RAG knows the code; Engram knows the history of decisions, bugs found and
+agreed conventions. It is optional: NOVUS RAG works without it.
 
-## 🧠 Engram — Memoria Persistente
+## NOVUS RAG is the brain, Engram is the memory
 
-Engram es el sistema de memoria que sobrevive entre conversaciones. Mientras el RAG conoce el código, Engram conoce el historial de decisiones, bugs encontrados y convenciones acordadas.
+The code cannot say that a phase was postponed until a date, that a Spanish project is moving to
+English, or that `shop-web` is the front of `shop-api`. Only you can, and it has to hold in every
+new chat. NOVUS RAG keeps that in Engram through two tools:
 
-### Qué guarda Engram
-
-| Categoría | Ejemplos |
+| Tool | What it does |
 |---|---|
-| **Planes activos** | `#NombreProyecto-PLAN` — pasos antes de ejecutar un cambio grande |
-| **Bugs conocidos** | `#NombreProyecto` — errores encontrados, causa raíz, solución aplicada |
-| **Best practices** | `#NombreProyecto-BEST-PRACTICES` — convenciones del proyecto |
-| **Contexto de sesión** | Qué se hizo en la sesión anterior, qué quedó pendiente |
+| `remember(kind, title, ...)` | The agent saves what you decide, without being asked: a **task** and its state (`pending`, `in_progress`, `done`, `postponed` with `until` and `why`, `cancelled`), a **decision**, a **convention** you dictate (`rule=lang=en`, `verb.delete=remove`, `table_lang=es`…) or a **relation** between projects (`role=front`, `with_project=shop-api`). Same project and title = the same entry, so a task is closed by saving it again with `status="done"`. |
+| `forget(kind, title)` | When you take something back ("forget that", "not any more") the agent removes it. The memory belongs to the RAG and it keeps it true on its own: it updates entries when you change your mind and closes tasks when they are done. |
+| `project_memory(project, query?)` | Where you left it: tasks by state, decisions, your conventions and relations. The agent calls it when a new chat starts and whenever you ask whether something was done. |
 
-### Configuración en Claude Code
+And the memory is used where it matters:
 
-Engram corre como servidor MCP. Las 16 herramientas están pre-autorizadas en `~/.claude/settings.json` con `defaultMode: acceptEdits`, así que no piden aprobación manual.
+- `analyze_implementation_task` and `analyze_feature` start with **🧠 Project memory** when the task
+  matches something remembered. A postponed, done or cancelled task makes the guide say
+  **⛔ confirm with the user before starting**. And a task that reports a failure over something a
+  done task delivered (with its commit) gets the **⚠️ possible regression** hint: what broke since
+  that commit, with the `git log` to compare.
+- Your conventions **win over the measured pattern** in `review_change` and in "✍️ How to name what
+  you create": a Spanish project that decided "new code in English" is judged in English from then on.
+
+**Decisions tied to files.** `remember(..., files=["src/payments/", "**/*.gateway.ts"])` links an
+entry to files, folders or globs. Whoever touches them later sees it: `review_change` (and so the
+pre-commit) lists "📌 Decision about `src/payments/charge.service.ts`: …", and
+`analyze_implementation_task` adds "📌 What you decided about this task's files". Tasks closed by a
+merge keep the commit that closed them.
+
+**The memory does not contradict itself.** If a new convention says `lang=en` and another entry
+already says `lang=es`, or a new entry has almost the same title as an existing one, nothing is
+saved: the agent is told what clashes and asks you which one holds. With your answer it saves again
+with `replace=True` (the old rule is dropped from its entry) or reuses the existing title.
+
+Without Engram installed, all of this is simply absent and the RAG works as before.
+
+### What Engram stores
+
+| Category | Examples |
+|---|---|
+| **Active plans** | `#ProjectName-PLAN`: steps before a large change |
+| **Known bugs** | `#ProjectName`: errors found, root cause, fix applied |
+| **Best practices** | `#ProjectName-BEST-PRACTICES`: project conventions |
+| **Session context** | What was done in the previous session, what is pending |
+
+### Setup in Claude Code
+
+Engram runs as an MCP server. To avoid manual approvals, allow its tools in
+`~/.claude/settings.json`:
 
 ```json
 // ~/.claude/settings.json → permissions.allow
@@ -41,26 +75,22 @@ Engram corre como servidor MCP. Las 16 herramientas están pre-autorizadas en `~
 "mcp__engram__mem_current_project"
 ```
 
-### Flujo RAG + Engram (en cada sesión)
+### RAG + Engram flow (every session)
 
 ```
-Al iniciar consulta:
-  · Tarea de feature completa (≥2 secciones):
-      1. analyze_feature("<nombre>")  → 7 secciones en paralelo (business +
-         conventions + architecture + deps + snippets) en ~20s
-      2. mem_search #[Proyecto]       → qué decidimos ANTES sobre esto
+When a query starts:
+  · Full feature task (≥2 sections):
+      1. analyze_feature("<name>")    → sections in parallel (business +
+         conventions + architecture + deps + snippets)
+      2. mem_search #[Project]        → what we decided BEFORE about this
 
-  · Query puntual (1 sola sección):
-      1. search_novus_knowledge(query, type_filter)  → la sección exacta
-      2. mem_search #[Proyecto]                      → memoria histórica
+  · Single question (1 section):
+      1. search_novus_knowledge(query, type_filter)  → the exact section
+      2. mem_search #[Project]                       → historical memory
 
-Al terminar sesión:
-  mem_session_summary → guardar qué se hizo, qué quedó pendiente
+When the session ends:
+  mem_session_summary → save what was done and what is pending
 ```
 
-El contrato del agente (`novus_rules.py`, entregado por el MCP) prioriza
-`analyze_feature` como ruta default desde V11.9.42 (ver benchmark abajo:
--36% latencia, -80% tool calls vs el pipeline serial viejo).
-
----
-
+The agent contract (`novus_rules.py`, delivered by the MCP) makes `analyze_feature` the default
+route: one call instead of a serial pipeline of searches.

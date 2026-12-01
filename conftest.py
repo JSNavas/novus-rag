@@ -17,6 +17,9 @@ import os
 
 import pytest
 
+# The setup wizard must never install real git hooks or Engram from a test.
+os.environ.setdefault("NOVUS_NO_EXTRAS", "1")
+
 _SCRIPTS = {"test_mcp_health", "test_chunk_integrity"}
 # Proyecto indexado contra el que corren los tests de integración. Sin él, esos tests se saltan:
 # cada usuario apunta al suyo (NOVUS_TEST_PROJECT), nada fijo a una máquina.

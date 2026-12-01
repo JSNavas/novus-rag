@@ -46,6 +46,7 @@ def test_ignore_por_defecto_generico_y_extra_del_usuario(monkeypatch):
 
 def test_exclusiones_por_capas_usuario_empresa_proyecto(monkeypatch, tmp_path):
     import importlib
+
     import novus_config
     monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
     monkeypatch.delenv("NOVUS_WORKSPACE", raising=False)
@@ -63,8 +64,23 @@ def test_exclusiones_por_capas_usuario_empresa_proyecto(monkeypatch, tmp_path):
 
 def test_por_defecto_la_lista_del_repo(monkeypatch, tmp_path):
     import importlib
+
     import novus_config
     monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
     monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "vacio"))
     importlib.reload(novus_config).cargar.cache_clear()
     assert pk.ignore_list(str(tmp_path)) == list(dict.fromkeys(pk.DEFAULT_IGNORE))
+
+
+def test_schema_folders_enter_the_pack_whatever_the_stack(tmp_path):
+    import json as _json
+
+    import novus_pack
+    (tmp_path / "package.json").write_text(_json.dumps({"dependencies": {"@nestjs/core": "10"}}))
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("export const a = 1;\n")
+    (tmp_path / "migrations").mkdir()
+    (tmp_path / "migrations" / "001.sql").write_text("CREATE TABLE t (id int);\n")
+    (tmp_path / "prisma").mkdir()
+    inc, _ = novus_pack.includes(str(tmp_path), log=lambda *a: None)
+    assert "src/**/*" in inc and "migrations/**/*" in inc and "prisma/**/*" in inc

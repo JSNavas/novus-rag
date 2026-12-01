@@ -1,27 +1,34 @@
-import os
-import i18n as _i18n  # noqa: E402
-import novus_config  # noqa: F401,E402 — rellena las NOVUS_* desde ~/.novus/config.toml antes de leerlas
-import sys
-import json
-import lancedb
+import asyncio
+import functools
 import hashlib
+import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import traceback
 from datetime import datetime
 from typing import TypedDict
-from openai import AsyncOpenAI
+
+import lancedb
 from mcp.server.fastmcp import FastMCP
-import asyncio
-import functools
+from openai import AsyncOpenAI
+
+import i18n as _i18n
+import novus_config
 
 # Contrato operativo del agente. Vive en el repo
 # para que viaje con el MCP a cualquier cliente, no solo a Claude Code.
-from novus_rules import (AGENT_CONTRACT, CORE_CONTRACT, TOOL_DIRECTIVE,
-                         contract_section, contract_sections)
+from novus_rules import (
+    AGENT_CONTRACT,
+    CORE_CONTRACT,
+    TOOL_DIRECTIVE,
+    contract_section,
+    contract_sections,
+)
 
 # Defensa stdio: garantiza que stdout/stderr no queden block-buffered cuando
 # el MCP corre bajo un pipe (extensión Claude Code). Sin esto, respuestas
@@ -49,7 +56,7 @@ except (AttributeError, ValueError):
 _stdout_print = print
 
 
-def print(*args, **kwargs):  # noqa: A001 — sombreado deliberado, ver arriba
+def print(*args, **kwargs):
     kwargs.setdefault("file", sys.stderr)
     _stdout_print(*args, **kwargs)
 
@@ -67,9 +74,10 @@ def _mcp_log(msg: str):
     except Exception:
         pass  # el logging nunca debe romper el flujo
 
-# --- CONFIGURACIÓN NOVUS CORE (TITAN MODE) ---
-from _version import NOVUS_RAG_VERSION  # fuente única — bump en _version.py
+# --- CONFIGURACIÓN NOVUS RAG ---
 import llm
+from _version import NOVUS_RAG_VERSION  # fuente única — bump en _version.py
+
 
 # V11.9.83 — HUELLA DEL BUILD. El numero de version se sube al cerrar, no en
 # cada arreglo, asi que dos corridas con codigo distinto salian con la misma
@@ -94,7 +102,7 @@ NOVUS_VER = f"{NOVUS_RAG_VERSION}+{NOVUS_BUILD}"
 # V11.9.123: embeddings env-gated. Default OpenRouter (como siempre). Con
 # NOVUS_EMBED_MODEL=nomic-embed-text + NOVUS_EMBED_BASE_URL (Ollama) el
 # query-side queda $0.
-EMBED_MODEL = os.getenv("NOVUS_EMBED_MODEL", "openai/text-embedding-3-small")
+EMBED_MODEL = os.getenv("NOVUS_EMBED_MODEL", "nomic-embed-text")
 EMBED_PROVIDERS = ["Azure", "OpenAI"]
 _EMBED_SLUG = EMBED_MODEL.split("/")[-1]
 
@@ -107,9 +115,24 @@ def _por_embed(stem: str, ext: str = "") -> str:
         return stem + ext
     return f"{stem}_{_EMBED_SLUG}{ext}"
 
-# La ruta sale de novus_config (env > .novus.toml > ~/.novus/config.toml),
+# La ruta sale de novus_config (env > .novus.toml > ~/.novus-rag/config.toml),
 # nunca de la máquina de nadie. Mismo resultado que antes para quien ya tiene datos.
 import novus_config as _cfg
+
+try:
+    import novus_telemetry as _telemetry
+except Exception:  # noqa: BLE001 — la telemetría nunca debe romper el MCP
+    _telemetry = None
+
+
+def _record_telemetry(tool: str, project=None) -> None:
+    try:
+        if _telemetry is not None:
+            _telemetry.record(tool, project=project, kind="mcp_tool")
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
 DB_PATH = _cfg.db_path()
 
 # Ruta OpenRouter: modelo del summarizer configurable (`[llm] summarizer_model` o
@@ -150,7 +173,7 @@ TYPE_HINTS = {
 
 def _load_env_from_zshrc():
     """ÚLTIMO respaldo para clientes MCP que no heredan el shell: lee los `export` del ~/.zshrc
-    que sigan faltando. Antes ya se aplicaron el entorno, ~/.novus/.env y ~/.novus/config.toml
+    que sigan faltando. Antes ya se aplicaron el entorno, ~/.novus-rag/.env y ~/.novus-rag/config.toml
     (novus_config, importado al principio), que son el camino para cualquier usuario."""
     zshrc = os.path.expanduser("~/.zshrc")
     if not os.path.exists(zshrc):
@@ -204,7 +227,7 @@ _triage_client = AsyncOpenAI(
 # una vez por sesión, sin depender de ficheros en el proyecto. Va el NÚCLEO,
 # no el contrato entero: Claude Code trunca instructions en ~4.100 chars, así
 # que mandar los 45 KB perdía el 91% en silencio. El resto se sirve por la
-# tool novus_contract(), que no tiene ese límite.
+# tool novus_rag_contract(), que no tiene ese límite.
 mcp = FastMCP("Novus-RAG-Engine", instructions=CORE_CONTRACT)
 
 
@@ -277,6 +300,32 @@ def _drop_row_cache(motivo: str):
         _mcp_log(f"[cache] filas descartadas: {motivo}")
 
 
+
+def _idioma_salida() -> str:
+    try:
+        import novus_config
+        return novus_config.output_language()
+    except Exception:
+        return "en"
+
+
+def _directiva_idioma() -> str:
+    """El pipeline reconoce los encabezados (### …) y las marcas en español; la PROSA sale en el
+    idioma configurado y los encabezados se traducen al final (i18n)."""
+    if _idioma_salida() == "es":
+        return "[IDIOMA: ESPAÑOL]"
+    return ("[PROSE LANGUAGE: ENGLISH] Write every explanation, table cell, reason and GAP in English. "
+            "Keep the section headings (### …), markers in brackets and code exactly as written in "
+            "this template: they are parsed afterwards.")
+
+
+def _doc_idioma(fn):
+    """Con output.language = "es", la descripción de la tool que ve el agente va en español."""
+    if _idioma_salida() == "es":
+        from tool_docs_es import TOOL_DOCS_ES
+        fn.__doc__ = TOOL_DOCS_ES.get(fn.__name__, fn.__doc__)
+    return fn
+
 def _get_table():
     global _db, _table, _table_version
     if _table is None:
@@ -332,6 +381,7 @@ def _cols(*nombres: str) -> list[str]:
 # Cache del summarizer en disco — evita llamar al LLM si la query+contexto ya se respondió.
 # P0.3: LRU con cap 1000. Sin cap, este archivo crecía sin límite.
 from collections import OrderedDict
+
 _SUMMARIZER_CACHE_PATH = os.path.expanduser("~/.novus_summarizer_cache.json")
 _SUMMARIZER_CACHE_MAX = 1000
 _summarizer_cache: "OrderedDict[str, str]" = OrderedDict()
@@ -450,7 +500,7 @@ async def get_embedding_async(query: str) -> tuple[list[float], bool]:
     # NOVUS_EMBED_BASE_URL apuntando a Ollama (http://localhost:11434/v1) y
     # NOVUS_EMBED_MODEL=nomic-embed-text el query-side queda local y $0.
     _embed_client = AsyncOpenAI(
-        base_url=os.getenv("NOVUS_EMBED_BASE_URL", "https://openrouter.ai/api/v1"),
+        base_url=os.getenv("NOVUS_EMBED_BASE_URL", "http://localhost:11434/v1"),
         api_key=os.getenv("NOVUS_EMBED_API_KEY") or OPENROUTER_API_KEY or _SIN_CLAVE,
         default_headers=_default_headers,
         timeout=SUMMARIZER_SOCKET_TIMEOUT,
@@ -622,7 +672,7 @@ _INTENT_KEYWORDS = {
     "documentation":["documentation", "documentacion", "documentación",
                      "adr", "decision record", "design doc", "playbook",
                      "guide", "guia", "guía", "readme"],
-    # Pillar 6 — Business Logic Extractor (B-LOGIC.md)
+    # Pillar 6 — Business Logic Extractor (docs/)
     "business":     ["business rule", "business rules", "regla de negocio",
                      "reglas de negocio", "requisito", "requisitos", "prd",
                      "fórmula", "formula", "lógica de negocio", "logic for",
@@ -954,7 +1004,7 @@ def _intent_error_message() -> str:
         "  • deps / dependencies / injection / depends on       → dependencias\n"
         "  • conventions / naming / stack / decorators          → convenciones\n"
         "  • gaps / missing / incomplete                        → faltantes\n"
-        "  • business rule / regla / fórmula / prd / logic for  → reglas de negocio (B-LOGIC.md)\n"
+        "  • business rule / regla / fórmula / prd / logic for  → reglas de negocio (docs/)\n"
         "  • documentation / docs / adr / playbook / guide      → documentación del proyecto\n\n"
         "─────────────────────────────────────────────────────\n"
         "HERRAMIENTAS DISPONIBLES — cuándo usar cada una:\n\n"
@@ -976,12 +1026,10 @@ def _intent_error_message() -> str:
         "    → Lista todos los proyectos indexados con su rama. Úsalo antes de\n"
         "      search_novus_knowledge(projects=[...]) para conocer los nombres exactos.\n"
         "    ✅ list_indexed_projects()\n\n"
-        "  verify_file(path, project_root?)\n"
-        "    → Verifica compilación/lint de un archivo tras editarlo.\n"
-        "      Devuelve [VERIFY_OK] | [VERIFY_FAILED] | [VERIFY_SKIP].\n"
-        "      Soporta: .ts/.tsx (tsc), .js/.jsx (eslint), .php (phpstan), .py (ruff/mypy).\n"
-        "    → Úsalo después de cada Edit antes de declarar la tarea terminada.\n"
-        "    ✅ verify_file('src/modules/fantasy/fantasy-team.service.ts')\n"
+        "  review_change(paths)\n"
+        "    → Tras editar: compilador/linter ([VERIFY_OK] | [VERIFY_FAILED] | [VERIFY_SKIP])\n"
+        "      + patrón de nombres del proyecto + reglas + llamadores, en una llamada.\n"
+        "    ✅ review_change(['src/modules/orders/orders.service.ts'])\n"
         "─────────────────────────────────────────────────────\n\n"
         "Multi-proyecto (projects=[...]) está exento del check de intent — siempre devuelve MAPA.\n\n"
         "─────────────────────────────────────────────────────\n"
@@ -1164,7 +1212,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             "urls":         4000,  # solo el indice de ficheros: el detalle
                                    # exacto va en los bloques literales
             "gaps":         3000,  # faltantes + directivas
-            "business":     6000,  # Pillar 6 — secciones de B-LOGIC.md pueden ser largas
+            "business":     6000,  # Pillar 6 — secciones de los docs de negocio pueden ser largas
         }
         _max_tokens = _MAX_TOKENS_BY_INTENT.get(intent, 5000)
         _SECTION_DEFS = {
@@ -1196,7 +1244,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                              "entre queries y el cliente ya suele tenerlo."),
             "gaps":         ("### ⚠️ GAPS", "Falta info crítica / Mocks detectados"),
             "business":     ("### 🧠 BUSINESS RULES",
-                             "Reglas de negocio del documento B-LOGIC.md. Cita el TEXTO EXACTO del documento — no interpretes ni resumas. Incluye el breadcrumb [h1 > h2 > h3] de cada regla citada para que el agente sepa de qué sección viene. Si la respuesta del RAG no contiene la información buscada, dilo claramente — NO inventes reglas deduciéndolas del código."),
+                             "Reglas de negocio de los documentos del proyecto (docs/). Cita el TEXTO EXACTO del documento — no interpretes ni resumas. Incluye el breadcrumb [h1 > h2 > h3] de cada regla citada para que el agente sepa de qué sección viene. Si la respuesta del RAG no contiene la información buscada, dilo claramente — NO inventes reglas deduciéndolas del código."),
         }
         # Pillar 6 — si el intent no está en SECTION_DEFS, usar fallback genérico
         # (ej. intents nuevos no documentados, queries borderline)
@@ -1352,8 +1400,8 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         )
 
     prompt = f"""
-    [MODO: CIRUJANO TÉCNICO NOVUS CORE {NOVUS_RAG_VERSION} - DETERMINISMO TOTAL]
-    [IDIOMA: ESPAÑOL]{_no_code_directive}
+    [MODO: CIRUJANO TÉCNICO NOVUS RAG {NOVUS_RAG_VERSION} - DETERMINISMO TOTAL]
+    {_directiva_idioma()}{_no_code_directive}
 
     OBJETIVO: Extraer lógica REAL y ARQUITECTÓNICA para: "{query}" usando el RAG como MOLDE.{mandatory_block}{method_index_block}
     PRIORIDAD MÁXIMA: Los métodos del bloque anterior DEBEN aparecer con sus nombres EXACTOS en la respuesta. No abrevies, no parafrasees, copia el nombre tal cual.{_snippet_pre_check}
@@ -1403,7 +1451,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             return await asyncio.wait_for(
                 llm.complete(
                     prompt,
-                    system="Eres el Lead Architect de Novus Core. Solo extraes lógica y arquitectura real.",
+                    system="Eres un arquitecto de software senior. Solo extraes lógica y arquitectura real.",
                     max_tokens=_tope,
                     timeout=SUMMARIZER_SOCKET_TIMEOUT,
                     openrouter=async_client,
@@ -1936,7 +1984,7 @@ def _refuse_stale_answer(stale: list[str], unchecked: list[str],
 
 def _is_orphan_business_part(text: str) -> bool:
     """P3.6 — detecta chunks que son CONTINUACIÓN de una sección fragmentada
-    (`[parte N/M]` con N > 1). Cuando una sección de B-LOGIC.md excede el
+    (`[parte N/M]` con N > 1). Cuando una sección de un doc de negocio excede el
     límite de chars, el indexer la parte: la parte 1 lleva el heading original
     (legible aislada), las partes ≥2 son continuaciones sin contexto — ruido
     semántico (ej. `[10. Pruebas][parte 4/5]` colándose en una query de
@@ -1956,7 +2004,7 @@ async def _generate_business_query_variant(original_query: str) -> str | None:
     """P3.4 — genera una variante de la query enfocada en negocio.
 
     La query original suele estar en inglés técnico (nombres de clases,
-    métodos camelCase). El doc B-LOGIC.md está en español de producto
+    métodos camelCase). Un doc de negocio está en español de producto
     (precios, reglas, casos de uso). Una sola búsqueda vectorial deja
     afuera chunks relevantes por desalineación semántica.
 
@@ -2385,6 +2433,32 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
             candidates.append((row, line, body))
         elif re.match(r'^\s*(?:export\s+)?(?:declare\s+)?(?:class|interface|type|enum)\s+' + re.escape(symbol) + r'\b', body, re.M):
             candidates.append((row, line, body))
+    if not candidates and path_hint and intent == 'snippets':
+        # "snippet of notes.routes.ts" names a FILE, not a symbol called `notes`: return the
+        # file's own blocks (measured: an agent asked three times and got NO_DATA each time).
+        bloques = sorted({(r['path'], *_split_chunk(r['text'])) for r in rows if r['type'] == 'code'
+                          and (r['path'] == path_hint or r['path'].endswith('/' + path_hint.lstrip('./')))},
+                         key=lambda b: (b[0], b[1] if isinstance(b[1], int) else 0))
+        # "from line N": the rest of a file whose blocks did not fit in one answer.
+        _desde = re.search(r"(?:from line|desde la l[ií]nea)\s+(\d+)", query or "", re.I)
+        if _desde:
+            _n = int(_desde.group(1))
+            bloques = [b for b in bloques if isinstance(b[1], int) and b[1] >= _n] or bloques
+        if bloques:
+            out, usado, omitidos = [header, f"### 📦 CÓDIGO DE `{bloques[0][0]}` (literal del índice, por bloques)"], 0, []
+            for path, line, body in bloques:
+                if omitidos or usado + len(body) > 9000:
+                    omitidos.append(line)
+                    continue
+                usado += len(body)
+                out.append(f"`{path}:{line}`\n```\n{body}\n```")
+            if omitidos:
+                # The hint carried a literal `<función>` placeholder: an agent ran it twice and got the
+                # same first blocks back. It now names the line where the rest starts.
+                out.append(f"… {len(omitidos)} bloque(s) más, desde la línea {omitidos[0]}, omitidos por "
+                           f"presupuesto. Lanzar: search_novus_knowledge(\"show me the snippet of {path_hint} "
+                           f"from line {omitidos[0]}\", type_filter=\"code\")")
+            return '\n\n'.join(out)
     if not candidates:
         return header + 'NO_DATA: el cuerpo exacto solicitado no se recuperó; no se sustituye por un homónimo.'
     if len({(r['path'], line, body) for r, line, body in candidates}) > 1:
@@ -2567,7 +2641,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             "snippets":     "code",
             "conventions":  "conventions",
             "architecture": "architecture",
-            "business":     "business_rule",  # Pillar 6 — B-LOGIC.md
+            "business":     "business_rule",  # Pillar 6 — docs de negocio
             "documentation": "documentation",  # doc/ y docs/ del proyecto
             # urls/gaps NO tienen chunk dedicado en LanceDB — son intents
             # de presentación (filtran qué sección emite el summarizer).
@@ -2620,7 +2694,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     cwd_project)
                 if _motivo_conv:
                     return _refuse_stale_answer([], [], query, _motivo_conv)
-                conv_text = conv_results[0].get('text', '')
+                conv_text = conv_results[0].get('text', '') + await loop.run_in_executor(
+                    None, _bloque_nombres, current_project)
                 if suppress_conventions_fastpath:
                     # V11.9.81 — en `analyze_feature` cortar aqui devuelve el
                     # catalogo GENERICO del proyecto y nada de la feature. Es
@@ -2643,7 +2718,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                             f"{cache_badge}✅ [Sin summarizer — conventions retornadas directamente]\n\n{conv_text}")
 
         # FAST PATH: queries de business rules (Pillar 6) → retornar las top-K
-        # secciones de B-LOGIC.md SIN pasar por summarizer. Razón: las reglas
+        # secciones de los docs de negocio SIN pasar por summarizer. Razón: las reglas
         # de negocio son TEXTO AUTORITATIVO del documento; pasar por un LLM
         # que las "reinterprete" añade latencia + costo + riesgo de
         # alucinación. Devolvemos los chunks tal cual fueron indexados (con
@@ -2684,14 +2759,14 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit_br else ""
                 br_text = "\n\n---\n\n".join(r.get('text', '') for r in br_results)
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
-                        f"{cache_badge}✅ [Sin summarizer — texto exacto de B-LOGIC.md ({len(br_results)} secciones, L2<{_BR_DISTANCE_THRESHOLD})]\n\n"
+                        f"{cache_badge}✅ [Sin summarizer — texto exacto de los docs de negocio ({len(br_results)} secciones, L2<{_BR_DISTANCE_THRESHOLD})]\n\n"
                         f"### 🧠 BUSINESS RULES\n\n{br_text}")
             else:
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
-                        f"⚠️ NO_DATA — este proyecto no tiene B-LOGIC.md indexado, o ninguna regla "
+                        f"⚠️ NO_DATA — este proyecto no tiene reglas de negocio indexadas, o ninguna regla "
                         f"de negocio matchea la query.\n\n"
                         f"Si esperabas reglas de negocio:\n"
-                        f"  1. Verifica que exista un archivo B-LOGIC.md en la raíz del proyecto.\n"
+                        f"  1. Ponlas en la carpeta docs/ de la raíz (p. ej. docs/business-rules.md): se indexan los .md que hablan de reglas, requisitos o políticas.\n"
                         f"  2. Ejecuta `novus-rag sync` para indexarlo (cada `##` y `###` se vuelve una regla).\n"
                         f"  3. Si ya está indexado, reformula la query con palabras del documento.")
 
@@ -2968,7 +3043,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             "error_path":   2,
             "conventions":  2,
             "architecture": arch_min,
-            "business_rule": 2,  # Pillar 6 — secciones de B-LOGIC.md
+            "business_rule": 2,  # Pillar 6 — secciones de los docs de negocio
         }
 
         def _effective_score(res, score):
@@ -3806,7 +3881,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # siempre y permite A/B sin borrar el cache a mano.
         summarizer_cache_key = hashlib.md5(
             (query + raw_context + _scope_key + str(effective_max)
-             + _mode_tag + NOVUS_RAG_VERSION + _modelo_efectivo()
+             + _mode_tag + NOVUS_RAG_VERSION + _modelo_efectivo() + _idioma_salida()
              + "|".join(bloque_multi or [])).encode()
         ).hexdigest()[:16]
 
@@ -3896,7 +3971,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
 
             # P3.2 — auto-inject business: en single, para intents que
             # exploran flujo/arquitectura/datos del sistema. Si no hay
-            # B-LOGIC.md indexado, devuelve [] y se omite silenciosamente.
+            # reglas de negocio indexadas, devuelve [] y se omite silenciosamente.
             # Excluimos:
             #   - `business` (ya va por fast-path o ya pidió el doc)
             #   - `snippets` (el agente quiere CÓDIGO, no doc; ruido)
@@ -3930,7 +4005,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 # P3.4 — dos búsquedas paralelas con queries complementarias.
                 # Bug detectado en producción: la query original ("architecture
                 # of consumables flow ConsumablesService purchaseConsumable...")
-                # tiene perfil semántico técnico/inglés. El doc B-LOGIC.md
+                # tiene perfil semántico técnico/inglés. Un doc de negocio
                 # habla en español de negocio ("consumibles, créditos, precios,
                 # presupuesto"). Una sola búsqueda dejaba afuera secciones
                 # críticas como §7.1.2 Tools (catálogo).
@@ -3976,7 +4051,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             if business_chunks:
                 _br_text = "\n\n---\n\n".join(c.get('text', '') for c in business_chunks)
                 _business_block = (
-                    f"\n\n### 🧠 BUSINESS RULES RELACIONADAS (B-LOGIC.md — auto-inject)\n\n"
+                    f"\n\n### 🧠 BUSINESS RULES RELACIONADAS (docs/ — auto-inject)\n\n"
                     f"_Top-{len(business_chunks)} secciones del documento de negocio. "
                     f"P3.4: el MCP hizo DOS búsquedas en paralelo — la query "
                     f"original (lenguaje técnico) + una variante en español "
@@ -4582,8 +4657,8 @@ def _sanitize_llm_output(txt: str, project: str | None = None) -> str:
     # `search_novus_knowledge("body of search_novus_knowledge implementation")`
     # — una query que no devuelve nada, y el agente acaba en el filesystem.
     _NO_SIMBOLO = {
-        "search_novus_knowledge", "analyze_feature", "verify_file",
-        "novus_contract", "list_indexed_projects", "query", "type_filter",
+        "search_novus_knowledge", "analyze_feature", "verify_file", "review_change",
+        "novus_rag_contract", "list_indexed_projects", "query", "type_filter",
         "projects", "Lanzar", "console", "log", "require", "import",
     }
     # Metodos que todo el mundo llama y nadie declara: salir de aqui con
@@ -4695,8 +4770,46 @@ _ENGRAM_CACHE_TTL_HOURS = 168  # 7 días — suficiente para una sesión típica
 #  2. Throttle de 800ms en cache hits: respuestas instantáneas son las que
 #     más colapsan al cliente. Añadir 800ms les da aire a la UI para
 #     dibujar la respuesta anterior antes de recibir la siguiente.
-_RAG_GLOBAL_SEM = asyncio.Semaphore(1)
-_CACHE_HIT_THROTTLE_MS = 800
+def _server_cfg() -> dict:
+    try:
+        import novus_config as _cfg
+        return _cfg.cargar() or {}
+    except Exception:
+        return {}
+
+
+def _concurrencia() -> int:
+    """How many public RAG calls run at once in this server.
+
+    One process serves every agent of its client. The old limit of 1 came from an early IDE client
+    whose UI hung on fast answers; with a planner and sub-agents it queued all of them (14 planners
+    took ~20 min each instead of 1-6). Default: the sub-agents plus the planner, at least 4.
+    `server.max_concurrent` or NOVUS_MAX_CONCURRENT override it (1 brings the old behaviour back)."""
+    try:
+        env = os.environ.get("NOVUS_MAX_CONCURRENT")
+        if env:
+            return max(1, int(env))
+        c = _server_cfg()
+        if (c.get("server") or {}).get("max_concurrent"):
+            return max(1, int(c["server"]["max_concurrent"]))
+        return max(4, int((c.get("executors") or {}).get("max_parallel") or 0) + 1)
+    except Exception:
+        return 4
+
+
+def _pausa_cache_ms() -> int:
+    """A pause before cache hits, for clients whose UI hangs on instant answers. Off by default."""
+    try:
+        env = os.environ.get("NOVUS_CACHE_HIT_PAUSE_MS")
+        if env:
+            return max(0, int(env))
+        return max(0, int((_server_cfg().get("server") or {}).get("cache_hit_pause_ms") or 0))
+    except Exception:
+        return 0
+
+
+_RAG_GLOBAL_SEM = asyncio.Semaphore(_concurrencia())
+_CACHE_HIT_THROTTLE_MS = _pausa_cache_ms()
 
 
 # P2.5 — Stopwords excluidas al construir el hash semántico de la query.
@@ -4837,7 +4950,7 @@ async def _engram_get_cached_map(loop, tag: str, ttl_hours: int) -> str | None:
     loop (corre en run_in_executor). Falla silenciosa: si engram no
     está disponible, retorna None y se procede sin caché."""
     import subprocess
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta, timezone
 
     def _query():
         try:
@@ -5228,40 +5341,45 @@ async def _engram_save_map(loop, tag: str, content: str, project_hint: str) -> b
 
 @mcp.tool()
 @_with_directive
+@_i18n.en_idioma
+@_doc_idioma
 async def search_novus_knowledge(query: str, type_filter: str = "auto",
                                  projects: list[str] | str | None = None):
     """
-    Busca en el RAG de Novus. ESTA es la herramienta para entender el código:
-    NO uses Read/grep/find para explorar, mapear flujos o descubrir dónde vive
-    algo — el RAG devuelve `path:line`. El filesystem es solo para mutar.
+    Search the NOVUS RAG. THIS is the tool to understand the code: do NOT use
+    Read/grep/find to explore, map flows or find where something lives — the RAG
+    returns `path:line`. The filesystem is only for changing files.
 
-    Parámetros:
-    - query: texto de búsqueda (usa nombres exactos de clase/método).
-    - type_filter: "auto" detecta el tipo por keywords de la query.
-        Valores: auto, architecture, summary, code, contract, dependencies,
-        health, db_impact, flow, error_path, conventions, all
-    - projects: lista opcional de proyectos.
-        Omitido/vacío → single del cwd (proyecto del directorio actual).
-        1 nombre   → single explícito de ese proyecto (rama auto-resuelta).
-        ≥2 nombres → multi: ejecuta N singles internos en PARALELO,
-                     uno por proyecto (su rama indexada), y combina las N
-                     respuestas en bloques por proyecto.
-                     MULTI ES UN MAPA, NO N RESPUESTAS COMPLETAS: cada bloque
-                     trae comunidades, matriz y rutas, y NO trae código —
-                     ni 📦 SNIPPETS, ni 📎 CUERPOS LITERALES, ni la superficie
-                     de los ficheros. N proyectos con código completo saturan
-                     al cliente; de hecho eso es lo que pasaba hasta V11.9.63
-                     (bloques de 28k chars). Si querés el código de UNO,
-                     hacé una query single a ese proyecto.
-        Ej: projects=["orders-api", "orders-cache-api"]
-        Para saber qué proyectos hay: list_indexed_projects().
+    Args:
+    - query: search text with exact class/method names and an intent keyword
+      (architecture, snippet, where is, tables, deps, conventions, gaps,
+      business rule) or an explicit type_filter.
+    - type_filter: "auto" detects the type from the query's keywords.
+        Values: auto, architecture, summary, code, contract, dependencies,
+        health, db_impact, flow, error_path, conventions, business_rule, all
+    - projects: optional list of projects.
+        Omitted/empty → the current directory's project.
+        1 name       → that project (its indexed branch is resolved).
+        ≥2 names     → multi-project MAP: one block per project with
+                       communities, matrix, routes and tables, and NO code.
+                       For a method's code, run a single query on that project.
+        Use list_indexed_projects() for the exact names.
 
-    P2.6 — todas las llamadas pasan por _RAG_GLOBAL_SEM (semáforo de 1) para
-    que nunca haya 2 respuestas RAG cruzándose en el stream stdio del cliente
-    VS Code. Los singles internos paralelos dentro de UN multi NO se afectan
-    (viven en _run_single, bajo este semáforo).
+    Calls are serialized: never run two RAG calls at once.
     """
+    _proj = None
+    if isinstance(projects, str):
+        _proj = projects.split(",")[0].strip() if projects.strip() else None
+    elif isinstance(projects, list) and projects:
+        _proj = projects[0]
+    if not _proj:
+        _proj = os.path.basename(os.getcwd())
+    _record_telemetry("search_novus_knowledge", _proj)
     async with _RAG_GLOBAL_SEM:
+        # DB reads are lines inside the db_impact chunks; there is no "db_read" type. The RAG's own
+        # cut-section hint used to suggest it and the call came back as INTENT NO DETECTADO.
+        if type_filter in ("db_read", "db_reads", "reads"):
+            type_filter = "db_impact"
         return await _search_novus_knowledge_public_impl(query, type_filter, projects)
 
 
@@ -5319,7 +5437,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             # P2.6 — throttle: cache hits instantáneos en cascada cuelgan al
             # cliente VS Code. 800ms le dan aire para dibujar la respuesta
             # anterior antes de recibir la siguiente.
-            await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
+            if _CACHE_HIT_THROTTLE_MS:
+                await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
             _dt = time.perf_counter() - _t0
             _mcp_log(f"DONE  multi CACHED query='{_q_short}' dt={_dt:.1f}s tag={_cache_tag_pre}")
             _cached_mode = (f"intent={_sub_intent}" if _sub_intent else "MAPA")
@@ -5474,7 +5593,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     _cached = await _engram_get_cached_map(_loop, _single_tag, _ENGRAM_CACHE_TTL_HOURS)
     if _cached:
         # P2.6 — throttle: ver bloque multi arriba para racional.
-        await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
+        if _CACHE_HIT_THROTTLE_MS:
+            await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
         _dt = time.perf_counter() - _t0
         _mcp_log(f"DONE  CACHED query='{_q_short}' dt={_dt:.1f}s tag={_single_tag}")
         # Reconstruir respuesta con marca CACHED (cache viejo incluido:
@@ -5580,37 +5700,41 @@ async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
 
 
 @mcp.tool()
-async def novus_contract(section: str | None = None) -> str:
+@_doc_idioma
+async def novus_rag_contract(section: str | None = None) -> str:
     """
-    Devuelve el contrato operativo completo del RAG de Novus.
+    Returns the full NOVUS RAG agent contract.
 
-    LLÁMALA UNA VEZ antes de tu primera query, y SIEMPRE si eres un subagente:
-    el `instructions` del MCP solo lleva el núcleo (los clientes lo truncan),
-    y aquí está el resto — cómo construir la query, Ronda 2 antes de declarar
-    un GAP, multi-proyecto, compiler-in-the-loop y estilo de código.
+    CALL IT ONCE before your first query, and ALWAYS if you are a subagent: the
+    MCP `instructions` only carry the core (clients truncate them); the rest is
+    here — building queries, Round 2 before declaring a gap, multi-project,
+    compiler-in-the-loop and code style.
 
     Args:
-        section: opcional. Título (o parte) de una sección, para traer solo
-            esa — útil con contexto corto. Sin argumento devuelve el contrato
-            entero. Un nombre que no existe devuelve el índice de secciones.
+        section: optional. Title (or part of it) of one section, to fetch only
+            that — useful with short contexts. Without it, the whole contract.
+            An unknown name returns the list of sections.
     """
     if section:
         found = contract_section(section)
         if found:
             return found
         idx = "\n".join(f"  - {t}" for t in contract_sections())
-        return f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\nSecciones disponibles:\n{idx}"
+        if _idioma_salida() == "es":
+            return f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\nSecciones disponibles:\n{idx}"
+        return f"⚠️ No section matches {section!r}.\n\nAvailable sections:\n{idx}"
     return AGENT_CONTRACT
 
 
 @mcp.tool()
+@_i18n.en_idioma
+@_doc_idioma
 async def list_indexed_projects() -> str:
     """
-    Lista los proyectos indexados en el RAG con su rama indexada.
-    Úsalo antes de search_novus_knowledge(projects=[...]) para conocer
-    los nombres exactos.
-    Cada proyecto tiene UNA rama indexada (la del cwd al ejecutar
-    novus-rag sync). Si necesitas otra, re-indexa en esa rama.
+    Lists the projects indexed in the RAG with their indexed branch.
+    Use it before search_novus_knowledge(projects=[...]) to get the exact names.
+    Each project has ONE indexed branch (the one checked out when running
+    `novus-rag sync`). To index another branch, sync on that branch.
     """
     loop = asyncio.get_running_loop()
     table = _get_table()
@@ -5680,7 +5804,7 @@ async def list_indexed_projects() -> str:
 # Beneficios:
 #  - 1 round-trip MCP en vez de 5 (ahorro de orquestación del agente cliente)
 #  - asyncio.gather paralelo (cap por _summarizer_sem=4 + 1 fast-path)
-#  - Sin auto-inject duplicado de B-LOGIC: business va UNA vez, no se
+#  - Sin auto-inject duplicado de reglas de negocio: business va UNA vez, no se
 #    re-inyecta en architecture/deps (que era el ruido más caro del baseline)
 #
 # La macro NO sustituye a search_novus_knowledge: para queries puntuales
@@ -5717,7 +5841,7 @@ _ANALYZE_FEATURE_SUBQUERIES = [
 # Headers visuales por sección. Usan los mismos emojis que la respuesta
 # legacy para que el agente cliente reconozca el formato sin cambios.
 _ANALYZE_FEATURE_HEADERS = {
-    "business":     "## 🧠 BUSINESS RULES (B-LOGIC.md)",
+    "business":     "## 🧠 BUSINESS RULES (docs/)",
     "conventions":  "## 📐 CONVENTIONS",
     "architecture": "## 🕸️ ARCHITECTURE",
     "deps":         "## 🔗 DEPENDENCIES",
@@ -6952,8 +7076,8 @@ _TOPES_BLOQUE = {
     # El remedio tiene que pedir el tipo que falta: lo cortado son sobre todo
     # LECTURAS (DB_READ) y el texto mandaba a `db_impact`, que son DDL y
     # escrituras. Una query que no devuelve lo que falta es un callejon.
-    "esquema": (4_500, ('search_novus_knowledge("reads of <tabla>", '
-                        'type_filter="db_read") para las lecturas, o '
+    "esquema": (4_500, ('search_novus_knowledge("tables reads of <tabla>", '
+                        'type_filter="db_impact") para las lecturas, o '
                         '"schema of <tabla>" con type_filter="db_impact" '
                         'para DDL y escrituras')),
     "rutas": (6_000, ('search_novus_knowledge("paths of <fichero>", '
@@ -8539,11 +8663,29 @@ def _consumidores_literales(project: str, symbol: str, def_path: str) -> tuple[l
 @mcp.tool()
 @_with_directive
 @_i18n.en_idioma
+@_doc_idioma
 async def analyze_implementation_task(
     task: str,
     projects: list[str] | str | None = None,
+    role: str | None = None,
 ) -> str:
-    """Return task context, literal-based test ideas, and indexed project impact."""
+    """From a real task (ticket text, any language, no method names needed) to the change.
+
+    Returns, literally from the index: where each concept of the task lives, which
+    project to touch (by evidence), the propagation map (callers, exposed routes,
+    who calls them from other projects or through a gateway, tables and who else
+    writes and reads them, events and listeners, observers, policies, tests), the
+    current schema, code vs config vs infra, the literal bodies to change, the
+    project's rules measured by majority and a 9-point plan.
+
+    Args:
+        task: the task text as written (pass it verbatim: the same text returns the cached guide).
+        role: "planner" or "executor". Without it, inferred from the text: a question or a request
+            for a plan is a planner; a concrete task to implement, or one with a ticket (P7-B), is an
+            executor. The guide is the same for both; the role only adds its orchestration rules.
+        projects: optional list of indexed projects involved. With two projects and
+            a comparison question, returns a per-project comparison instead of a plan.
+    """
     if not task or not task.strip():
         return "⚠️ Indica la tarea concreta que quieres implementar."
 
@@ -8554,6 +8696,38 @@ async def analyze_implementation_task(
     ))
     primary = valid_projects[0] if valid_projects else os.path.basename(os.getcwd())
     related_projects = valid_projects[1:] or None
+    _record_telemetry("analyze_implementation_task", primary)
+    _memoria_txt = await _memoria_de_tarea([primary] + (related_projects or []), task)
+    _proyectos_guia = [primary] + (related_projects or [])
+    _clave_guia = _guide_cache_key(task, _proyectos_guia)
+    _hit = _read_guide_cache(_clave_guia)
+    if _hit:
+        # The planner already asked this exact question on this exact index: every agent that
+        # repeats it (the sub-agents of the plan) gets the same guide at once, for free.
+        try:
+            import memory as _mem
+            _por_f = [x for p in _proyectos_guia for x in _mem.aviso_ficheros(p, _hit.get("rutas", []))]
+        except Exception:
+            _por_f = []
+        _mem_txt = _memoria_txt + (("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
+                                    + "\n".join(dict.fromkeys(_por_f)) + "\n\n") if _por_f else "")
+        return _aviso_rol(task, role) + _guide_freshness(primary) + _build_guide(
+            _hit["cuerpo"], _hit["estado"], _mem_txt,
+            "⚡ [Guía desde caché: la misma consulta y el mismo índice que la anterior; 0 llamadas al LLM]\n\n"
+        ) + _politica_rol(task, role)
+    # The same guide already being built (register_plan warms each subtask's guide while the
+    # planner launches the sub-agents): wait for it instead of computing it twice. A sub-agent
+    # started a second build of its own guide and waited 49 s for what was 10 s away.
+    _en_curso = _GUIA_EN_CURSO.get(_clave_guia)
+    if _en_curso is not None and not _en_curso.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(_en_curso), 180)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            _mcp_log(f"guide build in progress did not finish in time; building it here ({_clave_guia[:8]})")
+        if _read_guide_cache(_clave_guia):
+            return await analyze_implementation_task(task, projects, role)
+    _GUIA_EN_CURSO[_clave_guia] = asyncio.get_running_loop().create_future()
+    _rutas_guia: list[str] = []
 
     # H1/H13: la tarea se resuelve contra el índice de TODOS los proyectos de la
     # consulta, sin LLM, y el principal sale por evidencia, no por el orden.
@@ -8578,6 +8752,9 @@ async def analyze_implementation_task(
     if "## ⚖️ Comparación entre proyectos" in (_secciones or ""):
         _corte = _secciones.find("## 🎯 Proyectos a tocar")
         _cuerpo = _secciones[:_corte] if _corte > 0 else _secciones
+        _f = _GUIA_EN_CURSO.pop(_clave_guia, None)
+        if _f is not None and not _f.done():
+            _f.set_result(False)
         return (f"# Comparación — {', '.join(valid_projects or [primary])}\n\n**Pregunta:** {task}\n\n"
                 + _cuerpo.rstrip()
                 + "\n\n_Es una pregunta, no una tarea: no hay plan de implementación. Para el cuerpo completo "
@@ -8729,8 +8906,10 @@ async def analyze_implementation_task(
                 for pr, _fi, _como in _rem:
                     if pr not in (related_projects or []) and pr != primary:
                         related_projects = (related_projects or []) + [pr]
-                project_impact += "\n" + "\n".join(
-                    f"📂 {pr}:\n      ➜ atiende {primary}: ({como})" for pr, _fi, como in _rem)
+                if project_impact.startswith("No se encontró una relación HTTP directa"):
+                    project_impact = ""     # el índice sí tiene consumidores: el aviso los contradecía
+                project_impact = (project_impact + "\n" + "\n".join(
+                    f"📂 {pr}:\n      ➜ atiende {primary}: ({como})" for pr, _fi, como in _rem)).strip("\n")
         except Exception as _e:
             consumers = f"CONTEXTO PARCIAL: la búsqueda de consumidores falló ({_e}); no asumir que no hay."
     _evid = {}
@@ -8764,13 +8943,40 @@ async def analyze_implementation_task(
         status = "CONTEXTO PARCIAL — hay secciones que fallaron; no asumir que están vacías"
     elif not test_paths:
         status += "; no hay tests indexados para esta tarea, añadirlos antes de cerrar"
-    return (
+    try:
+        import memory as _mem
+        _rutas = list(dict.fromkeys(re.findall(r"`([\w./\-]+\.\w+)(?::\d+)?`", _secciones or "")))[:60]
+        _rutas_guia = _rutas
+        _por_fichero = [x for p in [primary] + (related_projects or []) for x in _mem.aviso_ficheros(p, _rutas)]
+    except Exception:
+        _por_fichero = []
+    _historia_txt = ""
+    try:
+        _raiz = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                               check=False).stdout.strip() or os.getcwd()
+        if os.path.basename(_raiz) == primary and _rutas:
+            import history as _hist
+            _lineas_h = await asyncio.get_running_loop().run_in_executor(
+                None, _hist.por_que, _raiz, [r for r in _rutas if os.path.exists(os.path.join(_raiz, r))][:8])
+            if _lineas_h:
+                _historia_txt = ("## 🕰️ Por qué el código es así (historial de git de estos ficheros)\n\n"
+                                 + "\n".join(_lineas_h)
+                                 + "\n\n_Commits que explican algo (cuerpo o un porqué), no todos. Si un cambio "
+                                   "contradice uno de estos motivos, pregunta antes._\n\n")
+    except Exception:
+        _historia_txt = ""
+    if _por_fichero:
+        _memoria_txt += ("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
+                         + "\n".join(dict.fromkeys(_por_fichero)) + "\n\n")
+    _cuerpo = (
         f"# Guía de implementación — {primary}\n\n"
         f"**Tarea:** {task}\n\n"
+        "<<NOVUS_MEMORIA>>"
         f"**Rol del proyecto:** {project_role}\n\n"
-        f"**Preparación:** {status}. Usa solo las referencias literales del "
+        "**Preparación:** <<NOVUS_ESTADO>>. Usa solo las referencias literales del "
         "reporte; los bloques de modelo no son código fuente.\n\n"
         f"{_secciones}\n"
+        f"{_historia_txt}"
         f"{plan}\n"
         "## Contexto de feature\n\n"
         f"{feature_context}\n\n"
@@ -8783,21 +8989,425 @@ async def analyze_implementation_task(
         "## Relaciones e impacto entre proyectos\n\n"
         f"{project_impact}\n"
     )
+    _save_guide_cache(_clave_guia, {"cuerpo": _cuerpo, "estado": status, "rutas": _rutas_guia})
+    _fut = _GUIA_EN_CURSO.pop(_clave_guia, None)
+    if _fut is not None and not _fut.done():
+        _fut.set_result(True)
+    return (_aviso_rol(task, role) + _guide_freshness(primary) + _build_guide(_cuerpo, status, _memoria_txt)
+            + _politica_rol(task, role))
+
+
+_GUIDE_CACHE_DIR = os.path.expanduser("~/.novus-rag/cache/guides")
+_GUIA_EN_CURSO: dict[str, "asyncio.Future"] = {}   # guide key -> the build in progress
+
+
+def _guide_cache_key(task: str, projects: list[str]) -> str:
+    """Same text + same projects + same index state = the same guide. Any re-index (a merge
+    picked up by the post-merge, an update) changes `_index_stamp` and with it the key."""
+    import hashlib
+    base = "\x1f".join([task.strip(), ",".join(projects), _index_stamp(projects), NOVUS_VER,
+                         str(novus_config.output_language())])
+    return hashlib.sha256(base.encode()).hexdigest()[:32]
+
+
+def _read_guide_cache(clave: str) -> dict | None:
+    try:
+        with open(os.path.join(_GUIDE_CACHE_DIR, clave + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _save_guide_cache(clave: str, datos: dict) -> None:
+    try:
+        os.makedirs(_GUIDE_CACHE_DIR, exist_ok=True)
+        tmp = os.path.join(_GUIDE_CACHE_DIR, clave + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(_GUIDE_CACHE_DIR, clave + ".json"))
+        # A guide stops being valid at the next re-index anyway: keep a week, so the folder
+        # does not grow forever (each guide is ~16 KB).
+        limite = time.time() - 7 * 86400
+        for f in os.listdir(_GUIDE_CACHE_DIR):
+            ruta = os.path.join(_GUIDE_CACHE_DIR, f)
+            if os.path.getmtime(ruta) < limite:
+                os.remove(ruta)
+    except OSError:
+        pass  # without a cache the guide is just computed again
+
+
+def _aviso_rol(task: str, role: str | None) -> str:
+    """One line on top for a planner: the playbook is at the end and a model that starts implementing
+    from the guide never reads it (one implemented and committed a whole feature before any approval)."""
+    try:
+        import orchestrator as _orq
+        if _orq.rol(task, role) != "planner":
+            return ""
+    except Exception:
+        return ""
+    if _idioma_salida() == "es":
+        return ("> 🧭 **Rol planificador.** Propón el plan y espera la aprobación del usuario: hasta entonces no "
+                "escribas nada (código, commits, `remember`, `register_plan`). Tus pasos están al final.\n\n")
+    return ("> 🧭 **Planner role.** Propose the plan and wait for the user's approval: until then write nothing "
+            "(code, commits, `remember`, `register_plan`). Your steps are at the end.\n\n")
+
+
+def _politica_rol(task: str, role: str | None) -> str:
+    """The orchestration rules for whoever asked; the guide above is the same for both roles."""
+    try:
+        import orchestrator as _orq
+        return "\n---\n\n" + _orq.politica(_orq.rol(task, role), task)
+    except Exception:
+        return ""
+
+
+def _guide_freshness(project: str) -> str:
+    """Whether the index still describes the branch, checked on EVERY guide (cached or not).
+
+    The guide is built from the index, never from the disk. Between a merge and the end of the
+    background `novus-rag update` the index is behind: say so at the top instead of refusing, so
+    agents are not blocked during those minutes."""
+    try:
+        root = _git_out(["rev-parse", "--show-toplevel"], os.getcwd())
+        if not root or os.path.basename(root) != project:
+            return ""   # another repo: it cannot be checked from here, and unverifiable is not stale
+        safe = project.replace("'", "''")
+        rows = (_get_table().search().where(f"project = '{safe}'")
+                .select(["project", "branch", "commit_sha", "indexed_at"]).limit(400).to_list())
+        if not rows:
+            return ""
+        rama = max(rows, key=lambda r: r.get("indexed_at") or "")["branch"]
+        movio = _rama_se_movio(rows, root, rama, project)
+    except Exception:
+        return ""
+    if not movio:
+        return ""
+    return (f"⚠️ [Índice por detrás: `{project}` está indexado en `{movio[0][:8]}` y la rama `{rama}` ya está "
+            f"en `{movio[1][:8]}`. Si acaba de entrar un merge, se está reindexando en segundo plano. Relee "
+            "los ficheros que vayas a tocar antes de editarlos, o espera a que termine `novus-rag update`.]\n\n")
+
+
+def _build_guide(cuerpo: str, estado: str, memoria: str, cache: str = "") -> str:
+    """The memory is always fresh: a task may have been postponed or closed since."""
+    if "⛔" in memoria or "✅ **" in memoria or "🚫" in memoria:
+        estado = "⛔ CONFIRMAR CON EL USUARIO ANTES DE EMPEZAR (ver la memoria del proyecto) — " + estado
+    texto = cuerpo.replace("<<NOVUS_MEMORIA>>", memoria, 1).replace("<<NOVUS_ESTADO>>", estado, 1)
+    return (cache + texto) if cache else texto
+
+
+def _lineas_cambiadas(abs_path: str) -> set[int] | None:
+    """Lines of a file that this change touched: uncommitted against HEAD, or, when it is already
+    committed, in the last commit that touched it. None = new or untracked file (judge it all)."""
+    d = os.path.dirname(abs_path)
+    def g(*a):
+        r = subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, check=False)
+        return r.stdout if r.returncode == 0 else None
+    if g("ls-files", "--error-unmatch", abs_path) is None:
+        return None
+    diff = g("diff", "-U0", "--no-color", "HEAD", "--", abs_path) or ""
+    if not diff.strip():
+        diff = g("diff", "-U0", "--no-color", "HEAD~1", "HEAD", "--", abs_path) or ""
+    if "new file mode" in diff:
+        return None
+    out: set[int] = set()
+    for m in re.finditer(r"^@@ .*?\+(\d+)(?:,(\d+))? @@", diff, re.M):
+        ini, n = int(m.group(1)), int(m.group(2) or 1)
+        out.update(range(ini, ini + n))
+    return out
+
+
+async def _memoria_de_tarea(proyectos: list[str], texto: str) -> str:
+    """What Engram remembers about this task in these projects ('' without Engram or matches).
+
+    Word matching misses a task written in another language than the memory (measured: an agent
+    rewrote "Compartir notas con enlace público" in English and implemented a postponed task).
+    When words find nothing but the project has open tasks or decisions, the RAG's LLM decides
+    by meaning which of them this task is about."""
+    try:
+        import memory as _mem
+    except Exception:
+        return ""
+    partes = []
+    for p in dict.fromkeys(proyectos):
+        try:
+            aviso = _mem.aviso_tarea(p, texto)
+            if not aviso:
+                cands = _mem.candidatas(p)
+                ids = await _memoria_por_significado(texto, cands) if cands else set()
+                aviso = _mem.aviso_tarea(p, texto, ids) if ids else ""
+        except Exception:
+            aviso = ""
+        if aviso:
+            partes.append(aviso)
+    return ("\n".join(partes) + "\n") if partes else ""
+
+
+async def _memoria_por_significado(texto: str, cands: list[dict]) -> set:
+    lista = "\n".join(f"{i + 1}. {e['title']}" + (f" (plan: {e['plan']})" if e.get("plan") else "")
+                      for i, e in enumerate(cands))
+    prompt = ("Task (any language):\n" + texto[:1200] + "\n\nRemembered tasks and decisions of the project:\n"
+              + lista + "\n\nWhich numbers are about THIS SAME piece of work (the same feature, even if worded "
+              "or written in another language)? The same object with a different action is NOT the same work "
+              "(\"print a note\" is not \"copy a note\"). When unsure, NONE. Answer only the numbers separated "
+              "by commas, or NONE.")
+    try:
+        r = await asyncio.wait_for(llm.complete(prompt, max_tokens=600, timeout=20,
+                                                openrouter=_triage_client, openrouter_model=TRIAGE_MODEL,
+                                                openrouter_temperature=0.0), timeout=30)
+    except Exception:
+        return set()
+    nums = {int(n) for n in re.findall(r"\d+", r.text or "") if 0 < int(n) <= len(cands)}
+    return {cands[n - 1]["id"] for n in nums}
+
+
+@mcp.tool()
+@_i18n.en_idioma
+@_doc_idioma
+async def remember(kind: str, title: str, project: str | None = None, detail: str = "",
+                   status: str | None = None, plan: str | None = None, until: str | None = None,
+                   why: str | None = None, rule: str | None = None, role: str | None = None,
+                   with_project: str | None = None, replace: bool = False,
+                   files: list[str] | str | None = None) -> str:
+    """Saves what the USER decided into the project's memory (Engram), so every new chat knows it.
+
+    Call it WITHOUT being asked whenever the user states something the code cannot show:
+      kind="task"       a task/phase and its state. status: pending | in_progress | done |
+                        postponed | cancelled. Same project + title = same entry, so calling
+                        it again with status="done" closes it. Use plan= for the plan/phase,
+                        until= (YYYY-MM-DD) and why= for a postponement.
+      kind="decision"   a decision and its reason (detail=), optional until=.
+      kind="convention" a convention the user dictates; it WINS over the measured pattern.
+                        rule= makes it enforceable by review_change: lang=en | order=first |
+                        case=camelCase | verb.delete=remove | table_lang=es | table_case=snake_case |
+                        table_plural=plural | col_lang=en | col_case=snake_case | fk=<entidad>_id |
+                        route_case=kebab-case | file_case=kebab-case (several: "lang=en; case=camelCase").
+      kind="relation"   how projects relate: role= back | front | gateway | worker | ...,
+                        with_project= the other project.
+    files= links the entry to files, folders or globs (`src/orders/`, `**/*.dto.ts`): whoever
+    touches them later sees it in review_change and analyze_implementation_task.
+    `project` defaults to the current folder's project. Mark tasks done as soon as they are done.
+    If it contradicts the memory (a rule with another value, or an entry with almost the same
+    title) nothing is saved and the answer says what clashes: ask the user which one holds, then
+    call again with replace=True (the old rule is dropped) or reuse the existing title."""
+    import memory as _mem
+    proj = project or os.path.basename(os.getcwd())
+    if re.match(r"^\s*P\d+(?:-[A-Z]+)?\s*:", title or ""):
+        # Plan tickets belong to register_plan/update_subtask: two planners wrote "P6: ..." with
+        # remember before the user had approved anything, and the next planner read it as a plan.
+        return ("⚠️ No se guardó: los títulos `P<n>:` y `P<n>-X:` son de los planes. Un plan aprobado se "
+                "registra con `register_plan` y avanza con `update_subtask`; uno sin aprobar no se guarda.")
+    try:
+        ref = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _mem.guardar(proj, kind, title, detail, status=status or "", plan=plan or "",
+                                       until=until or "", why=why or "", rule=rule or "", role=role or "",
+                                       files=", ".join(files) if isinstance(files, list) else (files or ""),
+                                       replace=replace, **{"with": with_project or ""}))
+    except _mem.Contradiccion as e:
+        return (f"⚠️ No se guardó: contradice la memoria de `{proj}`. {e}. Pregunta al usuario cuál vale; "
+                "si es la nueva, vuelve a llamar con replace=True.")
+    except (ValueError, RuntimeError) as e:
+        return f"⚠️ No se guardó: {e}"
+    return f"🧠 Guardado en la memoria de `{proj}` ({kind}: {title}) {ref}."
+
+
+@mcp.tool()
+@_i18n.en_idioma
+@_doc_idioma
+async def forget(kind: str, title: str, project: str | None = None) -> str:
+    """Removes an entry from the project's memory when the user says it no longer applies
+    ("forget that", "we are not doing that any more", a convention they take back). The memory
+    belongs to the RAG: keep it true. A task that was simply dropped is better kept with
+    status="cancelled" (the history matters); forget is for what should never have been saved
+    or the user explicitly wants gone."""
+    import memory as _mem
+    proj = project or os.path.basename(os.getcwd())
+    try:
+        n = await asyncio.get_running_loop().run_in_executor(None, _mem.olvidar, proj, kind, title)
+    except Exception as e:
+        return f"⚠️ No se pudo olvidar: {e}"
+    return (f"🧠 Olvidado de la memoria de `{proj}` ({kind}: {title})." if n
+            else f"⚠️ No hay nada en la memoria de `{proj}` que se parezca a ({kind}: {title}).")
+
+
+@mcp.tool()
+@_i18n.en_idioma
+@_doc_idioma
+async def register_plan(title: str, task: str, subtasks: list[dict], project: str | None = None) -> str:
+    """Planner only, once the user approved the plan: saves it in the project memory and returns,
+    per subtask, its ticket (P7-A, P7-B…) and its ready **brief**. `subtasks`: [{"title": ...,
+    "detail": ..., "files": [...], "workdir": "<its worktree>", "branch": "feat/…",
+    "depends_on": ["P7-A"], "queries": ["<RAG queries you already ran that serve it>"]}]. Each
+    subtask's guide is prepared in the cache meanwhile; its `queries` go in the brief, so the
+    sub-agent repeats them from the cache instead of asking new ones. Hand each
+    brief to its sub-agent as it comes: it carries the guide call, the review with its ticket,
+    the project's commit style and what to return."""
+    import orchestrator as _orq
+    proj = project or os.path.basename(os.getcwd())
+    try:
+        r = await asyncio.get_running_loop().run_in_executor(
+            None, _orq.register_plan, proj, title, task, subtasks)
+    except (ValueError, RuntimeError, KeyError) as e:
+        return f"⚠️ No se registró el plan: {e}"
+    _warm_subtask_guides(proj, [t["query"] for t in r["tickets"]])
+    solo = _orq.modo(task)[0] == "solo"
+    partes = [f"🧭 Plan **{r['plan']}** registrado en la memoria de `{proj}`. La guía de cada subtarea "
+              "se está preparando en caché. "
+              + ("Sin subagentes: ejecuta tú cada subtarea en orden, siguiendo su encargo como lista de pasos "
+                 "(sin `workdir`, en tu rama).\n" if solo else "Pasa a cada subagente su encargo tal cual:\n")]
+    for t in r["tickets"]:
+        partes.append(f"## {t['ticket']}: {t['title']}\n\n```text\n{t['brief']}\n```\n")
+    return "\n".join(partes)
+
+
+_WARMING: set[asyncio.Task] = set()
+
+
+def _warm_subtask_guides(project: str, queries: list[str]) -> None:
+    """One guide per subtask, prepared together, so a sub-agent's first call is a cache hit with
+    the guide of its own part (or waits for the build already running, never starts a second)."""
+    async def _una(q: str) -> None:
+        try:
+            await analyze_implementation_task(q, [project], "executor")
+        except Exception as e:  # a cold guide is slower, never wrong
+            print(f"[register_plan] guide not prepared for {q[:40]!r}: {e}", file=sys.stderr)
+
+    async def _run() -> None:
+        # All at once: the server answers several calls together, and a sub-agent launched right
+        # after register_plan should not wait behind the guides of the subtasks before it.
+        await asyncio.gather(*(_una(q) for q in queries))
+    task = asyncio.get_running_loop().create_task(_run())
+    _WARMING.add(task)
+    task.add_done_callback(_WARMING.discard)
+
+
+@mcp.tool()
+@_i18n.en_idioma
+@_doc_idioma
+async def update_subtask(ticket: str, status: str | None = None, thread: str | None = None,
+                         model: str | None = None, commit: str | None = None,
+                         project: str | None = None, reason: str | None = None) -> str:
+    """Updates one subtask of a plan: status (pending | in_progress | done | blocked | cancelled),
+    the thread that runs it, the model that answered and the commit. The planner sets in_progress,
+    thread and model when it launches a sub-agent; the executor sets done with its commit, or with
+    `reason` when nothing had to change (it already existed)."""
+    import orchestrator as _orq
+    proj = project or os.path.basename(os.getcwd())
+    try:
+        await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _orq.actualizar(proj, ticket, status=status, thread=thread or "",
+                                          model=model or "", commit=commit or "",
+                                          reason=reason or ""))
+    except (ValueError, RuntimeError) as e:
+        return f"⚠️ No se actualizó: {e}"
+    return f"🧭 `{ticket}` actualizada" + (f" ({status})" if status else "") + "."
+
+
+@mcp.tool()
+@_i18n.en_idioma
+@_doc_idioma
+async def plan_status(plan: str, project: str | None = None) -> str:
+    """The plan's summary from the memory: each subtask with its state, model, thread and commit,
+    and what is left. The planner closes a plan with it; a new chat resumes from it."""
+    import orchestrator as _orq
+    proj = project or os.path.basename(os.getcwd())
+    return await asyncio.get_running_loop().run_in_executor(None, _orq.estado_plan, proj, plan)
+
+
+@mcp.tool()
+@_i18n.en_idioma
+@_doc_idioma
+async def project_memory(project: str | None = None, query: str | None = None) -> str:
+    """Where we left it: the project's memory in Engram (tasks by state, decisions, the user's
+    conventions and the relations between projects). With `query`, only what matches it
+    (e.g. "first part of the export plan"). Call it at the start of a new chat, and whenever the
+    user asks whether something was done, decided or postponed. What the user decided wins
+    over what the code suggests."""
+    import memory as _mem
+    proj = project or os.path.basename(os.getcwd())
+    if not _mem.disponible():
+        return ("⚠️ Engram no está instalado: no hay memoria entre chats. "
+                "https://github.com/Gentleman-Programming/engram")
+    proposito = await asyncio.get_running_loop().run_in_executor(None, _proposito_proyecto, proj)
+    cuerpo = await asyncio.get_running_loop().run_in_executor(None, _mem.estado, proj, query)
+    if proposito:
+        cuerpo = cuerpo.replace("\n", f"\n🎯 {proposito}\n", 1)   # tras el título: el para qué, primero
+    return cuerpo
+
+
+def _proposito_proyecto(project: str) -> str:
+    """La línea PROPOSITO del chunk de convenciones del proyecto (lo que el indexador dedujo al
+    indexarlo: qué es y para quién). '' si el proyecto no está indexado o no la trae."""
+    try:
+        filas = (_get_table().search()
+                 .where(f"project = '{project.replace(chr(39), '')}' AND type = 'conventions'")
+                 .select(["text"]).limit(1).to_list())
+        m = re.search(r"PROPOSITO:\s*(.+)", filas[0]["text"] or "") if filas else None
+        return m.group(1).strip() if m else ""
+    except Exception:
+        return ""
+
+
+def _bloque_nombres(project: str) -> str:
+    """The project's naming pattern, measured on its own methods, as instructions."""
+    try:
+        import task_resolver as _tr
+        lineas = _tr._nombres(_tr.cargar(_get_table(), project))
+    except Exception:
+        return ""
+    if not lineas:
+        return ""
+    return ("\n\n### ✍️ Cómo nombrar lo que crees (patrón medido en su propio código)\n"
+            + "\n".join(lineas)
+            + "\n- Cada método nuevo sigue este patrón; `review_change` lo comprueba y señala el que no.\n")
 
 
 @mcp.tool()
 @_with_directive
 @_i18n.en_idioma
-async def review_change(paths: list[str] | str, project: str | None = None) -> str:
-    """Revisa ficheros editados ANTES de subirlos: reglas del proyecto medidas por
-    mayoría (tipado sin `any`, logger, capas, DTOs validados, nombres en inglés),
-    llamadores del código cambiado que viven fuera de lo editado y tests sin tocar.
-    `paths` relativos a la raíz del proyecto (o absolutos)."""
+@_doc_idioma
+async def review_change(paths: list[str] | str, project: str | None = None,
+                        ticket: str | None = None) -> str:
+    """Reviews edited files in ONE call. MANDATORY after every Edit/Write and before
+    declaring a task done. Per file it runs:
+      1. The project's compiler/linter (tsc, eslint, phpstan, ruff):
+         [VERIFY_OK] | [VERIFY_FAILED] with the raw errors | [VERIFY_SKIP] reason=...
+      2. The project's naming pattern, measured on its own indexed methods: language
+         of the verbs, verb first or last (`editUser` vs `userEdit`), the verb the
+         project uses for each action (`delete` vs `remove`) and the case style.
+         Each new name that breaks it comes with the name to use instead.
+      3. Majority rules (no `any`, logger, layers, validated DTOs), callers of the
+         changed code outside the edit and tests that were not touched.
+      4. Hygiene, security and operations on the changed lines: keys in the code, a real
+         `.env`, env vars missing from `.env.example`, branch prefix, SQL with pasted values,
+         TLS off, eval, raw HTML, shell commands from variables, prompt injection, debug
+         leftovers, schema changes outside the migrations, hard-coded localhost, dropped
+         databases, swallowed errors; and per route handler: another user's id in the URL,
+         role from the body, unguarded /admin, price from the client, unsigned webhooks,
+         read-then-write races, logins without attempt limits, unchecked uploads.
+      5. Non-blocking documentation consistency: subcommands of novus_cli.py missing from
+         docs/COMMANDS.md or docs-es/COMMANDS.md, docs/X.md changed without its docs-es/X.md
+         counterpart (or vice versa), and subcommands not covered by novus_help.py. Warnings
+         only, never VERIFY_FAILED; skipped silently when the doc does not exist.
+    Loop Edit + review_change until there is no ❌ and no VERIFY_FAILED, at most 3 times:
+    with `ticket` (a plan's subtask) the third failure blocks the subtask and hands it back to
+    the planner; without one, ask the user.
+    `paths` are relative to the project root (or absolute)."""
     import task_resolver as _tr
     if isinstance(paths, str):
         paths = [x.strip() for x in paths.split(",") if x.strip()]
     root = os.getcwd()
     proj = project or os.path.basename(root)
+    _record_telemetry("review_change", proj)
+    if ticket:
+        # A sub-agent works in its own copy: relative paths are relative to IT, not to this
+        # server's directory (measured: all three sub-agents of a plan hit this).
+        try:
+            import orchestrator as _orq_w
+            _e = _orq_w._entrada(proj, ticket)
+            if _e and _e.get("workdir") and os.path.isdir(_e["workdir"]):
+                root = _e["workdir"]
+        except Exception:
+            pass
     archivos: dict[str, str] = {}
     faltan = []
     for pth in paths or []:
@@ -8812,67 +9422,103 @@ async def review_change(paths: list[str] | str, project: str | None = None) -> s
         return "⚠️ No se pudo leer ninguno de los ficheros indicados: " + ", ".join(faltan)
     hallazgos = await asyncio.get_running_loop().run_in_executor(
         None, _tr.revisar, _get_table(), proj, archivos)
+    try:
+        import qa_review as _qa
+        _qa_h = await asyncio.get_running_loop().run_in_executor(None, _qa.revisar, root, archivos)
+        hallazgos = [h for h in hallazgos if not h.startswith("- ✅")] + _qa_h or hallazgos
+    except Exception as _e:  # the measured rules still stand without these checks
+        _mcp_log(f"qa_review failed: {_e}")
+    # Only what changed is judged, like the pre-commit: old code nobody touched is not noise
+    # for the agent to "fix" (measured: old columns of db.ts flagged in a review).
+    cambiadas = {rel: _lineas_cambiadas(rel if os.path.isabs(rel) else os.path.join(root, rel)) for rel in archivos}
+
+    import naming as _nm
+    # Where each method starts, per file: a callers warning belongs to a method whose span changed.
+    inicios = {rel: sorted(ln for _n, ln in _nm.definidos(txt, rel)) for rel, txt in archivos.items()}
+
+    def _en_cambio(h: str) -> bool:
+        m = re.search(r"`([^`]+?):(\d+)`", h)
+        if not m or m.group(1) not in cambiadas or cambiadas[m.group(1)] is None:
+            return True
+        ln, toc = int(m.group(2)), cambiadas[m.group(1)]
+        tramo = re.search(r"\(líneas (\d+)-(\d+)\)", h)
+        if tramo:   # a finding about a whole route handler: any changed line inside it counts
+            return any(int(tramo.group(1)) <= c <= int(tramo.group(2)) for c in toc)
+        if h.startswith("- 🔎"):
+            sig = next((x for x in inicios.get(m.group(1), []) if x > ln), 10 ** 9)
+            return any(ln <= c < sig for c in toc)
+        return ln in toc
+    hallazgos = [h for h in hallazgos if _en_cambio(h)] or ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]
+    _ticket = ticket
     cab = (f"# Revisión del cambio — {proj}\n\n_{len(archivos)} fichero(s) contra las reglas del proyecto "
            "(medidas sobre todo el índice) y su mapa de impacto._\n\n")
     if faltan:
         cab += "⚠️ No leídos: " + ", ".join(f"`{f}`" for f in faltan) + "\n\n"
-    return cab + "\n".join(hallazgos) + "\n"
+    # The compiler/linter runs here too: one tool to call after editing, not two.
+    verif = []
+    for rel in archivos:
+        abs_p = rel if os.path.isabs(rel) else os.path.join(root, rel)
+        verif.append(await verify_file(abs_p))
+    texto = (cab + "## Compilación / linter\n\n" + "\n".join(v.strip() for v in verif)
+             + "\n\n## Patrón y reglas del proyecto\n\n" + "\n".join(hallazgos) + "\n")
+    # A limit, so a model that cannot fix something does not loop forever spending quota.
+    try:
+        import hashlib
+
+        import orchestrator as _orq
+        fallo = any(h.startswith("- ❌") for h in hallazgos) or any("VERIFY_FAILED" in v for v in verif)
+        clave = _ticket or hashlib.sha256("|".join(sorted(archivos)).encode()).hexdigest()[:16]
+        n = _orq.contar_intento(f"{proj}:{clave}", fallo)
+        if fallo and n >= _orq.MAX_INTENTOS:
+            if _ticket:
+                try:
+                    _orq.actualizar(proj, _ticket, status="blocked",
+                                    why=f"review sin pasar tras {n} intentos")
+                except Exception:
+                    pass
+            texto += (f"\n⛔ **Límite de intentos ({n}/{_orq.MAX_INTENTOS})**: deja de editar. "
+                      + ("Devuelve estos hallazgos al planificador: la subtarea queda bloqueada en la memoria."
+                         if _ticket else "Pregunta al usuario cómo seguir con estos hallazgos.") + "\n")
+        elif fallo:
+            texto += f"\n_Intento {n} de {_orq.MAX_INTENTOS}._\n"
+    except Exception:
+        pass
+    return texto
 
 
 @mcp.tool()
 @_with_directive
+@_i18n.en_idioma
+@_doc_idioma
 async def analyze_feature(feature_name: str,
                           projects: list[str] | str | None = None) -> str:
     """
-    Analiza una feature completa devolviendo en UNA sola llamada:
-    business rules + conventions + architecture + dependencies + snippets.
+    Analyzes a whole feature in ONE call: business rules + conventions +
+    architecture + dependencies + snippets + tables + files and routes.
 
-    DEFAULT para cualquier tarea de feature: llámala ANTES de leer un solo
-    archivo. No la delegues a un subagente — el subagente no lleva estas reglas.
+    DEFAULT for any feature task: call it BEFORE reading a single file.
+    Internally runs the subqueries in parallel and returns one report.
 
-    Reemplaza el pipeline serial de 5 queries que antes orquestaba el agente.
-    Internamente lanza las 7 subqueries en PARALELO (asyncio.gather) y
-    devuelve un reporte unificado con las 5 secciones.
+    When to use it:
+    - You will implement/modify a feature and need the full context
+      (business + architecture + code) in one move.
 
-    Cuándo usar:
-    - Vas a implementar/modificar una feature y necesitás el contexto completo
-      (negocio + arquitectura + código) en un solo movimiento.
-    - Querés evitar el round-trip de 5 tool calls separados.
-
-    Cuándo NO usar:
-    - Solo necesitás UNA sección (ej. solo el snippet de un método). Usá
-      search_novus_knowledge — es más rápido y barato.
-    - Tarea trivial sin componente arquitectónico (ej. typo, rename).
+    When NOT to use it:
+    - You need ONE section only (e.g. one method's snippet): use
+      search_novus_knowledge, faster and cheaper.
+    - A trivial task with no architectural component (typo, rename).
 
     Args:
-        feature_name: nombre de la feature en lenguaje natural. Puede ser
-            un dominio ("inventario", "payments"), una clase principal
-            ("InventoryService", "OrderService"), o una funcionalidad
-            ("password reset flow", "credit purchase").
-        projects: opcional, lista de proyectos. Igual semántica que
-            search_novus_knowledge: omitido → cwd; 1 nombre → ese proyecto.
-            ≥2 proyectos NO está soportado todavía (la macro se ejecuta sobre
-            UN proyecto a la vez para no explotar costo×N).
+        feature_name: the feature in natural language: a domain ("inventory",
+            "payments"), a main class ("InventoryService") or a flow
+            ("password reset flow").
+        projects: optional; omitted → current directory; 1 name → that project.
 
     Returns:
-        Reporte markdown con 5 secciones:
-        ## 🧠 BUSINESS RULES — texto exacto de B-LOGIC.md
-        ## 📐 CONVENTIONS — patrones del proyecto
-        ## 🕸️ ARCHITECTURE — comunidades, matriz técnica, flujo
-        ## 🔗 DEPENDENCIES — qué inyecta el service principal
-        ## 📦 SNIPPETS — código real del método core
-
-        Secciones con NO_DATA se omiten en silencio (no GAPS ruidosos).
-        El caso contrario SÍ se avisa, arriba y una vez: si una palabra clave
-        de la feature tiene cero coincidencias en el índice, la cabecera
-        declara que lo que sigue es el contexto más cercano y no la feature.
-        La cabecera lleva también la rama y la fecha del índice consultado.
-
-    Coste estimado (V11.9.42):
-        ~5× llamadas Haiku 4.5 en paralelo + 5× triage Gemini Flash Lite.
-        Wall-clock: ~max(t1..t5) ≈ 25-45s (vs ~110s del pipeline serial).
-        Costo MCP: ~$0.05 (similar al pipeline serial), pero ahorra
-        ~2000-3000 tokens de orquestación al agente cliente Opus.
+        A markdown report with one section per angle. Sections with NO_DATA are
+        omitted. If a keyword of the feature has zero matches in the index, the
+        header says so once: what follows is the closest context, not the
+        feature. The header also carries the branch and date of the index.
     """
     # Misma coercion que en search_novus_knowledge: un string suelto es un
     # error esperado del cliente, no un fallo del toolset.
@@ -8882,6 +9528,7 @@ async def analyze_feature(feature_name: str,
     _t0 = time.perf_counter()
 
     _valid = [p for p in (projects or []) if p and p.strip()]
+    _record_telemetry("analyze_feature", _valid[0] if _valid else os.path.basename(os.getcwd()))
     if len(_valid) >= 2:
         return (
             "⚠️ analyze_feature no soporta multi-proyecto (todavía).\n"
@@ -8925,7 +9572,7 @@ async def analyze_feature(feature_name: str,
                         # Fix #2: la macro YA trae business en su propia
                         # subquery (la primera). Suprimir el auto-inject en
                         # architecture/deps/etc. evita duplicar ~280 líneas
-                        # de B-LOGIC por cada subquery exploratoria.
+                        # de reglas de negocio por cada subquery exploratoria.
                         suppress_auto_inject_business=True,
                         # Keep the indexed conventions catalogue. A partial
                         # generated selection must not erase project-wide rules.
@@ -9695,6 +10342,8 @@ async def analyze_feature(feature_name: str,
                     f"list_indexed_projects) y re-indexá si vive en otra."
                 )
 
+        _mem_af = (await _memoria_de_tarea([_project_hint], feature_name)
+                   if _i18n._PROFUNDIDAD.get() <= 1 else "")
         return (
             f"🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}"
             f"{_cab_idx} | "
@@ -9702,7 +10351,10 @@ async def analyze_feature(feature_name: str,
             f"{f' (+{_n_bloques} bloque literal)' if _n_bloques else ''} | "
             f"dt={_dt:.1f}s]{_aviso}\n"
             f"⚙️ {len(_ANALYZE_FEATURE_SUBQUERIES)} subqueries en paralelo (business + conventions + architecture + deps + snippets + tables + urls).{skipped_note}\n"
-            f"\n---\n\n"
+            # Engram's memory only when called directly: inside analyze_implementation_task the
+            # guide already puts it at the top.
+            + (f"\n{_mem_af}" if _mem_af else "")
+            + f"\n---\n\n"
             + "\n\n---\n\n".join(sections_rendered)
         )
 
@@ -9942,26 +10594,59 @@ def _flags_desde_tsconfig(file_path: str, project_root: str,
     return flags
 
 
-_TSC_GLOBAL_OK: bool | None = None
+_TSC_GLOBAL_OK: dict[str, bool] = {}
 
 
-def _tsc_global_es_typescript() -> bool:
-    """¿El `tsc` que resuelve npx es TypeScript de verdad?
+def _tsc_global_es_typescript(cwd: str | None = None) -> bool:
+    """¿El `tsc` que resuelve npx DESDE ESE DIRECTORIO es TypeScript de verdad?
 
     Existe un paquete `tsc` en npm que no es el compilador y solo imprime un
-    chiste. Si esta instalado global, `npx --no-install tsc` lo encuentra. Se
-    distingue por `--version`: TypeScript responde "Version 5.x".
+    chiste. Se distingue por `--version`: TypeScript responde "Version 5.x".
+    Se mira desde la raiz del proyecto y se recuerda por raiz: mirarlo desde el
+    directorio del MCP daba "si" (alli hay TypeScript) y luego, en una copia sin
+    dependencias, npx caia en el chiste y salia un VERIFY_FAILED inventado.
     """
-    global _TSC_GLOBAL_OK
-    if _TSC_GLOBAL_OK is None:
+    clave = cwd or ""
+    if clave not in _TSC_GLOBAL_OK:
         try:
             r = subprocess.run(["npx", "--no-install", "tsc", "--version"],
                                capture_output=True, text=True, timeout=20,
-                               check=False)
-            _TSC_GLOBAL_OK = bool(re.match(r"^Version \d", (r.stdout or "").strip()))
+                               check=False, cwd=cwd or None)
+            _TSC_GLOBAL_OK[clave] = bool(re.match(r"^Version \d", (r.stdout or "").strip()))
         except (OSError, subprocess.SubprocessError):
-            _TSC_GLOBAL_OK = False
-    return _TSC_GLOBAL_OK
+            _TSC_GLOBAL_OK[clave] = False
+    return _TSC_GLOBAL_OK[clave]
+
+
+_DEPS_DIR = {".ts": "node_modules", ".tsx": "node_modules", ".js": "node_modules",
+             ".jsx": "node_modules", ".mjs": "node_modules", ".cjs": "node_modules",
+             ".php": "vendor"}
+
+
+def _copia_sin_dependencias(ext: str, project_root: str) -> str | None:
+    """La copia principal del repo cuando ESTA es otra copia (worktree) sin dependencias.
+
+    Una copia nueva del repo trae el codigo, no `node_modules` ni `vendor`: sin
+    ellos no hay compilador que correr. Devuelve la ruta de la copia principal
+    si alli si estan, para decirle al agente donde estan en vez de dejarle
+    buscando un compilador por el disco.
+    """
+    deps = _DEPS_DIR.get(ext)
+    if not deps or os.path.isdir(os.path.join(project_root, deps)):
+        return None
+    try:
+        r = subprocess.run(["git", "-C", project_root, "rev-parse", "--path-format=absolute",
+                            "--git-common-dir", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=10, check=False)
+        comun, top = (r.stdout or "").split("\n")[:2]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    principal = os.path.dirname(comun.rstrip("/"))
+    if not principal or os.path.realpath(principal) == os.path.realpath(top):
+        return None
+    sub = os.path.relpath(project_root, top)
+    raiz = os.path.normpath(os.path.join(principal, sub))
+    return raiz if os.path.isdir(os.path.join(raiz, deps)) else None
 
 
 def _tsconfig_puente(file_path: str, project_root: str) -> str | None:
@@ -10049,7 +10734,7 @@ def _verifier_for_typescript(file_path: str, project_root: str) -> _VerifierSpec
             stack="typescript",
             cleanup=puente or "",
         )
-    if not _tsc_global_es_typescript():
+    if not _tsc_global_es_typescript(project_root):
         # Sin TypeScript local, `npx --no-install tsc` cae en el paquete broma
         # `tsc` de npm, que imprime "This is not the tsc command you are
         # looking for" y sale con 1. Eso se reportaba como VERIFY_FAILED: un
@@ -10147,6 +10832,19 @@ def _verify_skip_diagnosis(ext: str, project_root: str) -> tuple[str, str]:
     porque falta instalar algo. El agente debe poder distinguirlos sin leer
     el código, así que el reason_code lo dice.
     """
+    principal = _copia_sin_dependencias(ext, project_root) if ext in _VERIFY_INSTALL_HINTS else None
+    if principal:
+        deps = _DEPS_DIR[ext]
+        return (
+            "copy_without_dependencies",
+            (
+                f"Esta copia ({project_root}) no tiene `{deps}`: una copia nueva del repo trae el "
+                f"código, no las dependencias. La copia principal sí las tiene: "
+                f"{os.path.join(principal, deps)}. Haz que esta copia las tenga (enlazándolas o "
+                f"instalándolas, como trabaje el proyecto) y repite review_change. Este SKIP no "
+                f"cuenta como intento."
+            ),
+        )
     if ext not in _VERIFY_INSTALL_HINTS:
         return (
             "unsupported_extension",
@@ -10220,36 +10918,35 @@ def _run_verifier_sync(cmd: list[str], cwd: str,
                 pass
 
 
-@mcp.tool()
+# Not a tool any more: review_change runs it for every file it reviews.
 async def verify_file(path: str, project_root: str | None = None) -> str:
-    """Verifica compilación/lint estática de un archivo y devuelve OK o errores crudos.
+    """Runs the static compiler/linter on one file and returns OK or the raw errors.
 
-    Reemplaza la promesa del agente ("corrí tsc") por infraestructura determinista.
-    Solo emite [VERIFY_OK] si el verificador terminó con returncode=0. El agente
-    queda obligado a iterar Edit + verify_file hasta recibir VERIFY_OK antes de
-    declarar la tarea terminada.
+    Replaces the agent's promise ("I ran tsc") with deterministic infrastructure.
+    It only emits [VERIFY_OK] when the checker exits with returncode=0. The agent
+    must iterate Edit + verify_file until VERIFY_OK before declaring a task done.
 
     Args:
-        path: ruta al archivo (absoluta o relativa al cwd del MCP).
-        project_root: raíz del proyecto. Si se omite, se autodetecta buscando
-            package.json / composer.json / pyproject.toml hacia arriba.
+        path: file path (absolute or relative to the MCP's working directory).
+        project_root: project root. If omitted, it is found by walking up to
+            package.json / composer.json / pyproject.toml.
 
     Returns:
-        [VERIFY_OK]      cuando returncode=0.
-        [VERIFY_FAILED]  cuando el verificador reportó errores.
-        [VERIFY_SKIP]    cuando no hubo verificador. El reason= distingue:
-            reason=unsupported_extension  → esperado, nada que hacer.
-            reason=verifier_not_installed → falso verde, hay que instalar algo.
-            reason=missing_eslint_config  → falso verde, falta config en la raíz.
-        [VERIFY_TIMEOUT] cuando el verificador excedió 60s.
-        [VERIFY_ERROR]   cuando el archivo no existe o el binario falló.
+        [VERIFY_OK]      returncode=0.
+        [VERIFY_FAILED]  the checker reported errors.
+        [VERIFY_SKIP]    no checker ran. reason= tells why:
+            reason=unsupported_extension  → expected, nothing to do.
+            reason=verifier_not_installed → false green, something must be installed.
+            reason=copy_without_dependencies → a copy of the repo without its dependencies; says where they are.
+            reason=missing_eslint_config  → false green, config missing at the root.
+        [VERIFY_TIMEOUT] the checker took more than 60s.
+        [VERIFY_ERROR]   the file does not exist or the binary failed.
 
-    Stacks soportados:
-        .ts/.tsx → tsc --noEmit
-        .js/.jsx → eslint --no-fix (requiere config en raíz)
+    Supported:
+        .ts/.tsx → tsc --noEmit (the project's tsconfig)
+        .js/.jsx → eslint --no-fix (needs config at the root)
         .php     → vendor/bin/phpstan analyse
-        .py      → ruff check (fallback a mypy)
-    """
+        .py      → ruff check (fallback mypy)"""
     abs_path = os.path.abspath(path)
     if not os.path.isfile(abs_path):
         return f"⚠️ [VERIFY_ERROR | file={path}] Archivo no existe."
@@ -10261,7 +10958,7 @@ async def verify_file(path: str, project_root: str | None = None) -> str:
         reason, detail = _verify_skip_diagnosis(ext, root)
         _mcp_log(f"VERIFY skip file={path} reason={reason}")
         msg = f"⚠️ [VERIFY_SKIP | file={path} | reason={reason}]\n{detail}\n"
-        if reason != "unsupported_extension":
+        if reason not in ("unsupported_extension", "copy_without_dependencies"):
             msg += (
                 f"Hint: {_verifier_install_hint(ext)}\n"
                 f"⛔ ESTO ES UN FALSO VERDE: la extensión SÍ es verificable, pero "
@@ -10305,6 +11002,12 @@ async def verify_file(path: str, project_root: str | None = None) -> str:
         )
 
     combined = (stdout + ("\n" + stderr if stderr else "")).strip()
+    if "not the tsc command you are looking for" in combined:
+        # npx found npm's joke `tsc` package: no compiler ran, so it is a skip, not a failure.
+        _TSC_GLOBAL_OK[root] = False
+        reason, detail = _verify_skip_diagnosis(ext, root)
+        return (f"⚠️ [VERIFY_SKIP | file={path} | reason={reason}]\n{detail}\n"
+                "El cambio NO fue verificado. Declarar este SKIP al usuario.")
     if not combined:
         combined = f"(verificador retornó código {rc} sin output)"
     if len(combined) > _VERIFY_OUTPUT_MAX_CHARS:
@@ -10316,7 +11019,7 @@ async def verify_file(path: str, project_root: str | None = None) -> str:
         f"{combined}\n\n"
         f"⚠️ Corregir las causas raíz. PROHIBIDO suprimir con "
         f"`@ts-ignore` / `any` / `eslint-disable` / `@phpstan-ignore-line` / "
-        f"`# type: ignore`. Tras editar, llamar verify_file otra vez."
+        f"`# type: ignore`. Tras editar, llamar review_change otra vez."
     )
 
 

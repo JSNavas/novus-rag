@@ -18,7 +18,7 @@ notes-app y reproducidos aqui:
      mientras el bloque DDL de la MISMA respuesta listaba
      `remind_at TEXT [migracion]`. El agente lee la prosa, no el apendice.
 
-Correr: ./venv_v9/bin/python test_contradicciones.py
+Correr: ./venv_v9/bin/python test_contradictions.py
 """
 import inspect
 import os

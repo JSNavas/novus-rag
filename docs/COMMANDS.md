@@ -1,55 +1,57 @@
-# Comandos de NOVUS RAG
+[← Back to README](../README.md)
 
-Escribe `novus-rag` en la terminal para ver el menú de comandos. Para indexar,
-ejecuta los comandos desde el directorio del proyecto y la rama deseada.
+# NOVUS RAG commands
 
-## Uso diario
+Type `novus-rag` in a terminal to see the command menu. Run the indexing commands from the
+project directory, on the branch you want to index.
 
-`novus-rag <comando>` (los nombres de siempre, `novus-rag sync`, `novus-rag update`…, son atajos a ella).
+## Daily use
 
-| Comando | Función |
+| Command | What it does |
 |---|---|
-| `novus-rag` / `novus-rag help` | Ayuda: comandos y contrato. |
-| `novus-rag sync [proyecto]` | Indexación completa del proyecto y la rama actuales. |
-| `novus-rag update` | Incremental: solo los ficheros que cambiaron (requiere un sync inicial). |
-| `novus-rag relang <ext...>` | Reprocesa solo los ficheros ya indexados de esos lenguajes tras cambiar su extractor (minutos, sin sync completo). |
-| `novus-rag graph` | Rehace el grafo y sus comunidades. |
-| `novus-rag watch` | Incremental en bucle mientras editas. |
-| `novus-rag pack [--dry-run]` | Genera el pack (o muestra qué entraría y con qué exclusiones). |
-| `novus-rag status` | Configuración efectiva y proyectos indexados. |
-| `novus-rag eval` | Suite + eval del repo + tareas reales locales: el control de regresiones. |
-| `novus-rag mcp-config <cliente>` | Registro del MCP para `claude`, `codex` u `opencode`. |
-| `novus-rag init` | **Asistente interactivo**: idioma, proveedor de LLM, claves (no se muestran; van a `~/.novus/.env`, 600), embeddings y workspace. Sin terminal interactiva (o con `--defaults`) escribe la plantilla comentada. |
-| `novus-rag config [show]` / `get s.clave` / `set s.clave valor` | Ver o cambiar un valor suelto, p. ej. `novus-rag config set output.language en`. |
-| `novus-list` | Lista proyectos, ramas, chunks y fechas de la base activa. |
+| `novus-rag` / `novus-rag help` | Help: commands and contract. |
+| `novus-rag sync [project]` | Full index of the current project and branch. |
+| `novus-rag update` | Incremental: only the files that changed (needs an initial sync). Also writes the hooks into the repo, so an agent with another HOME is reviewed and re-indexes. |
+| `novus-rag ask "<task>" -p a,b` | The same query an agent makes over MCP (`analyze_implementation_task`), from the terminal: where to change the code for a task and what else can break. |
+| `novus-rag review [files] [--staged]` | The check the pre-commit runs: the project's compiler/linter and its own naming pattern, only on changed lines. Exit 1 blocks (unless `[review] mode = "warn"`). |
+| `novus-rag memory [show [query]]` | The project memory (Engram): tasks by state, decisions, your conventions, relations. Also `memory add <task|decision|convention|relation> <title> [--status --until --why --rule --detail --files]`, `memory done task <title>`, `memory forget <kind> <title>`. A contradicting rule or a near-duplicate title is refused; `--replace` keeps the new one. |
+| `novus-rag hooks install|status|uninstall|repo` | The global git hooks (pre-commit review, post-merge re-index and task closing); `repo` writes them into this repo too. |
+| `novus-rag review-checks` | Every review check, on or off for this project, and your own rules. |
+| `novus-rag review-msg <file>` | The commit message against the repo's style (what the `commit-msg` hook runs). |
+| `novus-rag indexed` | Exit 0 if the current project and branch are indexed (what the hooks ask). |
+| `novus-rag relang <ext...>` | Reprocesses only the already indexed files of those languages after changing their extractor (minutes, no full sync). |
+| `novus-rag graph` | Rebuilds the graph and its communities. |
+| `novus-rag watch` | Incremental updates in a loop while you edit. |
+| `novus-rag pack [--dry-run]` | Builds the pack (or shows what would go in and which exclusions apply). |
+| `novus-rag status` | Effective configuration and indexed projects. |
+| `novus-rag eval` | Test suite + repo evaluation + your local real tasks: the regression check. |
+| `novus-rag mcp-config <client>` | MCP registration for `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini` or `claude-desktop`; `--home <dir>` for a second account of the client. |
+| `novus-rag init` | **Interactive wizard**: language, LLM provider, keys (hidden; stored in `~/.novus-rag/.env`, mode 600), embeddings and workspace. Without an interactive terminal (or with `--defaults`) it writes the commented template. |
+| `novus-rag config [show]` / `get s.key` / `set s.key value` | Read or change a single value, e.g. `novus-rag config set output.language es`. |
+| `novus-rag list` | Projects, branches, chunks and dates in the active database. |
 
-## Mantenimiento
+## Maintenance
 
-| Comando | Función |
+| Command | What it does |
 |---|---|
-| `novus-rag restart [--cliente PID]` | Detiene el MCP; el cliente lo relanza en la próxima consulta. Con `--cliente`, solo el de esa sesión. |
-| `novus-rag stats` | Líneas y tokens del `repomix-output.xml` actual. |
-| `novus-rag clean` | Elimina artefactos locales del proyecto. |
-| `novus-rag clean-cache` | Limpia los cachés de la ruta activa sin borrar el índice. |
-| `novus-rag clean-db --yes` | **Destructivo**: borra la base activa y sus cachés (sin `--yes` solo avisa). |
+| `novus-rag restart [--cliente PID]` | Stops the MCP; the client restarts it on the next query. With `--cliente`, only the one of that session. |
+| `novus-rag stats` | Files and estimated tokens of the native pack. |
+| `novus-rag telemetry [show\|reset\|record <evento>]` | Local, offline telemetry of RAG contract compliance: MCP tool calls per project/tool, filesystem exploration signals from the hooks, review_change/edit ratio and warnings when the contract was not followed. Disable with `[telemetry] enabled = false`. || `novus-rag clean` | Removes the project's local artifacts. |
+| `novus-rag clean-cache` | Clears the caches of the active database without deleting the index. |
+| `novus-rag clean-db --yes` | **Destructive**: deletes the active database and its caches (without `--yes` it only warns). |
+| `novus-rag doctor` | Checks the environment: Python of the venv, venvs, native packer, graphify, Ollama + nomic-embed-text, `~/.novus-rag/.env` and its permissions. Prints the exact fix command for each failure (✅/⚠️/❌). |
+| `novus-rag demo` | Reuses `bench/make_demo.py` to create the demo project in `/tmp`, indexes it and runs a real analysis without `.env` or keys. Exits non-zero if any step (generation, indexing or analysis) fails. |
 
-Los atajos del shell (`novus-rag restart`, `novus-stats`, `novus-rag clean-cache`, `novus-rag clean-db`) llaman a
-estos subcomandos.
+## Graph and packing
 
-## Grafo y empaquetado
-
-| Comando | Función |
+| Command | What it does |
 |---|---|
-| `novus-rag graph-build` (atajo `graph`) | Extrae el grafo del proyecto con graphify y lo expone en la raíz. |
-| `graph-watch` | Vigila cambios con Graphify. |
-| `graph-tree` | Muestra el árbol del grafo. |
-| `graph-remove` | Borra `graphify-out` y su caché. |
-| `novus-rag pack` (atajo `mix`) | Genera el paquete Repomix del proyecto. |
+| `novus-rag graph-build` | Extracts the project graph with graphify (local AST, no keys) and exposes it at the root. |
+| `novus-rag pack` | Builds the project's Repomix pack. |
 
-El modelo del summarizer (ruta OpenRouter) se cambia en `~/.novus/config.toml` → `[llm] summarizer_model`
-(o `NOVUS_SUMMARIZER_MODEL`), sin tocar el código. Tras cambiarlo: `novus-rag restart`.
+The summarizer model (OpenRouter route) is set in `~/.novus-rag/config.toml` → `[llm] summarizer_model`
+(or `NOVUS_SUMMARIZER_MODEL`), without touching the code. After changing it: `novus-rag restart`.
 
-La base activa depende de la configuración de embeddings de la terminal. Nomic
-usa `~/.novus_rag_db_nomic-embed-text`; `text-embedding-3-small` usa la base
-histórica `~/.novus_rag_db`. `NOVUS_RAG_DB` puede especificar otra ruta.
-La instalación y más detalles están en [README.md](../README.md).
+The active database depends on the embeddings configuration. Nomic uses
+`~/.novus_rag_db_nomic-embed-text`; `text-embedding-3-small` uses `~/.novus_rag_db`.
+`NOVUS_RAG_DB` can point to another path. Installation details are in [INSTALL.md](INSTALL.md).

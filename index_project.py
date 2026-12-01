@@ -1,22 +1,29 @@
-import os
-import novus_config  # noqa: F401,E402 — rellena las NOVUS_* desde ~/.novus/config.toml antes de leerlas
-import sys
 import functools
 import json
+import os
+import sys
 import warnings
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
+
+import novus_config  # noqa: F401 — rellena las NOVUS_* de ~/.novus-rag antes de leerlas
+try:
+    import novus_pack
+except ImportError:
+    novus_pack = None
+
 warnings.filterwarnings("ignore")
-import lancedb
-import fnmatch
-import re
-import asyncio
-import time
 import array
+import asyncio
+import fnmatch
 import hashlib
+import re
 import sqlite3
+import time
+
+import lancedb
 from lancedb.pydantic import LanceModel, Vector
-from tree_sitter_languages import get_parser
 from openai import AsyncOpenAI
+from tree_sitter_language_pack import get_parser
 
 # Fuente única de versión — compartida con novus_mcp.py vía _version.py.
 # Bump centralizado: editar _version.py y todo el stack toma la nueva versión.
@@ -34,7 +41,7 @@ from _version import NOVUS_RAG_VERSION
 # text-embedding-3-small (como siempre). Con NOVUS_EMBED_BASE_URL apuntando a
 # Ollama (http://localhost:11434/v1) + NOVUS_EMBED_MODEL=nomic-embed-text +
 # NOVUS_EMBED_DIM=768 el index-side queda local y $0.
-MODEL_EMBED = os.getenv("NOVUS_EMBED_MODEL", "openai/text-embedding-3-small")
+MODEL_EMBED = os.getenv("NOVUS_EMBED_MODEL", "nomic-embed-text")
 _EMBED_SLUG = MODEL_EMBED.split("/")[-1]
 
 # V11.9.123 — RUTAS DINAMICAS: DB, hashes y cache se namespacen SOLOS segun el
@@ -49,6 +56,7 @@ def _por_embed(stem: str, ext: str = "") -> str:
     return f"{stem}_{_EMBED_SLUG}{ext}"
 
 import novus_config as _cfg
+
 DB_PATH = _cfg.db_path()
 HASH_DB_PATH = _cfg.hashes_path()
 EMBED_CACHE_PATH = os.path.expanduser(
@@ -58,7 +66,7 @@ EMBED_CACHE_PATH = os.path.expanduser(
 # en el mismo commit, y entonces el indice entero hay que reconstruirlo
 # (LanceDB no mezcla dimensiones). text-embedding-3-small=1536,
 # nomic-embed-text=768, qwen3-embedding=1024.
-EMBED_DIM = int(os.getenv("NOVUS_EMBED_DIM", "1536"))
+EMBED_DIM = int(os.getenv("NOVUS_EMBED_DIM", "768"))
 EMBED_PROVIDERS = ["Azure", "OpenAI"]
 MAX_CONCURRENT_API_CALLS = 20
 # OJO: este semaforo envuelve TODO el procesado de un fichero, la llamada de
@@ -155,10 +163,63 @@ _MAX_EMBED_CHARS = 20_000
 _SQL_EXTS = (".sql",)
 
 # Pillar 6 — Business Logic Extractor
-# Archivo de reglas de negocio en la raíz del proyecto. Se parsea por
-# headings markdown (## y ###) con breadcrumb jerárquico y se indexa con
-# type="business_rule". Ver parse_business_rules() / index_business_rules().
+# Las reglas de negocio se buscan en la carpeta `docs/` de la raíz (solo esa: ni `doc/` ni otras).
+# No se indexa todo: solo los .md que parecen lógica de negocio por nombre o por contenido
+# (reglas, requisitos, políticas, criterios de aceptación...). Si no hay ninguno, se salta.
+# `B-LOGIC.md` en la raíz se sigue leyendo si existe. Cada sección (##, ###) es un chunk
+# type="business_rule". Ver business_logic_files() / index_business_rules().
 BUSINESS_LOGIC_FILENAME = "B-LOGIC.md"
+BUSINESS_DOCS_DIR = "docs"
+BUSINESS_DOCS_MAX_FILES = 40
+BUSINESS_DOCS_MAX_BYTES = 400_000
+_BUSINESS_NOMBRE = re.compile(
+    r"(business|rule|regla|requirement|requisito|prd|spec|domain|dominio|policy|politica|política|"
+    r"logic|logica|lógica|negocio|workflow|flujo|acceptance|aceptacion|aceptación|user.?stor|historia)",
+    re.IGNORECASE)
+_BUSINESS_NO = re.compile(
+    r"^(readme|changelog|contributing|license|licence|code_of_conduct|security|install|setup|"
+    r"deploy|deployment|troubleshooting|faq)\b", re.IGNORECASE)
+_BUSINESS_SENALES = re.compile(
+    r"(business rule|regla de negocio|reglas de negocio|business logic|lógica de negocio|logica de negocio|"
+    r"acceptance criteria|criterios de aceptaci[oó]n|user stor(y|ies)|historias? de usuario|"
+    r"requirement|requisito|\bpolicy\b|pol[ií]tica|\bmust\b|\bdebe\b|\bonly if\b|\bsolo si\b|"
+    r"not allowed|no se permite|\bSLA\b|\bvalidation\b|validaci[oó]n|\bapproval\b|aprobaci[oó]n|"
+    r"\blimit\b|l[ií]mite|\brules?\b|\breglas?\b|\bnever\b|\bnunca\b|\balways\b|\bsiempre\b|"
+    r"prohibid[oa]|forbidden|mandatory|obligatori[oa]|invariant|invariante|"
+    r"decision|decisi[oó]n|por qu[eé]|\bwhy\b)", re.IGNORECASE)
+
+
+def business_logic_files(raiz: str = ".") -> list[str]:
+    """Los ficheros de reglas de negocio del proyecto: `B-LOGIC.md` (si existe) y los .md de
+    `docs/` que lo parecen. Un doc entra si su nombre lo dice (business, rules, requisitos, prd,
+    policy...) o si su texto acumula señales de reglas (6+ coincidencias de 3+ tipos distintos).
+    Las guías técnicas (README, CHANGELOG, INSTALL...) no entran. Orden estable y con tope."""
+    out = []
+    if os.path.isfile(os.path.join(raiz, BUSINESS_LOGIC_FILENAME)):
+        out.append(BUSINESS_LOGIC_FILENAME)
+    base = os.path.join(raiz, BUSINESS_DOCS_DIR)
+    if not os.path.isdir(base):
+        return out
+    candidatos = []
+    for d, dirs, files in os.walk(base):
+        dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+        for nombre in sorted(files):
+            if not nombre.lower().endswith((".md", ".mdx")):
+                continue
+            ruta = os.path.join(d, nombre)
+            rel = os.path.relpath(ruta, raiz)
+            if _BUSINESS_NO.match(nombre) or should_ignore(rel):
+                continue
+            try:
+                if os.path.getsize(ruta) > BUSINESS_DOCS_MAX_BYTES:
+                    continue
+                texto = open(ruta, encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            hits = [m.group(0).lower() for m in _BUSINESS_SENALES.finditer(texto)]
+            if _BUSINESS_NOMBRE.search(os.path.splitext(rel)[0]) or (len(hits) >= 6 and len(set(hits)) >= 3):
+                candidatos.append(rel)
+    return out + candidatos[:BUSINESS_DOCS_MAX_FILES]
 
 # Timeouts explícitos — sin esto, una conexión TCP que OpenRouter deja
 # abierta sin responder cuelga el indexado entero (el asyncio.gather nunca
@@ -186,7 +247,7 @@ client = AsyncOpenAI(
 # NOVUS_EMBED_API_KEY). Default OpenRouter igual que siempre; apuntando a
 # Ollama queda local y $0. El `client` de chat NO se toca aqui.
 embed_client = AsyncOpenAI(
-    base_url=os.getenv("NOVUS_EMBED_BASE_URL", "https://openrouter.ai/api/v1"),
+    base_url=os.getenv("NOVUS_EMBED_BASE_URL", "http://localhost:11434/v1"),
     api_key=os.getenv("NOVUS_EMBED_API_KEY") or NOVUS_OPENROUTER_KEY or _SIN_CLAVE,
     default_headers={"HTTP-Referer": "https://github.com/JSNavas/novus-rag", "X-Title": "NOVUS RAG"},
     timeout=EMBED_TIMEOUT,
@@ -257,6 +318,14 @@ REPOMIX_OUTPUT = "repomix-output.xml"
 _REPOMIX_OPEN_RE = re.compile(r'<file path="([^"]+)">\n')
 _REPOMIX_CLOSE = "\n</file>"
 
+
+if novus_pack is not None:
+    pack_files = novus_pack.pack_files
+    native_pack = novus_pack.native_pack
+    pack_native = novus_pack.pack_native
+    collect_files = novus_pack.collect_files
+    read_pack = novus_pack.read_pack
+    pack_repo = novus_pack.pack_repo
 
 def parse_repomix_xml(path: str = REPOMIX_OUTPUT) -> list[tuple[str, str]]:
     """[(ruta, contenido)] con el contenido alineado linea a linea con el disco.
@@ -352,16 +421,96 @@ def load_hashes():
         # (V11.9.103) al bumpear la version.
         if _smart_all_mode() or (len(sys.argv) > 1 and sys.argv[1] == '--lang'):
             return {}
-        print(f"⚠️  El indexador cambio desde el ultimo indexado "
-              f"({stored or 'sin stamp'} -> {current}): se re-indexa todo. "
-              f"Los hashes por fichero no valen, los producia otro extractor.")
+        print(f"⚠️  The indexer changed since the last run "
+              f"({stored or 'no stamp'} -> {current}): re-indexing everything. "
+              f"Per-file hashes are not valid, another extractor produced them.")
         return {}
     return data
+
+
+# ── Estado de indexación por pilar (P7-A) ─────────────────────────────────────
+# Un fichero por proyecto+rama (~/.novus-rag/state/<proyecto>-<rama>.json) que
+# `novus-rag sync` progresivo escribe en cada frontera de fase y
+# `novus-rag status <proyecto>` lee para mostrar el nivel de indexación y si el
+# proceso de segundo plano sigue vivo. La BD (hashes por fichero) sigue siendo
+# la fuente de verdad de QUÉ falta; este fichero solo lo describe.
+
+def index_state_path(project: str, branch: str) -> str:
+    safe = f"{project}-{branch}".replace("/", "__").replace(os.sep, "__")
+    return os.path.join(_cfg.USER_DIR, "state", f"{safe}.json")
+
+
+def read_index_state(project: str, branch: str) -> dict:
+    try:
+        with open(index_state_path(project, branch), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def write_index_state(project: str, branch: str, *, phase: str,
+                      pillars: dict | None = None, pid: int | None = None,
+                      commit_sha: str | None = None) -> None:
+    state = read_index_state(project, branch)
+    state.update({"project": project, "branch": branch, "phase": phase,
+                  "updated_at": datetime.now(UTC).isoformat()})
+    if pid is not None:
+        state["pid"] = pid
+    if commit_sha:
+        state["commit_sha"] = commit_sha
+    store = state.setdefault("pillars", {})
+    for name, data in (pillars or {}).items():
+        prev = dict(store.get(name) or {})
+        prev.update(data)
+        prev["at"] = datetime.now(UTC).isoformat()
+        store[name] = prev
+    try:
+        os.makedirs(os.path.dirname(index_state_path(project, branch)), exist_ok=True)
+        with open(index_state_path(project, branch), "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=1, ensure_ascii=False)
+    except OSError as exc:
+        print(f"    ⚠️ Could not write index state: {exc}")
+
+
+def list_index_states() -> list[dict]:
+    """P7 — todos los estados de indexación registrados (proyectos y ramas).
+
+    `novus-rag status` sin repo git los lista: consultar cómo va el índice
+    no debe obligar a estar dentro del proyecto."""
+    import glob
+    out: list[dict] = []
+    for p in sorted(glob.glob(os.path.join(_cfg.USER_DIR, "state", "*.json"))):
+        try:
+            with open(p, encoding="utf-8") as fh:
+                out.append(json.load(fh))
+        except (OSError, ValueError):
+            continue
+    return out
 
 
 def _smart_all_mode() -> bool:
     """True en `index_project.py --smart-all`, el modo incremental."""
     return len(sys.argv) > 1 and sys.argv[1] == '--smart-all'
+
+
+def _spawn_llm_continuation() -> None:
+    """P7 — lanza la continuación (resúmenes pendientes + grafo + convenciones)
+    desvinculada de este proceso: sobrevive al cierre del sync, escribe su log
+    y su estado, y se reanuda sola si se interrumpe (la BD manda qué falta)."""
+    import subprocess
+    log_path = os.path.join(_cfg.USER_DIR, "state", "continuation.log")
+    try:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        with open(log_path, "ab") as lf:
+            subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "--llm-continuation"],
+                stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+        print("⏳ LLM phases (summaries, graph, conventions) continue in the background.")
+        print(f"    Log: {log_path}")
+        print("    Check: novus-rag status")
+    except OSError as exc:
+        print(f"⚠️ Could not start the background continuation ({exc}). Run "
+              "`novus-rag update` here to complete the LLM phases in the foreground.")
 
 
 def save_hashes(hashes):
@@ -403,27 +552,27 @@ def _open_or_create_table(db):
     table = db.open_table("code_index")
     existing_cols = [f.name for f in table.schema]
     if "file_hash" not in existing_cols:
-        print("🔧 [Migración] Agregando columna 'file_hash' a la tabla existente...")
+        print("🔧 [Migration] Adding column 'file_hash' to the existing table...")
         try:
             # add_columns: nuevos chunks tendrán file_hash; los viejos quedan con
             # el default SQL (cadena vacía) → la lógica de diff los trata como
             # 'cambió' y los re-indexa en el próximo sync.
             table.add_columns({"file_hash": "''"})
-            print("    ✅ Columna 'file_hash' agregada.")
+            print("    ✅ Column 'file_hash' added.")
         except Exception as e:
-            print(f"    ⚠️ No se pudo migrar el schema: {e}")
-            print("    Si persiste, corré `novus-rag clean-db` y re-indexá desde cero.")
+            print(f"    ⚠️ Could not migrate the schema: {e}")
+            print("    If it persists, run `novus-rag clean-db` and re-index from scratch.")
     if "commit_sha" not in existing_cols:
-        print("🔧 [Migración] Agregando columna 'commit_sha' a la tabla existente...")
+        print("🔧 [Migration] Adding column 'commit_sha' to the existing table...")
         try:
             # Los chunks viejos quedan con '' → el MCP no puede comparar commits
             # y cae al chequeo por hash de fichero (el comportamiento anterior).
             # Al proximo sync completo se llenan.
             table.add_columns({"commit_sha": "''"})
-            print("    ✅ Columna 'commit_sha' agregada.")
+            print("    ✅ Column 'commit_sha' added.")
         except Exception as e:
-            print(f"    ⚠️ No se pudo migrar el schema: {e}")
-            print("    Si persiste, corré `novus-rag clean-db` y re-indexá desde cero.")
+            print(f"    ⚠️ Could not migrate the schema: {e}")
+            print("    If it persists, run `novus-rag clean-db` and re-index from scratch.")
     return table
 
 
@@ -443,16 +592,16 @@ def get_indexed_hashes(table, project_name, branch):
     # Si la columna file_hash no existe en el schema (índice pre-migración),
     # avisamos: el proyecto necesita un novus-rag sync full para poblarla.
     if "file_hash" not in [f.name for f in table.schema]:
-        print("⚠️ El índice de este proyecto es anterior al re-index incremental.")
-        print("   Corré `novus-rag sync` (full) UNA vez para poblar los hashes en LanceDB.")
-        print("   Después, `novus-rag update` será incremental real.")
+        print("⚠️ This project's index predates incremental re-indexing.")
+        print("   Run `novus-rag sync` (full) ONCE to fill the hashes in LanceDB.")
+        print("   After that, `novus-rag update` is truly incremental.")
         return {}
     try:
         rows = table.search().where(
             f"project = '{project_name}' AND branch = '{branch}'"
         ).limit(1_000_000).select(["path", "file_hash"]).to_list()
     except Exception as e:
-        print(f"⚠️ No se pudo leer hashes de LanceDB: {e}")
+        print(f"⚠️ Could not read hashes from LanceDB: {e}")
         return {}
     indexed = {}
     for r in rows:
@@ -464,6 +613,14 @@ def get_indexed_hashes(table, project_name, branch):
 # SHA del commit indexado en esta corrida. Lo fija main() una vez y lo leen los
 # constructores de CodeIndex, igual que `stack`.
 _COMMIT_SHA = ""
+# P7 — fase rápida: True durante la fase estructural de un sync progresivo
+# (sin una sola llamada LLM). La fija el orquestador; process_file solo la lee.
+_FAST_PHASE = False
+# P7 — `--progressive` sobre un proyecto YA indexado: el sync total se sustituye
+# por el incremental (smart-all), que salta lo no cambiado.
+_PROGRESSIVE_SMART = False
+# P7 — el llamador pidió esperar: las fases LLM corren en este proceso.
+_PROGRESSIVE_WAIT = False
 # Se rellena si Pillar 5 no pudo generar el chunk de convenciones, para que el
 # resumen final del indexado lo diga en vez de terminar con un exito aparente.
 _CONVENTIONS_FALLO: list[str] = []
@@ -519,12 +676,12 @@ def resellar_rama(table, project_name: str, branch: str, sha: str) -> int:
     except Exception as e:
         # Un re-sellado fallido NO se calla: deja el indice con shas mezclados
         # y el MCP volvera a negarse. Mejor decirlo que fingir que cerro bien.
-        print(f"⚠️  [Sello] No se pudo re-sellar '{branch}' a {sha[:8]}: {e}\n"
-              f"    El MCP puede rechazar queries por rama movida. "
-              f"Corre un indexado completo (novus-rag sync).")
+        print(f"⚠️  [Seal] Could not re-seal '{branch}' to {sha[:8]}: {e}\n"
+              f"    The MCP may reject queries because the branch moved. "
+              f"Run a full index (novus-rag sync).")
         return 0
     n = getattr(res, "rows_updated", None)
-    print(f"🔖 [Sello] Rama '{branch}' sellada a {sha[:8]}"
+    print(f"🔖 [Seal] Branch '{branch}' sealed at {sha[:8]}"
           + (f" ({n} chunks)" if n is not None else ""))
     return n or 0
 
@@ -589,11 +746,11 @@ class EmbeddingCache:
             if os.path.exists(self._json_viejo):
                 _mb = os.path.getsize(self._json_viejo) / 1e6
                 if _mb > 50:
-                    print(f"💡 [Embed Cache] el cache viejo en JSON ocupa "
-                          f"{_mb/1000:.1f} GB y ya no se usa. Se puede borrar: "
+                    print(f"💡 [Embed Cache] the old JSON cache takes "
+                          f"{_mb/1000:.1f} GB and is no longer used. It can be deleted: "
                           f"rm {self._json_viejo}")
         except sqlite3.Error as e:
-            print(f"⚠️ [Embed Cache] sin cache ({e})")
+            print(f"⚠️ [Embed Cache] no cache ({e})")
             self.disabled = True
 
     def _migrar_modelo(self, cols: set):
@@ -629,10 +786,10 @@ class EmbeddingCache:
             self._con.execute("DROP TABLE emb")
             self._con.execute("ALTER TABLE emb_nueva RENAME TO emb")
             self._con.commit()
-            print(f"🔧 [Embed Cache] migrada a clave (hash, modelo): "
+            print(f"🔧 [Embed Cache] migrated to key (hash, model): "
                   f"{_n} vectores adoptados como {MODEL_EMBED}.")
         except sqlite3.Error as e:
-            print(f"⚠️ [Embed Cache] no se pudo migrar la clave ({e})")
+            print(f"⚠️ [Embed Cache] could not migrate the key ({e})")
 
     @staticmethod
     def _clave(text: str) -> str:
@@ -700,7 +857,7 @@ class EmbeddingCache:
             self._con.commit()
             self._pend.clear()
         except sqlite3.Error as e:
-            print(f"⚠️ [Embed Cache] no se pudo guardar ({e})")
+            print(f"⚠️ [Embed Cache] could not save ({e})")
             self._pend.clear()
 
     def empezar_corrida(self, proyecto: str):
@@ -740,7 +897,7 @@ class EmbeddingCache:
             # aunque no se compacte — y lo que importaba era que no creciera.
             return n
         except sqlite3.Error as e:
-            print(f"⚠️ [Embed Cache] no se pudo purgar ({e})")
+            print(f"⚠️ [Embed Cache] could not purge ({e})")
             return 0
 
     def __len__(self):
@@ -826,7 +983,7 @@ class BatchEmbedder:
             return
         # Lote de uno: el culpable esta aislado y solo se pierde el.
         texto, fut = batch[0]
-        print(f"    ⚠️ [Embeddings] texto de {len(texto)} chars descartado "
+        print(f"    ⚠️ [Embeddings] text of {len(texto)} chars dropped "
               f"({type(fallo).__name__}): {str(fallo)[:120]}")
         if not fut.done():
             fut.set_exception(fallo)
@@ -908,12 +1065,12 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
     if not _gpath:
         # Ruidoso a proposito: el silencio era el bug. Sin esto, "0
         # comunidades" se lee como "este proyecto no tiene estructura".
-        print("⚠️  [Graph-Intelligence] No hay graph.json "
-              f"(buscado en: {', '.join(_GRAPH_CANDIDATOS)}). "
-              "El proyecto se indexa SIN comunidades arquitectónicas. "
-              "Generalo con `graph` antes de indexar.")
+        print("⚠️  [Graph-Intelligence] No graph.json "
+              f"(looked in: {', '.join(_GRAPH_CANDIDATOS)}). "
+              "The project is indexed WITHOUT architecture communities. "
+              "Build it with `novus-rag graph-build` before indexing.")
         return []
-    print(f"🕸️ [Graph-Intelligence] Procesando Grafo (Turbo Mode) desde {_gpath}...")
+    print(f"🕸️ [Graph-Intelligence] Processing the graph from {_gpath}...")
     with open(_gpath, "r") as f:
         graph_data = json.load(f)
     nodes = {n['id']: n for n in graph_data.get('nodes', [])}
@@ -964,7 +1121,7 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
             try:
                 res = await llm.complete(
                     prompt,
-                    system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]),
+                    system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]) + _idioma_indexado("graph"),
                     timeout=API_TIMEOUT,
                     openrouter=client,
                     openrouter_model=SYNTH_MODEL_COMMUNITY,
@@ -979,7 +1136,7 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
             except llm.LLMUnavailableError as exc:
                 # Sin resumen no hay ARCH MAP que escribir. La comunidad se omite
                 # y el siguiente reindex la vuelve a generar: no hay caché de esto.
-                print(f"    ⚠️ Community {comm_id} omitida, sin LLM: {exc}")
+                print(f"    ⚠️ Community {comm_id} skipped, no LLM: {exc}")
                 return
             summary = res.text.strip()
             modules_in_comm = comm_modules.get(comm_id, [])
@@ -997,7 +1154,7 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
                 project=project_name, branch=branch, type="architecture", indexed_at=now_iso,
                 commit_sha=_COMMIT_SHA,
             ))
-            print(f"    🕸️ Community {comm_id} indexada ({len(members)} miembros).")
+            print(f"    🕸️ Community {comm_id} indexed ({len(members)} members).")
 
     await asyncio.gather(*[process_comm(c, m) for c, m in communities.items()])
     return arch_records
@@ -1058,11 +1215,7 @@ _SQL_WRITE_RE = re.compile(
 )
 # Palabras que la prosa pone donde iria una tabla ("from the list", "update
 # set", "delete from this"). Ninguna es un nombre de tabla razonable.
-_NO_ES_TABLA = frozenset("""
-    the a an and or this that these those it its your our their my his her
-    which what all any each every some set where values select from into
-    table list file files data here there them me you us lateral only
-""".split())
+_NO_ES_TABLA = frozenset(["the", "a", "an", "and", "or", "this", "that", "these", "those", "it", "its", "your", "our", "their", "my", "his", "her", "which", "what", "all", "any", "each", "every", "some", "set", "where", "values", "select", "from", "into", "table", "list", "file", "files", "data", "here", "there", "them", "me", "you", "us", "lateral", "only"])
 
 
 def _sql_writes(texto: str) -> list[tuple[str, str]]:
@@ -1186,7 +1339,7 @@ def _bases_url_del_fichero(texto: str) -> dict[str, str]:
         # nombre de host/base. Antes se quitaba cualquier `${...}` delantero y
         # `const url = `${API_URL}/info`` salia como `/info`.
         v = re.sub(r"^\$\{\s*([A-Za-z_$][\w$]*)\s*\}", lambda m: out.get(m.group(1), m.group(0)), valor)
-        v = re.sub(r"^(?:\$\{(?:[^}]*\.[^}]*|[^}]*(?:host|base|origin|domain|server|url)[^}]*)\})+", "", v, flags=re.I)
+        v = re.sub(r"^(?:\$\{(?:[^}]*\.[^}]*|[^}]*(?:host|base|origin|domain|server|url)[^}]*)\})+", "", v, flags=re.IGNORECASE)
         v = re.sub(r"^https?://[^/]+", "", v)
         if v.startswith("/") and len(v) > 1 and "${" not in v.split("/")[1]:
             out[nombre] = v.rstrip("/")
@@ -1452,73 +1605,52 @@ async def index_business_rules(
     table,
     project_hashes: dict,
     records_sink: list,
+    solo: list[str] | None = None,
 ) -> int:
-    """Pillar 6 — Detecta B-LOGIC.md en la raíz, lo parsea por headings y
-    agrega los chunks como type='business_rule' al sink global.
-
-    Devuelve el número de secciones indexadas (0 si no existe el archivo o
-    no cambió desde la última corrida según el hash cache).
-    """
-    print(f"\n🧠 [Pillar 6 — Business Logic] Buscando {BUSINESS_LOGIC_FILENAME} en la raíz del proyecto...")
-    if not os.path.exists(BUSINESS_LOGIC_FILENAME):
-        print(f"    ℹ️  {BUSINESS_LOGIC_FILENAME} no encontrado — este proyecto no tiene reglas de negocio indexadas.")
-        print(f"        (Crea un {BUSINESS_LOGIC_FILENAME} en la raíz si quieres que el RAG consulte la lógica de negocio.)")
+    """Pillar 6 — indexa las reglas de negocio (ver `business_logic_files`) por secciones como
+    type='business_rule'. `solo` limita a esos ficheros (incremental). Devuelve las secciones
+    indexadas; 0 si no hay docs de negocio, que es un caso normal: se salta y listo."""
+    ficheros = [f for f in business_logic_files() if solo is None or f in solo]
+    print(f"\n🧠 [Pillar 6 — Business Logic] Looking for business rules in {BUSINESS_DOCS_DIR}/ "
+          f"(and {BUSINESS_LOGIC_FILENAME})...")
+    if not ficheros:
+        print("    ℹ️  No business-rule documents: skipped.")
         return 0
-    try:
-        with open(BUSINESS_LOGIC_FILENAME, "r", encoding="utf-8", errors="ignore") as f:
-            md_text = f.read()
-    except Exception as e:
-        print(f"    ⚠️ No se pudo leer {BUSINESS_LOGIC_FILENAME}: {e}")
-        return 0
-
-    file_size_kb = len(md_text) / 1024
-    print(f"    📄 {BUSINESS_LOGIC_FILENAME} encontrado ({file_size_kb:.1f} KB, {len(md_text.splitlines())} líneas).")
-
-    file_hash = get_file_hash(md_text)
-    if project_hashes.get(BUSINESS_LOGIC_FILENAME) == file_hash:
-        print(f"    ⏩ {BUSINESS_LOGIC_FILENAME} sin cambios desde la última corrida — skip embedding (hash cache hit).")
-        return 0
-
-    sections = parse_business_rules(md_text)
-    if not sections:
-        print(f"    ⚠️ {BUSINESS_LOGIC_FILENAME} no produjo secciones (¿faltan headings ##/###?)")
-        return 0
-
-    # Estadística de tamaños (útil para diagnosticar docs con headings escasos)
-    sizes = [len(s) for s in sections]
-    print(f"    🧠 Parseadas {len(sections)} secciones desde {BUSINESS_LOGIC_FILENAME} — embebiendo...")
-    print(f"        Tamaños: min={min(sizes)}, max={max(sizes)}, avg={sum(sizes)//len(sizes)} chars")
-
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    # return_exceptions=True — si una sección falla en el embedding (rate limit,
-    # provider error, contenido raro), no tumbamos todo el indexado. Saltamos
-    # esa sección y seguimos con el resto.
-    results = await asyncio.gather(
-        *[get_embedding_async(s) for s in sections],
-        return_exceptions=True,
-    )
-    ok = 0
-    failed = 0
-    for text, vec in zip(sections, results):
-        if isinstance(vec, Exception):
-            failed += 1
-            crumb = text.split("\n", 1)[0][:120]
-            print(f"        ⚠️ Sección saltada por error de embedding ({type(vec).__name__}): {crumb}")
+    total = 0
+    for ruta in ficheros:
+        try:
+            md_text = open(ruta, "r", encoding="utf-8", errors="ignore").read()
+        except Exception as e:
+            print(f"    ⚠️ Could not read {ruta}: {e}")
             continue
-        records_sink.append(CodeIndex(
-            vector=vec, text=text, path=BUSINESS_LOGIC_FILENAME,
-            project=project_name, branch=branch, type="business_rule",
-            indexed_at=now_iso, file_hash=file_hash, commit_sha=_COMMIT_SHA,
-        ))
-        ok += 1
-
-    if ok > 0:
-        # Solo cacheamos el hash si al menos algo se indexó — si falló todo,
-        # el próximo run reintenta.
-        project_hashes[BUSINESS_LOGIC_FILENAME] = file_hash
-    print(f"    ✅ {ok}/{len(sections)} reglas de negocio indexadas como type='business_rule'"
-          + (f" ({failed} saltadas por error)" if failed else "") + ".")
-    return ok
+        file_hash = get_file_hash(md_text)
+        if project_hashes.get(f"business_rule::{ruta}") == file_hash:
+            print(f"    ⏩ {ruta} unchanged — skipped (hash cache hit).")
+            continue
+        sections = parse_business_rules(md_text)
+        if not sections:
+            print(f"    ⚠️ {ruta} produced no sections (missing ##/### headings?)")
+            continue
+        results = await asyncio.gather(*[get_embedding_async(t) for t in sections], return_exceptions=True)
+        ok = 0
+        for text, vec in zip(sections, results):
+            if isinstance(vec, Exception):
+                print(f"        ⚠️ Section skipped, embedding error ({type(vec).__name__}): "
+                      f"{text.split(chr(10), 1)[0][:120]}")
+                continue
+            records_sink.append(CodeIndex(
+                vector=vec, text=text, path=ruta,
+                project=project_name, branch=branch, type="business_rule",
+                indexed_at=now_iso, file_hash=file_hash, commit_sha=_COMMIT_SHA,
+            ))
+            ok += 1
+        if ok:
+            project_hashes[f"business_rule::{ruta}"] = file_hash
+        print(f"    📄 {ruta}: {ok}/{len(sections)} sections")
+        total += ok
+    print(f"    ✅ {total} business rules indexed as type='business_rule' ({len(ficheros)} documents).")
+    return total
 
 
 # =============================================================================
@@ -2263,7 +2395,7 @@ def _supabase_accesos(texto: str) -> list[tuple[str, str, list[str], list[str]]]
 # fichero fuente registra sus tests HERMANOS y los casos que declaran, leidos
 # del disco: suficiente para saber que actualizar, sin meter su cuerpo.
 _TEST_CASO_RE = re.compile(r"""\b(?:describe|it|test)\s*(?:\.\w+\s*)?\(\s*[`'"]([^`'"\n]{2,120})[`'"]""")
-_PY_TEST_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)", re.M)
+_PY_TEST_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)", re.MULTILINE)
 
 
 def _tests_hermanos(path: str) -> list[str]:
@@ -2401,10 +2533,10 @@ def _colas_de_fichero(texto: str, lang: str | None, path: str) -> list[str]:
         if "/Listeners/" in path.replace("\\", "/") or re.search(r"implements[^{]*ShouldHandleEvents", texto):
             for ev in re.findall(r"function\s+handle\(\s*\\?([A-Z]\w*)\s+\$", texto):
                 out.append(f"EVENT: LISTEN {ev} BY {nombre}.handle [{path}]")
-        bloque = re.search(r"protected\s+\$listen\s*=\s*\[(.*?)\n\s*\];", texto, re.S)
+        bloque = re.search(r"protected\s+\$listen\s*=\s*\[(.*?)\n\s*\];", texto, re.DOTALL)
         if bloque:
             limpio = "\n".join(l for l in bloque.group(1).splitlines() if not l.strip().startswith("//"))
-            for ev, lst in re.findall(r"\\?([A-Z]\w*)::class\s*=>\s*\[(.*?)\]", limpio, re.S):
+            for ev, lst in re.findall(r"\\?([A-Z]\w*)::class\s*=>\s*\[(.*?)\]", limpio, re.DOTALL):
                 for listener in re.findall(r"\\?([A-Z]\w*)::class", lst):
                     out.append(f"EVENT: LISTEN {ev} BY {listener} (EventServiceProvider) [{path}]")
     elif lang in ("typescript", "tsx", "javascript"):
@@ -2465,7 +2597,10 @@ def _esquema_de_entidades(texto: str, path: str) -> list[str]:
                 extra.insert(0, "PK")
             if dec in ("ManyToOne", "OneToOne", "OneToMany", "ManyToMany"):
                 extra.insert(0, dec)
-            cols.append(f"{prop}: {tipo_ts[:40]}" + (f" ({', '.join(extra)})" if extra else ""))
+            # Un tipo union ('pending' | 'paid' | ...) es el dominio de la columna: no se corta a media
+            # palabra; si de verdad es enorme, se recorta y se marca.
+            tipo = tipo_ts if len(tipo_ts) <= 120 else tipo_ts[:117] + "…"
+            cols.append(f"{prop}: {tipo}" + (f" ({', '.join(extra)})" if extra else ""))
         if cols:
             linea_ent = texto[:m.start()].count("\n") + 1
             out.append(f"DB_SCHEMA: table '{tabla.split('.')[-1]}' | ENTITY {clase} ({path}:{linea_ent}) | "
@@ -2571,7 +2706,7 @@ def _rutas_laravel(content: str, path: str) -> list[tuple[int, str, str, str]]:
 def _rutas_symfony(content: str, path: str) -> list[tuple[int, str, str, str]]:
     """[(línea, VERBO, ruta, handler)] de un controller Symfony (anotación o atributo)."""
     out = []
-    clase = re.search(r"^\s*(?:final\s+|abstract\s+)?class\s+\w+", content, re.M)
+    clase = re.search(r"^\s*(?:final\s+|abstract\s+)?class\s+\w+", content, re.MULTILINE)
     prefijo = ""
     if clase:
         cab = content[:clase.start()]
@@ -2597,12 +2732,12 @@ def _rutas_symfony(content: str, path: str) -> list[tuple[int, str, str, str]]:
 _DOC_TABLE_RE = re.compile(r"@ORM\\Table\(\s*name\s*=\s*\"(\w+)\"|#\[ORM\\Table\(\s*name\s*:\s*['\"](\w+)")
 _DOC_PROP_RE = re.compile(
     r"((?:@ORM\\\w+\([^)]*\)\s*(?:\*\s*)?)+|(?:#\[ORM\\\w+\([^\]]*\)\]\s*)+)"
-    r"[\s*/]*(?:(?:private|protected|public)\s+)(?:\??[\w\\]+\s+)?\$(\w+)", re.S)
+    r"[\s*/]*(?:(?:private|protected|public)\s+)(?:\??[\w\\]+\s+)?\$(\w+)", re.DOTALL)
 
 
 def _esquema_doctrine(content: str, path: str) -> str | None:
     mt = _DOC_TABLE_RE.search(content)
-    clase = re.search(r"^\s*(?:final\s+)?class\s+(\w+)", content, re.M)
+    clase = re.search(r"^\s*(?:final\s+)?class\s+(\w+)", content, re.MULTILINE)
     if not (mt and clase):
         return None
     tabla = mt.group(1) or mt.group(2)
@@ -2753,7 +2888,7 @@ def _cross_calls_php(metodo: str, cuerpo: str, consts: dict[str, str], path: str
     # constantes (`self::API_V1` = 'api/v1/') y la ruta literal. Sin esto el RAG no veía
     # que un monolito Symfony llama a esas rutas y el impacto de tocarlas no lo nombraba.
     for m in re.finditer(r"->\s*(\w+)\s*\(\s*([^,;()]{1,200}?)\s*,\s*[\"']([^\"']*/?[^\"']*)[\"']\s*,\s*"
-                         r"[\"'](GET|POST|PUT|PATCH|DELETE)[\"']", cuerpo, re.S | re.I):
+                         r"[\"'](GET|POST|PUT|PATCH|DELETE)[\"']", cuerpo, re.DOTALL | re.IGNORECASE):
         base, ruta_l, verbo_l = m.group(2), m.group(3), m.group(4).upper()
         if not ruta_l or " " in ruta_l or ruta_l.startswith(("http", "SELECT", "select")):
             continue
@@ -2972,7 +3107,7 @@ def _db_impact_sql(path: str, content: str) -> list[str]:
     ] + _funciones_sql(path, content)
 
 
-_RE_VUE_SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.S | re.I)
+_RE_VUE_SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE)
 
 
 def _vue_a_script(content: str) -> tuple[str, str | None, int, int]:
@@ -4173,6 +4308,24 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                     result['symbols'][symbol] = declaration.start_point[0] + 1
                     result['contracts'].append(f'CONTRACT: Constant {symbol} [{path}]')
 
+        # Top-level calls (`onMounted(async () => ...)`, `watch(...)`, `app.use(...)`,
+        # `router.get(...)`): they are where a Vue/React view or a module wires its
+        # behaviour, and they are not functions, so the walk above skipped them. A view
+        # that loads its data in onMounted was invisible as a caller of the API function
+        # (measured: PedidoDetalle.vue never showed up as a user of obtenerPedido).
+        for top in tree.root_node.named_children:
+            if top.type != 'expression_statement':
+                continue
+            text = get_text_raw(top).strip()
+            key = (top.start_byte, top.end_byte)
+            if len(text) <= 15 or key in seen_ranges:
+                continue
+            seen_ranges.add(key)
+            if len(text) <= CODE_CHUNK_MAX_CHARS:
+                result['chunks'].append({'text': text, 'line': top.start_point[0] + 1})
+            else:
+                result['chunks'].extend(_split_by_lines(text, top.start_point[0] + 1))
+
     # Health: total_lines + method_count (incluyendo arrow fields)
     public_methods = method_count + arrow_field_count
     verdict = " Violates Regla 500 (God Service)." if total_lines > 500 else ""
@@ -4196,9 +4349,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
     # si el archivo cabe entero y aún no hay un chunk de archivo completo,
     # se añade uno. Sin alterar el resto del pipeline.
     _is_dto_file = (
-        fname.endswith('.dto.ts')
-        or fname.endswith('.request.ts')
-        or fname.endswith('.response.ts')
+        fname.endswith(('.dto.ts', '.request.ts', '.response.ts'))
     )
     if _is_dto_file and len(content) <= CODE_CHUNK_MAX_CHARS:
         # ¿Ya tenemos un chunk que cubra TODO el archivo (línea 1)?
@@ -4252,7 +4403,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             if up.startswith("PRIMARY KEY"):
                 pk = line[line.find("(") + 1:line.rfind(")")].strip() if "(" in line else line
                 continue
-            if up.startswith("FOREIGN KEY") or up.startswith("CONSTRAINT"):
+            if up.startswith(("FOREIGN KEY", "CONSTRAINT")):
                 fks.append(line)
                 continue
             if up.startswith(("UNIQUE", "CHECK", "INDEX", "KEY ")):
@@ -4422,6 +4573,9 @@ class LLMCaidoError(RuntimeError):
 
 
 def _llm_caido_ahora() -> bool:
+    # En el demo no hay LLM: no se aborta por "LLM caido", se indexa solo AST.
+    if os.environ.get("NOVUS_DEMO") == "1":
+        return False
     return (_INTENTS_PEDIDOS >= _CORTE_TEMPRANO_MIN
             and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _CORTE_TEMPRANO_FRAC)
 
@@ -4531,7 +4685,7 @@ def _php_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
     for match in call_pattern.finditer(content):
         args, _ = _args_equilibrados(content, match.end(), comentarios=True)
         client = match.group("client")
-        receiver = match.group("receiver")
+        match.group("receiver")
         if client == "consultV2":
             if len(args) < 2:
                 continue
@@ -4580,7 +4734,7 @@ def _php_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
         route = re.sub(r"/+", "/", f"{prefix.rstrip('/')}/{route.lstrip('/')}")
         route = route.split("?", 1)[0].rstrip("/") or "/"
 
-        verb_match = re.fullmatch(r"\s*(['\"])(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\1\s*", verb_arg, re.I)
+        verb_match = re.fullmatch(r"\s*(['\"])(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\1\s*", verb_arg, re.IGNORECASE)
         verb = verb_match.group(2).upper() if verb_match else "ALL"
         base_service = re.search(r"\$this->baseMs([A-Z][A-Za-z0-9]*)", base_arg)
         destination = ""
@@ -4624,7 +4778,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
         if hashes.get(path) == file_hash:
             return
 
-        print(f"    🧠 Procesando: {path}")
+        print(f"    🧠 Processing: {path}")
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         data_batch = []
         try:
@@ -4632,6 +4786,12 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             lang = LANG_MAP.get(ext)
 
             # === ÚNICO PARSE AST — alimenta TODOS los pillars ===
+            # Fase rápida (P7): sin una sola llamada LLM. El fichero queda
+            # indexado AST-only y SIN hash (línea 4761: sin INTENT no hay
+            # hash), así que la continuación (--llm-continuation, o cualquier
+            # novus-rag update) lo ve como cambiado y le pide su resumen.
+            # Si el proceso muere a mitad, lo ya insertado tiene su chunk y
+            # lo pendiente se reanuda — nunca se re-empieza de cero.
             extracted = extract_all_chunks(path, content, lang)
             outbound_calls = _frontend_http_calls(path, content) + _php_http_calls(path, content)
             for call in outbound_calls:
@@ -4653,10 +4813,14 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                     if sname not in symbols_sink:
                         symbols_sink[sname] = (path, sline)
 
-            # 1. Intent summary (LLM) — omitido para swagger/decorators
+            # 1. Intent summary (LLM) — omitido para swagger/decorators y en
+            # fase rápida (P7: sin una sola llamada LLM; el fichero queda
+            # indexado AST-only y sin hash, y la continuación le pide el resumen).
             summary = None
             intent_sin_llm = False
-            if not is_swagger_decorator(path):
+            if _FAST_PHASE:
+                intent_sin_llm = True
+            elif not is_swagger_decorator(path):
                 global _INTENTS_PEDIDOS, _INTENTS_SIN_LLM
                 if _llm_caido_ahora():
                     raise LLMCaidoError(
@@ -4671,7 +4835,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                             try:
                                 response = await asyncio.wait_for(llm.complete(
                                     f"Archivo: {path}\nContexto:\n{attempt_context}",
-                                    system=STACK_INTENT_PROMPT,
+                                    system=STACK_INTENT_PROMPT + _idioma_indexado("intent"),
                                     timeout=API_TIMEOUT,
                                     openrouter=client,
                                     openrouter_model=SYNTH_MODEL_INTENT,
@@ -4687,7 +4851,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                             # Reintentar con contextos mas cortos no arregla un proveedor caido.
                             intent_sin_llm = True
                             _INTENTS_SIN_LLM += 1
-                            print(f"    ⚠️ Intent de {path} omitido, sin LLM: {exc}")
+                            print(f"    ⚠️ Summary of {path} skipped, no LLM: {exc}")
                             break
                         except Exception:
                             continue
@@ -4712,8 +4876,8 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                 # romperia la garantia de integridad que el indice promete, y
                 # 190k caracteres minificados no valen nada para recuperar.
                 if len(enriched) > _MAX_EMBED_CHARS:
-                    print(f"    ⚠️ Chunk de {len(enriched)} chars omitido en {path} "
-                          f"(linea {chunk_obj['line']}): supera el tope del modelo.")
+                    print(f"    ⚠️ Chunk of {len(enriched)} chars skipped in {path} "
+                          f"(line {chunk_obj['line']}): over the model limit.")
                     continue
                 embed_tasks.append((enriched, _tipo_chunk))
             for c in extracted["contracts"]:
@@ -4737,8 +4901,8 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             _excedidos = [(t, k) for t, k in embed_tasks if len(t) > _MAX_EMBED_CHARS]
             if _excedidos:
                 for _t, _k in _excedidos:
-                    print(f"    ⚠️ Pilar {_k} de {len(_t)} chars omitido en {path}: "
-                          f"supera el tope del modelo.")
+                    print(f"    ⚠️ Pillar {_k} of {len(_t)} chars skipped in {path}: "
+                          f"over the model limit.")
                 embed_tasks = [(t, k) for t, k in embed_tasks if len(t) <= _MAX_EMBED_CHARS]
 
             if embed_tasks:
@@ -4759,7 +4923,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                     table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{path}'")
                     table.add(data_batch)
                 hashes[path] = stored_hash
-            print(f"    ✅ {_Progreso.marcar()}Finalizado: {path} ({len(data_batch)} chunks)")
+            print(f"    ✅ {_Progreso.marcar()}Done: {path} ({len(data_batch)} chunks)")
         except LLMCaidoError:
             # No es un error de ESTE fichero: es la corrida entera la que tiene
             # que pararse. Tragarlo aqui (como cualquier otro error por fichero)
@@ -4767,7 +4931,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             raise
         except Exception as e:
             import traceback
-            print(f"    ⚠️ Error en {path}: {e}")
+            print(f"    ⚠️ Error in {path}: {e}")
             print(f"    🔍 Traceback: {traceback.format_exc()[-300:]}")
 
 # --- UTILIDADES ---
@@ -4913,7 +5077,8 @@ def prune_walk_dirs(dirs: list[str]) -> list[str]:
 # La misma lista que usa el pack (novus_pack.ignore_list: defaults del repo + capas de
 # usuario, workspace y proyecto). Antes solo se leía de NOVUS_MASTER_IA_IGNORE y, sin esa variable,
 # el incremental y el auto-parche indexaban lo que el sync completo excluía.
-import novus_pack as _pack  # noqa: E402
+import novus_pack as _pack
+
 _MASTER_IGNORE = tuple(_pack.ignore_list(os.getcwd()))
 
 
@@ -4985,15 +5150,12 @@ def should_ignore(path):
     if any(part.startswith('.') and part not in ('.', '..') for part in parts): return True
     if os.path.basename(path) in files: return True
     if os.path.basename(path) in ignored_filenames: return True
-    if any(path.endswith(ext) for ext in ignored_exts): return True
-    return False
+    return bool(any(path.endswith(ext) for ext in ignored_exts))
 
 def is_swagger_decorator(path):
     """Archivos swagger/decorator: indexar chunks pero saltar Intent LLM."""
     return (
-        '/swagger/' in path or
-        path.endswith('.decorator.ts') or
-        path.endswith('.decorator.js')
+        '/swagger/' in path or path.endswith(('.decorator.ts', '.decorator.js'))
     )
 
 # NOTA: get_structural_chunks fue reemplazado por extract_all_chunks (single-walk AST).
@@ -5048,9 +5210,9 @@ class _FaseOpcional(_Fase):
             return False
         _motivo = f"{type(_exc).__name__}: {str(_exc)[:160]}"
         _PILARES_FALLIDOS.append((self.nombre, _motivo))
-        print(f"⚠️  [{self.nombre}] NO se indexó — {_motivo}")
-        print("    El resto de la indexación continúa: el código y el grafo "
-              "ya están procesados y se insertan igual.")
+        print(f"⚠️  [{self.nombre}] NOT indexed — {_motivo}")
+        print("    The rest of the indexing continues: the code and the graph "
+              "are already processed and are inserted anyway.")
         return True
 
 
@@ -5165,10 +5327,10 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # esta en el disco de todas formas: no hay motivo para no mirarlo. Ademas
     # hace que `--conventions-only` repare sin depender de un `mix` previo.
     if not file_matches:
-        print("    ⚠️ [Conventions] el pack de repomix vino vacío — "
-              "leyendo del disco.")
+        print("    ⚠️ [Conventions] the repomix pack was empty — "
+              "reading from disk.")
         file_matches = _ficheros_del_disco()
-        print(f"    📂 [Conventions] {len(file_matches)} ficheros del disco.")
+        print(f"    📂 [Conventions] {len(file_matches)} files from disk.")
 
     # Extensiones representativas según el stack
     stack_exts = STACK_CONVENTIONS_FILES.get(stack, STACK_CONVENTIONS_FILES["generic"])
@@ -5275,12 +5437,12 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         # `conventions` cuando el resto de proyectos tienen 1-4, y solo se
         # descubrio preguntandole al indice a mano. Un hueco que no se anuncia
         # no se arregla nunca.
-        print(f"    ❌ [Conventions] NO SE GENERA: no hay ni un fichero "
-              f"muestreable (stack={stack}, extensiones="
+        print(f"    ❌ [Conventions] NOT GENERATED: not a single file "
+              f"to sample (stack={stack}, extensions="
               f"{STACK_CONVENTIONS_FILES.get(stack, [])}, "
-              f"ficheros del pack={len(file_matches)}).")
-        print("       El proyecto queda SIN convenciones indexadas y el RAG "
-              "lo dira en cada respuesta. Revisa el pack de repomix.")
+              f"files in the pack={len(file_matches)}).")
+        print("       The project has NO indexed conventions and the RAG "
+              "will say so in every answer. Check the repomix pack.")
         _CONVENTIONS_FALLO.append("sin ficheros muestreables")
         return
 
@@ -5371,8 +5533,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     )
     _plantilla = STACK_CONVENTIONS_PROMPTS.get(
         stack, STACK_CONVENTIONS_PROMPTS["generic"])
-    conventions_prompt = _plantilla + _IDIOMA + _BREVEDAD
-    print(f"📐 [Conventions] Extrayendo patrones del proyecto ({stack.upper()})...")
+    conventions_prompt = _plantilla + _IDIOMA + _BREVEDAD + _idioma_indexado("conventions")
+    print(f"📐 [Conventions] Extracting the project's patterns ({stack.upper()})...")
 
     async def _pedir(tope: int, extra: str = "") -> tuple[str, str]:
         # V11.9.94 — REINTENTO ANTE UN 429 DEL POOL COMPARTIDO. Medido en una
@@ -5384,8 +5546,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         _ult = None
         for _intento, _espera in enumerate((0, 5, 15, 30)):
             if _espera:
-                print(f"    ⏳ [Conventions] 429 del proveedor; reintento "
-                      f"{_intento}/3 en {_espera}s…")
+                print(f"    ⏳ [Conventions] provider 429; retry "
+                      f"{_intento}/3 in {_espera}s…")
                 await asyncio.sleep(_espera)
             try:
                 _r = await llm.complete(
@@ -5484,8 +5646,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 _l = _m.group(1) + ": " + _m.group(2).lstrip()[1:].lstrip()
             fuera.append(_l)
         if mudos:
-            print(f"    ⚠️ [Conventions] {len(mudos)} campos venían con la "
-                  f"plantilla sin rellenar, marcados NO_DATA: "
+            print(f"    ⚠️ [Conventions] {len(mudos)} fields came back with the "
+                  f"template unfilled, marked NO_DATA: "
                   f"{', '.join(mudos)}")
         return "\n".join(fuera)
 
@@ -5586,14 +5748,14 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 fuera.append(_l)
                 continue
             cabeza, cuerpo = _m.group(1), _m.group(2)
-            if not re.search(r"\b(español|castellano|mixto)\b", cuerpo, re.I):
+            if not re.search(r"\b(español|castellano|mixto)\b", cuerpo, re.IGNORECASE):
                 fuera.append(_l)
                 continue
             ejemplos = [e.strip("`") for e in re.findall(r"`[^`]+`", cuerpo)]
             # Sin ejemplos no hay nada que cotejar: se respeta el veredicto.
             if ejemplos and not any(_es_castellano(e) for e in ejemplos):
                 cuerpo = re.sub(r"\b(español|castellano|mixto)\b", "inglés",
-                                cuerpo, count=1, flags=re.I)
+                                cuerpo, count=1, flags=re.IGNORECASE)
                 # V11.9.102 — EL AVISO IBA SOLO A CONSOLA, Y EL CHUNK SE LEE
                 # MESES DESPUES. Quien lo lea tiene derecho a saber que este
                 # veredicto no lo dijo el modelo: lo impuso el codigo, y con
@@ -5604,8 +5766,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 corregidos.append(cabeza)
             fuera.append(cabeza + ":" + cuerpo)
         if corregidos:
-            print(f"    🔧 [Conventions] veredicto de idioma corregido a "
-                  f"'inglés' (ejemplos sin una sola marca de castellano): "
+            print(f"    🔧 [Conventions] language verdict corrected to "
+                  f"'English' (examples without a single Spanish marker): "
                   f"{', '.join(corregidos)}")
         return "\n".join(fuera)
 
@@ -5627,7 +5789,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         if not _texto_c or _fin_c == "length" or _campos(_texto_c) < _MIN_CAMPOS:
             _motivo = (f"finish={_fin_c}, campos={_campos(_texto_c)}"
                        if _texto_c else "respuesta vacía")
-            print(f"    ⚠️ [Conventions] salida inservible ({_motivo}) — reintento")
+            print(f"    ⚠️ [Conventions] unusable output ({_motivo}) — retrying")
             # V11.9.98 — EL REINTENTO SUBIA EL TOPE UN 50% ANTE UN FALLO DEL
             # 95%. Medido contra gemini-2.5-flash-lite sobre un proyecto de prueba: la
             # REGLA DE BREVEDAD no se obedece — devolvio 10, 35, 17 y 10
@@ -5661,9 +5823,9 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             raise ValueError(f"sin campos utilizables ({_motivo or 'vacío'})")
     except (OSError, AttributeError, ValueError, RuntimeError, KeyError,
             IndexError, TypeError) as e:
-        print(f"    ❌ [Conventions] FALLO ({type(e).__name__}: {e}).")
-        print("       El proyecto queda SIN convenciones indexadas. "
-              "Reparalo solo con: index_project.py --conventions-only")
+        print(f"    ❌ [Conventions] FAILED ({type(e).__name__}: {e}).")
+        print("       The project has NO indexed conventions. "
+              "Repair only that with: index_project.py --conventions-only")
         _CONVENTIONS_FALLO.append(f"{type(e).__name__}: {e}")
         return
 
@@ -5682,7 +5844,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         _texto_c += (f"\n\n[CONVENCIONES INCOMPLETAS: solo {_n_campos} campos. "
                      f"El extractor se quedó sin espacio. "
                      f"Rehacer con: index_project.py --conventions-only]")
-        print(f"    ⚠️ [Conventions] guardadas INCOMPLETAS ({_n_campos} campos).")
+        print(f"    ⚠️ [Conventions] saved INCOMPLETE ({_n_campos} fields).")
 
     try:
         conventions_text = (
@@ -5700,10 +5862,10 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             table.delete(f"project = '{project_name}' AND branch = '{branch}' "
                          f"AND type = 'conventions'")
             table.add([record])
-        print(f"    ✅ Conventions chunk indexado ({_n_campos} campos).")
+        print(f"    ✅ Conventions chunk indexed ({_n_campos} fields).")
     except (OSError, AttributeError, ValueError, RuntimeError, KeyError,
             IndexError, TypeError) as e:
-        print(f"    ❌ [Conventions] fallo al guardar ({type(e).__name__}: {e}).")
+        print(f"    ❌ [Conventions] failed to save ({type(e).__name__}: {e}).")
         _CONVENTIONS_FALLO.append(f"guardado: {type(e).__name__}: {e}")
 
 # --- DETECCIÓN DE STACK ---
@@ -5758,258 +5920,14 @@ def detect_stack() -> str:
         return "python"
     return "generic"
 
-STACK_GRAPH_PROMPTS = {
-    "laravel":  "Resume la responsabilidad de este módulo Laravel/PHP en 2-3 frases técnicas. Menciona el rol funcional del grupo (Controller, Service, Repository, Model, Job, Event, etc.).",
-    "nestjs":   "Resume la responsabilidad de este módulo NestJS en 2-3 frases técnicas. Menciona el rol funcional del grupo.",
-    "angular":  "Resume la responsabilidad de este módulo Angular en 2-3 frases técnicas. Menciona el rol funcional del grupo (Component, Service, Store, Guard, etc.).",
-    "nextjs":   "Resume la responsabilidad de este módulo Next.js en 2-3 frases técnicas. Menciona el rol funcional del grupo (Page, API Route, Component, Hook, etc.).",
-    "react":    "Resume la responsabilidad de este módulo React en 2-3 frases técnicas. Menciona el rol funcional del grupo (Component, Hook custom, Context, Provider, Service/API client, etc.).",
-    "remix":    "Resume la responsabilidad de este módulo Remix en 2-3 frases técnicas. Menciona el rol funcional del grupo (Route, loader, action, layout, Component, Hook, *.server.ts boundary, etc.).",
-    "react-router": "Resume la responsabilidad de este módulo React Router 7 en 2-3 frases técnicas. Menciona el rol funcional del grupo (Route en app/routes/, loader, action, route.server.ts, Layout, Component, Hook custom, etc.).",
-    "django":   "Resume la responsabilidad de este módulo Django en 2-3 frases técnicas. Menciona el rol funcional del grupo (View, Model, Serializer, Signal, etc.).",
-    "node":     "Resume la responsabilidad de este módulo Node.js en 2-3 frases técnicas. Menciona el rol funcional del grupo.",
-    "python":   "Resume la responsabilidad de este módulo Python en 2-3 frases técnicas. Menciona el rol funcional del grupo.",
-    "generic":  "Resume la responsabilidad de este módulo en 2-3 frases técnicas. Menciona el rol funcional del grupo.",
-}
-
-STACK_CONVENTIONS_PROMPTS = {
-    "laravel": (
-        "Analiza estos archivos de un proyecto Laravel/PHP y extrae SOLO los patrones observados. "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo del NOMBRE del identificador, no del valor del string]\n"
-        "IDIOMA_METODOS: [inglés/español/mixto — con ejemplo del NOMBRE del método]\n"
-        "MODELOS: [dónde viven — ruta patrón, ej: app/Models]\n"
-        "REPOSITORIOS: [dónde viven o si usan Repository pattern — ruta patrón]\n"
-        "SERVICIOS: [dónde viven — ruta patrón, ej: app/Services]\n"
-        "REQUESTS: [dónde viven los FormRequest — ruta patrón]\n"
-        "MANEJO_ERRORES: [throw Exception / abort() / Result pattern — con ejemplo]\n"
-        "NAMING_CLASES: [PascalCase con sufijo — ejemplo: OrderService]\n"
-        "NAMING_ARCHIVOS: [PascalCase.php — ejemplo: OrderService.php]\n"
-        "INYECCION: [constructor injection / service container / facades]\n"
-        "ARQUITECTURA_CAPAS: [observa la separación de responsabilidades en el código REAL. "
-        "¿Dónde se arman las queries — Eloquent (::where, DB::table) en Laravel, o Doctrine "
-        "(EntityRepository, QueryBuilder, DQL) en Symfony: en el Service, en el Repository, o "
-        "directo en el Controller? ¿El Service orquesta/delega/mapea o también consulta DB? "
-        "Responde con el patrón observado + ejemplo, ej: 'Repository encapsula queries "
-        "(OrderRepository.php), Service orquesta (OrderService.php)' o 'Service "
-        "consulta DB directo, sin repository (X.php)'. Es la regla más importante: dónde vive "
-        "la lógica de datos.]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "nestjs": (
-        "Eres un auditor de estándares de código NestJS. Analiza estos archivos y extrae el "
-        "ESTÁNDAR REAL del proyecto observado en el código. Para cada regla, di si el proyecto "
-        "la CUMPLE (con ejemplo) o la VIOLA (con el archivo donde la rompe — eso es deuda que el "
-        "agente NO debe imitar). "
-        "IMPORTANTE: IDIOMA_VARIABLES/METODOS se refieren al NOMBRE del identificador, NO al valor "
-        "del string. Ej: `description: 'Monto en pesos'` → 'description' es INGLÉS. `const monto` → ESPAÑOL.\n"
-        "Responde en este formato exacto (una línea por campo):\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — ejemplo del NOMBRE]\n"
-        "IDIOMA_METODOS: [inglés/español/mixto — ejemplo del NOMBRE]\n"
-        "ARQUITECTURA_CAPAS: [Separación Controller→Service→Repository. ¿Dónde se arman las "
-        "queries (createQueryBuilder/.find/SQL)? Regla esperada: lógica de negocio en Service, "
-        "queries SOLO en Repository. Di si se respeta + ejemplo, o señala el archivo que la viola "
-        "(ej: 'Service arma queries directo — VIOLA, debería ir en Repository').]\n"
-        "TIPADO: [¿usa `any` o `unknown`? Regla esperada: CERO any, tipado fuerte. Reporta si "
-        "está limpio o lista archivos con `any` (deuda). Ej: 'tipado fuerte, sin any' o "
-        "'usa any en X.service.ts:42 — VIOLA'.]\n"
-        "VALIDACION: [¿la entrada se valida con DTOs + class-validator (@IsString, @IsNumber)? "
-        "¿O se lee el body crudo? Ej: 'DTOs con class-validator (create-x.dto.ts)' o 'lee body "
-        "crudo sin DTO — VIOLA'.]\n"
-        "ENUMS: [¿usa enums nativos o strings mágicos en la lógica? Ej: 'enums nativos "
-        "(x.enum.ts)' o 'strings mágicos en switch — VIOLA'.]\n"
-        "DTOS: [dónde viven los DTOs + ¿tienen @ApiProperty/@ApiPropertyOptional? — ruta + ejemplo]\n"
-        "SWAGGER: [¿usa @nestjs/swagger? SÍ/NO. ¿Endpoints decorados con @ApiOperation/@ApiResponse? "
-        "¿DTOs con @ApiProperty? Si usa Swagger, mantenerlo actualizado es obligatorio.]\n"
-        "MANEJO_ERRORES: [Regla esperada: SIN try/catch manual; lanzar excepciones nativas "
-        "(NotFoundException, BadRequestException) y confiar en el filtro global "
-        "(all-exceptions.filter.ts). ¿Se respeta? Ej: 'throw NotFoundException, filtro global "
-        "normaliza' o 'try/catch manual en service — VIOLA'.]\n"
-        "INTERFACES: [dónde viven — ruta patrón, ej: *.interface.ts]\n"
-        "SHARED: [¿lo compartido entre módulos (enums, interfaces, constantes, helpers) vive en "
-        "shared/ o common/? ¿Constantes en *.constants.ts, interfaces en *.interface.ts? "
-        "¿O se duplican por módulo? — ruta + observación]\n"
-        "NAMING_CLASES: [PascalCase con sufijo — ejemplo: OrdersManageService]\n"
-        "NAMING_ARCHIVOS: [kebab-case con sufijo — ejemplo: orders-manage.service.ts]\n"
-        "INYECCION: [private readonly en constructor / @Inject — con ejemplo]\n"
-        "No inventes: solo lo confirmable del código. Marca VIOLA solo si ves la violación real."
-    ),
-    "angular": (
-        "Analiza estos archivos de un proyecto Angular y extrae SOLO los patrones observados. "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo del NOMBRE del identificador, no del valor del string]\n"
-        "IDIOMA_METODOS: [inglés/español/mixto — con ejemplo del NOMBRE del método]\n"
-        "COMPONENTES: [dónde viven — ruta patrón]\n"
-        "SERVICIOS: [dónde viven — ruta patrón]\n"
-        "ESTADO: [NgRx / BehaviorSubject / signals — con ejemplo]\n"
-        "MANEJO_ERRORES: [catchError / throw / Result pattern — con ejemplo]\n"
-        "NAMING_CLASES: [PascalCase con sufijo — ejemplo: OrderComponent]\n"
-        "NAMING_ARCHIVOS: [kebab-case con sufijo — ejemplo: order.component.ts]\n"
-        "INYECCION: [inject() / constructor / providedIn]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "nextjs": (
-        "Analiza estos archivos de un proyecto Next.js y extrae SOLO los patrones observados. "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo]\n"
-        "IDIOMA_FUNCIONES: [inglés/español/mixto — con ejemplo]\n"
-        "ESTRUCTURA_RUTAS: [App Router / Pages Router — con ejemplo de ruta]\n"
-        "FETCHING: [fetch server-side / React Query / SWR / server actions — con ejemplo]\n"
-        "ESTADO: [Zustand / Redux / Context / useState — con ejemplo]\n"
-        "MANEJO_ERRORES: [error.tsx / try-catch / Result pattern — con ejemplo]\n"
-        "NAMING_COMPONENTES: [PascalCase — ejemplo: OrderCard]\n"
-        "NAMING_ARCHIVOS: [kebab-case / page.tsx / layout.tsx — con ejemplo]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "react": (
-        "Analiza estos archivos de un proyecto React y extrae SOLO los patrones observados. "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo]\n"
-        "IDIOMA_FUNCIONES: [inglés/español/mixto — con ejemplo de hook/componente]\n"
-        "TIPO_COMPONENTE: [function components / class components / mixed — con ejemplo]\n"
-        "ESTADO: [useState / Redux / Zustand / Jotai / Context — con ejemplo]\n"
-        "FETCHING: [React Query / SWR / axios / fetch directo / RTK Query — con ejemplo]\n"
-        "RUTAS: [React Router / TanStack Router / sin router — con ejemplo de ruta]\n"
-        "FORMS: [react-hook-form / Formik / controlado nativo — con ejemplo]\n"
-        "ESTILOS: [Tailwind / CSS Modules / styled-components / Emotion — con ejemplo]\n"
-        "MANEJO_ERRORES: [ErrorBoundary / try-catch en hooks / toast — con ejemplo]\n"
-        "NAMING_COMPONENTES: [PascalCase — ejemplo: PlayerCard]\n"
-        "NAMING_HOOKS: [usePrefix camelCase — ejemplo: usePlayerOverride]\n"
-        "NAMING_ARCHIVOS: [PascalCase.tsx / kebab-case.tsx / camelCase.tsx — con ejemplo]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "remix": (
-        "Analiza estos archivos de un proyecto Remix y extrae SOLO los patrones observados. "
-        "IMPORTANTE: Remix usa file-based routing en `app/routes/` con segmentos por `.` "
-        "(ej: `app/routes/dashboard.users.$id.tsx` = /dashboard/users/:id). Cada route exporta "
-        "componente default + `loader` (server, GET) + `action` (server, mutaciones). "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo del NOMBRE]\n"
-        "IDIOMA_FUNCIONES: [inglés/español/mixto — con ejemplo de loader/action/componente]\n"
-        "ESTRUCTURA_RUTAS: [archivos en app/routes/ con notación '.' — ejemplo: app/routes/dashboard.users.tsx]\n"
-        "LOADERS: [SÍ/NO — patrón observado: `export async function loader({ request, params })`]\n"
-        "ACTIONS: [SÍ/NO — patrón: `export async function action({ request })`]\n"
-        "BOUNDARY_SERVER: [usa .server.ts para código server-only? — ejemplo: app/lib/db.server.ts]\n"
-        "FETCHING_CLIENT: [useFetcher / useSubmit / fetch directo — con ejemplo]\n"
-        "DATA_VALIDATION: [zod / class-validator / yup — con ejemplo en action]\n"
-        "AUTH: [requireUser en loader / cookie session / Auth0 — con ejemplo]\n"
-        "ESTILOS: [Tailwind / CSS Modules / vanilla CSS — con ejemplo]\n"
-        "MANEJO_ERRORES: [ErrorBoundary export / CatchBoundary / throw Response — con ejemplo]\n"
-        "NAMING_COMPONENTES: [PascalCase para export default — ejemplo: OrderCard]\n"
-        "NAMING_ARCHIVOS: [kebab-case con notación '.' — ejemplo: dashboard.users.$id.tsx]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "react-router": (
-        "Analiza estos archivos de un proyecto React Router 7 (framework mode) y extrae SOLO los "
-        "patrones observados. IMPORTANTE: React Router 7 reemplaza a Remix con el mismo modelo: "
-        "file-based routing en `app/routes/`, `loader`/`action` server-side, `route.server.ts` "
-        "para boundary server-only. Diferencia clave vs Remix: usa `@react-router/*` packages y "
-        "`react-router.config.ts` en root.\n"
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo del NOMBRE]\n"
-        "IDIOMA_FUNCIONES: [inglés/español/mixto — con ejemplo de loader/action/componente]\n"
-        "ESTRUCTURA_RUTAS: [config en react-router.config.ts + archivos en app/routes/ — ejemplo]\n"
-        "LOADERS: [SÍ/NO — patrón: `export async function loader({ request, params })`]\n"
-        "ACTIONS: [SÍ/NO — patrón: `export async function action({ request })`]\n"
-        "ROUTE_SERVER: [usa route.server.ts? — separa lógica server-only del componente client]\n"
-        "FETCHING_CLIENT: [useFetcher / useSubmit / fetch directo — con ejemplo]\n"
-        "DATA_VALIDATION: [zod / class-validator / yup — con ejemplo en action]\n"
-        "AUTH: [requireUser en loader / cookie session / OAuth — con ejemplo]\n"
-        "ESTADO_CLIENTE: [Zustand / Redux / Context / useState — con ejemplo]\n"
-        "ESTILOS: [Tailwind / Flowbite / CSS Modules — con ejemplo]\n"
-        "MANEJO_ERRORES: [ErrorBoundary export / errorElement en config / throw Response — con ejemplo]\n"
-        "NAMING_COMPONENTES: [PascalCase para export default — ejemplo: OrderCard]\n"
-        "NAMING_ARCHIVOS: [estructura observada en app/routes/ — con ejemplo]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "django": (
-        "Analiza estos archivos de un proyecto Django y extrae SOLO los patrones observados. "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo del NOMBRE del identificador, no del valor del string]\n"
-        "IDIOMA_METODOS: [inglés/español/mixto — con ejemplo del NOMBRE del método]\n"
-        "VISTAS: [CBV / FBV / ViewSets DRF — con ejemplo]\n"
-        "SERIALIZERS: [dónde viven — ruta patrón]\n"
-        "MODELOS: [dónde viven — ruta patrón]\n"
-        "MANEJO_ERRORES: [raise ValidationError / Response(status=400) / custom exception — con ejemplo]\n"
-        "NAMING_CLASES: [PascalCase con sufijo — ejemplo: OrderViewSet]\n"
-        "NAMING_ARCHIVOS: [snake_case — ejemplo: order_views.py]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "python": (
-        "Analiza estos archivos de un proyecto Python y extrae SOLO los patrones observados. "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo]\n"
-        "IDIOMA_FUNCIONES: [inglés/español/mixto — con ejemplo]\n"
-        "ESTRUCTURA: [módulos, paquetes — ruta patrón]\n"
-        "MANEJO_ERRORES: [raise / try-except / Result pattern — con ejemplo]\n"
-        "NAMING_CLASES: [PascalCase — ejemplo: OrderProcessor]\n"
-        "NAMING_ARCHIVOS: [snake_case — ejemplo: order_processor.py]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    "node": (
-        "Analiza estos archivos de un proyecto Node.js y extrae SOLO los patrones observados. "
-        "Responde en este formato exacto:\n"
-        "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo]\n"
-        "IDIOMA_FUNCIONES: [inglés/español/mixto — con ejemplo]\n"
-        "ESTRUCTURA: [rutas, controllers, services — ruta patrón]\n"
-        "MANEJO_ERRORES: [throw / next(err) / Result pattern — con ejemplo]\n"
-        "NAMING_CLASES: [PascalCase con sufijo — ejemplo: OrderService]\n"
-        "NAMING_ARCHIVOS: [kebab-case / camelCase — ejemplo: order.service.js]\n"
-        "No inventes. Solo lo que puedas confirmar del código."
-    ),
-    # V11.9.102 — LA UNICA PLANTILLA SIN EJEMPLOS ANCLADOS ERA ESTA, Y SE
-    # DEVOLVIA COPIADA. Las de cada stack dicen `ejemplo: OrderService.php`
-    # y el modelo responde; esta decia `[convención observada — con ejemplo]` y
-    # el modelo repetia eso mismo, con `finish=stop` —no se quedaba sin
-    # espacio: no sabia que se le pedia—. Medido en NOVUS-STACK: 4 de 6 campos
-    # en plantilla, dos intentos seguidos. Se ancla igual que las demas y se le
-    # da una salida honesta (NO_DATA) para lo que de verdad no se observe, que
-    # es el caso real de un repo de scripts planos sin clases.
-    "generic": (
-        "Analiza estos archivos y extrae SOLO los patrones observados.\n"
-        "Devuelve UNA línea por campo, con el valor ya decidido. NO repitas "
-        "las opciones ni la descripción del campo: eso es la pregunta, no la "
-        "respuesta. Si un patrón no se observa en estos ficheros, escribe "
-        "exactamente NO_DATA.\n"
-        "Campos, con el formato de respuesta esperado:\n"
-        "IDIOMA_VARIABLES: inglés — `userId`, `totalAmount`\n"
-        "IDIOMA_FUNCIONES: inglés — `getUserById`\n"
-        "ESTRUCTURA: src/<feature>/<feature>.service.ts\n"
-        "MANEJO_ERRORES: excepciones nativas — `raise ValueError(...)`\n"
-        "NAMING_CLASES: PascalCase — `UserService` (NO_DATA si no hay clases)\n"
-        "NAMING_ARCHIVOS: snake_case.py — `index_project.py`\n"
-        "Los valores de arriba son EJEMPLOS DE FORMATO de otro proyecto: "
-        "sustitúyelos por los de estos ficheros. No inventes: solo lo que "
-        "puedas confirmar del código."
-    ),
-}
-
-# El catalogo tenia que cubrir logging
-# y tests en TODOS los stacks: la guia de implementacion los pide y salian
-# siempre NO_DATA porque ningun prompt los preguntaba.
-_CONV_COMUNES = (
-    "LOGGING: [libreria y forma real de loguear (Logger de Nest, pino, winston, structlog, "
-    "logging, console) — con ejemplo y archivo; 'sin logging' si no hay]\n"
-    "TESTS: [framework (jest, vitest, pytest, phpunit), dónde viven (*.spec.ts junto al "
-    "fichero, tests/, __tests__/) y cómo se mockean dependencias — con ejemplo y archivo; "
-    "'sin tests' si no hay]\n"
-)
-for _k, _v in list(STACK_CONVENTIONS_PROMPTS.items()):
-    if "LOGGING:" not in _v:
-        _i = _v.rfind("No inventes")
-        STACK_CONVENTIONS_PROMPTS[_k] = (_v[:_i] + _CONV_COMUNES + _v[_i:]) if _i >= 0 else _v + "\n" + _CONV_COMUNES
-
-STACK_CONVENTIONS_FILES = {
-    "laravel":  ['.php'],
-    "nestjs":   ['.service.ts', '.repository.ts', '.controller.ts', '.dto.ts', '.entity.ts'],
-    "angular":  ['.component.ts', '.service.ts', '.store.ts', '.guard.ts'],
-    "nextjs":   ['.tsx', '.ts'],
-    "react":    ['.tsx', '.jsx', '.ts', '.js'],
-    "django":   ['.py'],
-    "python":   ['.py'],
-    "node":     ['.js', '.ts'],
-    "generic":  ['.ts', '.js', '.py', '.php'],
-}
+# Stack extractors are now modular: see extractors/<stack>.py.
+# Each supported stack bundles its graph prompt, conventions prompt and the
+# file extensions that represent it. The dicts below are re-exported from the
+# extractors package so existing call sites keep working unchanged.
+import extractors as _extractors
+STACK_GRAPH_PROMPTS = _extractors.STACK_GRAPH_PROMPTS
+STACK_CONVENTIONS_PROMPTS = _extractors.STACK_CONVENTIONS_PROMPTS
+STACK_CONVENTIONS_FILES = _extractors.STACK_CONVENTIONS_FILES
 
 STACK_INTENT_PROMPT = (
     "Resume la responsabilidad de este archivo en 2 frases técnicas. "
@@ -6020,7 +5938,119 @@ STACK_INTENT_PROMPT = (
     "Solo lo que puedas confirmar del código — no inventes."
 )
 
+
+def _idioma_indexado(tipo: str) -> str:
+    """Instrucción de idioma para lo que el LLM escribe al indexar (se guarda en el índice).
+    Los nombres de campo y las palabras de veredicto se mantienen: el código las interpreta."""
+    try:
+        import novus_config
+        if novus_config.output_language() == "es":
+            return ""
+    except Exception:
+        return ""
+    if tipo == "conventions":
+        return ("\nWrite the descriptions in English. Keep the field names (IDIOMA_VARIABLES, "
+                "ARQUITECTURA_CAPAS, ...) and these exact verdict words untranslated: "
+                "inglés / español / mixto, CUMPLE, VIOLA, NO_DATA.\n")
+    if tipo == "intent":
+        return " Write it in English; keep the 'PATRON:' prefix."
+    return " Write it in English."
+
 # --- FUNCIÓN PRINCIPAL ---
+async def _run_llm_continuation(project_name: str, branch: str, table,
+                                stack: str, all_hashes: dict, hash_key: str,
+                                project_hashes: dict) -> int:
+    """P7 — fase LLM del sync progresivo, REANUDABLE.
+
+    1) Los ficheros indexados sin resumen (hash vacío EN LANCEDB — la BD es la
+       fuente de verdad: si el proceso murió a mitad, esto RETOMA donde se
+       quedó, no empieza de cero). 2) El grafo (symbols_map sale del AST local,
+       gratis; las comunidades del LLM). 3) Las convenciones. Cierre: resellado
+       de sha, purga de artefactos locales y estado final. `novus-rag update`
+       reanuda lo que quede pendiente de una corrida interrumpida."""
+    write_index_state(project_name, branch, phase="llm-continuation", pid=os.getpid())
+    indexed_now = get_indexed_hashes(table, project_name, branch)
+    pending = sorted(p for p, h in indexed_now.items()
+                     if h == "" and os.path.isfile(p) and not should_ignore(p))
+    total = len(pending)
+    if pending:
+        print(f"\n🧠 [Continuation] {total} files pending summary — resuming, not restarting.")
+        _Progreso.empezar(total)
+        sem = asyncio.Semaphore(24)
+
+        async def _uno(f):
+            async with sem:
+                await process_file(f, open(f, 'r', encoding='utf-8', errors='ignore').read(),
+                                   project_name, branch, table, project_hashes, stack)
+
+        try:
+            await asyncio.gather(*[_uno(f) for f in pending])
+        except LLMCaidoError as exc:
+            await embedder.drain()
+            _embed_cache.flush()
+            quedan = len([p for p, h in get_indexed_hashes(table, project_name, branch).items()
+                          if h == "" and os.path.isfile(p)])
+            write_index_state(project_name, branch, phase="llm-continuation",
+                              pillars={"summaries": {"done": max(total - quedan, 0),
+                                                     "total": total, "status": "partial"},
+                                       "graph": {"status": "pending"},
+                                       "conventions": {"status": "pending"}})
+            print(f"⚠️ [Continuation] LLM down ({exc}): {quedan} files stay pending. "
+                  "Everything already indexed stays in the index — run `novus-rag update` "
+                  "(or this again) to RESUME, not restart.")
+            return 2
+    else:
+        print("\n🧠 [Continuation] No files pending summary.")
+
+    # Grafo — symbols_map desde el AST (local, sin LLM), mismo camino que --graph-only.
+    symbols_map: dict[str, tuple[str, int]] = {}
+    indexed_now = get_indexed_hashes(table, project_name, branch)
+    with _Fase("AST para symbols_map (continuation, sin LLM)"):
+        for ruta in indexed_now:
+            lang = LANG_MAP.get(os.path.splitext(ruta)[1].lower())
+            if not lang or not os.path.isfile(ruta) or should_ignore(ruta):
+                continue
+            try:
+                contenido = open(ruta, 'r', encoding='utf-8', errors='ignore').read()
+                extraido = extract_all_chunks(ruta, contenido, lang)
+            except Exception:
+                continue
+            for nombre, linea in extraido.get("symbols", {}).items():
+                symbols_map.setdefault(nombre, (ruta, linea))
+    arch_records = await index_graph_semantically(
+        project_name, table, branch, stack, symbols_map=symbols_map
+    )
+    if arch_records:
+        # Igual que --graph-only: lo viejo se borra SOLO despues de insertar lo nuevo.
+        table.delete(f"project = '{project_name}' AND branch = '{branch}' "
+                     f"AND type = 'architecture'")
+        table.add(arch_records)
+    await embedder.drain()
+    _embed_cache.flush()
+
+    # Convenciones — el mismo camino que --conventions-only.
+    file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
+    await index_conventions(project_name, branch, table, file_matches, stack)
+    await embedder.drain()
+    _embed_cache.flush()
+    all_hashes[hash_key] = project_hashes
+    save_hashes(all_hashes)
+    _refresh_fts_index(table)
+    resellar_rama(table, project_name, branch, _COMMIT_SHA)
+    # Purga local: estos artefactos ya no hacen falta (el sync progresivo los
+    # conservaba justo para esta fase).
+    for f in ("graph.json", "repomix-output.xml", ".graphify_analysis.json"):
+        if os.path.exists(f):
+            os.remove(f)
+    write_index_state(project_name, branch, phase="done",
+                      pillars={"summaries": {"done": total, "total": total, "status": "done"},
+                               "graph": {"status": "done" if arch_records else "empty"},
+                               "conventions": {"status": "done"}},
+                      pid=None, commit_sha=_COMMIT_SHA)
+    print(f"\n✅ [Continuation] Index complete: summaries {total}/{total}, graph and conventions done.")
+    return 0
+
+
 async def index_project():
     global _COMMIT_SHA
     project_name = os.path.basename(os.getcwd())
@@ -6035,9 +6065,9 @@ async def index_project():
     # de medicion), no solo desde los alias. Proyecto, rama y version los
     # imprimen las lineas de abajo: aqui va solo el nombre.
     _banner()
-    print(f"🔍 [Stack Detector] Stack detectado: {stack.upper()}")
-    print(f"🌿 [Branch] Rama actual: {branch}"
-          + (f" @ {_COMMIT_SHA[:8]}" if _COMMIT_SHA else " (sin git)"))
+    print(f"🔍 [Stack Detector] Detected stack: {stack.upper()}")
+    print(f"🌿 [Branch] Current branch: {branch}"
+          + (f" @ {_COMMIT_SHA[:8]}" if _COMMIT_SHA else " (no git)"))
     db = lancedb.connect(DB_PATH)
     table = _open_or_create_table(db)
 
@@ -6045,14 +6075,38 @@ async def index_project():
     hash_key = branch_hash_key(project_name, branch)
     project_hashes = all_hashes.get(hash_key, {})
 
+    # ── P7 — sync progresivo ──
+    # `--progressive`: si el proyecto YA está indexado, el sync total se
+    # sustituye por el incremental (salta lo no cambiado: segundos); si no, la
+    # fase estructural (sin una sola llamada LLM) se hace aquí, se vuelve
+    # consultable de inmediato, y las fases LLM siguen en segundo plano.
+    # `--wait` ejecuta TODO en este proceso (comportamiento bloqueante clásico).
+    # `--llm-continuation` es la fase LLM desvinculada (ver su bloque abajo).
+    global _FAST_PHASE, _PROGRESSIVE_SMART, _PROGRESSIVE_WAIT
+    _progressive = '--progressive' in sys.argv
+    _llm_cont = '--llm-continuation' in sys.argv
+    _PROGRESSIVE_WAIT = _progressive and '--wait' in sys.argv
+    if _progressive and not _llm_cont and not _PROGRESSIVE_WAIT:
+        if get_indexed_hashes(table, project_name, branch):
+            _PROGRESSIVE_SMART = True
+        else:
+            _FAST_PHASE = True
+    elif _progressive and _PROGRESSIVE_WAIT and not get_indexed_hashes(table, project_name, branch):
+        _FAST_PHASE = True  # primer índice esperando: rápido primero, LLM luego, en proceso
+
+    # P7 — la fase LLM desvinculada: reanuda lo pendiente desde la BD y cierra.
+    if _llm_cont:
+        return await _run_llm_continuation(project_name, branch, table, stack,
+                                           all_hashes, hash_key, project_hashes)
+
     # MODO CONVENTIONS-ONLY — re-indexa solo el chunk de conventions
     if len(sys.argv) > 1 and sys.argv[1] == '--conventions-only':
-        file_matches = parse_repomix_xml()
+        file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
         await index_conventions(project_name, branch, table, file_matches, stack)
         await embedder.drain()
         _embed_cache.flush()
         _refresh_fts_index(table)
-        print("✅ Conventions re-indexado.")
+        print("✅ Conventions re-indexed.")
         return
 
     # MODO GRAPH-ONLY — rehace SOLO comunidades, sin tocar los ficheros.
@@ -6070,11 +6124,11 @@ async def index_project():
     # indexados, y el grafo conserva la misma calidad.
     if len(sys.argv) > 1 and sys.argv[1] == '--graph-only':
         if _graph_json_path() is None:
-            print("⚠️ No hay graph.json. Corré `graph` (graphify) antes de --graph-only.")
+            print("⚠️ No graph.json. Run `novus-rag graph-build` before --graph-only.")
             return
         indexed = get_indexed_hashes(table, project_name, branch)
         if not indexed:
-            print("⚠️ Proyecto sin indexar en LanceDB. Corré `novus-rag sync` primero (full).")
+            print("⚠️ Project not indexed in LanceDB. Run `novus-rag sync` first (full).")
             return
 
         symbols_map: dict[str, tuple[str, int]] = {}
@@ -6092,13 +6146,13 @@ async def index_project():
                 leidos += 1
                 for nombre, linea in extraido.get("symbols", {}).items():
                     symbols_map.setdefault(nombre, (ruta, linea))
-        print(f"    🔣 {len(symbols_map)} símbolos de {leidos} ficheros (sin una sola llamada al LLM).")
+        print(f"    🔣 {len(symbols_map)} symbols from {leidos} files (without a single LLM call).")
 
         arch_records = await index_graph_semantically(
             project_name, table, branch, stack, symbols_map=symbols_map
         )
         if not arch_records:
-            print("⚠️ El grafo no produjo comunidades — no se toca lo que ya hay.")
+            print("⚠️ The graph produced no communities — existing ones are left untouched.")
             return
         await embedder.drain()
         _embed_cache.flush()
@@ -6108,7 +6162,7 @@ async def index_project():
                      f"AND type = 'architecture'")
         table.add(arch_records)
         _refresh_fts_index(table)
-        print(f"✅ Grafo re-indexado: {len(arch_records)} chunks de comunidades.")
+        print(f"✅ Graph re-indexed: {len(arch_records)} community chunks.")
         return
 
     # MODO SMART-ALL — incremental real contra LanceDB (novus-rag update)
@@ -6116,7 +6170,7 @@ async def index_project():
     # el hash guardado en LanceDB, e indexa SOLO los que difieren. Borra de
     # LanceDB los archivos que ya no existen en disco. Sin git, sin JSON
     # intermedio: la DB es la fuente de verdad.
-    if _smart_all_mode():
+    if _smart_all_mode() or _PROGRESSIVE_SMART:
         # Desactivar el embed cache: en incremental los archivos cambiados
         # tienen texto nuevo → 0 hits útiles. Evita leer/reescribir el JSON
         # de embeddings (que puede pesar GBs).
@@ -6124,7 +6178,7 @@ async def index_project():
 
         indexed = get_indexed_hashes(table, project_name, branch)
         if not indexed:
-            print("⚠️ Proyecto sin indexar en LanceDB. Corré `novus-rag sync` primero (full).")
+            print("⚠️ Project not indexed in LanceDB. Run `novus-rag sync` first (full).")
             return
 
         # El walk mira CODIGO + DOCS + SQL. Solo codigo era el agujero que
@@ -6168,14 +6222,15 @@ async def index_project():
                 # Ilegible ≠ borrado: fuera del diff, el chunk se conserva.
                 fs_paths[p] = indexed[p]
 
-        # Pillar 6 — B-LOGIC.md también participa del diff incremental.
-        if os.path.exists(BUSINESS_LOGIC_FILENAME):
-            try:
-                fs_paths[BUSINESS_LOGIC_FILENAME] = get_file_hash(
-                    open(BUSINESS_LOGIC_FILENAME, 'r', encoding='utf-8', errors='ignore').read()
-                )
-            except Exception:
-                pass
+        # Pillar 6 — los docs de reglas de negocio también participan del diff incremental.
+        _negocio = business_logic_files()
+        _solo_negocio = {p for p in _negocio if p not in fs_paths}   # no son del recorrido de código
+        for _p in _negocio:
+            if _p not in fs_paths:
+                try:
+                    fs_paths[_p] = get_file_hash(open(_p, 'r', encoding='utf-8', errors='ignore').read())
+                except Exception:
+                    pass
 
         # Diff contra LanceDB:
         #  - changed: el archivo existe en disco y su hash difiere del indexado
@@ -6192,23 +6247,45 @@ async def index_project():
                    and indexed.get(p, "") != ""]  # solo paths de archivo real (arch/conv tienen hash='')
 
         if not changed and not deleted:
-            print(f"✨ Todo sincronizado en LanceDB. Sin cambios en rama '{branch}'.")
+            print(f"✨ Everything in sync in LanceDB. No changes on branch '{branch}'.")
+            if _PROGRESSIVE_SMART:
+                # P7 — nada que reindexar: pero si el tip de la rama se movió
+                # desde el último índice completo, el grafo sí cambió (nuevo
+                # graph.json) y las comunidades quedan viejas. Comparar contra
+                # el sha del estado, ANTES del resellado de abajo.
+                _sha_antes = (read_index_state(project_name, branch).get("commit_sha") or "")
+                if _sha_antes and _sha_antes != _COMMIT_SHA:
+                    print("🌿 Branch tip moved — refreshing graph and conventions in the background...")
+                    write_index_state(project_name, branch, phase="background",
+                                      pillars={"summaries": {"done": 0, "total": 0,
+                                                             "status": "done"},
+                                               "graph": {"status": "running"},
+                                               "conventions": {"status": "running"}},
+                                      pid=None, commit_sha=_COMMIT_SHA)
+                    _spawn_llm_continuation()
+                else:
+                    write_index_state(project_name, branch, phase="done",
+                                      pillars={"summaries": {"status": "done"},
+                                               "graph": {"status": "done"},
+                                               "conventions": {"status": "done"}},
+                                      pid=None, commit_sha=_COMMIT_SHA)
             return
 
         # Borrar de LanceDB los archivos eliminados del disco
         if deleted:
-            print(f"🗑️  {len(deleted)} archivos eliminados del disco — borrando de LanceDB:")
+            print(f"🗑️  {len(deleted)} files deleted from disk — removing them from LanceDB:")
             for p in deleted:
                 print(f"    - {p}")
                 table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{p}'")
 
         if changed:
-            # Separar B-LOGIC.md (va por su propia ruta) del resto
-            br_changed = BUSINESS_LOGIC_FILENAME in changed
-            code_changed = [p for p in changed if p != BUSINESS_LOGIC_FILENAME and os.path.isfile(p)]
+            # Los docs de negocio van además por su propia ruta (type='business_rule').
+            br_changed = [p for p in changed if p in _negocio]
+            code_changed = [p for p in changed if p != BUSINESS_LOGIC_FILENAME and os.path.isfile(p)
+                            and p not in _solo_negocio]
 
-            print(f"🩹 [Smart-All] {len(code_changed)} archivos de código + "
-                  f"{'B-LOGIC.md' if br_changed else 'sin B-LOGIC'} a re-indexar en '{branch}'...")
+            print(f"🩹 [Smart-All] {len(code_changed)} code files + "
+                  f"{len(br_changed)} business-rule docs to re-index on '{branch}'...")
 
             if code_changed:
                 _Progreso.empezar(len(code_changed))
@@ -6225,16 +6302,26 @@ async def index_project():
                     # En incremental cada fichero se sustituye al indexarse, asi
                     # que lo ya hecho queda sin resumen y SIN hash: el siguiente
                     # novus-rag update lo reintenta. Lo que no se toco, intacto.
-                    print(f"\n❌ [LLM caído] {exc}: se para el novus-rag update. Los "
-                          "ficheros ya procesados quedan sin resumen y sin hash (el "
-                          "próximo novus-rag update los rehace); el resto no se ha tocado.")
-                    sys.exit(2)
+                    if os.environ.get("NOVUS_DEMO") == "1":
+                        print("\n⚠️ [Demo] LLM no disponible: se indexa sin resumenes (solo AST).")
+                    elif _PROGRESSIVE_SMART:
+                        # P7 — en progresivo no se aborta: los ficheros quedan
+                        # pendientes (sin hash) y la continuación los retoma.
+                        print(f"\n⚠️ [Progressive] LLM down ({exc}): changed files stay "
+                              "pending; the background continuation retries them.")
+                    else:
+                        print(f"\n❌ [LLM down] {exc}: novus-rag update stops. Files "
+                              "already processed are left without summary and hash (the "
+                              "next novus-rag update redoes them); nothing else was touched.")
+                        sys.exit(2)
             if br_changed:
-                # delete previo de los chunks viejos de B-LOGIC y re-index.
+                # delete previo de las reglas viejas de esos docs y re-index.
                 # project_hashes vacío: el diff ya se hizo contra LanceDB.
-                table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{BUSINESS_LOGIC_FILENAME}'")
+                for _p in br_changed:
+                    table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{_p}' "
+                                 f"AND type = 'business_rule'")
                 br_sink: list[CodeIndex] = []
-                await index_business_rules(project_name, branch, table, {}, br_sink)
+                await index_business_rules(project_name, branch, table, {}, br_sink, solo=br_changed)
                 if br_sink:
                     table.add(br_sink)
 
@@ -6243,15 +6330,38 @@ async def index_project():
         all_hashes[hash_key] = project_hashes
         save_hashes(all_hashes)
         _refresh_fts_index(table)  # incremental: optimize() en vez de rebuild completo
-        print("🔍 [FTS] Índice full-text actualizado (incremental).")
+        print("🔍 [FTS] Full-text index updated (incremental).")
         stats = embedder.stats()
-        print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Textos: {stats['texts_embedded']}")
+        print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Texts: {stats['texts_embedded']}")
         # Re-sellado: sin esto los chunks no tocados conservan el sha de su
         # ultimo indexado y el MCP rechaza por "rama movida" (ver resellar_rama).
         # Va aunque `changed` este vacio: el tip puede haberse movido con
         # ficheros que el indice no cubre, y el sello describe la corrida.
         resellar_rama(table, project_name, branch, _COMMIT_SHA)
-        print(f"✅ Smart-All completo: {len(changed)} indexados, {len(deleted)} borrados.")
+        print(f"✅ Smart-All done: {len(changed)} indexed, {len(deleted)} deleted.")
+        if _PROGRESSIVE_SMART:
+            if changed or deleted:
+                # P7 — lo estructural ya está al día; lo pendiente de resumen
+                # (hash vacío) y grafo/convenciones van en la continuación
+                # (reanudable, no bloquea a nadie).
+                _pendientes = len([p for p, h in get_indexed_hashes(
+                    table, project_name, branch).items()
+                    if h == "" and os.path.isfile(p)])
+                write_index_state(project_name, branch, phase="background",
+                                  pillars={"structural": {"status": "done"},
+                                           "summaries": {"done": 0, "total": _pendientes,
+                                                         "status": "running" if _pendientes
+                                                         else "done"},
+                                           "graph": {"status": "running"},
+                                           "conventions": {"status": "running"}},
+                                  pid=None, commit_sha=_COMMIT_SHA)
+                _spawn_llm_continuation()
+            else:
+                write_index_state(project_name, branch, phase="done",
+                                  pillars={"summaries": {"status": "done"},
+                                           "graph": {"status": "done"},
+                                           "conventions": {"status": "done"}},
+                                  pid=None, commit_sha=_COMMIT_SHA)
         return
 
     # MODO POR LENGUAJE: `index_project.py --lang php [vue ...]`
@@ -6269,8 +6379,8 @@ async def index_project():
         files = sorted(p for p in indexed
                        if os.path.splitext(p)[1].lower() in exts and os.path.isfile(p)
                        and os.path.basename(p) not in _no_codigo and not should_ignore(p))
-        print(f"🔤 [Novus-Lang] {len(files)} ficheros {sorted(exts)} de {len(indexed)} en '{project_name}' "
-              f"(rama '{branch}'); el resto no se toca.")
+        print(f"🔤 [Novus-Lang] {len(files)} {sorted(exts)} files of {len(indexed)} in '{project_name}' "
+              f"(branch '{branch}'); the rest is untouched.")
         for f in files:
             project_hashes.pop(f, None)          # forzar: mismo contenido, otro extractor
         sem = asyncio.Semaphore(24)
@@ -6286,30 +6396,30 @@ async def index_project():
         save_hashes(all_hashes)
         _refresh_fts_index(table)
         resellar_rama(table, project_name, branch, _COMMIT_SHA)
-        print(f"✅ [Novus-Lang] {len(files)} ficheros reprocesados.")
+        print(f"✅ [Novus-Lang] {len(files)} files reprocessed.")
         return
 
     # MODO SMART PATCH (legacy: recibe paths explícitos)
     if len(sys.argv) > 1 and sys.argv[1] != project_name:
         files = [f for f in sys.argv[1:] if os.path.isfile(f)]
         if files:
-            print(f"🩹 [Novus-Smart] Actualizando {len(files)} archivos en rama '{branch}'...")
+            print(f"🩹 [Novus-Smart] Updating {len(files)} files on branch '{branch}'...")
             await asyncio.gather(*[process_file(f, open(f, 'r').read(), project_name, branch, table, project_hashes, stack) for f in files])
             await embedder.drain()
             _embed_cache.flush()
             all_hashes[hash_key] = project_hashes
             save_hashes(all_hashes)
             _refresh_fts_index(table)
-            print("🔍 [FTS] Índice full-text actualizado (incremental).")
+            print("🔍 [FTS] Full-text index updated (incremental).")
             stats = embedder.stats()
-            print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Textos: {stats['texts_embedded']}")
+            print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Texts: {stats['texts_embedded']}")
             # Mismo motivo que en smart-all: un parche parcial deja el resto de
             # los chunks con su sha viejo (ver resellar_rama).
             resellar_rama(table, project_name, branch, _COMMIT_SHA)
             return
 
     # MODO SYNC TOTAL — limpieza completa + bulk insert + grafo paralelo
-    print(f"🚀 [Titan {NOVUS_RAG_VERSION}] Proyecto: {project_name.upper()} | Rama: {branch}")
+    print(f"🚀 [NOVUS RAG {NOVUS_RAG_VERSION}] Project: {project_name.upper()} | Branch: {branch}")
     _embed_cache.empezar_corrida(project_name)
     # V11.9.115 — EL BORRADO VA AL FINAL, DESPUES DEL INSERT. Antes era aqui,
     # "un solo delete masivo al inicio", y el proyecto pasaba TODA la corrida
@@ -6330,9 +6440,9 @@ async def index_project():
     # paralelo y luego index_graph_semantically lo usa para enriquecer MEMBERS.
     symbols_map: dict[str, tuple[str, int]] = {}
 
-    # 1. Repomix XML — fuente única de verdad para sync total
-    with _Fase("parseo del pack de repomix"):
-        file_matches = parse_repomix_xml()
+    # 1. Pack nativo (P5-A) — fuente única de verdad para sync total, sin XML
+    with _Fase("parsing the native pack"):
+        file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
     if file_matches:
         # Pre-calcular el hash desde el archivo real en disco (compatibilidad con
         # novus-rag update que compara md5 disco vs indexed). Fallback al contenido XML.
@@ -6351,61 +6461,69 @@ async def index_project():
             ))
         if file_tasks:
             _Progreso.empezar(len(file_tasks))
-            print(f"⏳ Solicitando resúmenes al servicio de IA en paralelo "
-                  f"(espera máxima por modelo: {API_TIMEOUT:g}s, incluidos reintentos).")
+            print(f"⏳ Requesting summaries from the LLM in parallel "
+                  f"(max wait per model: {API_TIMEOUT:g}s, retries included).")
             try:
-                with _Fase(f"ficheros: AST + intent LLM ({len(file_tasks)})"):
+                with _Fase(f"files: AST + LLM summary ({len(file_tasks)})"):
                     await asyncio.gather(*file_tasks)
             except LLMCaidoError as exc:
-                print(f"\n❌ [LLM caído] {exc}: el proveedor del LLM no responde "
-                      f"({llm.endpoint_base_url() or 'OpenRouter'}). Se ABORTA el sync "
-                      "y se conserva el índice anterior intacto: indexar ahora lo "
-                      "sustituiría por uno sin resúmenes. Arregla el LLM y relanza.")
-                sys.exit(2)
+                if os.environ.get("NOVUS_DEMO") == "1":
+                    print("\n⚠️ [Demo] LLM no disponible: se indexa sin resumenes (solo AST).")
+                else:
+                    print(f"\n❌ [LLM down] {exc}: the LLM provider does not answer "
+                          f"({llm.endpoint_base_url() or 'OpenRouter'}). The sync is ABORTED "
+                          "and the previous index is kept intact: indexing now would "
+                          "replace it with one without summaries. Fix the LLM and run it again.")
+                    sys.exit(2)
 
     # No solicitar más resúmenes ni purgar caches si el índice ya falló el
     # umbral de calidad. La base anterior todavía no se ha modificado.
-    if _INTENTS_PEDIDOS and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _UMBRAL_FINAL_FRAC:
-        print(f"\n❌ [LLM intermitente] {_INTENTS_SIN_LLM} de {_INTENTS_PEDIDOS} "
-              f"ficheros se quedaron sin resumen (>{_UMBRAL_FINAL_FRAC:.0%}). Se conserva "
-              "el índice anterior: sustituirlo lo dejaría peor. Relanza cuando el LLM "
-              "responda (en novus-rag update, esos ficheros quedan sin hash y se reintentan).")
+    if (os.environ.get("NOVUS_DEMO") != "1"
+            and _INTENTS_PEDIDOS
+            and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _UMBRAL_FINAL_FRAC):
+        print(f"\n❌ [LLM unstable] {_INTENTS_SIN_LLM} of {_INTENTS_PEDIDOS} "
+              f"files ended up without a summary (>{_UMBRAL_FINAL_FRAC:.0%}). The previous "
+              "index is kept: replacing it would leave it worse. Run it again when the LLM "
+              "answers (with novus-rag update, those files have no hash and are retried).")
         sys.exit(2)
 
     # 2. Grafo (architecture chunks) — DESPUÉS de los archivos para que pueda
     # cruzar MEMBERS contra symbols_map (P1.1).
     # El grafo tambien es opcional frente al codigo: sin comunidades el RAG
     # responde peor, sin los 212 bloques logicos no responde.
+    # P7 — en fase rápida se salta (es LLM); lo retoma la continuación.
     arch_records = []   # si la fase opcional falla, esto queda intacto
-    with _FaseOpcional("grafo: comunidades + resumen LLM"):
-        arch_records = await index_graph_semantically(
-            project_name, table, branch, stack, symbols_map=symbols_map
-        )
+    if not _FAST_PHASE:
+        with _FaseOpcional("graph: communities + LLM summary"):
+            arch_records = await index_graph_semantically(
+                project_name, table, branch, stack, symbols_map=symbols_map
+            )
     if arch_records:
         all_records.extend(arch_records)
 
     # 4. Conventions (también va al sink). OPCIONAL: su fallo no tumba la
-    # corrida — ver `_FaseOpcional`.
-    with _FaseOpcional("convenciones (Pillar 5)"):
-        await index_conventions(project_name, branch, table, file_matches, stack,
-                                records_sink=all_records)
+    # corrida — ver `_FaseOpcional`. P7 — en fase rápida se salta (es LLM).
+    if not _FAST_PHASE:
+        with _FaseOpcional("conventions (Pillar 5)"):
+            await index_conventions(project_name, branch, table, file_matches, stack,
+                                    records_sink=all_records)
 
-    # 4-bis. Pillar 6 — Business Logic Extractor (B-LOGIC.md). OPCIONAL.
+    # 4-bis. Pillar 6 — reglas de negocio de docs/ (y B-LOGIC.md). OPCIONAL.
     with _FaseOpcional("business rules (Pillar 6)"):
-        business_count = await index_business_rules(
+        await index_business_rules(
             project_name, branch, table, project_hashes, all_records,
         )
 
     # 5. Drain del BatchEmbedder y flush del cache
-    with _Fase("embeddings (drain del batcher)"):
+    with _Fase("embeddings (batch drain)"):
         await embedder.drain()
         _embed_cache.flush()
         # Un sync total embebe TODOS los textos vigentes del proyecto, asi que
         # lo suyo que no se haya tocado es codigo que ya no existe.
         _purgados = _embed_cache.purgar_proyecto()
         if _purgados:
-            print(f"🧹 [Embed Cache] {_purgados} entradas viejas de "
-                  f"{project_name} eliminadas.")
+            print(f"🧹 [Embed Cache] {_purgados} old entries of "
+                  f"{project_name} removed.")
 
     # 6. UN solo bulk insert con TODOS los records, y DESPUES fuera lo viejo.
     if all_records:
@@ -6418,16 +6536,16 @@ async def index_project():
         table.delete(f"project = '{project_name}' AND branch = '{branch}' "
                      f"AND indexed_at < '{_inicio_corrida}'")
     else:
-        print("⚠️ La corrida no produjo ningun chunk: se conserva el indice "
-              "anterior tal cual.")
+        print("⚠️ The run produced no chunks: the previous index "
+              "is kept as it was.")
         sys.exit(1)
 
     all_hashes[hash_key] = project_hashes
     save_hashes(all_hashes)
 
-    with _Fase("LanceDB índice full-text (FTS)"):
+    with _Fase("LanceDB full-text index (FTS)"):
         table.create_fts_index('text', replace=True)
-    print("🔍 [FTS] Índice full-text actualizado.")
+    print("🔍 [FTS] Full-text index updated.")
 
     # --- DETECTOR DE ARCHIVOS SIN INDEXAR ---
     # EL ALCANCE DEL AUTO-PATCH ES EL PACK, NO EL DISCO.
@@ -6463,10 +6581,10 @@ async def index_project():
     fuera_del_pack = len(fs_paths - pack_paths) if pack_paths else 0
     missing = sorted(candidatos - indexed_paths)
     if fuera_del_pack:
-        print(f"    ℹ️  AUTO-PATCH: {fuera_del_pack} ficheros en disco fuera del "
-              f"pack (excluidos a proposito) — no se indexan.")
+        print(f"    ℹ️  AUTO-PATCH: {fuera_del_pack} files on disk outside the "
+              f"pack (excluded on purpose) — not indexed.")
     if missing:
-        print(f"\n🔄 AUTO-PATCH: {len(missing)} archivos sin indexar detectados — indexando ahora...")
+        print(f"\n🔄 AUTO-PATCH: {len(missing)} unindexed files found — indexing them now...")
         patch_records: list[CodeIndex] = []
         missing_tasks = []
         for fpath in missing:
@@ -6487,8 +6605,8 @@ async def index_project():
             except LLMCaidoError as exc:
                 # El indice principal ya esta escrito; solo se pierden estos
                 # ficheros sueltos, que el siguiente sync volvera a detectar.
-                print(f"    ⚠️ AUTO-PATCH parado, LLM caído ({exc}): estos ficheros "
-                      "quedan para el próximo sync.")
+                print(f"    ⚠️ AUTO-PATCH stopped, LLM down ({exc}): these files "
+                      "are left for the next sync.")
                 patch_records.clear()
                 missing_tasks = []
             await embedder.drain()
@@ -6498,17 +6616,17 @@ async def index_project():
         all_hashes[hash_key] = project_hashes
         save_hashes(all_hashes)
         _refresh_fts_index(table)
-        print(f"    ✅ AUTO-PATCH completo — {len(missing_tasks)} archivos adicionales indexados.")
+        print(f"    ✅ AUTO-PATCH done — {len(missing_tasks)} additional files indexed.")
     else:
-        print("\n✅ Cobertura completa — todos los archivos están indexados.")
+        print("\n✅ Full coverage — every file is indexed.")
         # Drain residual por si el sync total dejó algo en cola
         await embedder.drain()
         _embed_cache.flush()
 
     stats = embedder.stats()
-    print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Textos: {stats['texts_embedded']}")
+    print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Texts: {stats['texts_embedded']}")
 
-    # --- REPORTE DE CONSOLIDACIÓN NOVUS CORE (versión: ver _version.py) ---
+    # --- REPORTE DE CONSOLIDACIÓN NOVUS RAG (versión: ver _version.py) ---
     all_rows = table.search().where(f"project = '{project_name}' AND branch = '{branch}'").to_list()
     counts = {}
     for row in all_rows:
@@ -6519,7 +6637,7 @@ async def index_project():
     if _gp_resumen:
         with open(_gp_resumen) as _gf:
             _gd = json.load(_gf)
-        total_arch = len(set(n.get('community', 0) for n in _gd.get('nodes', [])))
+        total_arch = len({n.get('community', 0) for n in _gd.get('nodes', [])})
     else:
         total_arch     = counts.get('architecture', 0)
     total_summary  = counts.get('summary', 0)
@@ -6533,42 +6651,42 @@ async def index_project():
     total_xcall    = counts.get('cross_call', 0)  # P1.3
     total_brule    = counts.get('business_rule', 0)  # Pillar 6
 
-    print(f"\n" + "="*55)
-    print(f"💎 ESTRUCTURA CONSOLIDADA: {project_name.upper()} | rama={branch} [{NOVUS_RAG_VERSION}]")
-    print(f"  🕸️  Comunidades Arquitectónicas : {total_arch} comunidades ({counts.get('architecture', 0)} chunks)")
-    print(f"  📝  Intents (Headers Semánticos) : {total_summary}")
-    print(f"  📦  Bloques Lógicos (AST Chunks) : {total_code}")
-    print(f"  🔏  Contratos (Firmas + Retornos): {total_contract}")
-    print(f"  💉  Dependencias (Inyecciones)   : {total_deps}")
-    print(f"  🩺  Salud / Deuda Técnica        : {total_health}")
-    print(f"  🗄️  Impacto DB (Escrituras)      : {total_db}")
-    print(f"  🔀  Flujos (Secuencias de Calls)  : {total_flow}")
+    print("\n" + "="*55)
+    print(f"💎 CONSOLIDATED STRUCTURE: {project_name.upper()} | branch={branch} [{NOVUS_RAG_VERSION}]")
+    print(f"  🕸️  Architecture communities   : {total_arch} communities ({counts.get('architecture', 0)} chunks)")
+    print(f"  📝  Intents (semantic headers) : {total_summary}")
+    print(f"  📦  Logical blocks (AST chunks): {total_code}")
+    print(f"  🔏  Contracts (signatures)     : {total_contract}")
+    print(f"  💉  Dependencies (injections)   : {total_deps}")
+    print(f"  🩺  Health / technical debt     : {total_health}")
+    print(f"  🗄️  DB impact (writes)          : {total_db}")
+    print(f"  🔀  Flows (call sequences)      : {total_flow}")
     print(f"  ⚠️  Error Paths (try/catch)       : {total_errpath}")
-    print(f"  🌉  Cross-Project Calls (HTTP)   : {total_xcall}")
-    print(f"  🧠  Business Rules (B-LOGIC.md)  : {total_brule}")
+    print(f"  🌉  Cross-project calls (HTTP)  : {total_xcall}")
+    print(f"  🧠  Business rules (docs/)      : {total_brule}")
     _n_conv = counts.get('conventions', 0)
-    print(f"  📐  Convenciones (Pillar 5)      : {_n_conv}"
-          + ("" if _n_conv else "   ❌ FALTA"))
-    print(f"  🚀  TOTAL VECTORES EN RAG        : {total_vectors}")
+    print(f"  📐  Conventions (Pillar 5)      : {_n_conv}"
+          + ("" if _n_conv else "   ❌ MISSING"))
+    print(f"  🚀  TOTAL VECTORS IN THE RAG    : {total_vectors}")
     print("="*55)
     # Lo que no entro, dicho donde se lee el resumen. Un cero en
     # "Convenciones (Pillar 5)" es ambiguo: puede ser que el proyecto no de
     # para mas o que el proveedor diera 429. Aqui se distingue.
     if _PILARES_FALLIDOS:
-        print(f"\n⚠️  {len(_PILARES_FALLIDOS)} FASE(S) OPCIONAL(ES) NO ENTRARON "
-              "— el índice que acabas de ver NO las incluye:")
+        print(f"\n⚠️  {len(_PILARES_FALLIDOS)} OPTIONAL PHASE(S) DID NOT MAKE IT "
+              "— the index you just saw does NOT include them:")
         for _n, _m in _PILARES_FALLIDOS:
             print(f"     · {_n}: {_m}")
-        print("     No es que el proyecto no las tenga: es que fallaron. "
-              "Vuelve a lanzar `novus-rag sync` para completarlas.")
+        print("     It is not that the project lacks them: they failed. "
+              "Run `novus-rag sync` again to complete them.")
     if _FASES:
         _tot = sum(_d for _, _d in _FASES)
-        print(f"\n⏱️  DÓNDE SE FUE EL TIEMPO ({_tot:.0f}s medidos)")
+        print(f"\n⏱️  WHERE THE TIME WENT ({_tot:.0f}s measured)")
         for _n, _d in sorted(_FASES, key=lambda x: -x[1]):
             _pct = (_d / _tot * 100) if _tot else 0
             print(f"     {_d:7.1f}s  {_pct:4.0f}%  {_n}")
-        print("     (fuera de esta cuenta: novus-rag clean, graphify extract y "
-              "repomix, que corren antes de este proceso)")
+        print("     (not counted here: novus-rag clean, graphify extract and "
+              "repomix, which run before this process)")
     # El resumen tiene que delatar lo que falta, no solo contar lo que hay.
     # Un indexado que termina con "listo para el agente" teniendo 0
     # convenciones es un exito aparente: el RAG respondera igual y esa seccion
@@ -6576,13 +6694,34 @@ async def index_project():
     # artefacto real. Asi estuvo `un proyecto React de prueba`, y solo se vio preguntandole al
     # indice a mano.
     if not _n_conv:
-        print(f"\n❌ {project_name} queda SIN convenciones indexadas"
+        print(f"\n❌ {project_name} has NO indexed conventions"
               + (f" ({_CONVENTIONS_FALLO[-1]})" if _CONVENTIONS_FALLO else "")
               + ".")
-        print("   El RAG lo avisara en cada respuesta y deducira esa seccion")
-        print("   del codigo. Para repararlo sin reindexar todo:")
+        print("   The RAG will warn in every answer and infer that section")
+        print("   from the code. To repair it without re-indexing everything:")
         print(f"   cd {os.getcwd()} && index_project.py --conventions-only")
-    print(f"\n✅ Entorno de {project_name} listo para el agente.")
+    print(f"\n✅ {project_name} is ready for the agent.")
+
+    # ── P7 — cierre del sync progresivo ──
+    # Solo el SYNC TOTAL llega hasta aquí (los demás modos retornan antes).
+    if _PROGRESSIVE and not _PROGRESSIVE_WAIT:
+        # Fase rápida terminada: el índice YA es consultable. Estado + continuación.
+        _pendientes = len([p for p, h in project_hashes.items() if h == ""])
+        write_index_state(project_name, branch, phase="background",
+                          pillars={"structural": {"status": "done"},
+                                   "summaries": {"done": 0, "total": _pendientes,
+                                                 "status": "running" if _pendientes else "done"},
+                                   "graph": {"status": "pending"},
+                                   "conventions": {"status": "pending"}},
+                          pid=None, commit_sha=_COMMIT_SHA)
+        _spawn_llm_continuation()
+        return 0
+    if _PROGRESSIVE and _PROGRESSIVE_WAIT:
+        # El usuario pidió esperar: la fase LLM corre aquí mismo, reanudable igual.
+        _FAST_PHASE = False
+        print("\n⏳ [Progressive --wait] completing the LLM phases in this process...")
+        return await _run_llm_continuation(project_name, branch, table, stack,
+                                           all_hashes, hash_key, project_hashes)
 
 if __name__ == "__main__":
     asyncio.run(index_project())

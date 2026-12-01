@@ -1,248 +1,282 @@
-[← Volver al README](../README.md)
+[← Back to README](../README.md)
 
-# 🧠 Tools del MCP
+# 🧠 MCP tools
 
-Las 5 herramientas del servidor (`analyze_feature`, `search_novus_knowledge`, `list_indexed_projects`, `verify_file`, `novus_contract`), sus modos de respuesta, el catálogo de intents y los tests que los defienden.
+The server's twelve tools (`analyze_implementation_task`, `analyze_feature`, `review_change`,
+`search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`,
+`register_plan`, `update_subtask`, `plan_status`; the last three in [ORCHESTRATION.md](ORCHESTRATION.md)), their answer
+modes, the intent catalog and the tests that protect them.
 
-## 🧠 Motor RAG MCP (`novus_mcp.py`)
+## `analyze_implementation_task(task, projects=None)` — from a real task to a change plan
 
-### `analyze_feature(feature_name, projects=None)` — macro paralela (V11.9.42+)
+Takes the ticket text as written. Returns, in this order:
 
-Tool default para tareas de feature completa. Ejecuta 7 subqueries en paralelo
-con `asyncio.gather` y devuelve un reporte unificado con las secciones que un
-agente típicamente necesita antes de implementar.
-
-| Parámetro | Valores válidos | Descripción |
-|---|---|---|
-| `feature_name` | string | Nombre del dominio, clase principal o flujo. Ej: `"inventario"`, `"InventoryService"`, `"credit purchase flow"`, `"password reset"`. |
-| `projects` | `None` · `["proj"]` | Omitido → cwd. 1 nombre → ese proyecto. ≥2 nombres NO soportado todavía (la macro corre sobre 1 proyecto a la vez para no explotar costo×N). |
-
-**Devuelve 7 secciones en orden:**
-
-| Sección | Origen interno | Qué trae |
-|---|---|---|
-| 🧠 `BUSINESS RULES` | subquery `intent=business` | Texto exacto de B-LOGIC.md sobre el tema |
-| 📐 `CONVENTIONS` | subquery `intent=conventions` | Patrones del proyecto (naming, capas, inyección, errores) |
-| 🕸️ `ARCHITECTURE` | subquery `intent=architecture` | Comunidades del grafo, matriz técnica, flujo end-to-end |
-| 🔗 `DEPENDENCIES` | subquery `intent=deps` | Qué inyecta cada service relacionado en su constructor |
-| 📦 `SNIPPETS` | subquery `intent=snippets` | El método core: firma real del índice + `[CUERPO LITERAL → path:line]`. El código va aparte, en 📎 `CUERPOS LITERALES`, byte a byte desde el índice — el summarizer no redacta cuerpos (ver V11.9.49–V11.9.58) |
-| 🗄️ `TABLAS DB Y ESQUEMA` | subquery `intent=tables` | Tablas con columnas, tipos, PK (compuesta incluida), FKs y qué método escribe cada una |
-| 🔍 `ARCHIVOS Y RUTAS` | subquery `intent=urls` | Dónde vive cada pieza y los endpoints HTTP implicados |
-
-> Las dos últimas se añadieron tras ver trabajar a un agente real: con las
-> otras cinco en la mano seguía haciendo `grep` del esquema y `sed` del
-> fichero de rutas. El índice sí los tenía — la macro no los pedía. Cuestan
-> 2 subqueries más (7 en paralelo, ~35s en vez de ~20s).
-
-Secciones que devuelven `NO_DATA` se omiten en silencio. Cada subquery preserva
-su intent estricto y reglas anti-alucinación (P2.19) — no se mezclan secciones
-en un super-prompt.
-
-**El silencio es para la sección vacía, no para la que contesta otra cosa.** La
-cabecera lleva la **rama y la fecha del índice** que se consultó, y declara
-arriba —y una vez— si una palabra clave de la propia feature tiene **cero
-coincidencias** en él:
-
-```
-🎯 [ANALYZE_FEATURE V11.9.60 | project=notes-app | rama=main | indexed=2026-11-02 | feature='note templates' | sections=6/7 | dt=32.0s]
-⚠️ Sin coincidencias para 'templates' en el índice (notes-app::main, 577 chunks): ni fichero, ni símbolo, ni tabla.
-   Lo que sigue es el contexto más cercano, NO la feature pedida. Antes de
-   planificar sobre esto: comprobá que el código exista en la rama indexada
-   (git branch / list_indexed_projects) y re-indexá si vive en otra.
-```
-
-**Si no hay NADA, el RAG no deja al agente en el aire.** Cuando las subqueries
-vienen vacías (y también en el camino single), la respuesta incluye los vecinos
-más cercanos del índice por similitud vectorial:
-
-```
-🧭 LO MÁS CERCANO QUE SÍ ESTÁ INDEXADO (por similitud, no es una respuesta):
-  archivos:    src/client/components/TagPicker.tsx, src/server/tags.repo.ts, …
-  símbolos:    setTagsForNote, deleteTag, updateTag, …
-  comunidades: 3, 6
-
-  Reformulá con uno de esos nombres en vez de abrir ficheros. Ej:
-    search_novus_knowledge("architecture of setTagsForNote", projects=["notes-app"])
-```
-
-El porqué: el contrato le prohíbe al agente caer al filesystem, así que un
-vacío sin pista lo deja sin movimiento legal — y en la práctica abre `cat`.
-Con los vecinos, el movimiento barato vuelve a ser otra query. Cuesta un
-embedding, no una llamada al LLM.
-
-**Cuándo usar `analyze_feature` vs `search_novus_knowledge`:**
-
-| Caso | Tool correcta | Por qué |
-|---|---|---|
-| "Implementá una nueva regla en el flujo de X" | `analyze_feature("X")` | Toca ≥2 secciones; 1 call vs 5 |
-| "Mostrame el snippet del método Y" | `search_novus_knowledge("snippet of Y")` | 1 sola sección |
-| "Qué tablas escribe Z" | `search_novus_knowledge("tables of Z")` | 1 sola sección |
-| "Audita el módulo de pagos" | `analyze_feature("payments")` | Necesita business + arch + deps |
-| "Refactor del OrderService" | `analyze_feature("OrderService")` | Necesita conventions + arch + snippet |
-
-**Benchmark V11.9.42 (prompt idéntico × 4 corridas sobre el mismo proyecto):**
-
-| Métrica | Pipeline serial viejo (5 calls) | `analyze_feature` (1 call) | Δ |
-|---|---|---|---|
-| Wall-clock | 110s | 70s | **-36%** |
-| Tool calls MCP | 5 | 1 | **-80%** |
-| Costo MCP Haiku | $0.043 | $0.046 | +7% (paridad) |
-| Costo agente cliente | ~$0.017 | ~$0.014 | -17% (menos round-trips) |
-| Duplicación B-LOGIC | ~280 líneas | 0 | ✅ Fix #2 |
-| Calidad subjetiva del agente | "5 calls, cero gaps" | "1 call, cero gaps, cero Ronda 2, cero filesystem" | ≥ baseline |
-
-Internamente la macro:
-
-1. Lanza las 7 subqueries vía `_search_novus_knowledge_inner` con `asyncio.gather`
-2. Pasa `suppress_auto_inject_business=True` a las subqueries de architecture/deps
-   para evitar duplicar B-LOGIC (ya viene en su propia sección)
-3. Construye templates de query enriquecidos con keywords obligatorias para
-   forzar el intent correcto (ej. `"who injects in {f} depends on constructor"`
-   evita colisión con intent=conventions)
-4. Strippea el header del MCP de cada subquery y emite UN solo header global
-
-```python
-# Llamada típica desde el agente
-analyze_feature(feature_name="inventario")
-
-# Header de la respuesta
-🎯 [ANALYZE_FEATURE V11.9.43 | project=orders-api |
-    feature='consumibles' | sections=7/7 | dt=35.0s]
-⚙️ 7 subqueries en paralelo (business + conventions + architecture + deps + snippets + tables + urls).
-```
-
-### `analyze_implementation_task(task, projects=None)` — de la tarea real al plan de cambio (V11.9.125)
-
-Recibe el texto del ticket tal cual. Devuelve, en este orden:
-
-| Sección | Qué trae |
+| Section | What it contains |
 |---|---|
-| 🧭 Dónde vive cada concepto | término de la tarea → identificadores reales con `ruta:línea`, rutas HTTP y tablas con su modelo (tienda→`store`; la jerga del proyecto, como power up→`consumable`, se aprende de su índice) |
-| 🎯 Proyectos a tocar | principal / afectado / débil / sin evidencia, con su identidad declarada y su rol por evidencia |
-| 🗄️ Esquema actual | columnas reales de las tablas de la tarea; avisa si la tabla está en varios proyectos |
-| ⚙️ ¿Código, configuración o infra? | por pieza (postgres, redis, cognito, s3, cookie, logs, cloudfront…) y por proyecto |
-| 🔁 Mapa de propagación | llamadores (anclados a la clase si el nombre es ambiguo), ruta expuesta, quién la llama en el front del mismo proyecto y en otros (o vía gateway), tablas y quién más las escribe y las **lee**, eventos (emisor, listeners, orden y registro), observers, componentes usados, llamadas salientes, dependencias del constructor, tests |
-| 📌 Tarea vs código | porcentajes y plazos de la tarea frente a las líneas actuales |
-| 📄 Cuerpos literales | los métodos a modificar, del índice |
-| 📏 Reglas por mayoría | tipado, logging, capas, errores, DTOs, idioma — medidos sobre todo el proyecto y propios del framework (NestJS, Symfony, Laravel) |
-| 🗺️ Plan de 9 puntos | símbolo principal, archivos, convenciones, impacto, tests, pasos en orden |
+| 🧠 Project memory | what Engram remembers about the task (postponed, done, cancelled, pending; decisions) and about its files; a ⛔ makes the guide say "confirm with the user before starting" |
+| 🧭 Where each concept lives | task term → real identifiers with `path:line`, HTTP routes and tables with their model (store → `store`; project jargon such as "power up" → `consumable` is learned from its index) |
+| 🎯 Projects to touch | primary / affected / weak / no evidence, with their declared identity and their role by evidence |
+| 🗄️ Current schema | real columns of the task's tables; warns when a table lives in several projects; says how the project changes its schema (migration folder, the last migration, which one creates each table and the name of the next) |
+| ⚙️ Code, configuration or infra? | per piece (postgres, redis, cognito, s3, cookie, logs, cloudfront…) and per project |
+| 🔁 Propagation map | callers (anchored to the class when the name is ambiguous), exposed route, who calls it from the frontend of the same project and from others (or through a gateway), tables and who else writes and **reads** them, events (emitter, listeners, order and registration), observers, components used, outgoing calls, constructor dependencies, tests |
+| 📌 Task vs code | percentages and deadlines in the task against the current lines |
+| 📄 Literal bodies | the methods to change, from the index |
+| ✍️ How to name what you create | the project's own naming pattern (methods, tables, columns, files, routes) and the user's conventions, which win |
+| 🕰️ Why the code is like this | commits of the task's files that explain something (a body or a reason; a PR merged with squash brings its description), read from git when asked |
+| 📏 Rules by majority | typing, logging, layers, errors, DTOs, language — measured over the whole project and specific to the framework (NestJS, Symfony, Laravel) |
+| 🗺️ 9-point plan | main symbol, files, conventions, impact, tests, ordered steps |
 
 ```python
 analyze_implementation_task(
-    "Aplicar un 25% de descuento a los pedidos de clientes frecuentes durante 24 h",
+    "Apply a 25% discount to frequent customers' orders for 24 hours",
     projects=["orders-api", "orders-cache-api", "admin-cms-api"])
 ```
 
-Evaluación con tus propias tareas reales: `test/eval_casos_locales.py` (lee `~/.novus/casos_reales.json`,
-fuera del repo) o `novus-rag eval`.
+**Cached guide.** The same task text on the same projects and the same index returns the same guide
+at once (`⚡ Guide from cache … 0 LLM calls`), for any agent: the cache is on disk, shared by every
+RAG server. Any re-index changes the key, and the project memory is always recomputed. A planner
+puts its exact call in each sub-agent's brief, so every sub-agent starts from what the planner saw
+(measured: 43.9 s the first time, 3.5 s the second). Every guide, cached or not, also checks that
+the index still describes the branch: between a merge and the end of the background
+`novus-rag update` it says at the top that the index is behind and which commits differ, so the agent
+re-reads the files it will touch. Guides older than a week are removed.
 
-#### Modo comparación
-Si la tarea nombra dos proyectos indexados y pide comparar ("cómo se hacía antes en `legacy-payments`
-frente a cómo se procesa ahora en `payments-service`"), la respuesta es una comparación por
-proyecto: candidatos, endpoints, tablas y cuerpos literales de cada lado, y los conceptos **sin rastro**
-en uno de ellos. No incluye plan de implementación.
+Evaluate it with your own real tasks: `test/eval_local_cases.py` (reads
+`~/.novus-rag/casos_reales.json`, outside the repo) or `novus-rag eval`.
 
-### `review_change(paths, project=None)` — revisión antes de subir (V11.9.125)
+### Comparison mode
 
-Lee los ficheros editados y devuelve hallazgos con `ruta:línea`: `any` donde el proyecto tipa
-fuerte, nombres en español, queries fuera del repository, acceso a datos en el controller, DTO sin
-`@Is*`, `console.*` donde manda el logger, **llamadores** del código cambiado que no se editaron y
-**tests** del fichero sin actualizar. Las reglas salen de la mayoría del proyecto, no de un ejemplo.
+If the task names two indexed projects and asks for a comparison ("how was this done before in
+`legacy-payments` versus how it is processed now in `payments-service`"), the answer is a
+per-project comparison: candidates, endpoints, tables and literal bodies on each side, and the
+concepts with **no trace** in one of them. It does not include an implementation plan.
 
-### `search_novus_knowledge(query, type_filter="auto", projects=None)`
+## `analyze_feature(feature_name, projects=None)` — parallel macro
 
-| Parámetro | Valores válidos | Descripción |
+The default tool for a full feature task. It runs 7 subqueries in parallel and returns one report
+with the sections an agent usually needs before implementing.
+
+| Parameter | Valid values | Description |
 |---|---|---|
-| `query` | string | Búsqueda en inglés con nombres de clase/método exactos (PascalCase). Debe contener una keyword del catálogo de intents. |
-| `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Fuerza el tipo de chunk. `auto` (default) detecta por keywords. `all` / omitido = sin filtro. |
-| `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitido/vacío → single del cwd. 1 nombre → single explícito (rama auto-resuelta). ≥2 nombres → multi en MAPA (N singles paralelos). Usa `list_indexed_projects()` para nombres exactos. |
+| `feature_name` | string | Domain name, main class or flow. E.g. `"inventory"`, `"InventoryService"`, `"credit purchase flow"`, `"password reset"`. |
+| `projects` | `None` · `["proj"]` | Omitted → current directory. One name → that project. |
 
-### Modos de respuesta
+**Returns 7 sections in order:**
 
-| Modo | Cuándo | Contenido | Tamaño típico |
+| Section | Internal source | What it contains |
+|---|---|---|
+| 🧠 `BUSINESS RULES` | subquery `intent=business` | Exact text of the project's business-rule docs (`docs/`) on the topic |
+| 📐 `CONVENTIONS` | subquery `intent=conventions` | Project patterns (naming, layers, injection, errors) |
+| 🕸️ `ARCHITECTURE` | subquery `intent=architecture` | Graph communities, technical matrix, end-to-end flow |
+| 🔗 `DEPENDENCIES` | subquery `intent=deps` | What each related service injects in its constructor |
+| 📦 `SNIPPETS` | subquery `intent=snippets` | The core method: real signature from the index + `[LITERAL BODY → path:line]`. The code goes separately in 📎 `LITERAL BODIES`, byte for byte from the index — the summarizer never writes bodies |
+| 🗄️ `DB TABLES AND SCHEMA` | subquery `intent=tables` | Tables with columns, types, PK (composite included), FKs and which method writes each one |
+| 🔍 `FILES AND ROUTES` | subquery `intent=urls` | Where each piece lives and the HTTP endpoints involved |
+
+Sections that return `NO_DATA` are omitted. Each subquery keeps its strict intent and its
+anti-hallucination rules; sections are never mixed into one super-prompt.
+
+**Silence is for an empty section, not for one that answers something else.** The header carries
+the **branch and date of the index** that was queried, and states once at the top when a keyword of
+the feature itself has **zero matches** in it:
+
+```
+🎯 [ANALYZE_FEATURE | project=notes-app | branch=main | indexed=2026-11-02 | feature='note templates' | sections=6/7 | dt=32.0s]
+⚠️ No matches for 'templates' in the index (notes-app::main, 577 chunks): no file, symbol or table.
+   What follows is the closest context, NOT the requested feature. Before planning on it, check
+   that the code exists in the indexed branch (git branch / list_indexed_projects) and re-index if
+   it lives in another one.
+```
+
+**When there is NOTHING, the RAG does not leave the agent stranded.** When the subqueries come back
+empty, the answer includes the index's nearest neighbours by vector similarity:
+
+```
+🧭 THE CLOSEST THINGS THAT ARE INDEXED (by similarity, not an answer):
+  files:       src/client/components/TagPicker.tsx, src/server/tags.repo.ts, …
+  symbols:     setTagsForNote, deleteTag, updateTag, …
+  communities: 3, 6
+
+  Rephrase with one of those names instead of opening files. E.g.:
+    search_novus_knowledge("architecture of setTagsForNote", projects=["notes-app"])
+```
+
+Why: the contract forbids the agent from falling back to the filesystem, so an empty answer with no
+hint leaves it with no legal move — and in practice it runs `cat`. With the neighbours, the cheap
+move is another query again. It costs one embedding, not an LLM call.
+
+**`analyze_feature` vs `search_novus_knowledge`:**
+
+| Case | Right tool | Why |
+|---|---|---|
+| "Implement a new rule in the X flow" | `analyze_feature("X")` | Touches ≥2 sections; 1 call instead of 5 |
+| "Show me the snippet of method Y" | `search_novus_knowledge("snippet of Y")` | A single section |
+| "Which tables does Z write" | `search_novus_knowledge("tables of Z")` | A single section |
+| "Audit the payments module" | `analyze_feature("payments")` | Needs business + architecture + deps |
+| "Refactor OrderService" | `analyze_feature("OrderService")` | Needs conventions + architecture + snippet |
+
+Measured on the same project (identical prompt, 4 runs): the serial pipeline of 5 searches took
+110s; `analyze_feature` takes 70s (**-36%**) with **1** MCP call instead of 5, at the same LLM cost.
+
+## `review_change(paths, project=None, ticket=None)` — the one check after editing
+
+Mandatory after every edit and before declaring a task done. One call, four parts:
+
+1. **Compiler / linter** of the project on each file (`tsc`, `eslint`, `phpstan`, `ruff`):
+   `[VERIFY_OK]`, `[VERIFY_FAILED]` with the raw errors, or `[VERIFY_SKIP] reason=…` (a missing
+   checker is a false green: install it).
+2. **The project's own naming pattern**, measured on its index (one pattern per language):
+   - methods: verb language, verb first or last (`editUser` vs `userEdit`), the verb the project
+     uses for each action (`delete` vs `remove`, `eliminar` vs `borrar`), case style;
+   - tables and columns: case, plural/singular, language, prefix, foreign keys (`user_id` /
+     `userId` / `id_usuario`), date columns (`created_at` / `fecha_creacion`), boolean columns
+     (`is_active` / `activo`);
+   - file names (kebab/camel/Pascal), the suffix of each folder (`dto/` → `*.dto.ts`) and route
+     segments (`/user-balances`).
+   Each new name that breaks it comes with the name to use. Names already in the index are not
+   re-judged, and only the lines the change touched are judged (uncommitted against `HEAD`, or the
+   last commit when it is already committed), like the pre-commit.
+3. **Majority rules and impact:** `any` where the project types strictly, `console.*` where a
+   logger is the rule, queries outside the repository, data access in the controller, DTOs without
+   validation, **callers** of the changed code that were not edited and **tests** not updated.
+4. **Hygiene, security and operations** (`qa_review.py`), on the changed lines too:
+   - hygiene: keys in the code (provider key shapes, or a key-like name assigned a long literal), a
+     real `.env` in the change, an environment variable read but missing from the project's
+     `.env.example`, a branch whose prefix the project does not use;
+   - security, per line: SQL with values pasted into the text (tagged templates like `` sql`…` ``
+     are parameterized and pass), TLS checks turned off, `eval` / `new Function`, raw HTML into the
+     page (a script in a profile), shell commands built from variables, the user's text inside a
+     model's system instructions (prompt injection);
+   - security, per route handler (shown when any line of the handler changed): an id from the URL
+     fetched without checking it belongs to the user, a sign-up that takes the role from the body or
+     copies the whole body, an `/admin` route with no role check, a price or amount taken from the
+     client, a payment webhook that does not verify the provider's signature, a coupon, balance or
+     stock read and then written without a transaction (100 requests at once), a login with no
+     attempt limit, an upload that neither checks the type nor renames the file (a web shell in a
+     "photo");
+   - also: a real `.env` that `.gitignore` does not cover (when the change touches `.gitignore` or an
+     env file), a route or env var missing from docs that list the others; the branch prefix is
+     checked once per commit, by the pre-commit;
+   - documentation consistency (non-blocking warnings, never VERIFY_FAILED): a subcommand registered
+     in `novus_cli.py` that `docs/COMMANDS.md` or `docs-es/COMMANDS.md` do not mention; a `docs/X.md`
+     that changes while its `docs-es/X.md` counterpart (or vice versa) exists but does not; a subcommand
+     that `novus_help.py` does not cover. Each check is skipped silently when the doc does not exist.
+   - operations: debug leftovers (`debugger`, focused tests, `dd()` in PHP), a schema change outside
+     the project's migrations folder, a hard-coded localhost address in application code, a
+     database dropped or truncated from the application (one mistake, or one intruder, and
+     everything is gone), an error swallowed in an empty `catch` (weeks with no trace of a failure).
+   The commit message is checked by the `commit-msg` hook, against the style of the repo's last
+   commits (see [OPERATIONS.md](OPERATIONS.md)).
+   What a project uses (its env example, migrations folder, branch prefixes) is read from the repo;
+   when it has none of them, that check stays silent. The pre-commit runs the same checks.
+
+Each check can be turned off, and you can add your own rules: see "Your own review checks" in
+[INSTALL.md](INSTALL.md).
+
+With `ticket` (a plan's subtask), relative paths resolve in the sub-agent's own copy and the third
+failed review blocks the subtask in the memory.
+
+The same patterns appear as **"✍️ How to name what you create"** in `analyze_implementation_task`
+and in the conventions of `analyze_feature`, so the agent names things right before writing them.
+
+## `remember(...)` and `project_memory(...)` — the project memory
+
+See [ENGRAM.md](ENGRAM.md): what you decide (tasks, postponements, conventions, relations) lives in
+Engram and comes back in every new chat; your conventions win over the measured pattern.
+
+## `search_novus_knowledge(query, type_filter="auto", projects=None)`
+
+Asking for a whole file (`"show me the snippet of notes.routes.ts"`) returns that file's blocks with
+their line, up to a budget; what does not fit is declared with the query to ask for it.
+
+
+| Parameter | Valid values | Description |
+|---|---|---|
+| `query` | string | Search in English with exact class/method names (PascalCase). Must contain a keyword from the intent catalog (or pass an explicit `type_filter`). |
+| `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Forces the chunk type. `auto` (default) detects it from keywords. `all` = no filter. |
+| `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitted/empty → current project. One name → that project (branch resolved automatically). ≥2 names → multi-project MAP (N single queries in parallel). Use `list_indexed_projects()` for exact names. |
+
+### Answer modes
+
+| Mode | When | Content | Typical size |
 |---|---|---|---|
-| **SINGLE (intent estricto)** | `projects=None` / `[]` / `["uno"]` con **keyword** en query | SOLO la sección pedida (snippet / architecture / urls / tables / deps / conventions / gaps / business_rule) | 1.5–2.5 KB |
-| **SINGLE (sin keyword)** | query sin keyword | **REJECT** en 0.00s — no llama al RAG. Devuelve catálogo de intents | 1 KB (error educativo) |
-| **MULTI (MAPA)** | `projects=["A","B",...]` | Bloque por proyecto: comunidades + URLs + matriz + **🗄️ TABLAS DB (siempre)** + **🌉 CROSS-PROJECT CALLS**. **SIN snippets. SIN GAPS** (salvo keyword `gaps`/`missing`). | ~7 KB/bloque (max_tokens 2000) |
+| **SINGLE (strict intent)** | one project with an intent **keyword** | ONLY the requested section | 1.5–2.5 KB |
+| **SINGLE (no keyword)** | query without keyword or `type_filter` | **Rejected** instantly, without calling the RAG; returns the intent catalog | 1 KB |
+| **MULTI (MAP)** | `projects=["A","B",...]` | One block per project: communities + URLs + matrix + **🗄️ DB TABLES** + **🌉 CROSS-PROJECT CALLS**. No snippets, no gaps (unless asked) | ~7 KB per block |
 
-> **Modo compacto por intent (V11.9.107):** en multi, si la query trae un intent
-> compacto (`snippets`/`deps`/`urls`/`tables`/`gaps`), cada bloque devuelve SOLO
-> esa sección (con cuerpos si es snippets) en vez del MAPA: el header lo declara
-> con `mode=intent=<X>`. Sin intent → MAPA (sin cuerpos).
+> **Compact mode by intent:** in multi-project mode, if the query carries a compact intent
+> (`snippets`/`deps`/`urls`/`tables`/`gaps`), each block returns ONLY that section instead of the
+> MAP; the header says so with `mode=intent=<X>`.
 
-### 🎯 Catálogo de intents — una query = una intención
+### 🎯 Intent catalog — one query, one intention
 
-Toda query single DEBE incluir una de estas keywords (inglés). Si no, el MCP rechaza con error explícito:
-
-| Intent | Keywords | Devuelve |
+| Intent | Keywords | Returns |
 |---|---|---|
-| `architecture` | `architecture`, `flow`, `communities`, `modules`, `how connects`, `how works`, `map`, `analyze` | COMUNIDADES + MATRIZ TÉCNICA |
-| `snippets` | `snippet`, `snippets`, `code of`, `body of`, `show me`, `implementation of`, `source of` | Código real con `# Reason:` |
-| `urls` | `paths`, `files`, `urls`, `where is`, `location`, `routes` | Lista de rutas/archivos |
-| `tables` | `table`, `tables`, `db`, `database`, `mongo`, `schema`, `collection`, `persistence` | Tablas DB (regla 13: prohibido inventar) |
-| `deps` | `deps`, `dependencies`, `injection`, `depends on`, `constructor of`, `who injects` | `X depends on [Y, Z]` de chunks DEPS |
-| `conventions` | `conventions`, `naming`, `stack`, `language`, `decorators` | CONVENTIONS del proyecto |
-| `gaps` | `gaps`, `missing`, `incomplete`, `what's missing` | Faltantes detectados con sugerencias |
-| `business` | `business rule`, `regla de negocio`, `requisito`, `prd`, `fórmula`, `business logic` | Sección exacta de B-LOGIC.md (fast-path sin summarizer) |
+| `architecture` | `architecture`, `flow`, `communities`, `modules`, `how connects`, `how works`, `map`, `analyze` | Communities + technical matrix |
+| `snippets` | `snippet`, `snippets`, `code of`, `body of`, `show me`, `implementation of`, `source of` | Real code |
+| `urls` | `paths`, `files`, `urls`, `where is`, `location`, `routes` | Routes and files |
+| `tables` | `table`, `tables`, `db`, `database`, `mongo`, `schema`, `collection`, `persistence` | DB tables (inventing is forbidden) |
+| `deps` | `deps`, `dependencies`, `injection`, `depends on`, `constructor of`, `who injects` | `X depends on [Y, Z]` |
+| `conventions` | `conventions`, `naming`, `stack`, `language`, `decorators` | Project conventions |
+| `gaps` | `gaps`, `missing`, `incomplete`, `what's missing` | Detected gaps with suggestions |
+| `business` | `business rule`, `regla de negocio`, `requirement`, `prd`, `formula`, `business logic` | Exact section of the business-rule docs (fast path, no summarizer) |
 
-**Multi-proyecto está exento del intent estricto** — sin intent devuelve MAPA;
-con intent compacto, esa sección por proyecto (V11.9.107). Para ver código de un
-proyecto específico tras un multi, el agente lanza un single enfocado.
+**Recommended pattern:** one query, one intention. Instead of "schema + DTO + controller" in one
+query, run 3 `snippet of X` queries (~2 KB each). The client does not choke.
 
-**Patrón recomendado**: una query = una intención. En lugar de pedir "schema + DTO + controller" en una sola query, hacer 3 queries `snippet of X` (cada una ~2 KB). El cliente no se satura.
+### Optional cache in Engram
 
-### Cache automático en Engram
-
-Toda respuesta (multi y single) se guarda en Engram con un tag estable:
-
-- Multi: `#multi-arch-<projs ordenados>-type-<filter>-q-<hash>-v-<version>`
-- Single: `#single-<proj>-<intent>-<type_filter>-<q_hash>-v-<version>`
-
-En la siguiente llamada con la misma key, el MCP devuelve la respuesta cacheada en ~0.3s sin tocar el RAG. El agente también puede recuperarla manualmente vía `mem_search` + `mem_get_observation`. Si Engram falla o no responde (timeout 10s), el MCP funciona igual sin caché.
+When [Engram](ENGRAM.md) is installed, every answer is also stored there with a stable tag
+(`#single-<proj>-<intent>-...`, `#multi-arch-...`), and the same query is answered from it in
+~0.3s. If Engram is missing or does not answer, the MCP works the same without that cache.
 
 ---
 
 ## 🧪 Tests
 
-Los tests viven en `test/` y ninguno necesita red ni toca el índice. El único lento es `test_multi_project.py` (consulta proyectos reales y llama al summarizer): ~2 min con el summarizer rápido de la ruta pagada, y puede pasar de 10 min con la ruta free (el presupuesto de query por defecto sube a 150s y las queries anchas lo usan). Todos se corren
-con el python del venv:
+Tests live in `test/`. None of them needs the network or an index:
 
 ```bash
-cd ~/NOVUS-STACK
-for t in test_repomix_contract test_freshness_branch test_verify_tsconfig \
-         test_contradicciones test_embed_cache test_chunk_integrity \
-         test_mcp_health; do \
-  ./venv_v9/bin/python test/$t.py; done
-./venv_v9/bin/python test/test_multi_project.py   # ~2 min, gasta tokens
+./venv_v9/bin/python -m pytest test
 ```
 
-| Suite | Qué defiende | Cuándo es obligatorio |
-|---|---|---|
-| `test_repomix_contract.py` | Que el XML de repomix se parsee **byte a byte** igual que el disco, y que los `path:line` no se desplacen. Corre el repomix instalado contra 6 fixtures hechos para romper el formato. | **Antes de cada subida de versión de repomix.** Encontró un bug real: un fichero que contenía el literal `</file>` se indexaba truncado en silencio. |
-| `test_freshness_branch.py` | Los 13 estados de frescura, sobre repos git de verdad (`git init`, commits, merges): editar sin commitear, `checkout --`, merge, commit local, otra rama, índice viejo sin `commit_sha`, sin git, y los fast-path. | Al tocar `_validate_answer_files`, `_rama_se_movio` o el flujo de ramas. |
-| `test_contradicciones.py` | Que una respuesta no se contradiga a sí misma: avisos de "sin coincidencias" que no son huecos reales, y prosa que declara ausente lo que el índice sí tiene (y la propia respuesta muestra más abajo). Incluye el corte de los bloques literales (que se tragaba la prosa de después), las firmas recortadas que parecen enteras y el orden del rescate de cuerpos, que es presupuesto. | Al tocar `analyze_feature`, el aviso de keywords o los bloques literales. |
-| `test_verify_tsconfig.py` | Que `verify_file` no mienta **en ninguna de las dos direcciones**: ni errores inventados (ESM, alias `paths`, el paquete broma `tsc`) ni errores que se escapan. Incluye integración con el `tsc` real. | Al tocar cualquier verificador. |
-| `test_embed_cache.py` | Que el cache de embeddings no se cargue ni se reescriba entero (fue el cuello de botella: un JSON de 5,8 GB) y que lo viejo de cada proyecto se purgue al reindexarlo, sin tocar el de los demás. | Al tocar `EmbeddingCache` o la purga. |
-| `test_chunk_integrity.py` | Que ningún chunk quede cortado a mitad de línea o de método. | Al tocar el chunkeado del indexador. |
-| `test_conventions_relleno.py` | Que la plantilla del prompt no pase por respuesta: el portón cuenta campos **rellenos**, los vacíos salen `NO_DATA`, y el detector de castellano reconoce 10 identificadores españoles sin dar **ni un** falso positivo en 44 ingleses (es lo que evita que el veredicto se vaya al otro extremo). El caso [1] es el chunk real que el RAG servía. | Al tocar el Pilar 5, las plantillas por stack o `_es_castellano`. |
-| `test_cache_version.py` | Que la frescura no se juzgue con un `commit_sha` viejo: que el caché de filas se tire cuando cambia la versión del dataset LanceDB, y que `resellar_rama()` selle la **rama entera** sin filtrar por `path`. Es el par del bug que bloqueaba el RAG tras cada commit. | Al tocar `_get_table`, `_lancedb_cache` o el sellado del indexador. |
-| `test_mcp_health.py` | Salud estructural del servidor: ningún nombre top-level definido dos veces, entre otras. | Siempre: es el más barato. |
-| `test_multi_project.py` | El contrato multi-proyecto: un bloque por proyecto, cero scope mezclado, cada uno con su rama. | Al tocar la resolución de proyecto/rama o el reparto del wrapper. |
+| Suite | What it protects |
+|---|---|
+| `test_repomix_contract.py` | The repomix XML is parsed **byte for byte** like the disk and `path:line` never shifts. Runs the installed repomix against fixtures built to break the format. Run it before upgrading repomix. |
+| `test_freshness_branch.py` | The freshness states on real git repos: uncommitted edits, `checkout --`, merges, local commits, another branch, indexes without `commit_sha`, no git. |
+| `test_contradictions.py` | An answer never contradicts itself: "no matches" warnings that are not real gaps, and prose that declares missing what the answer itself shows. |
+| `test_verify_tsconfig.py` | The compiler step of `review_change` never lies in either direction: no invented errors (ESM, `paths` aliases) and no missed ones. |
+| `test_embed_cache.py` | The embeddings cache is never loaded or rewritten whole, and each project's stale entries are purged when it is re-indexed. |
+| `test_chunk_integrity.py` | No chunk is cut in the middle of a line or a method. |
+| `test_conventions_padding.py` | The prompt template never passes as an answer; empty fields come back as `NO_DATA`. |
+| `test_cache_version.py` | Freshness is never judged with an old `commit_sha`. |
+| `test_task_resolver.py`, `test_implementation_plan.py`, `test_microservicios.py` | Task → code resolution, the change plan and cross-service propagation. |
+| `test_business_docs.py` | Which docs in `docs/` are indexed as business rules. |
+| `test_mcp_health.py` | Structural health of the server, e.g. no top-level name defined twice. |
+| `test_naming.py` | The project's own naming pattern: measured on its methods, tables, columns, files and routes, and enforced on new names with the name to use. |
+| `test_memory.py` | The project memory in Engram: postponed/done tasks stop the agent, the user's conventions win, contradictions and near duplicates are refused. |
+| `test_history.py` | The 🕰️ section shows only commits that explain something (a body or a reason), never noise like "wip" or "fix typo". |
+| `test_hooks.py` | The global git hooks install once, keep the user's own hooks and uninstall cleanly; only changed lines are judged; merges close matching tasks. |
+| `test_i18n.py` | `output.language`: Spanish is untouched, English translates prose but never code, and only the outermost tool call is translated. |
+| `test_intent_type_filter.py`, `test_intent_keyword_boundaries.py` | Every index type has an intent, an explicit `type_filter` wins, and identifier substrings never hijack the intent. |
+| `test_single_budget.py`, `test_negation_reconciliation.py` | What does not fit is cut and declared with the query to ask for it; prose never denies a symbol the answer lists. |
+| `test_language_contracts.py`, `test_arrow_modules.py`, `test_orm_writes.py`, `test_frontend_cross_calls.py` | Extraction per language: Python signatures, `export const f = () => {}` modules, ORM writes and frontend → backend HTTP calls. |
+| `test_multi_project.py`, `test_rag_quality.py` | Multi-project answers and regression evidence (nesting, inverted edges, homonyms, scope). |
+| `test_llm.py`, `test_llm_caido_no_degrada.py` | Provider routing and fallbacks; a failing LLM trips the circuit breaker instead of degrading the index. |
+| `test_novus_config.py`, `test_novus_setup.py`, `test_novus_help.py`, `test_novus_pack.py` | Layered configuration, the `init` wizard (including the hooks and Engram questions), the help listing every command, and what goes into the pack per stack. |
 
-## 📊 Resultado típico de indexación
+## 📊 Typical indexing result
 
 ```
-💎 ESTRUCTURA CONSOLIDADA: PROJECT NAME
-  🕸️  Comunidades Arquitectónicas : 53 (406 chunks)
-  📝  Intents (Headers Semánticos) : 223
-  📦  Bloques Lógicos (AST Chunks) : 654
-  🔏  Contratos (Firmas + Retornos): 445
-  💉  Dependencias (Inyecciones)   : 59
-  🩺  Salud / Deuda Técnica        : 244
-  🗄️  Impacto DB (Escrituras)      : 25
-  🌉  Cross-Project Calls (HTTP)   : 14
-  🧠  Business Rules (B-LOGIC.md)  : 60
-  🚀  TOTAL VECTORES EN RAG        : 2057
+💎 CONSOLIDATED STRUCTURE: PROJECT NAME
+  🕸️  Architecture communities     : 53 (406 chunks)
+  📝  Intents (semantic headers)   : 223
+  📦  Logical blocks (AST chunks)  : 654
+  🔏  Contracts (signatures)       : 445
+  💉  Dependencies (injections)    : 59
+  🩺  Health / technical debt      : 244
+  🗄️  DB impact (writes)           : 25
+  🌉  Cross-project calls (HTTP)   : 14
+  🧠  Business rules (docs/)       : 60
+  🚀  TOTAL VECTORS IN THE RAG     : 2057
 ```
-
----

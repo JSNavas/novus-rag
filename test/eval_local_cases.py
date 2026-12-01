@@ -1,12 +1,12 @@
 """Regresión con tareas REALES del usuario, guardadas fuera del repo.
 
-Los casos viven en `~/.novus/casos_reales.json` (o `NOVUS_EVAL_CASOS`): son tareas de
+Los casos viven en `~/.novus-rag/casos_reales.json` (o `NOVUS_EVAL_CASOS`): son tareas de
 los proyectos de cada usuario y no se versionan. Cada caso:
   {"id", "grupo", "projects": [...], "task": "...", "esperados": [{"project", "fichero"}]}
 Un esperado se cumple si `fichero` aparece entre los 12 primeros candidatos de su proyecto
 o en la guía (mapa de propagación, dónde vive cada concepto…). Sin el fichero, no corre nada.
 
-Uso:  ./venv_v9/bin/python test/eval_casos_locales.py [grupo|id ...]
+Uso:  ./venv_v9/bin/python test/eval_local_cases.py [grupo|id ...]
 Regla: ningún cambio del resolver se da por bueno si baja uno solo de estos casos.
 """
 import json
@@ -19,7 +19,7 @@ import task_resolver as tr  # noqa: E402
 
 
 def main(filtros: list[str]) -> int:
-    ruta = os.path.expanduser(os.environ.get("NOVUS_EVAL_CASOS") or "~/.novus/casos_reales.json")
+    ruta = os.path.expanduser(os.environ.get("NOVUS_EVAL_CASOS") or "~/.novus-rag/casos_reales.json")
     if not os.path.exists(ruta):
         print(f"Sin casos locales ({ruta}): nada que evaluar.")
         return 0

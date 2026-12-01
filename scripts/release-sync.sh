@@ -17,7 +17,9 @@ PUB_URL="git@github.com:JSNavas/novus-rag.git"
 SHA="${1:-$(git rev-parse main)}"
 
 # Ficheros que viven SOLO en el tren privado: su presencia en el diff es normal.
-INTERNOS='^plans/|^test/eval_|^test/test_multi_project\.py$|^test/verify_mcp_quality\.py$'
+# (publish.yml vive solo en el PUBLICO: el privado no publica - el público es el
+# dueño de PyPI; dos publishes por versión colisionaban con "Already exists".)
+INTERNOS='^plans/|^test/eval_|^test/test_multi_project\.py$|^test/verify_mcp_quality\.py$|^\.github/workflows/publish\.yml$|^ROADMAP\.md$|^bench/'
 
 [ -z "$(git status --porcelain --untracked-files=no)" ] || {
   echo "⛔ Hay cambios sin commitear. Commitea primero."; exit 1; }

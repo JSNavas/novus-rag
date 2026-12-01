@@ -613,8 +613,32 @@ def cmd_config(a) -> int:
     return 2
 
 
-def cmd_ask(a) -> int:
-    """La misma consulta que hace un agente por MCP (`analyze_implementation_task`), desde la terminal."""
+def _warn_no_model(exc) -> int:
+    print(f"🚫 No model available right now: {exc}\n"
+          "   Retry when the quota renews, or add another OPENCODE_API_KEY_N to ~/.novus-rag/.env.",
+          file=sys.stderr)
+    return 1
+
+
+def _imprimir_markdown(salida: str) -> int:
+    """En una terminal: Markdown con color y paginador; en un pipe: texto plano."""
+    if sys.stdout.isatty():
+        try:                                    # en una terminal: Markdown con color y paginador
+            from rich.console import Console
+            from rich.markdown import Markdown
+            con = Console()
+            with con.pager(styles=True):
+                con.print(Markdown(salida, code_theme="monokai"))
+            return 0
+        except (ImportError, RuntimeError, OSError, ValueError) as exc:
+            # rich ausente o el usuario salio del pager: salida plana, pero registrada
+            print(f"ℹ️ salida plana (sin pager: {exc})", file=sys.stderr)
+    sys.stdout.write(salida if salida.endswith("\n") else salida + "\n")
+    return 0
+
+
+def cmd_task(a) -> int:
+    """La guia de implementacion que hace un agente por MCP (`analyze_implementation_task`), desde la terminal."""
     import asyncio
     import contextlib
     import io
@@ -630,24 +654,69 @@ def cmd_ask(a) -> int:
         try:
             asyncio.run(llm.preflight())
         except llm.LLMUnavailableError as exc:
-            print(f"🚫 No model available right now — ask cannot answer: {exc}\n"
-                  "   Retry when the quota renews, or add another OPENCODE_API_KEY_N "
-                  "to ~/.novus-rag/.env.", file=sys.stderr)
-            return 1
+            return _warn_no_model(exc)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         salida = asyncio.run(novus_mcp.analyze_implementation_task(a.task, projects=proyectos))
-    if sys.stdout.isatty():
-        try:                                    # en una terminal: Markdown con color y paginador
-            from rich.console import Console
-            from rich.markdown import Markdown
-            con = Console()
-            with con.pager(styles=True):
-                con.print(Markdown(salida, code_theme="monokai"))
-            return 0
-        except (ImportError, RuntimeError, OSError, ValueError):
-            pass
-    sys.stdout.write(salida if salida.endswith("\n") else salida + "\n")
-    return 0
+    return _imprimir_markdown(salida)
+
+
+async def _answer_question(task: str, proyectos: list[str]) -> str:
+    """Pregunta libre sobre el proyecto: contexto semantico del indice + una
+    respuesta del LLM. A diferencia de la guia de `task`, la pregunta no tiene
+    que ser una tarea de implementacion ("de que trata el proyecto" vale)."""
+    import novus_mcp
+    emb, _ = await novus_mcp.get_embedding_async(task)
+    donde = " OR ".join(f"project = '{p}'" for p in proyectos)
+    rows = novus_mcp._get_table().search(emb).where(f"({donde})").limit(40).to_list()
+    vistos: dict[str, int] = {}
+    contexto: list[str] = []
+    total = 0
+    for r in sorted(rows, key=lambda x: x.get("_distance", 1.0)):
+        path = r.get("path") or "?"
+        texto = (r.get("text") or "").strip()
+        if not texto or vistos.get(path, 0) >= 2:
+            continue
+        if total + len(texto) > 14000:
+            break
+        vistos[path] = vistos.get(path, 0) + 1
+        total += len(texto)
+        contexto.append(f"### `{path}`\n\n```\n{texto[:2400]}\n```\n")
+    idioma = "español" if cfg.output_language() == "es" else "English"
+    sistema = (f"You answer questions about the project '{proyectos[0]}' in {idioma}. "
+               "Use ONLY the indexed context below (never invent files or symbols), cite "
+               "the file paths you use, and say clearly when the context is not enough.")
+    prompt = f"PREGUNTA: {task}\n\nCONTEXTO DEL INDICE:\n\n" + "\n".join(contexto)
+    import llm
+    r = await llm.complete(prompt, system=sistema, max_tokens=1500, timeout=240,
+                           openrouter=novus_mcp.async_client,
+                           openrouter_model=novus_mcp.SUMMARIZER_MODEL)
+    if not (r.text or "").strip():
+        raise llm.LLMUnavailableError("the model answered empty")
+    return r.text
+
+
+def cmd_ask(a) -> int:
+    """Preguntas libres sobre el proyecto ("de que trata", "donde se X") respondidas
+    con el indice + el LLM. Para la guia de implementacion de una tarea: `novus-rag task`."""
+    import asyncio
+    import contextlib
+    import io
+    proyectos = [x.strip() for x in (a.projects or "").split(",") if x.strip()] or [os.path.basename(os.getcwd())]
+    proyectos = [p for p in proyectos if re.fullmatch(r"[\w.\-]{1,120}", p)]
+    if not proyectos:
+        print("❌ Nombre de proyecto invalido (-p).", file=sys.stderr)
+        return 1
+    import llm
+    try:
+        asyncio.run(llm.preflight())
+    except llm.LLMUnavailableError as exc:
+        return _warn_no_model(exc)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            salida = asyncio.run(_answer_question(a.task, proyectos))
+    except llm.LLMUnavailableError as exc:
+        return _warn_no_model(exc)
+    return _imprimir_markdown(salida)
 
 
 # ── The hands, controlled by git (any agent or person): indexed / review / memory / hooks ──
@@ -1091,7 +1160,7 @@ def cmd_demo(_a=None) -> int:
         _time.sleep(3)
     env = dict(os.environ)
     env["NOVUS_DEMO"] = "1"
-    rc = subprocess.call([sys.executable, os.path.join(REPO, "novus_cli.py"), "ask", task,
+    rc = subprocess.call([sys.executable, os.path.join(REPO, "novus_cli.py"), "task", task,
                           "-p", "bench-api,bench-web"], cwd=dest, env=env)
     print()
     if rc != 0:
@@ -1125,8 +1194,12 @@ def main(argv=None) -> int:
                    help="block until every phase (including LLM) is done")
     s.set_defaults(f=cmd_sync)
     sub.add_parser("update").set_defaults(f=cmd_update)
-    ak = sub.add_parser("ask"); ak.add_argument("task"); ak.add_argument("-p", "--projects", default="")
+    ak = sub.add_parser("ask", help="preguntas libres sobre el proyecto (indice + LLM)")
+    ak.add_argument("task"); ak.add_argument("-p", "--projects", default="")
     ak.set_defaults(f=cmd_ask)
+    tk = sub.add_parser("task", help="la guia de implementacion de una tarea concreta")
+    tk.add_argument("task"); tk.add_argument("-p", "--projects", default="")
+    tk.set_defaults(f=cmd_task)
     r = sub.add_parser("relang"); r.add_argument("ext", nargs="*"); r.set_defaults(f=cmd_relang)
     sub.add_parser("graph").set_defaults(f=cmd_graph)
     sub.add_parser("graph-build").set_defaults(f=cmd_graph_build)

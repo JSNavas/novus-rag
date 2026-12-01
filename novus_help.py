@@ -11,7 +11,9 @@ SECCIONES = [
     (("Uso diario", "Daily use"), [
         ("novus-rag sync", "indexar el proyecto y la rama actuales", "index the current project and branch"),
         ("novus-rag update", "actualizar solo los archivos cambiados", "update only the changed files"),
-        ('novus-rag ask "<tarea>" -p a,b', "dónde cambiar el código para una tarea (lo mismo que ve el agente)",
+        ('novus-rag ask "<pregunta>"', "respuestas libres sobre el proyecto con el índice + LLM",
+         "free questions about the project with the index + LLM"),
+        ('novus-rag task "<tarea>" -p a,b', "dónde cambiar el código para una tarea (lo mismo que ve el agente)",
          "where to change the code for a task (what the agent sees)"),
         ("novus-rag review --staged", "revisar compilador y patrones del proyecto (lo que hace el pre-commit)",
          "check the compiler and the project's patterns (what the pre-commit does)"),

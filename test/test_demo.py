@@ -23,10 +23,10 @@ def test_demo_wiring(monkeypatch, tmp_path):
     syncs = [c for c in llamadas if "sync" in c[0]]
     assert len(syncs) == 2
     assert all(os.path.basename(c[1]) in ("bench-api", "bench-web") for c in syncs)
-    asks = [c for c in llamadas if "ask" in c[0]]
-    assert len(asks) == 1
-    assert asks[0][1] == str(dest)
-    assert any("bench-api,bench-web" in " ".join(c[0]) for c in asks)
+    tasks = [c for c in llamadas if "task" in c[0]]
+    assert len(tasks) == 1
+    assert tasks[0][1] == str(dest)
+    assert any("bench-api,bench-web" in " ".join(c[0]) for c in tasks)
 
 
 def test_demo_fails_when_indexing_fails(monkeypatch, tmp_path):
@@ -44,7 +44,7 @@ def test_demo_fails_when_indexing_fails(monkeypatch, tmp_path):
     rc = novus_cli.cmd_demo(argparse.Namespace(dir=str(dest)))
 
     assert rc != 0
-    assert not any("ask" in c for c in llamadas)
+    assert not any("task" in c for c in llamadas)
 
 
 def test_demo_fails_when_analysis_fails(monkeypatch, tmp_path):
@@ -53,7 +53,7 @@ def test_demo_fails_when_analysis_fails(monkeypatch, tmp_path):
 
     def fake_call(cmd, *args, **kwargs):
         llamadas.append(list(cmd))
-        if "ask" in cmd:
+        if "task" in cmd:
             return 2
         return 0
 

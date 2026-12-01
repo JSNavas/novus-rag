@@ -30,6 +30,11 @@ All notable changes to this project are documented here. The format follows
   the concrete `opencode-2` example with `<account-config-dir>`, so every command uses only paths a
   clean install creates or `novus-rag mcp-config` resolves.
 
+## [11.9.178] — 2026-12-01
+
+- Last stale reference: DECISIONS now says the full sync takes its file set from the native pack
+  (with the Repomix XML as fallback), not from Repomix as the primary path.
+
 ## [1.0.0] — Planned
 
 First public release.

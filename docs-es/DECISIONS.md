@@ -207,7 +207,7 @@ Invariante de `--smart-all`: **un fichero solo se borra del índice si no existe
 quedar fuera del recorrido.
 
 El sync completo y el incremental definen el conjunto de ficheros de dos formas: el completo lo toma
-del pack de Repomix (cuyos globs incluyen `package.json`, `index.html`, `index.css`), y el incremental
+del pack nativo (o el fallback XML de Repomix; cuyos globs incluyen `package.json`, `index.html`, `index.css`), y el incremental
 de un `os.walk` filtrado por `valid_exts` (solo código). Cuando el criterio era "no está en mi
 recorrido", `novus-rag update` **borraba ficheros que estaban en disco**, informando
 `0 indexados, 3 borrados`. Una pérdida silenciosa: el siguiente sync completo los devolvía, así que

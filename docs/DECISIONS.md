@@ -207,8 +207,8 @@ is worse than a declared gap.
 never because it fell outside the walk.
 
 The full sync and the incremental define the file set in two different ways: the full sync takes it
-from the Repomix pack (whose globs include `package.json`, `index.html`, `index.css`), and the
-incremental from an `os.walk` filtered by `valid_exts` (code only). When the deletion criterion was
+from the native pack (or the Repomix XML fallback; its globs include `package.json`, `index.html`,
+`index.css`), and the incremental from an `os.walk` filtered by `valid_exts` (code only). When the deletion criterion was
 "not in my walk", `novus-rag update` **deleted files that were on disk**, reporting
 `0 indexed, 3 deleted`. A silent loss: the next full sync brought them back, so it only showed up
 when querying.

@@ -12,6 +12,13 @@ on:
 
 permissions: {}
 
+# Un solo publish a la vez: dos pushes seguidos (sync + fix) comparten version y
+# ambos intentaban subirla — el segundo se comia un "Already exists" de PyPI.
+# Serializado, el segundo corre su skip-check cuando la version YA esta arriba.
+concurrency:
+  group: pypi-publish
+  cancel-in-progress: false
+
 jobs:
   test-and-publish:
     runs-on: ubuntu-latest

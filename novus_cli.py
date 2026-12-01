@@ -895,8 +895,9 @@ def cmd_doctor(_a=None) -> int:
 
     print("🩺 NOVUS RAG — doctor")
 
-    # 1. Venv Python (3.11-3.14: verificado con la suite completa en 3.13 y 3.14;
-    # uv tool install puede traer cualquiera de los dos).
+    # 1. Venv Python (3.13-3.14: lo que las dependencias pineadas soportan de
+    # verdad — numpy 2.5.5 y pandas 3.1.1 exigen >=3.12 — y lo que la suite
+    # completa tiene verificado; requires-python del paquete coincide).
     py = cfg.python_exe()
     version_txt = ""
     version_ok = False
@@ -904,7 +905,7 @@ def cmd_doctor(_a=None) -> int:
         r = subprocess.run([py, "--version"], capture_output=True, text=True, timeout=10, check=False)
         version_txt = (r.stdout or r.stderr or "").strip()
         m = re.search(r"Python\s+(\d+)\.(\d+)", version_txt)
-        if m and (m.group(1), m.group(2)) in (("3", "11"), ("3", "12"), ("3", "13"), ("3", "14")):
+        if m and (m.group(1), m.group(2)) in (("3", "13"), ("3", "14")):
             version_ok = True
     except (OSError, subprocess.TimeoutExpired):
         version_txt = "(no response)"

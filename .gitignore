@@ -45,3 +45,4 @@ CLAUDE.md
 # The CLI launcher in bin/ is versioned
 !bin/
 !bin/novus-rag
+bench-projects/

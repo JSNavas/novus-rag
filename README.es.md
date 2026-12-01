@@ -192,7 +192,7 @@ dentro del brief.
 
 ## Compatibilidad
 
-- Python 3.11+ · macOS y Linux
+- Python 3.13-3.14 · macOS y Linux
 - Clientes MCP: Claude Code · Codex · OpenCode · Cursor · Cline · Antigravity
 
 ## Contribuir

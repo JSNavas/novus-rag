@@ -187,7 +187,7 @@ Roles, tickets, the cached guide and the commit style travel inside the brief.
 
 ## Compatibility
 
-- Python 3.11+ · macOS and Linux
+- Python 3.13-3.14 · macOS and Linux
 - MCP clients: Claude Code · Codex · OpenCode · Cursor · Cline · Antigravity
 
 ## Contributing

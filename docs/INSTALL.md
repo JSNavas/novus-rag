@@ -396,7 +396,7 @@ curl -s https://openrouter.ai/api/v1/models/<model>/endpoints | jq -r '.data.end
 
 ## Compatibility
 
-- **Python** 3.11, 3.12 or 3.13 (managed automatically by `uv`; system Python is not required) · **OS**: macOS (Apple Silicon validated), Linux
+- **Python** 3.13 or 3.14 (managed automatically by `uv`; system Python is not required) · **OS**: macOS (Apple Silicon validated), Linux
 - **Embeddings**: `nomic-embed-text` (768d, local Ollama) or `openai/text-embedding-3-small`
   (1536d, OpenRouter)
 - **LLM**: OpenCode (`beam-free` → `deepseek-v4.1-flash`), OpenRouter or any Anthropic-compatible

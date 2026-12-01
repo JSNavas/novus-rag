@@ -62,7 +62,7 @@ def test_doctor_ok(monkeypatch, tmp_path, capsys):
     def run_fake(cmd, *args, **kwargs):
         cmd = list(cmd)
         if str(python_fake) in cmd and "--version" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, stdout="Python 3.11.0", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="Python 3.13.0", stderr="")
         if cmd and "ollama" in str(cmd[0]):
             return subprocess.CompletedProcess(cmd, 0, stdout="nomic-embed-text", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")

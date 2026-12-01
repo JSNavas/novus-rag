@@ -681,10 +681,13 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
         vistos[path] = vistos.get(path, 0) + 1
         total += len(texto)
         contexto.append(f"### `{path}`\n\n```\n{texto[:2400]}\n```\n")
-    idioma = "español" if cfg.output_language() == "es" else "English"
-    sistema = (f"You answer questions about the project '{proyectos[0]}' in {idioma}. "
+    # El idioma lo manda la PREGUNTA, no el config: el LLM espeja mejor que
+    # cualquier heuristica. Pregunta en espanol -> respuesta en espanol.
+    sistema = (f"You answer questions about the project '{proyectos[0]}'. "
                "Use ONLY the indexed context below (never invent files or symbols), cite "
-               "the file paths you use, and say clearly when the context is not enough.")
+               "the file paths you use, and say clearly when the context is not enough. "
+               "Answer in the SAME LANGUAGE the question is written in: a question in "
+               "Spanish gets a Spanish answer, one in English an English one.")
     prompt = f"PREGUNTA: {task}\n\nCONTEXTO DEL INDICE:\n\n" + "\n".join(contexto)
     import llm
     r = await llm.complete(prompt, system=sistema, max_tokens=1500, timeout=240,

@@ -47,8 +47,9 @@ def test_el_contexto_deduplica_ficheros_y_acota(monkeypatch):
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _tabla_falsa(filas))
     captura = {}
 
-    async def _complete(prompt, **k):
+    async def _complete(prompt, system=None, **k):
         captura["prompt"] = prompt
+        captura["system"] = system or ""
         return llm.Completion("respuesta", "stop", 10)
 
     monkeypatch.setattr(llm, "complete", _complete)
@@ -56,6 +57,7 @@ def test_el_contexto_deduplica_ficheros_y_acota(monkeypatch):
     assert salida == "respuesta"
     assert captura["prompt"].count("### `rep.py`") == 2      # max 2 chunks por fichero
     assert "### `a0.py`" in captura["prompt"]                 # los demas entran
+    assert "SAME LANGUAGE" in captura["system"]               # el idioma lo manda la pregunta
 
 
 def test_respuesta_vacia_es_cadena_no_disponible(monkeypatch):

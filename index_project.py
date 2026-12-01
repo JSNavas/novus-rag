@@ -365,6 +365,13 @@ def parse_repomix_xml(path: str = REPOMIX_OUTPUT) -> list[tuple[str, str]]:
 _STAMP_KEY = "__indexer_stamp__"
 _STAMP_SOURCES = ("index_project.py", "_version.py")
 
+# True when load_hashes() discarded the stored hashes because the indexer
+# stamp differs. The full-sync flow uses it to force a REAL re-chunk of every
+# file (the early "everything in sync" shortcut must not run: the stored
+# chunks were produced by another extractor) and to guarantee that the new
+# stamp gets persisted even when no file changed on disk.
+_STAMP_MISMATCH = False
+
 
 def indexer_stamp():
     """Hash del propio indexador. Cambia con cualquier edicion de su codigo.
@@ -403,6 +410,8 @@ def load_hashes():
     """
     if not os.path.exists(HASH_DB_PATH):
         return {}
+    global _STAMP_MISMATCH
+    _STAMP_MISMATCH = False
     try:
         with open(HASH_DB_PATH, 'r') as f:
             data = json.load(f)
@@ -421,6 +430,7 @@ def load_hashes():
         # (V11.9.103) al bumpear la version.
         if _smart_all_mode() or (len(sys.argv) > 1 and sys.argv[1] == '--lang'):
             return {}
+        _STAMP_MISMATCH = True
         print(f"⚠️  The indexer changed since the last run "
               f"({stored or 'no stamp'} -> {current}): re-indexing everything. "
               f"Per-file hashes are not valid, another extractor produced them.")
@@ -6260,6 +6270,14 @@ async def index_project():
         #  - new:     existe en disco, no está en LanceDB
         #  - deleted: está en LanceDB pero ya no en disco
         changed = [p for p, h in fs_paths.items() if indexed.get(p) != h]
+        if _STAMP_MISMATCH and fs_paths:
+            # The extractor changed: identical bytes may still produce different
+            # chunks, so re-chunk EVERY file this run. This also guarantees
+            # save_hashes() runs below and the new stamp gets persisted —
+            # otherwise this warning would repeat on every sync (measured on
+            # an unchanged generic project: stored stamp stayed at the old
+            # value run after run).
+            changed = sorted(fs_paths)
         # Doble condición a propósito: el borrado lo manda el DISCO, no el
         # alcance del walk. Si mañana cambia valid_exts, un archivo fuera del
         # recorrido deja de indexarse, pero nunca se borra estando presente.

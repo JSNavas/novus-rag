@@ -76,6 +76,13 @@ All notable changes to this project are documented here. The format follows
 - INSTALL EN/ES now warns that legacy `NOVUS_LLM_*` exports in a shell rc override `config.toml`;
   the chain belongs in `[llm]` and keys in `~/.novus-rag/.env`.
 
+## [11.9.186] — 2026-12-01
+
+- README EN/ES rewritten around the real problem: context when changing project or task. Adds a
+  concrete task example, cross-project flow, a source/provenance table (index vs LLM vs Engram),
+  freshness states, when to use it (and when not), qualified benchmark conditions, and a clearer
+  quickstart. Structure is enforced by `test/test_docs_parity.py`.
+
 ## [1.0.0] — Planned
 
 First public release.

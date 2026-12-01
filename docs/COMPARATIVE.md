@@ -6,6 +6,9 @@ This page shows the single most useful comparison for a skeptical reader: **the 
 task, the same model, the same project, run twice** — once with NOVUS RAG and once
 without it. The only variable is whether the agent can read the project memory.
 
+> **2026-12-01 update:** `beam-free` was deprecated by OpenCode; the default model is now
+> `hy4-flash`. The historical run below used `beam-free` and is kept as-is.
+
 ## Scenario
 
 Task (from `bench/tasks.json`, id `t3`, "Partial refunds"):
@@ -132,7 +135,7 @@ Diff summary (`git diff --stat`):
 The whole run is scripted:
 
 ```bash
-python bench/compare_demo.py --dir /tmp/compare-demo --model opencode-go/beam-free
+python bench/compare_demo.py --dir /tmp/compare-demo --model opencode-go/hy4-flash
 ```
 
 The script generates the demo projects, indexes them, runs both agents, and writes

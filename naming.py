@@ -22,7 +22,7 @@ ACCIONES: dict[str, dict[str, tuple[str, ...]]] = {
                "es": ("actualizar", "editar", "modificar", "cambiar")},
     "delete": {"en": ("delete", "remove", "destroy", "drop", "erase"),
                "es": ("eliminar", "borrar", "quitar", "remover", "destruir", "baja")},
-    "save": {"en": ("save", "upsert", "persist"), "es": ("guardar", "persistir")},
+    "save": {"en": ("save", "upsert", "persist"), "es": ("save", "persistir")},
     "validate": {"en": ("validate", "check", "verify", "review"),
                  "es": ("validar", "verificar", "comprobar", "chequear", "revisar")},
     "send": {"en": ("send", "notify", "emit", "publish"), "es": ("enviar", "notificar", "emitir", "publicar")},
@@ -273,7 +273,7 @@ _EN_PALABRAS = set(_SUSTANTIVOS) | {"created", "updated", "deleted", "at", "type
                                     "balance", "card", "active", "key", "value", "description", "is", "has"}
 
 
-def idioma_palabras(nombre: str) -> str | None:
+def language_words(nombre: str) -> str | None:
     es = en = 0
     for p in partes(nombre):
         if p in _ES_PALABRAS and p in _EN_PALABRAS:
@@ -294,7 +294,7 @@ def _palabra_plural(p: str) -> bool:
 def _plural(nombre: str) -> bool:
     # English puts the head noun last (`user_balances`), Spanish first (`saldos_usuario`).
     ps = partes(nombre) or [""]
-    return _palabra_plural(ps[-1]) or (idioma_palabras(nombre) == "es" and _palabra_plural(ps[0]))
+    return _palabra_plural(ps[-1]) or (language_words(nombre) == "es" and _palabra_plural(ps[0]))
 
 
 def _fk_estilo(col: str) -> str | None:
@@ -352,10 +352,10 @@ def patron_bd(esquemas: list[str]) -> dict | None:
         "tables": len(tablas), "columns": len(cols),
         "table_case": mayor(estilo(t) for t in tablas if len(partes(t)) > 1),
         "table_plural": mayor("plural" if _plural(t) else "singular" for t in tablas),
-        "table_lang": mayor(idioma_palabras(t) for t in tablas),
+        "table_lang": mayor(language_words(t) for t in tablas),
         "prefix": pref if n_pref * 10 >= len(tablas) * 8 and n_pref >= 3 else "",
         "col_case": mayor(estilo(c) for c in cols if len(partes(c)) > 1),
-        "col_lang": mayor(idioma_palabras(c) for c in cols),
+        "col_lang": mayor(language_words(c) for c in cols),
         "fk": mayor(_fk_estilo(c) for c in cols),
         "times": Counter(tiempos).most_common(4),
         "table_examples": sorted(tablas)[:4],
@@ -378,7 +378,7 @@ def revisar_tabla(nombre: str, pat: dict) -> list[str]:
     if _firme(pat["table_plural"]) and ("plural" if _plural(nombre) else "singular") != pat["table_plural"]["value"]:
         fallos.append(f"en {'plural' if _plural(nombre) else 'singular'}; las tablas del proyecto van en "
                       f"{pat['table_plural']['value']}")
-    lang = idioma_palabras(nombre)
+    lang = language_words(nombre)
     if _firme(pat["table_lang"]) and lang and lang != pat["table_lang"]["value"]:
         fallos.append(f"en {'inglés' if lang == 'en' else 'español'}; las tablas del proyecto van en "
                       f"{'español' if pat['table_lang']['value'] == 'es' else 'inglés'}")
@@ -396,7 +396,7 @@ def revisar_columna(nombre: str, pat: dict) -> list[str]:
     fallos = []
     if _firme(pat["col_case"]) and len(partes(nombre)) > 1 and estilo(nombre) != pat["col_case"]["value"]:
         fallos.append(f"{estilo(nombre)}; las columnas del proyecto van en {pat['col_case']['value']}")
-    lang = idioma_palabras(nombre)
+    lang = language_words(nombre)
     if _firme(pat["col_lang"]) and lang and lang != pat["col_lang"]["value"]:
         fallos.append(f"en {'inglés' if lang == 'en' else 'español'}; las columnas del proyecto van en "
                       f"{'español' if pat['col_lang']['value'] == 'es' else 'inglés'}")
@@ -616,7 +616,7 @@ def booleanas_nuevas(texto: str) -> list[tuple[str, int]]:
 _FORZADO = {"value": None, "share": 1.0, "n": 99, "user": True}
 
 
-def aplicar_reglas_usuario(P: dict, reglas: dict[str, str]) -> None:
+def apply_user_rules(P: dict, reglas: dict[str, str]) -> None:
     """`lang=en`, `order=first`, `case=camelCase`, `verb.delete=remove`, `table_lang=es`,
     `table_case=snake_case`, `table_plural=plural`, `col_lang=en`, `col_case=snake_case`,
     `fk=<entidad>_id`, `route_case=kebab-case`, `file_case=kebab-case`. A project migrating

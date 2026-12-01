@@ -93,7 +93,7 @@ What do you use for models?
 
 | Profile | LLM for indexing | Embeddings (you choose) |
 |---|---|---|
-| OpenCode Go | `beam-free` → `deepseek-v4.1-flash`, direct with your keys | local `nomic-embed-text` or `text-embedding-3-small` via OpenRouter |
+| OpenCode Go | `hy4-flash` → `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`, direct with your keys | local `nomic-embed-text` or `text-embedding-3-small` via OpenRouter |
 | OpenRouter | a model of its catalog | local `nomic-embed-text` or `text-embedding-3-small` via OpenRouter |
 | Claude | `claude-haiku-5-5` through your local endpoint (Clauxy, FCC…) or the Anthropic API | local `nomic-embed-text` (Anthropic has no embeddings) or `text-embedding-3-small` via OpenRouter |
 | OpenAI / Codex | `gpt-6-luna` through your local endpoint or the OpenAI API | local `nomic-embed-text` or `text-embedding-3-small` from OpenAI with the same key |
@@ -142,7 +142,7 @@ you have). For OpenCode Go it is the chain measured in [BENCHMARK.md](BENCHMARK.
 [executors]
 mode = "multi"
 max_parallel = 3
-primary  = ["opencode-go/beam-free", "opencode-go/hy4-flash-free", "opencode-go/hungerg-free"]
+primary  = ["opencode-go/hy4-flash"]
 fallback = ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
 ```
 
@@ -195,8 +195,8 @@ OPENCODE_API_KEY_2=...
 # ~/.novus-rag/config.toml
 [llm]
 provider = "opencode"
-model = "opencode_go/beam-free"
-fallback_models = ["opencode_go/deepseek-v4.1-flash"]
+model = "opencode_go/hy4-flash"
+fallback_models = ["opencode_go/deepseek-v4.1-flash", "opencode_go/glm-5.3-flash", "opencode_go/gpt-6-luna"]
 
 [embeddings]
 model = "nomic-embed-text"
@@ -204,15 +204,15 @@ base_url = "http://localhost:11434/v1"
 dim = 768
 
 [mcp]
-query_timeout = 150      # beam-free is about 2x slower than paid models
+query_timeout = 150      # raise if your model is slower
 ```
 
 The same values as environment variables (they win over the file): `NOVUS_EMBED_MODEL`,
 `NOVUS_EMBED_BASE_URL`, `NOVUS_EMBED_DIM` and `NOVUS_EMBED_API_KEY` (for local Ollama any text
 works as the key; `ollama` is the convention).
 
-The fallback chain is model × account (beam-free on account 1 → account 2 → … → deepseek on account
-1 → …). A `429` is a rate limit, not an exhausted quota: the chain waits for the first option that
+The fallback chain is model × account (hy4-flash on account 1 → account 2 → … → deepseek on account
+1 → … → glm → luna). A `429` is a rate limit, not an exhausted quota: the chain waits for the first option that
 comes back. If every account fails, the error says why, account by account.
 
 ### OpenRouter (paid)
@@ -414,6 +414,6 @@ curl -s https://openrouter.ai/api/v1/models/<model>/endpoints | jq -r '.data.end
 - **Python** 3.13 or 3.14 (managed automatically by `uv`; system Python is not required) · **OS**: macOS (Apple Silicon validated), Linux
 - **Embeddings**: `nomic-embed-text` (768d, local Ollama) or `openai/text-embedding-3-small`
   (1536d, OpenRouter)
-- **LLM**: OpenCode (`beam-free` → `deepseek-v4.1-flash`), OpenRouter or any Anthropic-compatible
+- **LLM**: OpenCode (`hy4-flash` → `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`), OpenRouter or any Anthropic-compatible
   endpoint
 - **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular, Python 3.11-3.13)

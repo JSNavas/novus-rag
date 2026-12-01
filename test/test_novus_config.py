@@ -54,7 +54,7 @@ def test_llm_y_embeddings_desde_el_fichero_sin_pisar_el_entorno(monkeypatch, tmp
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setenv("NOVUS_EMBED_MODEL", "desde-env")
     c.cargar.cache_clear()
-    c.aplicar_entorno()
+    c.apply_environment()
     assert os.environ["NOVUS_LLM_PROVIDER"] == "opencode"
     assert os.environ["NOVUS_LLM_FALLBACK_MODELS"] == "a,b"
     assert os.environ["NOVUS_EMBED_MODEL"] == "desde-env"          # el entorno siempre gana

@@ -17,11 +17,11 @@ def test_solo_traduce_la_llamada_externa(monkeypatch):
     monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
     vista = {}
 
-    @i18n.en_idioma
+    @i18n.in_language
     async def interna():
         return "## 🗺️ Plan de implementación"
 
-    @i18n.en_idioma
+    @i18n.in_language
     async def externa():
         vista["interna"] = await interna()
         return vista["interna"]

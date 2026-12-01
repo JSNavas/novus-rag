@@ -45,7 +45,7 @@ T = {
         "noint": "Sin terminal interactiva: se escriben los valores por defecto en {c}.",
         "conserva": "Se parte de tu configuración actual: Enter conserva cada valor y lo que no se pregunta no se toca.",
         "hooks": "¿Instalar los hooks de git? (recomendado)\n  · pre-commit: revisa compilador y patrones del proyecto antes de cada commit\n  · post-merge: reindexa al mergear y cierra las tareas hechas\n  Solo actúan en proyectos indexados; en el resto no hacen nada. (S/n)",
-        "engram": "¿Activar la memoria entre chats con Engram? Guarda tareas, decisiones y tus convenciones. (S/n)",
+        "engram": "¿Activar la memoria entre chats con Engram? Guarda tareas, decisiones y tus conventions. (S/n)",
         "engram_ok": "✅ Engram instalado: la memoria del proyecto queda activa.",
         "engram_manual": "ℹ️  Instala Engram a mano y vuelve a lanzar `novus-rag init`: https://github.com/Gentleman-Programming/engram",
         "engram_ya": "✅ Engram ya está instalado: memoria del proyecto activa.",
@@ -133,11 +133,11 @@ def escribir_toml(ruta: str, datos: dict) -> None:
         f.write("\n".join(lineas))
 
 
-def guardar_secretos(nuevos: dict[str, str]) -> None:
+def save_secrets(nuevos: dict[str, str]) -> None:
     """Añade o actualiza claves en ~/.novus-rag/.env sin tocar las demás; permisos 600."""
     if not nuevos:
         return
-    actuales = cfg.leer_env(cfg.ENV_FILE)
+    actuales = cfg.read_env(cfg.ENV_FILE)
     actuales.update({k: v for k, v in nuevos.items() if v})
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     with open(cfg.ENV_FILE, "w", encoding="utf-8") as f:
@@ -150,7 +150,7 @@ def guardar_secretos(nuevos: dict[str, str]) -> None:
 # resolves them to whatever accounts the user has when it launches the sub-agents.
 _EJECUTORES = {
     "1": {"max_parallel": 3,
-          "primary": ["opencode-go/beam-free", "opencode-go/hy4-flash-free", "opencode-go/hungerg-free"],
+          "primary": ["opencode-go/hy4-flash"],
           "fallback": ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]},
     "3": {"max_parallel": 3, "primary": ["claude/sonnet", "claude/haiku"], "fallback": []},
     "4": {"max_parallel": 3, "primary": ["openai/gpt-6-luna"], "fallback": []},
@@ -171,7 +171,7 @@ def _perfil_actual(p_llm: dict) -> str:
     return "5"
 
 
-def asistente(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:
+def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:
     """Devuelve la configuración elegida y la escribe. Sin interacción: valores por defecto."""
     if interactivo is None:
         interactivo = sys.stdin.isatty()
@@ -197,21 +197,23 @@ def asistente(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
         import shutil
         shutil.copy2(cfg.USER_CONFIG, cfg.USER_CONFIG + ".bak")
 
-    # Se parte de lo que ya hay: lo que el asistente no pregunta (exclusiones, timeouts,
+    # Se parte de lo que ya hay: lo que el assistant no pregunta (exclusiones, timeouts,
     # summarizer, storage...) se conserva tal cual.
     datos: dict = {k: dict(v) for k, v in previo.items() if isinstance(v, dict)}
     datos.setdefault("storage", {}).setdefault("uri", "file://~/.novus_rag_db")
     datos.setdefault("output", {})["language"] = idioma
     secretos: dict[str, str] = {}
-    ya = cfg.leer_env(cfg.ENV_FILE)
+    ya = cfg.read_env(cfg.ENV_FILE)
     perfil = _perfil_actual(p_llm)
     llm = preguntar(t["llm"], perfil)
     emb_nube: dict = {}          # where text-embedding-3-small comes from in this profile
     if llm == "1":                                    # OpenCode Go (default, free)
         datos["llm"] = {**{k: v for k, v in p_llm.items() if k not in ("base_url", "api")}, "provider": "opencode"}
         if perfil != "1":
-            datos["llm"]["model"] = "opencode_go/beam-free"
-            datos["llm"]["fallback_models"] = ["opencode_go/deepseek-v4.1-flash"]
+            datos["llm"]["model"] = "opencode_go/hy4-flash"
+            datos["llm"]["fallback_models"] = ["opencode_go/deepseek-v4.1-flash",
+                                               "opencode_go/glm-5.3-flash",
+                                               "opencode_go/gpt-6-luna"]
         tiene = len([k for k in ya if k.startswith("OPENCODE_API_KEY")])
         n = int(preguntar(t["oc_keys"], str(tiene or 1)) or 1)
         for i in range(1, max(1, n) + 1):
@@ -308,7 +310,7 @@ def asistente(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
     if not previo:
         datos.setdefault("mcp", {}).setdefault("transport", "stdio")
     escribir_toml(cfg.USER_CONFIG, datos)
-    guardar_secretos(secretos)
+    save_secrets(secretos)
     cfg.cargar.cache_clear()
     salida(t["ok"].format(c=cfg.USER_CONFIG))
     if secretos:

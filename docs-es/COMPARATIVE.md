@@ -7,6 +7,9 @@ tarea, el mismo modelo, el mismo proyecto, ejecutada dos veces** — una con NOV
 RAG y otra sin él. La única variable es si el agente puede leer la memoria del
 proyecto.
 
+> **Actualización 2026-12-01:** `beam-free` fue deprecado por OpenCode; el modelo por defecto es
+> ahora `hy4-flash`. La ejecución histórica de abajo usó `beam-free` y se conserva tal cual.
+
 ## Escenario
 
 Tarea (de `bench/tasks.json`, id `t3`, "Partial refunds"):
@@ -134,7 +137,7 @@ Resumen del diff (`git diff --stat`):
 Toda la ejecución está scriptada:
 
 ```bash
-python bench/compare_demo.py --dir /tmp/compare-demo --model opencode-go/beam-free
+python bench/compare_demo.py --dir /tmp/compare-demo --model opencode-go/hy4-flash
 ```
 
 El script genera los proyectos demo, los indexa, ejecuta ambos agentes y escribe

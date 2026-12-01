@@ -79,7 +79,7 @@ el fichero: entorno o `~/.novus-rag/.env` (permisos 600).
 
 | Perfil | LLM para indexar | Embeddings (tú eliges) |
 |---|---|---|
-| OpenCode Go | `beam-free` → `deepseek-v4.1-flash`, directo con tus claves | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| OpenCode Go | `hy4-flash` → `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`, directo con tus claves | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 | OpenRouter | un modelo de su catálogo | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 | Claude | `claude-haiku-5-5` por tu endpoint local (Clauxy, FCC…) o la API de Anthropic | `nomic-embed-text` local (Anthropic no tiene embeddings) o `text-embedding-3-small` por OpenRouter |
 | OpenAI / Codex | `gpt-6-luna` por tu endpoint local o la API de OpenAI | `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
@@ -129,7 +129,7 @@ planificador los traduce a las cuentas que tengas). Para OpenCode Go es la caden
 [executors]
 mode = "multi"
 max_parallel = 3
-primary  = ["opencode-go/beam-free", "opencode-go/hy4-flash-free", "opencode-go/hungerg-free"]
+primary  = ["opencode-go/hy4-flash"]
 fallback = ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
 ```
 
@@ -182,8 +182,8 @@ OPENCODE_API_KEY_2=...
 # ~/.novus-rag/config.toml
 [llm]
 provider = "opencode"
-model = "opencode_go/beam-free"
-fallback_models = ["opencode_go/deepseek-v4.1-flash"]
+model = "opencode_go/hy4-flash"
+fallback_models = ["opencode_go/deepseek-v4.1-flash", "opencode_go/glm-5.3-flash", "opencode_go/gpt-6-luna"]
 
 [embeddings]
 model = "nomic-embed-text"
@@ -191,15 +191,15 @@ base_url = "http://localhost:11434/v1"
 dim = 768
 
 [mcp]
-query_timeout = 150      # beam-free es ~2x más lento que los modelos de pago
+query_timeout = 150      # sube el valor si tu modelo es más lento
 ```
 
 Los mismos valores como variables de entorno (mandan sobre el fichero): `NOVUS_EMBED_MODEL`,
 `NOVUS_EMBED_BASE_URL`, `NOVUS_EMBED_DIM` y `NOVUS_EMBED_API_KEY` (para Ollama local vale cualquier
 texto como clave; `ollama` es la convención).
 
-La cadena de respaldo es modelo × cuenta (beam-free en la cuenta 1 → cuenta 2 → … → deepseek en la
-cuenta 1 → …). Un `429` es límite de ritmo, no cuota agotada: la cadena espera a la primera opción que
+La cadena de respaldo es modelo × cuenta (hy4-flash en la cuenta 1 → cuenta 2 → … → deepseek en la
+cuenta 1 → … → glm → luna). Un `429` es límite de ritmo, no cuota agotada: la cadena espera a la primera opción que
 vuelve. Si fallan todas las cuentas, el error dice por qué, cuenta por cuenta.
 
 ### OpenRouter (de pago)
@@ -402,6 +402,6 @@ curl -s https://openrouter.ai/api/v1/models/<modelo>/endpoints | jq -r '.data.en
 - **Python** 3.11, 3.12 o 3.13 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
 - **Embeddings**: `nomic-embed-text` (768d, Ollama local) u `openai/text-embedding-3-small` (1536d,
   OpenRouter)
-- **LLM**: OpenCode (`beam-free` → `deepseek-v4.1-flash`), OpenRouter o cualquier endpoint compatible
+- **LLM**: OpenCode (`hy4-flash` → `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`), OpenRouter o cualquier endpoint compatible
   con Anthropic
 - **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular, Python 3.11-3.13)

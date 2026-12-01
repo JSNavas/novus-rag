@@ -62,7 +62,7 @@ def test_herramienta_registrada_y_helpers_no():
     import novus_mcp as n
     src = open(n.__file__).read()
     i = src.index("async def analyze_implementation_task(")
-    assert "@mcp.tool()" in src[i - 60:i]
+    assert "@mcp.tool()" in src[i - 90:i]
     j = src.index("def _norm_ruta_ip(")
     assert "@mcp.tool()" not in src[j - 40:j]
 

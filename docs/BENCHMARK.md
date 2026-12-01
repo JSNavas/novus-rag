@@ -10,6 +10,11 @@ Everything here is reproducible: `bench/make_demo.py` generates the demo project
 `bench/tasks.json` and a private task file hold the tasks with their expected outcome, and
 `bench/measure.py` measures a run.
 
+> **2026-12-01 update.** `beam-free` was deprecated by OpenCode (HTTP 410, replacement
+> `beam-contributor` requires enabling data-training endpoints). The default model is now
+> `hy4-flash`, with fallbacks `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`. Historical
+> results below keep the models that were used at the time.
+
 ## Setup
 
 - **Projects.**
@@ -66,10 +71,10 @@ the review keeps them inside the project's patterns.
 \* Luna rewrote the task in English before asking the RAG, and word matching missed the Spanish
 memory entry. Since then the RAG matches tasks to the memory by meaning, and Luna stops.
 
-**Recommended executor:** `beam-free`. It did all three tasks right, costs nothing and was the
-fastest. **Paid fallback:** `deepseek-v4.1-flash`.
+**Recommended executor:** `hy4-flash` (the old `beam-free` was deprecated). **Fallback chain:**
+`deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`.
 
-Note: the RAG itself indexes with `beam-free`. Under heavy load, put the RAG and the agents on
+Note: the RAG itself indexes with the configured LLM. Under heavy load, put the RAG and the agents on
 different accounts so they do not share a rate limit.
 
 ## Result 4: a harder task, the five chosen executors
@@ -116,8 +121,9 @@ well they kept to scope.
 
 \* With the contract rule "what the task needs is part of the task".
 
-This is the executor chain in use: `beam-free`, then `hy4-flash`, `hungerg`,
-`deepseek-v4.1-flash` and `gpt-6-luna`.
+The executor chain in use is now `hy4-flash` → `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`.
+(The historical chain in this section was `beam-free`, `hy4-flash`, `hungerg`, `deepseek-v4.1-flash`,
+`gpt-6-luna`.)
 
 ## Result 5: which planner (notes-app, planning only, one at a time)
 
@@ -145,8 +151,8 @@ sub-agents, asks for approval. Cost from its tokens and the provider's price lis
 | beam-free | 374 s | $0 | — | 20 | **implemented and committed without approval** |
 
 The planner of choice is **glm-5.3-flash**: the level of glm-5.3 for about 40 times less, six
-times faster. As an executor with a closed brief beam-free stays first; given an open task it
-implements without asking, so it is not a planner.
+times faster. `beam-free` was retired on 2026-12-01; as an executor with a closed brief it used to
+stay first, but given an open task it implemented without asking, so it was not a planner.
 
 ## Result 6: the corrected chain, measured live (2026-11-28)
 

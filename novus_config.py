@@ -64,15 +64,20 @@ PROJECT_CONFIG_LEGACY = ".novus.toml"   # nombre anterior en los proyectos: se s
 
 DEFAULTS = {
     "storage": {"uri": "file://~/.novus_rag_db"},
-    "mcp": {"transport": "stdio", "host": "127.0.0.1", "port": 8765},
+    # P10-B — timeout de búsqueda: 90s era la calibración original; la ruta
+    # más lenta del summarizer necesita más margen. Env/config siguen mandando.
+    "mcp": {"transport": "stdio", "host": "127.0.0.1", "port": 8765,
+            "query_timeout": 180},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
-    # El perfil free de los docs (README/INSTALL/DECISIONS): OpenCode con beam-free
-    # y nomic local en Ollama. Lo de pago (OpenRouter, base_url) es opción del wizard.
+    # Perfil por defecto (docs/README/INSTALL): OpenCode con hy4-flash —beam-free
+    # fue deprecado por el proveedor— y nomic local en Ollama. OpenRouter/base_url sigue
+    # siendo opción del wizard.
     "embeddings": {"model": "nomic-embed-text",
                    "base_url": "http://localhost:11434/v1", "dim": 768},
-    "llm": {"provider": "opencode", "model": "opencode_go/beam-free",
-            "fallback_models": ["opencode_go/deepseek-v4.1-flash"]},
+    "llm": {"provider": "opencode", "model": "opencode_go/hy4-flash",
+            "fallback_models": ["opencode_go/deepseek-v4.1-flash", "opencode_go/glm-5.3-flash",
+                                "opencode_go/gpt-6-luna"]},
 }
 
 
@@ -82,7 +87,7 @@ def _leer_toml(ruta: str) -> dict:
     try:
         with open(ruta, "rb") as f:
             return _toml.load(f)
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return {}
 
 
@@ -137,7 +142,7 @@ def embed_slug() -> str:
     return embed_model().split("/")[-1]
 
 
-def _por_embed(stem: str, ext: str = "") -> str:
+def _by_embed(stem: str, ext: str = "") -> str:
     """Cada modelo de embeddings tiene sus propios datos: cambiar de ruta nunca pisa los de otra.
     El modelo histórico (text-embedding-3-small) conserva las rutas sin sufijo."""
     if embed_slug() == "text-embedding-3-small":
@@ -151,7 +156,7 @@ def storage_uri() -> str:
         return "file://" + os.path.expanduser(os.environ["NOVUS_RAG_DB"])
     uri = str(valor("storage", "uri") or DEFAULTS["storage"]["uri"])
     if uri.startswith("file://"):
-        return "file://" + os.path.expanduser(_por_embed(uri[len("file://"):]))
+        return "file://" + os.path.expanduser(_by_embed(uri[len("file://"):]))
     return uri
 
 
@@ -159,13 +164,13 @@ def db_path() -> str:
     """Ruta local de la base (lo que LanceDB recibe). Para URIs remotas devuelve la URI tal cual:
     `lancedb.connect` acepta `s3://...`."""
     uri = storage_uri()
-    return uri[len("file://"):] if uri.startswith("file://") else uri
+    return uri.removeprefix("file://")
 
 
 def hashes_path() -> str:
     if os.environ.get("NOVUS_RAG_HASHES"):
         return os.path.expanduser(os.environ["NOVUS_RAG_HASHES"])
-    return os.path.expanduser(_por_embed("~/.novus_rag_hashes", ".json"))
+    return os.path.expanduser(_by_embed("~/.novus_rag_hashes", ".json"))
 
 
 # ── Ejecución ────────────────────────────────────────────────────────────────
@@ -204,29 +209,30 @@ ENV_FILE = os.path.join(USER_DIR, ".env")
 REPO_ENV_FILE = os.path.join(REPO_DIR, ".env")   # ubicación anterior: se sigue leyendo como respaldo
 
 
-def leer_env(ruta: str) -> dict[str, str]:
+def read_env(ruta: str) -> dict[str, str]:
     """`CLAVE=valor` por línea (admite `export` y comillas; ignora comentarios)."""
     out: dict[str, str] = {}
     try:
-        for linea in open(ruta, encoding="utf-8"):
-            linea = linea.strip()
-            if linea and not linea.startswith("#") and "=" in linea:
-                k, v = linea.split("=", 1)
-                out[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
+        with open(ruta, encoding="utf-8") as f:
+            for linea in f:
+                linea = linea.strip()
+                if linea and not linea.startswith("#") and "=" in linea:
+                    k, v = linea.split("=", 1)
+                    out[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
     except OSError:
         pass
     return out
 
 
-def secretos() -> dict[str, str]:
+def secrets() -> dict[str, str]:
     """Claves del usuario: ~/.novus-rag/.env manda sobre el .env antiguo del repo. Fuera del repo para
     que una instalación con pip (repo = site-packages) y un repo público no las lleven dentro."""
-    return {**leer_env(REPO_ENV_FILE), **leer_env(ENV_FILE)}
+    return {**read_env(REPO_ENV_FILE), **read_env(ENV_FILE)}
 
 
-def aplicar_entorno() -> None:
+def apply_environment() -> None:
     """Rellena las variables que falten: primero ~/.novus-rag/.env, luego config.toml. El entorno gana."""
-    for k, v in secretos().items():
+    for k, v in secrets().items():
         # Las OPENCODE_API_KEY_* las lee llm.py del fichero en cada llamada (orden de respaldo
         # dinámico); no se copian al entorno del proceso.
         if v and not k.startswith("OPENCODE_API_KEY") and not os.environ.get(k):
@@ -248,6 +254,15 @@ def mcp_transport() -> str:
     return str(valor("mcp", "transport", "NOVUS_MCP_TRANSPORT") or "stdio")
 
 
+def query_timeout() -> int:
+    """Search timeout in seconds: config/env override wins, 180s by default."""
+    raw = valor("mcp", "query_timeout", "NOVUS_RAG_QUERY_TIMEOUT")
+    try:
+        return int(raw) if raw is not None and str(raw).strip() else 180
+    except (TypeError, ValueError):
+        return 180
+
+
 def workspace() -> str:
     return str(valor("workspace", "name", "NOVUS_WORKSPACE") or "default")
 
@@ -264,4 +279,4 @@ def autorizar(usuario: str | None, proyecto: str) -> bool:
 
 
 # Se aplica al importar: cualquier módulo que importe novus_config ve ya las NOVUS_* completas.
-aplicar_entorno()
+apply_environment()

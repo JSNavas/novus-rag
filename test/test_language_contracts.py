@@ -441,9 +441,9 @@ def test_un_filtro_anidado_no_se_pierde():
     assert _acc == [("select", "p", [], ["x = f(a, g(b))", "d >= since"])]
 
 
-def test_los_comentarios_no_son_campos_de_interfaz():
+def test_los_comentarios_no_son_fields_de_interfaz():
     """PYAPP api/jornada.ts: `Deporte { ...; * vive aquí: la manda el store ...}`."""
-    assert ip._campos_de_interfaz(
+    assert ip._fields_de_interfaz(
         "interface A {\n  /** El logo.\n   * Nota: opcional */\n  logo?: string; // url: absoluta\n"
         "  url: 'http://x';\n}") == ["logo?: string", "url: 'http://x'"]
 

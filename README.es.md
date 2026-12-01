@@ -86,11 +86,11 @@ El asistente (`novus-rag init`, se puede repetir cuando quieras) pregunta idioma
 LLM, claves y embeddings. Las claves se guardan en `~/.novus-rag/.env` (permisos 600), nunca en el repo.
 Para ver todo en español: `novus-rag config set output.language es`.
 
-### La configuración gratuita
+### La configuración local por defecto
 
 | Pieza | Qué | Coste |
 |---|---|---|
-| LLM | OpenCode con `beam-free` y respaldo `deepseek-v4.1-flash`; varias cuentas rotan solas | $0 |
+| LLM | OpenCode con `hy4-flash` y respaldos `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`; varias cuentas rotan solas | coste bajo (`beam-free` fue deprecado) |
 | Embeddings | `nomic-embed-text` en [Ollama](https://ollama.com), 768 dimensiones, local | $0 |
 | Índice | LanceDB en tu disco | $0 |
 

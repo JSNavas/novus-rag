@@ -33,7 +33,7 @@ _BROAD_ERRORS = (Exception,)
 try:
     from tree_sitter_language_pack import get_parser
 except _BROAD_ERRORS as _exc:
-    print(f"⚠️ [AST] tree-sitter no disponible en este entorno: {_exc}", file=sys.stderr)
+    print(f"⚠️ [AST] tree-sitter no available en este entorno: {_exc}", file=sys.stderr)
 
     def get_parser(_lang):  # sin gramaticas no hay arbol; los extractores lo toleran
         return None
@@ -63,7 +63,7 @@ _EMBED_SLUG = MODEL_EMBED.split("/")[-1]
 # otro modelo (ruta C: nomic local) obtiene sus propios archivos
 # (~/.novus_rag_db_nomic-embed-text, etc.): cambiar de ruta nunca pisa los
 # datos de la otra, y las dimensiones de LanceDB nunca se mezclan.
-def _por_embed(stem: str, ext: str = "") -> str:
+def _by_embed(stem: str, ext: str = "") -> str:
     if _EMBED_SLUG == "text-embedding-3-small":
         return stem + ext
     return f"{stem}_{_EMBED_SLUG}{ext}"
@@ -73,7 +73,7 @@ import novus_config as _cfg
 DB_PATH = _cfg.db_path()
 HASH_DB_PATH = _cfg.hashes_path()
 EMBED_CACHE_PATH = os.path.expanduser(
-    os.getenv("NOVUS_EMBED_CACHE") or _por_embed("~/.novus_indexer_embed_cache", ".json"))
+    os.getenv("NOVUS_EMBED_CACHE") or _by_embed("~/.novus_indexer_embed_cache", ".json"))
 # La dimension del modelo de embeddings. El esquema de LanceDB (CodeIndex.vector)
 # y el cache se derivan de aqui: si se cambia MODEL_EMBED hay que cambiar esto
 # en el mismo commit, y entonces el indice entero hay que reconstruirlo
@@ -518,7 +518,7 @@ def _smart_all_mode() -> bool:
 
 
 def _spawn_llm_continuation() -> None:
-    """P7 — lanza la continuación (resúmenes pendientes + grafo + convenciones)
+    """P7 — lanza la continuación (resúmenes pendientes + grafo + conventions)
     desvinculada de este proceso: sobrevive al cierre del sync, escribe su log
     y su estado, y se reanuda sola si se interrumpe (la BD manda qué falta)."""
     import subprocess
@@ -645,7 +645,7 @@ _FAST_PHASE = False
 _PROGRESSIVE_SMART = False
 # P7 — el llamador pidió esperar: las fases LLM corren en este proceso.
 _PROGRESSIVE_WAIT = False
-# Se rellena si Pillar 5 no pudo generar el chunk de convenciones, para que el
+# Se rellena si Pillar 5 no pudo generar el chunk de conventions, para que el
 # resumen final del indexado lo diga en vez de terminar con un exito aparente.
 _CONVENTIONS_FALLO: list[str] = []
 
@@ -893,7 +893,7 @@ class EmbeddingCache:
         self.inicio = time.time()
         self._vistos.clear()
 
-    def purgar_proyecto(self) -> int:
+    def purgar_project(self) -> int:
         """Borra las entradas de ESTE proyecto que esta corrida no ha usado.
 
         Es lo que pedia el usuario —"lo que quedo ahi de ese proyecto ya es
@@ -1146,7 +1146,7 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
             try:
                 res = await llm.complete(
                     prompt,
-                    system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]) + _idioma_indexado("graph"),
+                    system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]) + _language_indexed("graph"),
                     timeout=API_TIMEOUT,
                     openrouter=client,
                     openrouter_model=SYNTH_MODEL_COMMUNITY,
@@ -4142,17 +4142,17 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             real_start = _real_start_byte(node.start_byte)
             # Rust: los campos salen del AST, no del regex de interfaces TS.
             if node.type in ('struct_item', 'enum_item') and iname:
-                _campos_rs = []
+                _fields_rs = []
                 for _lst in node.children:
                     if _lst.type in ('field_declaration_list',
                                      'enum_variant_list',
                                      'ordered_field_declaration_list'):
                         for _f in _lst.children:
                             if _f.type in ('field_declaration', 'enum_variant'):
-                                _campos_rs.append(" ".join(get_text(_f).split()))
+                                _fields_rs.append(" ".join(get_text(_f).split()))
                 _kind = "Struct" if node.type == 'struct_item' else "Enum"
                 result["contracts"].append(
-                    f"CONTRACT: {_kind} {iname} {{ {'; '.join(_campos_rs[:18])} }} [{path}]")
+                    f"CONTRACT: {_kind} {iname} {{ {'; '.join(_fields_rs[:18])} }} [{path}]")
                 iname_contrato_hecho = True
             else:
                 iname_contrato_hecho = False
@@ -4163,10 +4163,10 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             # firma. Medido: el agente abria el .tsx justo para verla.
             if iname and not iname_contrato_hecho:
                 _itxt = content_bytes[real_start:node.end_byte].decode("utf8", errors="replace")
-                _campos = _campos_de_interfaz(_itxt)
-                if _campos:
+                _fields = _fields_de_interfaz(_itxt)
+                if _fields:
                     result["contracts"].append(
-                        f"CONTRACT: Interface {iname} {{ {'; '.join(_campos[:18])} }} [{path}]"
+                        f"CONTRACT: Interface {iname} {{ {'; '.join(_fields[:18])} }} [{path}]"
                     )
             text = content_bytes[real_start:node.end_byte].decode("utf8", errors="replace").strip()
             key = (node.start_byte, node.end_byte)
@@ -4867,7 +4867,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                             try:
                                 response = await asyncio.wait_for(llm.complete(
                                     f"Archivo: {path}\nContexto:\n{attempt_context}",
-                                    system=STACK_INTENT_PROMPT + _idioma_indexado("intent"),
+                                    system=STACK_INTENT_PROMPT + _language_indexed("intent"),
                                     timeout=API_TIMEOUT,
                                     openrouter=client,
                                     openrouter_model=SYNTH_MODEL_INTENT,
@@ -5232,9 +5232,9 @@ class _Fase:
 # insertan en LanceDB al FINAL, asi que una excepcion en un pilar opcional
 # tira los 58 ficheros ya procesados, el grafo ya resumido y todo el gasto
 # en LLM que eso costo. Medido: un `429 google/gemini-2.5-flash-lite is
-# temporarily rate-limited upstream` en convenciones aborto una `novus-rag sync`
+# temporarily rate-limited upstream` en conventions aborto una `novus-rag sync`
 # entera de un proyecto React de prueba con el trabajo hecho. El codigo y el grafo son el nucleo;
-# convenciones y reglas de negocio son extras, y el RAG ya sabe decir que no
+# conventions y reglas de negocio son extras, y el RAG ya sabe decir que no
 # estan (`analyze_feature` avisa cuando falta el chunk `conventions`).
 _PILARES_FALLIDOS: list[tuple[str, str]] = []
 
@@ -5244,7 +5244,7 @@ class _FaseOpcional(_Fase):
 
     Tragarse un error en silencio es el pecado contrario y seria peor: el
     resumen final dice que pilares no entraron y por que, para que nadie
-    confunda "este proyecto no tiene convenciones" con "el proveedor dio 429".
+    confunda "este proyecto no tiene conventions" con "el proveedor dio 429".
     """
 
     def __exit__(self, _tipo, _exc, _tb):
@@ -5259,7 +5259,7 @@ class _FaseOpcional(_Fase):
         return True
 
 
-def _campos_de_interfaz(texto: str) -> list[str]:
+def _fields_de_interfaz(texto: str) -> list[str]:
     """Campos de nivel superior de una interfaz, con el tipo ENTERO.
 
     V11.9.85 — antes era una regex por linea
@@ -5358,6 +5358,79 @@ def _ficheros_del_disco(limite: int = 400) -> list[tuple[str, str]]:
     return salida
 
 
+# P10-C — los tests se excluyen del pack (`should_ignore`), así que el catálogo
+# decía "sin tests" aunque el proyecto tuviera Jest y e2e specs. La evidencia se
+# toma de los tests HERMANOS de los ficheros indexados y se escribe en el chunk,
+# sin depender de que un modelo de síntesis recuerde el campo.
+_TEST_FRAMEWORKS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Jest", re.compile(r"\bjest\b|@jest/globals|jest-e2e", re.IGNORECASE)),
+    ("Vitest", re.compile(r"\bvitest\b", re.IGNORECASE)),
+    ("pytest", re.compile(r"\bpytest\b", re.IGNORECASE)),
+    ("PHPUnit", re.compile(r"\bphpunit\b", re.IGNORECASE)),
+)
+_TEST_INTEGRATION_RE = re.compile(
+    r"e2e|integration|integraci[óo]n|supertest", re.IGNORECASE)
+_TEST_EVIDENCE_LIMIT = 3
+_TEST_SCAN_LIMIT = 80
+_TEST_READ_LIMIT = 20_000
+
+
+def _convenciones_de_tests(file_matches, limite: int = _TEST_EVIDENCE_LIMIT):
+    """Devuelve (línea TESTS, muestras) de tests hermanos de ficheros indexados.
+
+    `muestras` tiene la forma (ruta, contenido) para entrar en el sampler del
+    prompt. Todo acotado: a lo sumo `limite` evidencias y lecturas parciales.
+    """
+    evidencia: list[tuple[str, str]] = []
+    vistos: set[str] = set()
+    frameworks: set[str] = set()
+    integracion = False
+    for src, _contenido in file_matches[:_TEST_SCAN_LIMIT]:
+        for tp in _tests_hermanos(src):
+            if len(evidencia) >= limite:
+                break
+            if tp in vistos:
+                continue
+            try:
+                with open(tp, encoding="utf-8", errors="ignore") as fh:
+                    txt = fh.read(_TEST_READ_LIMIT)
+            except OSError:
+                continue
+            vistos.add(tp)
+            evidencia.append((tp, txt))
+            for nombre, patron in _TEST_FRAMEWORKS:
+                if patron.search(txt):
+                    frameworks.add(nombre)
+            if _TEST_INTEGRATION_RE.search(tp + " " + txt):
+                integracion = True
+        if len(evidencia) >= limite:
+            break
+    if not evidencia:
+        return "", []
+    partes = sorted(frameworks) or ["tests sin framework declarado"]
+    if integracion:
+        partes.append("pruebas de integración")
+    rutas = ", ".join(p for p, _ in evidencia)
+    linea = ("TESTS: " + ", ".join(partes)
+             + " — evidencia en ficheros indexados: " + rutas)
+    return linea, evidencia
+
+
+def _poner_linea_tests(texto: str, linea: str) -> str:
+    """Sustituye el campo TESTS del modelo por la evidencia verificada."""
+    fuera, reemplazada = [], False
+    for _linea in texto.split("\n"):
+        if re.match(r"^TESTS:", _linea):
+            if not reemplazada:
+                fuera.append(linea)
+                reemplazada = True
+            continue
+        fuera.append(_linea)
+    if not reemplazada:
+        fuera.append(linea)
+    return "\n".join(fuera)
+
+
 async def index_conventions(project_name, branch, table, file_matches, stack="generic",
                             records_sink: list | None = None):
     """Genera un único vector CONVENTIONS por proyecto con los patrones observados.
@@ -5366,7 +5439,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     """
     # Respaldo de disco. `file_matches` viene del pack de repomix, y si el pack
     # no esta o salio vacio esto se rendia en silencio — una de las dos formas
-    # en que un proyecto se quedaba sin convenciones para siempre. El fichero
+    # en que un proyecto se quedaba sin conventions para siempre. El fichero
     # esta en el disco de todas formas: no hay motivo para no mirarlo. Ademas
     # hace que `--conventions-only` repare sin depender de un `mix` previo.
     if not file_matches:
@@ -5393,7 +5466,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # proyecto React TODO caia en `other`, cuya cuota es 0, y el relleno
     # greedy se llevaba lo primero del recorrido. Medido en un proyecto React de prueba (stack
     # react, 54 ficheros): la muestra salio entera del servidor y las
-    # convenciones generadas decian "No hay componentes de UI en los archivos
+    # conventions generadas decian "No hay componentes de UI en los archivos
     # proporcionados", "No se observa manejo de estado", "No se observa
     # fetching" — en un proyecto React. Cuatro de trece campos vacios por
     # muestrear mal, no por falta de codigo. Y es justo lo que el agente
@@ -5424,7 +5497,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             else:
                 buckets["other"].append((p, c))
         # Un fullstack como un proyecto React de prueba necesita las DOS caras: sin `server` las
-        # convenciones del repo y de las rutas se pierden.
+        # conventions del repo y de las rutas se pierden.
         quota = {"component": 3, "hook": 1, "api": 1, "page": 1,
                  "util": 1, "type": 1, "server": 2, "other": 0}
     else:
@@ -5475,7 +5548,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 
     if not sample_files:
         # V11.9.77 — esto era un `return` MUDO. El indexado terminaba con
-        # exito aparente y el proyecto se quedaba sin convenciones para
+        # exito aparente y el proyecto se quedaba sin conventions para
         # siempre, sin una sola linea que lo dijera: `un proyecto React de prueba` tenia 0 chunks
         # `conventions` cuando el resto de proyectos tienen 1-4, y solo se
         # descubrio preguntandole al indice a mano. Un hueco que no se anuncia
@@ -5489,11 +5562,17 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         _CONVENTIONS_FALLO.append("sin ficheros muestreables")
         return
 
+    # P10-C — los specs no están en el pack, así que se buscan entre los tests
+    # hermanos de los ficheros indexados. Reservan hueco dentro del tope de 10.
+    _tests_linea, _tests_muestras = _convenciones_de_tests(file_matches)
+    _n_tests = min(len(_tests_muestras), 2)
+    _muestra = sample_files[:10 - _n_tests] + _tests_muestras[:_n_tests]
+
     # 3500 chars/archivo (no 2000): el cuerpo de los métodos donde se arman las
     # queries suele estar más abajo del constructor/imports. Sin ese cuerpo el
     # LLM no puede juzgar ARQUITECTURA_CAPAS (¿queries en service o repository?).
     sample_text = "\n\n---\n\n".join(
-        f"// {p}\n{c[:3500]}" for p, c in sample_files
+        f"// {p}\n{c[:3500]}" for p, c in _muestra
     )
 
     # V11.9.77 — REGLA DE BREVEDAD. El prompt pide "con ejemplo" en singular
@@ -5501,7 +5580,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # sobre un proyecto React de prueba (react, 54 ficheros) devolvio 8.779 chars de los que todo
     # era `IDIOMA_VARIABLES` con ~100 identificadores, cortado a mitad de
     # nombre, y los otros DOCE campos no llegaron a escribirse. Un chunk de
-    # convenciones con un solo campo no sirve para nada, y ademas parece
+    # conventions con un solo campo no sirve para nada, y ademas parece
     # valido: tiene su cabecera y su formato.
     _BREVEDAD = (
         "\n\nREGLAS DE SALIDA (obligatorias):\n"
@@ -5576,7 +5655,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     )
     _plantilla = STACK_CONVENTIONS_PROMPTS.get(
         stack, STACK_CONVENTIONS_PROMPTS["generic"])
-    conventions_prompt = _plantilla + _IDIOMA + _BREVEDAD + _idioma_indexado("conventions")
+    conventions_prompt = _plantilla + _IDIOMA + _BREVEDAD + _language_indexed("conventions")
     print(f"📐 [Conventions] Extracting the project's patterns ({stack.upper()})...")
 
     async def _pedir(tope: int, extra: str = "") -> tuple[str, str]:
@@ -5620,7 +5699,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     #   NAMING_ARCHIVOS: [convención observada — con ejemplo]
     #
     # Son las cuatro lineas del prompt, copiadas. Con los dos campos de idioma
-    # que si venian rellenos, `_campos()` contaba 6 >= _MIN_CAMPOS: ni
+    # que si venian rellenos, `_fields()` contaba 6 >= _MIN_CAMPOS: ni
     # reintento, ni cartel de INCOMPLETAS, ni fallo. El agente leia una
     # plantilla creyendo leer el proyecto.
     #
@@ -5653,7 +5732,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         return bool(re.search(r"(con ejemplo|ejemplo:)\s*$", c)
                     and ("/" in c or "—" not in c))
 
-    def _campos_rellenos(txt: str) -> list[str]:
+    def _fields_rellenos(txt: str) -> list[str]:
         """Las cabeceras que de verdad traen un patron observado."""
         out = []
         for _l in txt.split("\n"):
@@ -5662,10 +5741,10 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 out.append(_m.group(1))
         return out
 
-    def _campos(txt: str) -> int:
+    def _fields(txt: str) -> int:
         # El porton mide campos UTILES. Contar cabeceras es lo que dejo pasar
         # una plantilla entera como si fuera el catalogo del proyecto.
-        return len(_campos_rellenos(txt))
+        return len(_fields_rellenos(txt))
 
     def _marcar_sin_rellenar(txt: str) -> str:
         """Los campos que quedaron en plantilla se declaran NO_DATA.
@@ -5737,7 +5816,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         "cuenta", "saldo", "pago", "cobro", "ingreso", "egreso", "deuda",
         "busqueda", "consulta", "registro", "informe", "resumen", "detalle",
         "listado", "archivo", "carpeta", "pantalla", "boton", "campo",
-        "crear", "obtener", "guardar", "borrar", "eliminar", "buscar",
+        "crear", "obtener", "save", "borrar", "eliminar", "buscar",
         "enviar", "listar", "actualizar", "calcular", "validar", "mostrar",
         "ocultar", "limpiar", "cargar", "abrir", "cerrar", "agregar",
         "quitar", "contar", "ordenar", "filtrar", "traer", "devolver",
@@ -5772,7 +5851,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         for t in piezas:
             if t in _ES_PALABRAS:
                 return True
-            # Plural: la lista guarda singulares. `_campos_rellenos` se
+            # Plural: la lista guarda singulares. `_fields_rellenos` se
             # escapaba por eso, teniendo `campo` y `relleno` dentro. Vale para
             # castellano y para ingles por igual, asi que no abre la puerta a
             # falsos positivos que el singular no abriera ya.
@@ -5782,7 +5861,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 return True
         return False
 
-    def _coherencia_idioma(txt: str) -> str:
+    def _language_coherence(txt: str) -> str:
         """Un campo IDIOMA_* no puede decir castellano y citar solo inglés."""
         fuera, corregidos = [], []
         for _l in txt.split("\n"):
@@ -5829,8 +5908,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         # por campo despues, asi que el indice no engorda.
         _texto_c, _fin_c = await _pedir(8000)
         # Un chunk con un campo no es un chunk corto: es un chunk roto.
-        if not _texto_c or _fin_c == "length" or _campos(_texto_c) < _MIN_CAMPOS:
-            _motivo = (f"finish={_fin_c}, campos={_campos(_texto_c)}"
+        if not _texto_c or _fin_c == "length" or _fields(_texto_c) < _MIN_CAMPOS:
+            _motivo = (f"finish={_fin_c}, campos={_fields(_texto_c)}"
                        if _texto_c else "respuesta vacía")
             print(f"    ⚠️ [Conventions] unusable output ({_motivo}) — retrying")
             # V11.9.98 — EL REINTENTO SUBIA EL TOPE UN 50% ANTE UN FALLO DEL
@@ -5841,7 +5920,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             # era enumeracion pura). Pedir "se telegrafico" ya fallo una vez;
             # repetirlo con 3000 en vez de 2000 vuelve a quedarse corto si la
             # enumeracion es un poco mas larga, y entonces NO hay tercer
-            # intento: el proyecto se queda sin convenciones. El tope no es el
+            # intento: el proyecto se queda sin conventions. El tope no es el
             # recurso escaso aqui — 8000 tokens de completion en flash-lite
             # cuestan ~$0.003 — y `_recortar` deja el chunk en 3 ejemplos por
             # campo DESPUES, asi que el presupuesto grande no engorda el
@@ -5851,7 +5930,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 8000,
                 "\n\nIMPORTANTE: el intento anterior se quedó sin espacio "
                 "enumerando ejemplos. Sé TELEGRÁFICO: 1 ejemplo por campo.")
-            if _t2 and _campos(_t2) >= _campos(_texto_c):
+            if _t2 and _fields(_t2) >= _fields(_texto_c):
                 _texto_c, _fin_c = _t2, _fin2
             # V11.9.98 — el motivo del fallo era SIEMPRE el del primer
             # intento: si el reintento devolvia otra cosa (o nada), el
@@ -5859,10 +5938,10 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             # llamada que ya no es la que se guardo. Un diagnostico que
             # senala al intento equivocado manda a reparar lo que no esta
             # roto. El motivo describe el texto que SE QUEDO.
-            _motivo = (f"finish={_fin_c}, campos={_campos(_texto_c)}"
+            _motivo = (f"finish={_fin_c}, campos={_fields(_texto_c)}"
                        f" (tras reintento)"
                        if _texto_c else "respuesta vacía tras reintento")
-        if not _texto_c or _campos(_texto_c) < 2:
+        if not _texto_c or _fields(_texto_c) < 2:
             raise ValueError(f"sin campos utilizables ({_motivo or 'vacío'})")
     except (OSError, AttributeError, ValueError, RuntimeError, KeyError,
             IndexError, TypeError) as e:
@@ -5874,20 +5953,22 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 
     # Antes de `_recortar`: la coherencia se juzga con TODOS los ejemplos
     # que cito el modelo, no con los tres que sobreviven al recorte.
-    _texto_c = _coherencia_idioma(_texto_c)
+    _texto_c = _language_coherence(_texto_c)
     # Despues de la coherencia (que lee ejemplos) y antes de contar: un campo
     # en plantilla no puede sumar al recuento ni viajar al indice tal cual.
     _texto_c = _marcar_sin_rellenar(_texto_c)
     _texto_c = _recortar(_texto_c)
-    _n_campos = _campos(_texto_c)
-    if _n_campos < _MIN_CAMPOS:
+    if _tests_linea:
+        _texto_c = _poner_linea_tests(_texto_c, _tests_linea)
+    _n_fields = _fields(_texto_c)
+    if _n_fields < _MIN_CAMPOS:
         # Se guarda igual —algo es mejor que nada— pero DICIENDO que esta
         # incompleto, para que la respuesta del RAG no lo presente como el
         # catalogo entero.
-        _texto_c += (f"\n\n[CONVENCIONES INCOMPLETAS: solo {_n_campos} campos. "
+        _texto_c += (f"\n\n[CONVENCIONES INCOMPLETAS: solo {_n_fields} campos. "
                      f"El extractor se quedó sin espacio. "
                      f"Rehacer con: index_project.py --conventions-only]")
-        print(f"    ⚠️ [Conventions] saved INCOMPLETE ({_n_campos} fields).")
+        print(f"    ⚠️ [Conventions] saved INCOMPLETE ({_n_fields} fields).")
 
     try:
         conventions_text = (
@@ -5905,7 +5986,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             table.delete(f"project = '{project_name}' AND branch = '{branch}' "
                          f"AND type = 'conventions'")
             table.add([record])
-        print(f"    ✅ Conventions chunk indexed ({_n_campos} fields).")
+        print(f"    ✅ Conventions chunk indexed ({_n_fields} fields).")
     except (OSError, AttributeError, ValueError, RuntimeError, KeyError,
             IndexError, TypeError) as e:
         print(f"    ❌ [Conventions] failed to save ({type(e).__name__}: {e}).")
@@ -5934,7 +6015,7 @@ def detect_stack() -> str:
             if "@angular/core" in deps:
                 return "angular"
             # P2.20 — Remix y React Router 7 antes del react genérico.
-            # Sus convenciones son distintas (file-based routing en app/routes/,
+            # Sus conventions son distintas (file-based routing en app/routes/,
             # loader/action server-side, route.server.ts). Sin estas ramas,
             # un proyecto RR7/Remix se indexaba como `react` genérico y las
             # CONVENTIONS no capturaban el routing ni los loaders.
@@ -5988,7 +6069,7 @@ STACK_INTENT_PROMPT = (
 )
 
 
-def _idioma_indexado(tipo: str) -> str:
+def _language_indexed(tipo: str) -> str:
     """Instrucción de idioma para lo que el LLM escribe al indexar (se guarda en el índice).
     Los nombres de campo y las palabras de veredicto se mantienen: el código las interpreta."""
     try:
@@ -6014,7 +6095,7 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     1) Los ficheros indexados sin resumen (hash vacío EN LANCEDB — la BD es la
        fuente de verdad: si el proceso murió a mitad, esto RETOMA donde se
        quedó, no empieza de cero). 2) El grafo (symbols_map sale del AST local,
-       gratis; las comunidades del LLM). 3) Las convenciones. Cierre: resellado
+       gratis; las comunidades del LLM). 3) Las conventions. Cierre: resellado
        de sha, purga de artefactos locales y estado final. `novus-rag update`
        reanuda lo que quede pendiente de una corrida interrumpida."""
     write_index_state(project_name, branch, phase="llm-continuation", pid=os.getpid())
@@ -6167,6 +6248,24 @@ async def index_project():
             _FAST_PHASE = True
     elif _progressive and _PROGRESSIVE_WAIT and not get_indexed_hashes(table, project_name, branch):
         _FAST_PHASE = True  # primer índice esperando: rápido primero, LLM luego, en proceso
+
+    # Bloqueo upfront: si no hay LLM available (sin keys configuradas) y no
+    # es fase rapida/demo, abortar para no generar un indice degradado (sin
+    # resumenes). El corte temprano posterior (_llm_caido_ahora) cubre el caso
+    # en que las keys existen pero el proveedor no responde.
+    if (not _FAST_PHASE and not _llm_cont
+            and os.environ.get("NOVUS_DEMO") != "1"
+            and not os.getenv("NOVUS_LLM_BASE_URL")):
+        try:
+            import llm as _llm_check
+            _keys = _llm_check._opencode_keys() if hasattr(_llm_check, "_opencode_keys") else []
+        except (AttributeError, RuntimeError, OSError, ImportError):
+            _keys = []
+        if not _keys:
+            print("⛔ LLM no available: no hay OPENCODE_API_KEY configurada.")
+            print("   Indexado abortado para no degradar el indice.")
+            print("   Añade una key en ~/.novus-rag/.env (OPENCODE_API_KEY=...) o usa --progressive para fase AST-only.")
+            return
 
     # P7 — la fase LLM desvinculada: reanuda lo pendiente desde la BD y cierra.
     if _llm_cont:
@@ -6398,7 +6497,7 @@ async def index_project():
                     # que lo ya hecho queda sin resumen y SIN hash: el siguiente
                     # novus-rag update lo reintenta. Lo que no se toco, intacto.
                     if os.environ.get("NOVUS_DEMO") == "1":
-                        print("\n⚠️ [Demo] LLM no disponible: se indexa sin resumenes (solo AST).")
+                        print("\n⚠️ [Demo] LLM no available: se indexa sin resumenes (solo AST).")
                     elif _PROGRESSIVE_SMART:
                         # P7 — en progresivo no se aborta: los ficheros quedan
                         # pendientes (sin hash) y la continuación los retoma.
@@ -6437,7 +6536,7 @@ async def index_project():
         if _PROGRESSIVE_SMART:
             if changed or deleted:
                 # P7 — lo estructural ya está al día; lo pendiente de resumen
-                # (hash vacío) y grafo/convenciones van en la continuación
+                # (hash vacío) y grafo/conventions van en la continuación
                 # (reanudable, no bloquea a nadie).
                 _pendientes = len([p for p, h in get_indexed_hashes(
                     table, project_name, branch).items()
@@ -6577,7 +6676,7 @@ async def index_project():
                     await asyncio.gather(*file_tasks)
             except LLMCaidoError as exc:
                 if os.environ.get("NOVUS_DEMO") == "1":
-                    print("\n⚠️ [Demo] LLM no disponible: se indexa sin resumenes (solo AST).")
+                    print("\n⚠️ [Demo] LLM no available: se indexa sin resumenes (solo AST).")
                 else:
                     print(f"\n❌ [LLM down] {exc}: the LLM provider does not answer "
                           f"({llm.endpoint_base_url() or 'OpenRouter'}). The sync is ABORTED "
@@ -6629,7 +6728,7 @@ async def index_project():
         _embed_cache.flush()
         # Un sync total embebe TODOS los textos vigentes del proyecto, asi que
         # lo suyo que no se haya tocado es codigo que ya no existe.
-        _purgados = _embed_cache.purgar_proyecto()
+        _purgados = _embed_cache.purgar_project()
         if _purgados:
             print(f"🧹 [Embed Cache] {_purgados} old entries of "
                   f"{project_name} removed.")
@@ -6778,7 +6877,7 @@ async def index_project():
     print(f"  🧠  Business rules (docs/)      : {total_brule}")
     _n_conv = counts.get('conventions', 0)
     if _FAST_PHASE:
-        # Fase rápida: las convenciones NO se saltaron por fallo, vienen de
+        # Fase rápida: las conventions NO se saltaron por fallo, vienen de
         # camino en la continuación. El ❌ de arriba mentiría.
         print("  📐  Conventions (Pillar 5)      : ⏳ indexing in the background")
     else:
@@ -6806,7 +6905,7 @@ async def index_project():
               "repomix, which run before this process)")
     # El resumen tiene que delatar lo que falta, no solo contar lo que hay.
     # Un indexado que termina con "listo para el agente" teniendo 0
-    # convenciones es un exito aparente: el RAG respondera igual y esa seccion
+    # conventions es un exito aparente: el RAG respondera igual y esa seccion
     # se la inventara el modelo a partir del codigo, con el formato del
     # artefacto real. Asi estuvo `un proyecto React de prueba`, y solo se vio preguntandole al
     # indice a mano.

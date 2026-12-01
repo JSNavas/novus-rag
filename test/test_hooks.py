@@ -86,16 +86,16 @@ def test_merge_closes_only_clearly_matching_tasks(tmp_path, monkeypatch):
     leidas = [{"kind": "task", "title": "Exportar facturas a CSV", "status": "in_progress"},
               {"kind": "task", "title": "Cambiar el logo", "status": "in_progress"},
               {"kind": "task", "title": "Exportar facturas a PDF", "status": "pending"}]
-    monkeypatch.setattr(memory, "leer", lambda p: leidas)
+    monkeypatch.setattr(memory, "read", lambda p: leidas)
     guardadas = []
-    monkeypatch.setattr(memory, "guardar", lambda p, k, t, d="", **c: guardadas.append((t, c)))
+    monkeypatch.setattr(memory, "save", lambda p, k, t, d="", **c: guardadas.append((t, c)))
     r = tmp_path / "r"
     r.mkdir()
     _git("init", "-q", cwd=r)
     _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "init", cwd=r)
     _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty",
          "-m", "feat: exportar las facturas a CSV desde el listado", cwd=r)
-    assert memory.cerrar_por_merge("p", "HEAD~1..HEAD", cwd=str(r)) == ["Exportar facturas a CSV"]
+    assert memory.close_on_merge("p", "HEAD~1..HEAD", cwd=str(r)) == ["Exportar facturas a CSV"]
     assert guardadas[0][1]["status"] == "done" and guardadas[0][1]["commit"]
 
 

@@ -117,7 +117,7 @@ _CLAVES = {
 }
 
 
-def convenciones_por_categoria(feature_context: str) -> str:
+def conventions_por_categoria(feature_context: str) -> str:
     lineas = [l.strip() for l in (feature_context or "").splitlines()
               if l.strip() and not l.strip().startswith(("```", "#")) and len(l.strip()) < 300]
     ini = next((i for i, l in enumerate(lineas) if re.search(r"(?i)convenci|conventions", l)), 0)
@@ -136,7 +136,7 @@ def convenciones_por_categoria(feature_context: str) -> str:
     return "\n".join(res)
 
 
-def orden_de_proyectos(primary: str, impact: str, related: list[str] | None = None,
+def orden_de_projects(primary: str, impact: str, related: list[str] | None = None,
                        evidencia: dict[str, str] | None = None) -> str:
     """Orden de edición: proveedores de `primary` → `primary` → sus consumidores.
 
@@ -213,9 +213,9 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
         f"**3. Archivos a modificar:**\n{modificar}\n\n"
         f"**4. Archivos a crear:**\n{crear}\n\n"
         f"**5. Convenciones a seguir:**\n"
-        f"{chr(10).join(reglas) if reglas else convenciones_por_categoria(feature_context)}\n\n"
+        f"{chr(10).join(reglas) if reglas else conventions_por_categoria(feature_context)}\n\n"
         f"**6. Lógica a implementar / reutilizar:** {capa_txt}\n{reuse}\n\n"
         f"**7. Impacto y regresiones:**\n{consumers}\n\n"
         f"**8. Tests sugeridos:** {tests_txt}\n{test_plan}\n\n"
-        f"**9. Pasos en orden:**\n{orden_de_proyectos(primary, impact, related, evidencia)}\n"
+        f"**9. Pasos en orden:**\n{orden_de_projects(primary, impact, related, evidencia)}\n"
     )

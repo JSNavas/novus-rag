@@ -153,7 +153,7 @@ def _proveedores_listos() -> str | None:
     else:
         llm_ok = bool(os.environ.get("NOVUS_LLM_BASE_URL"))
     if not llm_ok and os.environ.get("NOVUS_LLM_PROVIDER", "").strip().lower() == "opencode":
-        llm_ok = any(k.startswith("OPENCODE_API_KEY") and v for k, v in {**cfg.secretos(), **os.environ}.items())
+        llm_ok = any(k.startswith("OPENCODE_API_KEY") and v for k, v in {**cfg.secrets(), **os.environ}.items())
     elif not llm_ok:
         llm_ok = bool(os.environ.get("NOVUS_OPENROUTER_KEY") or os.environ.get("OPENROUTER_API_KEY"))
     emb_ok = bool(os.environ.get("NOVUS_EMBED_BASE_URL") or os.environ.get("NOVUS_OPENROUTER_KEY")
@@ -162,7 +162,7 @@ def _proveedores_listos() -> str | None:
     if not faltan:
         return None
     return (f"Falta configurar: {' y '.join(faltan)}. Ejecuta `novus-rag init` para elegir proveedor y "
-            f"guardar la clave (en {cfg.ENV_FILE}).")
+            f"save la clave (en {cfg.ENV_FILE}).")
 
 
 def cmd_sync(a) -> int:
@@ -252,7 +252,7 @@ def _imprimir_status() -> None:
     ej = e.get("executors") or {}
     def cadena(lista):
         return ", ".join(lista) if lista else "—"
-    cuentas = sorted({k for k in {**cfg.leer_env(cfg.ENV_FILE), **os.environ}
+    cuentas = sorted({k for k in {**cfg.read_env(cfg.ENV_FILE), **os.environ}
                       if re.fullmatch(r"OPENCODE_API_KEY(?:_\d+)?", k)})
     print("NOVUS RAG — configuración efectiva")
     print(f"  repo          {REPO}")
@@ -302,7 +302,7 @@ def _imprimir_status() -> None:
         for w in resumen.get("warnings", []):
             print(f"                ⚠️ {w}")
     except (ImportError, OSError, ValueError, KeyError, TypeError) as e:
-        print(f"  telemetría    no disponible ({e})", file=sys.stderr)
+        print(f"  telemetría    no available ({e})", file=sys.stderr)
     sys.stdout.flush()
 
 
@@ -471,17 +471,18 @@ dim = 768
 # model = "openai/text-embedding-3-small" # cloud via OpenRouter (remove base_url and dim)
 
 [llm]
-provider = "opencode"                     # free models (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
-model = "opencode_go/beam-free"
-fallback_models = ["opencode_go/deepseek-v4.1-flash"]
+provider = "opencode"                     # OpenCode Go (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
+model = "opencode_go/hy4-flash"
+fallback_models = ["opencode_go/deepseek-v4.1-flash", "opencode_go/glm-5.3-flash", "opencode_go/gpt-6-luna"]
 # provider = ""  base_url = "http://127.0.0.1:4000"   # or one URL: FCC, LiteLLM, Ollama, OpenAI...
 # api = "anthropic"                                   # what that URL speaks: "anthropic" | "openai"
-# Without provider: defaults to "opencode" (free). "openrouter" or "endpoint" (base_url) for paid.
+# Without provider: defaults to "opencode". "openrouter" or "endpoint" (base_url) for paid.
+# beam-free was deprecated by OpenCode (HTTP 410); hy4-flash is the default now.
 # KEYS never go in this file: environment or ~/.novus-rag/.env.
 
 [executors]                         # sub-agents a planner may run (generic provider/model names)
 max_parallel = 3
-primary  = ["opencode-go/beam-free", "opencode-go/hy4-flash-free", "opencode-go/hungerg-free"]
+primary  = ["opencode-go/hy4-flash"]
 fallback = ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
 
 [mcp]
@@ -580,7 +581,7 @@ def cmd_init(a) -> int:
     interactiva o con --defaults: escribe la plantilla comentada si no existe."""
     import novus_setup
     if not getattr(a, "defaults", False) and sys.stdin.isatty():
-        novus_setup.asistente(interactivo=True)
+        novus_setup.assistant(interactivo=True)
         return 0
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     if os.path.exists(cfg.USER_CONFIG):
@@ -751,7 +752,7 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
                "Answer in the SAME LANGUAGE the question is written in: a question in "
                "Spanish gets a Spanish answer, one in English an English one.")
     prompt = (f"PREGUNTA: {task}\n\n"
-              f"MEMORIA DEL PROYECTO (decisiones, tareas y convenciones):\n{memoria or '(sin entradas)'}\n\n"
+              f"MEMORIA DEL PROYECTO (decisiones, tareas y conventions):\n{memoria or '(sin entradas)'}\n\n"
               f"CAMBIOS SIN COMMITEAR AHORA MISMO (estos SON los cambios en curso; si la pregunta es sobre ellos, describelos):\n{diff or '(sin cambios)'}\n\n"
               f"CONTEXTO DEL INDICE:\n\n" + "\n".join(contexto))
     r = await llm.complete(prompt, system=sistema, max_tokens=1500, timeout=240,
@@ -975,7 +976,7 @@ def cmd_review(a) -> int:
 
 def cmd_memory(a) -> int:
     """The project memory from the terminal: show / add / done / forget / close-merged."""
-    import memory
+    import novus_memory as memory
     r = _repo()
     proyecto = a.project or (r[1] if r else os.path.basename(os.getcwd()))
     import i18n
@@ -987,12 +988,12 @@ def cmd_memory(a) -> int:
     if accion in ("add", "done", "forget") and len(a.resto) >= 2:
         kind, titulo = a.resto[0], " ".join(a.resto[1:])
         if accion == "forget":
-            n = memory.olvidar(proyecto, kind, titulo)
+            n = memory.forget(proyecto, kind, titulo)
             print("🧠 forgotten" if n else "nothing similar to forget")
             return 0 if n else 1
         estado = "done" if accion == "done" else (a.status or ("pending" if kind == "task" else ""))
         try:
-            print("🧠 saved", memory.guardar(proyecto, kind, titulo, a.detail or "", replace=a.replace,
+            print("🧠 saved", memory.save(proyecto, kind, titulo, a.detail or "", replace=a.replace,
                                               status=estado, until=a.until or "", why=a.why or "",
                                               rule=a.rule or "", files=a.files or ""))
         except memory.Contradiccion as e:
@@ -1000,13 +1001,13 @@ def cmd_memory(a) -> int:
             return 1
         return 0
     if accion == "close-merged":
-        cerradas = memory.cerrar_por_merge(proyecto)
+        cerradas = memory.close_on_merge(proyecto)
         for t in cerradas:
             print(f"🧠 ✅ {t}")
         return 0
     if accion == "push-state":
         refs = sys.stdin.read()                # las refs que git pasa al hook pre-push: SIEMPRE se consumen
-        memory.estado_por_push(refs, r[0] if r else os.getcwd(), proyecto)
+        memory.state_on_push(refs, r[0] if r else os.getcwd(), proyecto)
         return 0                               # la memoria NUNCA bloquea un push
     print("usage: novus-rag memory [show [query]] | add <task|decision|convention|relation> <title> "
           "[--status S --until D --why W --rule R --detail T] | done task <title> | forget <kind> <title>")
@@ -1205,9 +1206,9 @@ def cmd_demo(_a=None) -> int:
     print("🔍 [Novus-Demo] Running a real analysis...")
 
     # P7 — el sync progresivo dejó las fases LLM (resúmenes, grafo,
-    # convenciones) en segundo plano, y el análisis del demo las necesita:
+    # conventions) en segundo plano, y el análisis del demo las necesita:
     # esperar a que la continuación termine antes del análisis. Si el LLM no
-    # está disponible la continuación muere rápido y el demo sigue con lo que
+    # está available la continuación muere rápido y el demo sigue con lo que
     # hay (el análisis avisa de lo que falta).
     import time as _time
     _tope = _time.monotonic() + 20 * 60

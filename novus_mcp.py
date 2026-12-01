@@ -110,7 +110,7 @@ _EMBED_SLUG = EMBED_MODEL.split("/")[-1]
 # segun el modelo de embeddings. El modelo default (ruta A: OpenRouter)
 # conserva los paths historicos; nomic (ruta C) obtiene los suyos. Cambiar de
 # ruta nunca pisa los datos de la otra.
-def _por_embed(stem: str, ext: str = "") -> str:
+def _by_embed(stem: str, ext: str = "") -> str:
     if _EMBED_SLUG == "text-embedding-3-small":
         return stem + ext
     return f"{stem}_{_EMBED_SLUG}{ext}"
@@ -285,7 +285,7 @@ def _drop_row_cache(motivo: str):
 
 
 
-def _idioma_salida() -> str:
+def _language_output() -> str:
     try:
         import novus_config
         return novus_config.output_language()
@@ -293,19 +293,19 @@ def _idioma_salida() -> str:
         return "en"
 
 
-def _directiva_idioma() -> str:
+def _language_directive() -> str:
     """El pipeline reconoce los encabezados (### …) y las marcas en español; la PROSA sale en el
     idioma configurado y los encabezados se traducen al final (i18n)."""
-    if _idioma_salida() == "es":
+    if _language_output() == "es":
         return "[IDIOMA: ESPAÑOL]"
     return ("[PROSE LANGUAGE: ENGLISH] Write every explanation, table cell, reason and GAP in English. "
             "Keep the section headings (### …), markers in brackets and code exactly as written in "
             "this template: they are parsed afterwards.")
 
 
-def _doc_idioma(fn):
+def _doc_language(fn):
     """Con output.language = "es", la descripción de la tool que ve el agente va en español."""
-    if _idioma_salida() == "es":
+    if _language_output() == "es":
         from tool_docs_es import TOOL_DOCS_ES
         fn.__doc__ = TOOL_DOCS_ES.get(fn.__name__, fn.__doc__)
     return fn
@@ -447,7 +447,7 @@ _triage_score_cache: dict[str, int] = {}  # reservado para uso futuro
 
 # Cache de embeddings persistente en disco — sobrevive reinicios del MCP
 _EMBED_CACHE_PATH = os.path.expanduser(
-    os.getenv("NOVUS_EMBED_CACHE") or _por_embed("~/.novus_embed_cache", ".json"))
+    os.getenv("NOVUS_EMBED_CACHE") or _by_embed("~/.novus_embed_cache", ".json"))
 _embed_cache: dict[str, list[float]] = {}
 
 def _load_embed_cache():
@@ -707,7 +707,7 @@ def _intent_de_type_filter(type_filter: str | None) -> str | None:
     return _TYPE_TO_INTENT.get(type_filter)
 
 
-# Palabras que, sin intencion declarada, delatan una query de convenciones.
+# Palabras que, sin intencion declarada, delatan una query de conventions.
 _CONV_KEYWORDS = {"convention", "conventions", "naming", "stack", "inyeccion",
                   "injection", "patron", "patrones", "idioma", "variables",
                   "archivos", "clases", "dtos"}
@@ -775,7 +775,7 @@ def _simbolos_y_firmas(contratos: list[dict]) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _reconciliar_negacion(texto: str, query: str, contratos: list[dict],
+def _reconcile_negation(texto: str, query: str, contratos: list[dict],
                           type_filter_sug: str = "code",
                           presentes: set[str] | None = None) -> str:
     """Corrige al summarizer cuando declara AUSENTE un simbolo que si esta.
@@ -791,7 +791,7 @@ def _reconciliar_negacion(texto: str, query: str, contratos: list[dict],
     hay firma ni cuerpo que mostrar", con `_resolve_intent()` listado en la
     superficie del mismo fichero.
 
-    Hermana de `_reconciliar_superficie`: corrige la respuesta sin reindexar,
+    Hermana de `_reconcile_surface`: corrige la respuesta sin reindexar,
     y si las dos fuentes vuelven a discrepar, se ve.
     """
     if not contratos or not texto:
@@ -861,7 +861,7 @@ def _reconciliar_negacion(texto: str, query: str, contratos: list[dict],
     return texto + "\n".join(_lineas)
 
 
-def _badge_frescura(timestamps: list[str]) -> str:
+def _freshness_badge(timestamps: list[str]) -> str:
     """El badge de RAG FRESCO con las fechas de los chunks que respondieron.
 
     Un solo valor si todos son de la misma corrida; el rango si no. `min` a
@@ -880,7 +880,7 @@ def _badge_frescura(timestamps: list[str]) -> str:
     return f"\n✅ [RAG FRESCO — fuente de verdad | {_txt}]\n"
 
 
-def _quiere_conventions(query: str, intent: str | None,
+def _wants_conventions(query: str, intent: str | None,
                         resolved_type: str | None) -> bool:
     """Si corresponde el FAST PATH de conventions (devuelve el catalogo del
     proyecto sin pasar por el summarizer).
@@ -986,7 +986,7 @@ def _intent_error_message() -> str:
         "  • paths / files / urls / where is                    → rutas\n"
         "  • tables / db / mongo / schema / collection          → DB\n"
         "  • deps / dependencies / injection / depends on       → dependencias\n"
-        "  • conventions / naming / stack / decorators          → convenciones\n"
+        "  • conventions / naming / stack / decorators          → conventions\n"
         "  • gaps / missing / incomplete                        → faltantes\n"
         "  • business rule / regla / fórmula / prd / logic for  → reglas de negocio (docs/)\n"
         "  • documentation / docs / adr / playbook / guide      → documentación del proyecto\n\n"
@@ -1000,7 +1000,7 @@ def _intent_error_message() -> str:
         "    ✅ search_novus_knowledge('architecture of FantasyTeamService')\n\n"
         "  analyze_feature(feature_name, projects?)\n"
         "    → Contexto completo de una feature en 1 llamada (negocio + arch + código\n"
-        "      + convenciones + deps + tablas + rutas). Internamente lanza 7\n"
+        "      + conventions + deps + tablas + rutas). Internamente lanza 7\n"
         "      subqueries en paralelo.\n"
         "    → Úsalo cuando vas a implementar o modificar una feature entera.\n"
         "    → NO lo uses para consultas puntuales (es más lento y caro).\n"
@@ -1081,7 +1081,7 @@ def _tramo_indice_metodos(raw_context: str) -> str:
 
     V11.9.123 — se cortaba hasta el FINAL del contexto: el "índice de
     métodos" del prompt arrastraba el CODE INDEX con sus paths, el catálogo de
-    convenciones y el DDL (duplicados, porque ya van en el contexto), y la
+    conventions y el DDL (duplicados, porque ya van en el contexto), y la
     intersección con la query convertía en "método obligatorio" cualquier
     palabra de la pregunta que saliera en un path o en una instrucción."""
     mi_start = raw_context.find("[METHOD INDEX]")
@@ -1172,7 +1172,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             "architecture": 4500,  # comunidades + matriz + flujo
             "snippets":     8000,  # cuerpos de método completos
             "deps":         3000,  # lista X depends on [Y,Z]
-            # El catalogo entero de convenciones no cambia entre queries y
+            # El catalogo entero de conventions no cambia entre queries y
             # el cliente suele llevarlo ya en su bundle: basta lo que afecte
             # a ESTA feature. 2500 -> 1200.
             "conventions":  1200,
@@ -1385,7 +1385,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
 
     prompt = f"""
     [MODO: CIRUJANO TÉCNICO NOVUS RAG {NOVUS_RAG_VERSION} - DETERMINISMO TOTAL]
-    {_directiva_idioma()}{_no_code_directive}
+    {_language_directive()}{_no_code_directive}
 
     OBJETIVO: Extraer lógica REAL y ARQUITECTÓNICA para: "{query}" usando el RAG como MOLDE.{mandatory_block}{method_index_block}
     PRIORIDAD MÁXIMA: Los métodos del bloque anterior DEBEN aparecer con sus nombres EXACTOS en la respuesta. No abrevies, no parafrasees, copia el nombre tal cual.{_snippet_pre_check}
@@ -2662,7 +2662,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         type_label = resolved_type or "all"
 
         # FAST PATH: queries de conventions/naming → retornar directo sin summarizer
-        _is_conventions_query = _quiere_conventions(query, intent, resolved_type)
+        _is_conventions_query = _wants_conventions(query, intent, resolved_type)
         # Fast-path conventions solo en single (cada proyecto tiene sus
         # propias conventions; en multi se resuelve por el flujo normal).
         _conv_doc = ""
@@ -3014,7 +3014,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         TYPE_PRIORITY = {"conventions": 0, "business_rule": 0, "architecture": 1, "code": code_priority, "contract": 4, "dependencies": 5, "flow": 6, "db_impact": 7, "error_path": 8, "health": 9, "summary": 10}
         # Umbral mínimo por tipo — chunks pesados (code, health, summary) requieren mayor relevancia
         # Cuando type_filter='architecture', bajar umbral de arch a 2 — todas las comunidades
-        # son candidatas; MAX_CHARS las filtra por espacio. Sin esto, solo Arch-Boost pasa.
+        # son candidates; MAX_CHARS las filtra por espacio. Sin esto, solo Arch-Boost pasa.
         arch_min = 2 if resolved_type == 'architecture' else 4
         MIN_SCORE_BY_TYPE = {
             "code":         3,  # 6000 chars c/u — score 2 es ruido caro
@@ -3549,7 +3549,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             'describe', 'test', 'expect', 'const', 'let', 'var', 'constructor',
         }
         # P1.2 — Cada método en CODE INDEX lleva su path (y línea si está
-        # disponible). El summarizer distingue `editPlayer @ controller`
+        # available). El summarizer distingue `editPlayer @ controller`
         # vs `editPlayer @ service` cuando ambos tienen el mismo nombre.
         #
         # P2.14 — BUG corregido: code_indexed era `dict[name → loc]` y solo
@@ -3768,7 +3768,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
 
         conflict_alerts = []
         if is_write_intent:
-            # 1. Conflicto de convenciones: extrae el chunk conventions y compara contra la query
+            # 1. Conflicto de conventions: extrae el chunk conventions y compara contra la query
             conventions_chunks = [r for r, _ in scored_results if r.get('type') == 'conventions']
             if conventions_chunks:
                 conv_text = conventions_chunks[0].get('text', '')
@@ -3865,7 +3865,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # siempre y permite A/B sin borrar el cache a mano.
         summarizer_cache_key = hashlib.md5(
             (query + raw_context + _scope_key + str(effective_max)
-             + _mode_tag + NOVUS_RAG_VERSION + _modelo_efectivo() + _idioma_salida()
+             + _mode_tag + NOVUS_RAG_VERSION + _modelo_efectivo() + _language_output()
              + "|".join(bloque_multi or [])).encode()
         ).hexdigest()[:16]
 
@@ -4097,7 +4097,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 # la del indice sino la del chunk mas antiguo que entro.
                 # Ahora se dice el RANGO cuando hay varios, que ademas informa
                 # de algo real — esta respuesta mezcla chunks de dos corridas.
-                stale_badge = _badge_frescura(timestamps)
+                stale_badge = _freshness_badge(timestamps)
 
         _contratos_superficie: list[dict] = []
         # Superficie de cada fichero, literal desde los CONTRACT del contexto.
@@ -4541,7 +4541,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                                               contexto=raw_context)
         # El summarizer no ve la superficie (se pide aparte): puede negar un
         # simbolo que la seccion de abajo lista. Se cuadra aqui, en codigo.
-        summary = _reconciliar_negacion(summary, query, _contratos_superficie,
+        summary = _reconcile_negation(summary, query, _contratos_superficie,
                                         presentes=set(_lit_map) if _cuerpos_block else set())
         cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit else ""
         if any(r.get('_triage_low_confidence') for r, _ in scored_results):
@@ -4549,7 +4549,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
 
         if multi_project:
             return f"🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | type={type_label} | {_scope_header}]{stale_badge}{conflict_badge}\n{cache_badge}{summary}"
-        # El catalogo de convenciones va literal, sin pasar por el LLM: es un
+        # El catalogo de conventions va literal, sin pasar por el LLM: es un
         # artefacto del indice, igual que el DDL. Lo de arriba lo AMPLIA con
         # lo especifico de la feature; esto garantiza que lo general no se
         # pierda por el camino.
@@ -4561,7 +4561,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # V11.9.110 — el reparto del tope, igual que en `analyze_feature`.
         # La cabecera, la prosa y los cuerpos literales son la respuesta y no
         # se tocan; los tres bloques literales se enfocan y se recortan
-        # declarando lo que falta. El catalogo de convenciones y las business
+        # declarando lo que falta. El catalogo de conventions y las business
         # rules van al final y cuentan para el tope, pero no se recortan: son
         # el pilar entero o nada.
         _fijo = (f"🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | "
@@ -4573,6 +4573,15 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # cruces, un grupo de microservicios salio a 65 KB y el cliente la volco a un fichero.
         _tope_bloque = (max(6_000, (_TOPE_ANALYZE - 12_000) // len(bloque_multi))
                         if bloque_multi and len(bloque_multi) > 1 else _TOPE_ANALYZE)
+        # Si el summarizer no pudo responder (cuota del LLM agotada), no
+        # arrastrar los bloques crudos (schema/rutas/superficie): son ruido
+        # frente a la pregunta y generan afirmaciones falsas. Se conserva el
+        # bloque de conventions (lo que se pidió) y el mensaje de fallo.
+        if isinstance(summary, str) and summary.startswith("⚠️ Summarizer sin LLM"):
+            _esquema_block = ""
+            _rutas_block = ""
+            _superficie = ""
+            _business_block = ""
         _texto = _presupuesto_single(
             _fijo,
             {"esquema": _esquema_block, "rutas": _rutas_block,
@@ -4932,7 +4941,7 @@ async def _engram_get_cached_map(loop, tag: str, ttl_hours: int) -> str | None:
 
     Implementación: subprocess de `engram search`. NO bloquea el event
     loop (corre en run_in_executor). Falla silenciosa: si engram no
-    está disponible, retorna None y se procede sin caché."""
+    está available, retorna None y se procede sin caché."""
     import subprocess
     from datetime import datetime, timedelta, timezone
 
@@ -5146,7 +5155,7 @@ async def _build_cross_project_section(
     def _tokens(_n: str) -> frozenset:
         return frozenset(t for t in _re.split(r"[-_\s.]+", (_n or "").lower()) if t)
 
-    def _proyecto_de(_nombre: str) -> str | None:
+    def _project_de(_nombre: str) -> str | None:
         """El proyecto consultado que ES ese servicio: mismas palabras, o una de
         sobra (`un microservicio NestJS` ~ `un microservicio NestJS`)."""
         _t = _tokens(_nombre)
@@ -5224,7 +5233,7 @@ async def _build_cross_project_section(
             if _d:
                 _por_dest.setdefault(_d, []).append((_proj, _v, _pp))
     for _d, _lst in _por_dest.items():
-        _dpx = _proyecto_de(_d)
+        _dpx = _project_de(_d)
         if _dpx and _tokens(_d) != _tokens(_dpx) and len(_lst) >= 2 and \
                 not any(_quien_atiende(_pj, _v, _pp, _dpx)[0] for _pj, _v, _pp in _lst[:40]):
             _falsos.add(_d)
@@ -5244,7 +5253,7 @@ async def _build_cross_project_section(
             if key in seen:
                 continue
             seen.add(key)
-            _dp = _proyecto_de(destino) if destino and destino not in _falsos else None
+            _dp = _project_de(destino) if destino and destino not in _falsos else None
             if destino and not _dp:
                 fuera[destino] = fuera.get(destino, 0) + 1
                 continue
@@ -5323,10 +5332,61 @@ async def _engram_save_map(loop, tag: str, content: str, project_hint: str) -> b
     return await loop.run_in_executor(None, _save)
 
 
+def _search_timeout() -> int:
+    """Search timeout in seconds (P10-B): config/env override, 180s default."""
+    try:
+        import novus_config
+        return novus_config.query_timeout()
+    except (ImportError, AttributeError, TypeError, ValueError, OSError):
+        return 180
+
+
+async def _indexed_project_names() -> list[str]:
+    """Nombres con índice, sin lanzar ninguna búsqueda de contenido.
+
+    Si el índice no se puede leer devuelve [] y el llamador sigue por la ruta
+    normal: un fallo de lista no debe convertirse en un bloqueo de búsqueda.
+    """
+    try:
+        table = _get_table()
+        loop = asyncio.get_running_loop()
+        rows = await loop.run_in_executor(
+            None,
+            lambda: table.search().select(["project"]).limit(0).to_arrow().to_pylist(),
+        )
+    except (OSError, ValueError, RuntimeError, AttributeError, TypeError) as e:
+        _mcp_log(f"INDEXED_PROJECTS failed: {e}")
+        return []
+    return sorted({r.get("project") for r in rows if r.get("project")})
+
+
+def _unknown_project_message(project: str, indexed: list[str]) -> str:
+    """Guía para un proyecto no indexado: candidatos y `projects=` explícito."""
+    if indexed:
+        _cands = ", ".join(indexed[:12])
+        _more = f" (y {len(indexed) - 12} más)" if len(indexed) > 12 else ""
+        _lines = [
+            (f"⚠️ [Proyecto no indexado: {project}] El contexto actual no corresponde "
+             "a ningún proyecto indexado."),
+            f"📚 Candidatos indexados: {_cands}{_more}",
+            "👉 Indica el proyecto de forma explícita, por ejemplo:",
+            ('   search_novus_knowledge("architecture of ...", '
+             f'projects=["{indexed[0]}"])'),
+            "No se ha buscado automáticamente en otros proyectos.",
+        ]
+    else:
+        _lines = [
+            f"⚠️ [Proyecto no indexado: {project}] No hay proyectos indexados.",
+            "Ejecuta `novus-rag sync` dentro de un proyecto y vuelve a consultar.",
+            "No se ha buscado automáticamente en otros proyectos.",
+        ]
+    return "\n".join(_lines)
+
+
 @mcp.tool()
 @_with_directive
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def search_novus_knowledge(query: str, type_filter: str = "auto",
                                  projects: list[str] | str | None = None):
     """
@@ -5342,7 +5402,10 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
         Values: auto, architecture, summary, code, contract, dependencies,
         health, db_impact, flow, error_path, conventions, business_rule, all
     - projects: optional list of projects.
-        Omitted/empty → the current directory's project.
+        Omitted/empty → the current directory's project. If that directory is
+                        not indexed, the indexed candidates are offered and an
+                        explicit projects= is requested; nothing is searched
+                        automatically in other projects.
         1 name       → that project (its indexed branch is resolved).
         ≥2 names     → multi-project MAP: one block per project with
                        communities, matrix, routes and tables, and NO code.
@@ -5364,7 +5427,8 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
         # cut-section hint used to suggest it and the call came back as INTENT NO DETECTADO.
         if type_filter in ("db_read", "db_reads", "reads"):
             type_filter = "db_impact"
-        return await _search_novus_knowledge_public_impl(query, type_filter, projects)
+        answer = await _search_novus_knowledge_public_impl(query, type_filter, projects)
+    return _compact_mcp_answer(answer)
 
 
 async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
@@ -5388,10 +5452,9 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     if _n >= 2:
         # Timeout proporcional, cap 2x el base. Cada subquery puede tardar
         # ~30-40s como un single normal; paralelas tardan ~max, no suma.
-        # V11.9.123 — env-tunable: 90 era la calibración para un proxy con Haiku;
-        # la ruta free (beam-free ~2x mas lenta en summarizer) necesita mas
-        # margen (NOVUS_RAG_QUERY_TIMEOUT o [llm] query_timeout).
-        _timeout_each = int(os.getenv("NOVUS_RAG_QUERY_TIMEOUT", "90"))
+        # P10-B — el default vive en novus_config (180s); los overrides
+        # NOVUS_RAG_QUERY_TIMEOUT / [mcp] query_timeout siguen mandando.
+        _timeout_each = _search_timeout()
         _timeout_total = min(_timeout_each + 15 * (_n - 1), _timeout_each * 2)
 
         # P1.5 — INTENT EN MULTI: si la query trae intent compacto
@@ -5512,15 +5575,18 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             _mcp_log(f"TIMEOUT multi query='{_q_short}' dt={_dt:.1f}s timeout={_timeout_total}s")
             return (f"⚠️ [RAG MULTI TIMEOUT {_timeout_total}s] {_n} proyectos en paralelo. "
                     f"Reduce la lista o usa type_filter más específico.")
+        except asyncio.CancelledError:
+            # P10-B — la cancelación del cliente NO se disfraza de timeout ni
+            # de error crítico: se propaga a quien canceló la tarea.
+            raise
         except Exception as e:
             _dt = time.perf_counter() - _t0
             _mcp_log(f"ERROR multi query='{_q_short}' dt={_dt:.1f}s exc={type(e).__name__}: {e}\n{traceback.format_exc()}")
             return f"⚠️ Error Crítico multi: {str(e)}"
 
     # === SINGLE (sin projects, o 1 proyecto explícito) ===
-    # V11.9.123 — env-tunable (mismo criterio que el bloque multi: 90 era
-    # calibración de un proxy con Haiku; la ruta free necesita margen).
-    _timeout = int(os.getenv("NOVUS_RAG_QUERY_TIMEOUT", "90"))
+    # P10-B — mismo helper que el multi: default 180s, overrides intactos.
+    _timeout = _search_timeout()
     # Proyecto efectivo del single (para el tag)
     _single_proj = _valid[0] if _valid else os.path.basename(os.getcwd())
 
@@ -5544,6 +5610,17 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         _dt = time.perf_counter() - _t0
         _mcp_log(f"REJECT query='{_q_short}' dt={_dt:.2f}s reason=no-intent")
         return _intent_error_message()
+
+    # P10-B — un cwd no indexado (o un proyecto escrito a mano que no existe en
+    # el índice) NO dispara una búsqueda en otros proyectos: se ofrecen los
+    # candidatos y se pide un `projects=` explícito. Si la lista no se puede
+    # leer (_indexed == []), se sigue por la ruta normal en vez de bloquear.
+    _indexed = await _indexed_project_names()
+    if _indexed and _single_proj not in _indexed:
+        _dt = time.perf_counter() - _t0
+        _mcp_log(f"UNKNOWN_PROJECT query='{_q_short}' project={_single_proj} "
+                 f"dt={_dt:.2f}s")
+        return _unknown_project_message(_single_proj, _indexed)
 
     # Tag estable single: proyecto + intent + hash de keywords + versión MCP.
     # P2.5 — hash de keywords: queries con keywords equivalentes (distinto
@@ -5611,6 +5688,10 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         _mcp_log(f"TIMEOUT query='{_q_short}' dt={_dt:.1f}s timeout={_timeout}s")
         return (f"⚠️ [RAG TIMEOUT {_timeout}s] Query demasiado amplia. Usa type_filter "
                 f"más específico o query más corta.")
+    except asyncio.CancelledError:
+        # P10-B — la cancelación del cliente se propaga; no es un timeout ni
+        # un error que deba convertirse en respuesta.
+        raise
     except Exception as e:
         _dt = time.perf_counter() - _t0
         _mcp_log(f"ERROR query='{_q_short}' dt={_dt:.1f}s exc={type(e).__name__}: {e}\n{traceback.format_exc()}")
@@ -5684,7 +5765,7 @@ async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
 
 
 @mcp.tool()
-@_doc_idioma
+@_doc_language
 async def novus_rag_contract(section: str | None = None) -> str:
     """
     Returns the full NOVUS RAG agent contract.
@@ -5704,15 +5785,15 @@ async def novus_rag_contract(section: str | None = None) -> str:
         if found:
             return found
         idx = "\n".join(f"  - {t}" for t in contract_sections())
-        if _idioma_salida() == "es":
-            return f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\nSecciones disponibles:\n{idx}"
+        if _language_output() == "es":
+            return f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\nSecciones availables:\n{idx}"
         return f"⚠️ No section matches {section!r}.\n\nAvailable sections:\n{idx}"
     return AGENT_CONTRACT
 
 
 @mcp.tool()
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def list_indexed_projects() -> str:
     """
     Lists the projects indexed in the RAG with their indexed branch.
@@ -6372,7 +6453,7 @@ def _body_to_pointer(txt: str, literales: dict[str, dict], destino: str,
 
     _entregados = set(literales)
     _RE_FALSO = re.compile(
-        r"sin chunk CODE|CODE INDEX|cuerpo no (?:disponible|presente|indexado)"
+        r"sin chunk CODE|CODE INDEX|cuerpo no (?:available|presente|indexado)"
         r"|no aparece en (?:el )?contexto", re.I)
 
     def _sin_clausula_falsa(_linea: str) -> str:
@@ -6861,7 +6942,7 @@ async def _firmas_reales(project: str, branch: str | None,
         return {}
 
 
-def _reconciliar_superficie(texto: str, cuerpos: dict[str, dict],
+def _reconcile_surface(texto: str, cuerpos: dict[str, dict],
                             reales: dict[tuple[str, str], list[str]] | None = None,
                             ) -> str:
     """Marca las firmas de la SUPERFICIE que el cuerpo literal desmiente.
@@ -7166,8 +7247,8 @@ def _paths_de_superficie(bloque: str) -> set[str]:
     return _out
 
 
-def _foco_de_paths(textos: list[str], disponibles: set[str]) -> set[str]:
-    """Los paths de `disponibles` que alguno de los textos nombra.
+def _foco_de_paths(textos: list[str], availables: set[str]) -> set[str]:
+    """Los paths de `availables` que alguno de los textos nombra.
 
     Dos formas, porque las dos aparecen: el path entero (lo que escribe el
     summarizer, `server/src/services/board-auth.ts`) y el basename suelto
@@ -7177,16 +7258,16 @@ def _foco_de_paths(textos: list[str], disponibles: set[str]) -> set[str]:
     la query que el propio RAG te dice que lances, y devolvia la superficie
     de 46 ficheros en vez de la del que preguntaste.
     """
-    if not disponibles:
+    if not availables:
         return set()
     _texto = " ".join(textos)
     _nombrados = {_p.strip("`,.()|\"'") for _p in _RE_PATH_IN_TEXT.findall(_texto)}
     if not _nombrados:
         return set()
     _basenames = {_n for _n in _nombrados if "/" not in _n}
-    _foco = {_d for _d in disponibles if _d in _nombrados}
+    _foco = {_d for _d in availables if _d in _nombrados}
     if _basenames:
-        _foco |= {_d for _d in disponibles
+        _foco |= {_d for _d in availables
                   if _d.rsplit("/", 1)[-1] in _basenames}
     return _foco
 
@@ -7343,7 +7424,7 @@ def _sanear_promesas(texto: str) -> str:
 
 
 def _aclarar_rutas_de_cliente(texto: str, n_rutas: int) -> str:
-    """Desambigua el `RUTAS:` del catálogo de convenciones cuando la misma
+    """Desambigua el `RUTAS:` del catálogo de conventions cuando la misma
     respuesta trae rutas de servidor.
 
     Las dos cosas son ciertas a la vez: el catálogo de Pillar 5 mira el
@@ -7592,8 +7673,8 @@ def _pegar_marca(linea: str, marca: str) -> str:
     return linea + "  " + marca
 
 
-async def _hay_conventions(project: str, branch: str | None) -> bool:
-    """¿Tiene este proyecto su documento de convenciones (Pillar 5) indexado?"""
+async def _has_conventions(project: str, branch: str | None) -> bool:
+    """¿Tiene este proyecto su documento de conventions (Pillar 5) indexado?"""
     if not branch:
         return True          # sin rama no se afirma nada
     loop = asyncio.get_running_loop()
@@ -8646,8 +8727,8 @@ def _consumidores_literales(project: str, symbol: str, def_path: str) -> tuple[l
 
 @mcp.tool()
 @_with_directive
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def analyze_implementation_task(
     task: str,
     projects: list[str] | str | None = None,
@@ -8682,15 +8763,15 @@ async def analyze_implementation_task(
     related_projects = valid_projects[1:] or None
     _record_telemetry("analyze_implementation_task", primary)
     _memoria_txt = await _memoria_de_tarea([primary] + (related_projects or []), task)
-    _proyectos_guia = [primary] + (related_projects or [])
-    _clave_guia = _guide_cache_key(task, _proyectos_guia)
+    _projects_guia = [primary] + (related_projects or [])
+    _clave_guia = _guide_cache_key(task, _projects_guia)
     _hit = _read_guide_cache(_clave_guia)
     if _hit:
         # The planner already asked this exact question on this exact index: every agent that
         # repeats it (the sub-agents of the plan) gets the same guide at once, for free.
         try:
-            import memory as _mem
-            _por_f = [x for p in _proyectos_guia for x in _mem.aviso_ficheros(p, _hit.get("rutas", []))]
+            import novus_memory as _mem
+            _por_f = [x for p in _projects_guia for x in _mem.files_warning(p, _hit.get("rutas", []))]
         except Exception:
             _por_f = []
         _mem_txt = _memoria_txt + (("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
@@ -8721,7 +8802,7 @@ async def analyze_implementation_task(
         import task_resolver as _tr
         _res = await asyncio.get_running_loop().run_in_executor(
             None, _tr.resolver, _get_table(), valid_projects or [primary], task)
-        if valid_projects and _res["orden"] and _res["por_proyecto"][_res["orden"][0]]["evidencia"] > 0:
+        if valid_projects and _res["orden"] and _res["por_project"][_res["orden"][0]]["evidencia"] > 0:
             primary = _res["orden"][0]
             related_projects = [p for p in valid_projects if p != primary] or None
         _secciones = await asyncio.get_running_loop().run_in_executor(
@@ -8763,7 +8844,7 @@ async def analyze_implementation_task(
         # amplia: en un monolito Symfony trajo 16 `data()`/`mounted()` de Vue ajenos a la tarea.
         # Solo quedan los que caen en ficheros que el resolver ya señaló.
         try:
-            _fich_res = {c["path"] for _pp in (_res.get("por_proyecto") or {}).values() for c in _pp["cands"][:30]}
+            _fich_res = {c["path"] for _pp in (_res.get("por_project") or {}).values() for c in _pp["cands"][:30]}
         except Exception:
             _fich_res = set()
         _filtrados = []
@@ -8807,10 +8888,10 @@ async def analyze_implementation_task(
     _defs = await asyncio.get_running_loop().run_in_executor(
         None, _definiciones_literales, primary, task)
     _res_c = []
-    if _res and primary in (_res.get("por_proyecto") or {}):
+    if _res and primary in (_res.get("por_project") or {}):
         import task_resolver as _tr
         _dp = _tr.cargar(_get_table(), primary)
-        for _c in _res["por_proyecto"][primary]["cands"][:6]:
+        for _c in _res["por_project"][primary]["cands"][:6]:
             _ln, _b = _tr.definicion(_dp, _c["name"], _c["path"])
             _res_c.append((int(_c["score"] * 10), f"{_c['path']}:{_ln or 1}", _c["name"]))
     # H20: si la tarea es de una pieza técnica (logs, redis, cognito, postgres…) los
@@ -8898,8 +8979,8 @@ async def analyze_implementation_task(
             consumers = f"CONTEXTO PARCIAL: la búsqueda de consumidores falló ({_e}); no asumir que no hay."
     _evid = {}
     if _res:
-        _top = max((v["evidencia"] for v in _res["por_proyecto"].values()), default=0) or 1
-        for _p, _v in _res["por_proyecto"].items():
+        _top = max((v["evidencia"] for v in _res["por_project"].values()), default=0) or 1
+        for _p, _v in _res["por_project"].items():
             if _p == primary:
                 continue
             _evid[_p] = ("**afectado** por evidencia: se edita después del principal" if _v["evidencia"] >= 0.45 * _top
@@ -8914,7 +8995,7 @@ async def analyze_implementation_task(
     _reglas = None
     try:
         import task_resolver as _tr
-        _reglas = _tr.convenciones_por_mayoria(_tr.cargar(_get_table(), primary)) or None
+        _reglas = _tr.conventions_por_mayoria(_tr.cargar(_get_table(), primary)) or None
     except Exception:
         _reglas = None
     plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
@@ -8928,10 +9009,10 @@ async def analyze_implementation_task(
     elif not test_paths:
         status += "; no hay tests indexados para esta tarea, añadirlos antes de cerrar"
     try:
-        import memory as _mem
+        import novus_memory as _mem
         _rutas = list(dict.fromkeys(re.findall(r"`([\w./\-]+\.\w+)(?::\d+)?`", _secciones or "")))[:60]
         _rutas_guia = _rutas
-        _por_fichero = [x for p in [primary] + (related_projects or []) for x in _mem.aviso_ficheros(p, _rutas)]
+        _por_fichero = [x for p in [primary] + (related_projects or []) for x in _mem.files_warning(p, _rutas)]
     except Exception:
         _por_fichero = []
     _historia_txt = ""
@@ -8971,14 +9052,15 @@ async def analyze_implementation_task(
         "## Casos de prueba sugeridos desde el código literal\n\n"
         f"{test_plan}\n\n"
         "## Relaciones e impacto entre proyectos\n\n"
-        f"{project_impact}\n"
+        f"{project_impact}\n\n"
+        f"{_implementation_gap_queries(primary)}"
     )
     _save_guide_cache(_clave_guia, {"cuerpo": _cuerpo, "estado": status, "rutas": _rutas_guia})
     _fut = _GUIA_EN_CURSO.pop(_clave_guia, None)
     if _fut is not None and not _fut.done():
         _fut.set_result(True)
-    return (_aviso_rol(task, role) + _guide_freshness(primary) + _build_guide(_cuerpo, status, _memoria_txt)
-            + _politica_rol(task, role))
+    return (_aviso_rol(task, role) + _guide_freshness(primary)
+            + _build_guide(_cuerpo, status, _memoria_txt) + _politica_rol(task, role))
 
 
 _GUIDE_CACHE_DIR = os.path.expanduser("~/.novus-rag/cache/guides")
@@ -8990,7 +9072,7 @@ def _guide_cache_key(task: str, projects: list[str]) -> str:
     picked up by the post-merge, an update) changes `_index_stamp` and with it the key."""
     import hashlib
     base = "\x1f".join([task.strip(), ",".join(projects), _index_stamp(projects), NOVUS_VER,
-                         str(novus_config.output_language())])
+                         str(novus_config.output_language()), "operation-evidence-v1"])
     return hashlib.sha256(base.encode()).hexdigest()[:32]
 
 
@@ -9029,7 +9111,7 @@ def _aviso_rol(task: str, role: str | None) -> str:
             return ""
     except Exception:
         return ""
-    if _idioma_salida() == "es":
+    if _language_output() == "es":
         return ("> 🧭 **Rol planificador.** Propón el plan y espera la aprobación del usuario: hasta entonces no "
                 "escribas nada (código, commits, `remember`, `register_plan`). Tus pasos están al final.\n\n")
     return ("> 🧭 **Planner role.** Propose the plan and wait for the user's approval: until then write nothing "
@@ -9071,12 +9153,40 @@ def _guide_freshness(project: str) -> str:
             "los ficheros que vayas a tocar antes de editarlos, o espera a que termine `novus-rag update`.]\n\n")
 
 
+def _implementation_gap_queries(project: str) -> str:
+    return (
+        "## Verificación antes de editar\n\n"
+        "Si aparece **[CUERPO NO INDEXADO]**, ejecuta la consulta indicada y lee el rango "
+        "`path:line` confirmado en el fichero antes de editar.\n\n"
+        "Si faltan convenciones de pruebas, consulta "
+        f'`search_novus_knowledge("project test conventions Jest integration", '
+        f'type_filter="conventions", projects=[{json.dumps(project)}])`.'
+    )
+
+
+def _compact_mcp_answer(text: str) -> str:
+    """Keep large reports below client limits and preserve the uncut output."""
+    if len(text) <= 16_000:
+        return text
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="novus-rag-",
+                                         suffix=".md", delete=False) as report:
+            report.write(text)
+    except OSError:
+        return text
+    cut = text.rfind("\n", 0, 14_000)
+    if cut < 7_000:
+        cut = 14_000
+    return (f"⚠️ **Respuesta compacta** · Archivo completo: `{report.name}`\n\n"
+            f"{text[:cut]}\n\n… Continúa en el archivo completo señalado arriba.")
+
+
 def _build_guide(cuerpo: str, estado: str, memoria: str, cache: str = "") -> str:
     """The memory is always fresh: a task may have been postponed or closed since."""
     if "⛔" in memoria or "✅ **" in memoria or "🚫" in memoria:
         estado = "⛔ CONFIRMAR CON EL USUARIO ANTES DE EMPEZAR (ver la memoria del proyecto) — " + estado
     texto = cuerpo.replace("<<NOVUS_MEMORIA>>", memoria, 1).replace("<<NOVUS_ESTADO>>", estado, 1)
-    return (cache + texto) if cache else texto
+    return _compact_mcp_answer(cache + texto)
 
 
 def _lineas_cambiadas(abs_path: str) -> set[int] | None:
@@ -9108,17 +9218,17 @@ async def _memoria_de_tarea(proyectos: list[str], texto: str) -> str:
     When words find nothing but the project has open tasks or decisions, the RAG's LLM decides
     by meaning which of them this task is about."""
     try:
-        import memory as _mem
+        import novus_memory as _mem
     except Exception:
         return ""
     partes = []
     for p in dict.fromkeys(proyectos):
         try:
-            aviso = _mem.aviso_tarea(p, texto)
+            aviso = _mem.task_warning(p, texto)
             if not aviso:
-                cands = _mem.candidatas(p)
+                cands = _mem.candidates(p)
                 ids = await _memoria_por_significado(texto, cands) if cands else set()
-                aviso = _mem.aviso_tarea(p, texto, ids) if ids else ""
+                aviso = _mem.task_warning(p, texto, ids) if ids else ""
         except Exception:
             aviso = ""
         if aviso:
@@ -9145,8 +9255,8 @@ async def _memoria_por_significado(texto: str, cands: list[dict]) -> set:
 
 
 @mcp.tool()
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def remember(kind: str, title: str, project: str | None = None, detail: str = "",
                    status: str | None = None, plan: str | None = None, until: str | None = None,
                    why: str | None = None, rule: str | None = None, role: str | None = None,
@@ -9173,7 +9283,7 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
     If it contradicts the memory (a rule with another value, or an entry with almost the same
     title) nothing is saved and the answer says what clashes: ask the user which one holds, then
     call again with replace=True (the old rule is dropped) or reuse the existing title."""
-    import memory as _mem
+    import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
     if re.match(r"^\s*P\d+(?:-[A-Z]+)?\s*:", title or ""):
         # Plan tickets belong to register_plan/update_subtask: two planners wrote "P6: ..." with
@@ -9182,7 +9292,7 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
                 "registra con `register_plan` y avanza con `update_subtask`; uno sin aprobar no se guarda.")
     try:
         ref = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: _mem.guardar(proj, kind, title, detail, status=status or "", plan=plan or "",
+            None, lambda: _mem.save(proj, kind, title, detail, status=status or "", plan=plan or "",
                                        until=until or "", why=why or "", rule=rule or "", role=role or "",
                                        files=", ".join(files) if isinstance(files, list) else (files or ""),
                                        replace=replace, **{"with": with_project or ""}))
@@ -9195,27 +9305,27 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
 
 
 @mcp.tool()
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def forget(kind: str, title: str, project: str | None = None) -> str:
     """Removes an entry from the project's memory when the user says it no longer applies
     ("forget that", "we are not doing that any more", a convention they take back). The memory
     belongs to the RAG: keep it true. A task that was simply dropped is better kept with
     status="cancelled" (the history matters); forget is for what should never have been saved
     or the user explicitly wants gone."""
-    import memory as _mem
+    import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
     try:
-        n = await asyncio.get_running_loop().run_in_executor(None, _mem.olvidar, proj, kind, title)
+        n = await asyncio.get_running_loop().run_in_executor(None, _mem.forget, proj, kind, title)
     except Exception as e:
-        return f"⚠️ No se pudo olvidar: {e}"
+        return f"⚠️ No se pudo forget: {e}"
     return (f"🧠 Olvidado de la memoria de `{proj}` ({kind}: {title})." if n
             else f"⚠️ No hay nada en la memoria de `{proj}` que se parezca a ({kind}: {title}).")
 
 
 @mcp.tool()
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def register_plan(title: str, task: str, subtasks: list[dict], project: str | None = None) -> str:
     """Planner only, once the user approved the plan: saves it in the project memory and returns,
     per subtask, its ticket (P7-A, P7-B…) and its ready **brief**. `subtasks`: [{"title": ...,
@@ -9265,8 +9375,8 @@ def _warm_subtask_guides(project: str, queries: list[str]) -> None:
 
 
 @mcp.tool()
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def update_subtask(ticket: str, status: str | None = None, thread: str | None = None,
                          model: str | None = None, commit: str | None = None,
                          project: str | None = None, reason: str | None = None) -> str:
@@ -9287,8 +9397,8 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
 
 
 @mcp.tool()
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def plan_status(plan: str, project: str | None = None) -> str:
     """The plan's summary from the memory: each subtask with its state, model, thread and commit,
     and what is left. The planner closes a plan with it; a new chat resumes from it."""
@@ -9298,28 +9408,28 @@ async def plan_status(plan: str, project: str | None = None) -> str:
 
 
 @mcp.tool()
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def project_memory(project: str | None = None, query: str | None = None) -> str:
     """Where we left it: the project's memory in Engram (tasks by state, decisions, the user's
     conventions and the relations between projects). With `query`, only what matches it
     (e.g. "first part of the export plan"). Call it at the start of a new chat, and whenever the
     user asks whether something was done, decided or postponed. What the user decided wins
     over what the code suggests."""
-    import memory as _mem
+    import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
-    if not _mem.disponible():
+    if not _mem.available():
         return ("⚠️ Engram no está instalado: no hay memoria entre chats. "
                 "https://github.com/Gentleman-Programming/engram")
-    proposito = await asyncio.get_running_loop().run_in_executor(None, _proposito_proyecto, proj)
+    proposito = await asyncio.get_running_loop().run_in_executor(None, _proposito_project, proj)
     cuerpo = await asyncio.get_running_loop().run_in_executor(None, _mem.estado, proj, query)
     if proposito:
         cuerpo = cuerpo.replace("\n", f"\n🎯 {proposito}\n", 1)   # tras el título: el para qué, primero
     return cuerpo
 
 
-def _proposito_proyecto(project: str) -> str:
-    """La línea PROPOSITO del chunk de convenciones del proyecto (lo que el indexador dedujo al
+def _proposito_project(project: str) -> str:
+    """La línea PROPOSITO del chunk de conventions del proyecto (lo que el indexador dedujo al
     indexarlo: qué es y para quién). '' si el proyecto no está indexado o no la trae."""
     try:
         filas = (_get_table().search()
@@ -9347,8 +9457,8 @@ def _bloque_nombres(project: str) -> str:
 
 @mcp.tool()
 @_with_directive
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def review_change(paths: list[str] | str, project: str | None = None,
                         ticket: str | None = None) -> str:
     """Reviews edited files in ONE call. MANDATORY after every Edit/Write and before
@@ -9472,8 +9582,8 @@ async def review_change(paths: list[str] | str, project: str | None = None,
 
 @mcp.tool()
 @_with_directive
-@_i18n.en_idioma
-@_doc_idioma
+@_i18n.in_language
+@_doc_language
 async def analyze_feature(feature_name: str,
                           projects: list[str] | str | None = None) -> str:
     """
@@ -9610,7 +9720,7 @@ async def analyze_feature(feature_name: str,
                    f"\n{_CAB_RUTAS}",
                    f"\n{_CAB_SUPERFICIE}")
         _por_intent: dict[str, str] = {}
-        _conv_indexadas = await _hay_conventions(
+        _conv_indexadas = await _has_conventions(
             _project_hint, await _latest_branch(_project_hint))
         for intent_name, raw in results:
             cleaned = _strip_subquery_envelope(raw or "")
@@ -9707,10 +9817,10 @@ async def analyze_feature(feature_name: str,
                 # su seccion iba alternando entre rica, truncada y NO_DATA
                 # segun que codigo cayera en el contexto. Si no esta, se dice.
                 cleaned = (
-                    "⚠️ **Este proyecto NO tiene documento de convenciones "
+                    "⚠️ **Este proyecto NO tiene documento de conventions "
                     "indexado** (Pillar 5, chunk `conventions`): lo que sigue "
                     "lo ha deducido el modelo del código del contexto, no es "
-                    "el artefacto de convenciones y puede variar entre "
+                    "el artefacto de conventions y puede variar entre "
                     "llamadas. Para tenerlo de verdad: `novus-rag sync`.\n\n"
                     + cleaned)
             _por_intent[intent_name] = cleaned
@@ -10098,7 +10208,7 @@ async def analyze_feature(feature_name: str,
                 _project_hint,
                 _rama_lit or await _latest_branch(_project_hint),
                 list(dict.fromkeys(_rutas_sup))) if _rutas_sup else {}
-            _texto = _reconciliar_superficie(_texto, _usados, _reales)
+            _texto = _reconcile_surface(_texto, _usados, _reales)
             # El aviso de "codigo del modelo" lo pone cada subquery con SU
             # mapa de literales, pero el rescate de la macro llega despues:
             # `findAll` y `validateRemindAt` salian marcados y a la vez con su
@@ -10556,8 +10666,8 @@ def _flags_desde_tsconfig(file_path: str, project_root: str,
     Lo que el proyecto no declare se queda con nuestros defaults.
     """
     ruta = _tsconfig_para(file_path, project_root)
-    del_proyecto = _tsconfig_options(ruta) if ruta else {}
-    efectivas = {**por_defecto, **del_proyecto}
+    del_project = _tsconfig_options(ruta) if ruta else {}
+    efectivas = {**por_defecto, **del_project}
     flags = ["--noEmit", "--pretty", "false"]
     for clave in _TSCONFIG_FLAGS_STR:
         valor = efectivas.get(clave)
@@ -10873,7 +10983,7 @@ def _verify_skip_diagnosis(ext: str, project_root: str) -> tuple[str, str]:
             ),
         )
 
-    return ("verifier_not_installed", f"Sin verificador disponible para '{ext}' en {project_root}.")
+    return ("verifier_not_installed", f"Sin verificador available para '{ext}' en {project_root}.")
 
 
 def _run_verifier_sync(cmd: list[str], cwd: str,

@@ -37,7 +37,7 @@ CORE_CONTRACT_ES = """\
 # NOVUS RAG — CONTRATO OPERATIVO (núcleo)
 Este servidor no es un buscador: es el mapa estructural del proyecto
 (dependencias reales, comunidades del grafo, tablas que escribe cada método,
-convenciones, reglas de negocio). Vale para cualquier agente y cualquier
+conventions, reglas de negocio). Vale para cualquier agente y cualquier
 cliente MCP.
 
 ## 1. El RAG es para ENTENDER; el filesystem, para MUTAR
@@ -87,7 +87,7 @@ se declara con la query exacta para pedirlo.
 - `search_novus_knowledge(query, type_filter, projects)` — UNA sección suelta.
 - `list_indexed_projects()` — nombres y ramas exactos antes de un multi.
 - `project_memory(project, query?)` — la MEMORIA del proyecto (Engram): tareas
-  por estado, decisiones, convenciones del usuario y relaciones entre
+  por estado, decisiones, conventions del usuario y relaciones entre
   proyectos. Al EMPEZAR un chat nuevo y siempre que el usuario pregunte si
   algo se hizo, se decidió o se aplazó.
 - `remember(kind, title, ...)` — guarda lo que el USUARIO decide (no lo que tú
@@ -246,7 +246,7 @@ y colgaba al cliente).
     search_novus_knowledge("where is OrderService createOrder")              → rutas
     search_novus_knowledge("deps of OrderService")                           → dependencias
     search_novus_knowledge("tables affected by createOrder")                 → BD
-    search_novus_knowledge("conventions of orders-api")                      → convenciones
+    search_novus_knowledge("conventions of orders-api")                      → conventions
 
 REGLA: si tu query dice "esquema X + DTO + controller", PÁRTELA en 3 consultas de snippets. Cada
 respuesta ocupa ~2 KB en vez de ~12 KB.
@@ -325,7 +325,7 @@ PROHIBIDO al empezar: `mem_context` (vuelca 20-30 observaciones viejas, casi tod
 que el usuario pida un resumen expresamente.
 
 #### PASO -1: CONVENCIONES PRIMERO (solo si NO usas analyze_feature)
-analyze_feature ya incluye las convenciones. Con consultas sueltas, pide primero las convenciones
+analyze_feature ya incluye las conventions. Con consultas sueltas, pide primero las conventions
 para construir las queries con los nombres exactos del proyecto:
   search_novus_knowledge(query="project conventions naming stack injection", type_filter="conventions")
 Multiproyecto: llama a list_indexed_projects() para los nombres EXACTOS y pasa projects=[...] en
@@ -499,7 +499,7 @@ ese código, con su firma real, va en 📎 CUERPOS LITERALES al final.
 from novus_rules_en import AGENT_CONTRACT_EN, CORE_CONTRACT_EN, TOOL_DIRECTIVE_EN  # noqa: E402
 
 
-def _idioma() -> str:
+def _language() -> str:
     try:
         import novus_config
         return novus_config.output_language()
@@ -507,7 +507,7 @@ def _idioma() -> str:
         return "en"
 
 
-_ES = _idioma() == "es"
+_ES = _language() == "es"
 CORE_CONTRACT = CORE_CONTRACT_ES if _ES else CORE_CONTRACT_EN
 AGENT_CONTRACT = AGENT_CONTRACT_ES if _ES else AGENT_CONTRACT_EN
 TOOL_DIRECTIVE = TOOL_DIRECTIVE_ES if _ES else TOOL_DIRECTIVE_EN

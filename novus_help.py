@@ -21,7 +21,7 @@ SECCIONES = [
          "the review checks: which are on, and your own rules"),
         ("novus-rag review-msg <fichero>", "revisar el mensaje de commit contra el estilo del repo (hook commit-msg)",
          "check a commit message against the repo's style (the commit-msg hook)"),
-        ("novus-rag memory [consulta]", "la memoria del proyecto: tareas, decisiones, convenciones",
+        ("novus-rag memory [consulta]", "la memoria del proyecto: tareas, decisiones, conventions",
          "the project memory: tasks, decisions, conventions"),
         ("novus-rag relang <ext>", "reprocesar un lenguaje (tras cambiar su extractor)", "reprocess one language (after changing its extractor)"),
         ("novus-rag graph", "rehacer el grafo y sus comunidades", "rebuild the graph and its communities"),
@@ -31,7 +31,7 @@ SECCIONES = [
     (("Configuración", "Configuration"), [
         ("novus-rag status", "configuración efectiva, herramientas y claves", "effective configuration, tools and keys"),
         ("novus-rag telemetry", "telemetría local del cumplimiento del contrato del RAG", "local telemetry of RAG contract compliance"),
-        ("novus-rag init", "asistente: idioma, proveedor, claves, embeddings", "wizard: language, provider, keys, embeddings"),
+        ("novus-rag init", "assistant: idioma, proveedor, claves, embeddings", "wizard: language, provider, keys, embeddings"),
         ("novus-rag config set <s.clave> <v>", "cambiar un valor (p. ej. output.language en)", "change one value (e.g. output.language en)"),
         ("novus-rag hooks install|status", "hooks de git globales (revisión y reindexado)", "global git hooks (review and re-index)"),
         ("novus-rag indexed", "¿está indexado este proyecto y rama? (lo usan los hooks)", "is this project and branch indexed? (used by the hooks)"),

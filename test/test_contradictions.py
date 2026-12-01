@@ -227,7 +227,7 @@ _sup = """### 🔏 SUPERFICIE DE LOS FICHEROS (literal del índice)
   src/server/tags.repo.ts
       findAll() -> Tag
 """
-_rec = M._reconciliar_superficie(_sup, _cuerpos)
+_rec = M._reconcile_surface(_sup, _cuerpos)
 _l_mala = next(ln for ln in _rec.split("\n")
                if "findAll(tagId" in ln)
 ok("FIRMA INCOMPLETA" in _l_mala, "la firma que discrepa queda marcada")
@@ -239,7 +239,7 @@ _l_ok = next(ln for ln in _rec.split("\n") if "create(" in ln)
 ok("FIRMA INCOMPLETA" not in _l_ok, "una firma sin cuerpo que cotejar tampoco")
 _igual = {"findAll": {"path": "src/server/tags.repo.ts", "line": 1,
                       "text": "function findAll(): Tag[] {\n return [];\n}"}}
-ok("FIRMA INCOMPLETA" not in M._reconciliar_superficie(_sup, _igual),
+ok("FIRMA INCOMPLETA" not in M._reconcile_surface(_sup, _igual),
    "si coinciden, no se marca nada")
 ok(M._params_de("findAll(a: string, b?: number) -> X", "findAll") == ["a", "b"],
    "los parámetros se leen sin tipos ni interrogantes")
@@ -249,7 +249,7 @@ ok(M._params_de("otra(a) -> X", "findAll") is None,
 # La corrección no puede depender del presupuesto del rescate: `findAll` se
 # corrigió y `fetchNotes`, con el MISMO recorte, no, porque su cuerpo no cupo.
 # Las firmas reales se piden al índice.
-_sin_cuerpo = M._reconciliar_superficie(
+_sin_cuerpo = M._reconcile_surface(
     _sup, {}, {("src/server/notes.repo.ts", "findAll"):
                ["tagId", "search", "favorite", "hasReminder"]})
 _l = next(ln for ln in _sin_cuerpo.split("\n") if "findAll(tagId" in ln)

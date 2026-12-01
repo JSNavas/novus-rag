@@ -85,11 +85,11 @@ novus-rag mcp-config claude
 The wizard (`novus-rag init`, run it again at any time) asks for your language, LLM provider,
 keys and embeddings. Keys are stored in `~/.novus-rag/.env` (mode 600), never in the repo.
 
-### The free setup
+### The default local setup
 
 | Piece | What | Cost |
 |---|---|---|
-| LLM | OpenCode with `beam-free`, falling back to `deepseek-v4.1-flash`; several accounts rotate automatically | $0 |
+| LLM | OpenCode with `hy4-flash`, falling back to `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`; several accounts rotate automatically | low cost (`beam-free` was deprecated) |
 | Embeddings | `nomic-embed-text` on [Ollama](https://ollama.com), 768 dimensions, local | $0 |
 | Index | LanceDB on your disk | $0 |
 

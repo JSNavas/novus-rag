@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 First public release.
 
+- Default LLM is now `opencode_go/hy4-flash`, with fallbacks `deepseek-v4.1-flash` →
+  `glm-5.3-flash` → `gpt-6-luna` (model × account). `beam-free` was deprecated by OpenCode
+  (HTTP 410); the executor chain and all docs were updated to match.
+
 - Naming unified: the contract tool is `novus_rag_contract` and the per-repo switches are
   `git config novus-rag.postmerge off` / `novus-rag.pushstate off` (the old `novus.*` keys are
   still honored).

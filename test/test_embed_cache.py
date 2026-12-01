@@ -87,7 +87,7 @@ c.empezar_corrida("A")                       # reindexado de A
 vivos = [c.get("A-0"), c.get("A-1")]         # dos siguen vigentes
 c.set("A-nuevo", V)
 c.flush()
-n = c.purgar_proyecto()
+n = c.purgar_project()
 ok(n == 3, "se borran las 3 entradas de A que ya no se usan", f"purgadas={n}")
 ok(all(x is not None for x in vivos) and c.get("A-0") is not None,
    "las vigentes sobreviven: un acierto cuenta como uso")
@@ -107,7 +107,7 @@ time.sleep(0.05)
 c.empezar_corrida("X")                        # corrida nueva, no se toca x1
 c.set("x2", V)
 c.flush()
-ok(c.purgar_proyecto() == 1, "la corrida nueva no hereda lo tocado en la vieja")
+ok(c.purgar_project() == 1, "la corrida nueva no hereda lo tocado en la vieja")
 ok(c.get("x1") is None and c.get("x2") is not None, "y purga lo correcto")
 
 print("\n[5] Modo desactivado y sin proyecto")
@@ -115,11 +115,11 @@ c = cache()
 c.disabled = True
 c.set("a", V)
 ok(c.get("a") is None and len(c) == 0, "desactivado no lee ni escribe")
-ok(c.purgar_proyecto() == 0, "ni purga")
+ok(c.purgar_project() == 0, "ni purga")
 c = cache()
 c.set("a", V)
 c.flush()
-ok(c.purgar_proyecto() == 0,
+ok(c.purgar_project() == 0,
    "sin proyecto fijado no se purga nada: borrar a ciegas sería peor")
 
 print("\n[6] Una tabla de la primera versión se amplía en sitio")

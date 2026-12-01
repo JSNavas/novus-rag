@@ -1,0 +1,182 @@
+"""P10-B — regresiones de la ruta pública de búsqueda: scope, timeout y recorte.
+
+Se aísla de índice, disco y LLM: solo se ejercen los helpers y el cuerpo de
+`_search_novus_knowledge_public_impl` con dependencias sustituidas.
+"""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+
+import novus_config as C
+import novus_mcp as M
+
+# ---------------------------------------------------------------- presupuesto
+
+def test_default_timeout_is_raised_and_overrides_win(monkeypatch):
+    def fake_valor(seccion, clave, env=None, proyecto_dir=None):
+        if env and os.environ.get(env):
+            return os.environ[env]
+        return 180
+
+    monkeypatch.setattr(C, "valor", fake_valor)
+    monkeypatch.delenv("NOVUS_RAG_QUERY_TIMEOUT", raising=False)
+    assert C.query_timeout() == 180
+
+    monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "45")
+    assert C.query_timeout() == 45
+    assert M._search_timeout() == 45
+
+    monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "no-es-un-numero")
+    assert C.query_timeout() == 180
+
+
+def test_single_search_uses_the_configured_timeout(monkeypatch):
+    monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_index_stamp", lambda projects: "")
+    monkeypatch.setattr(M, "_resolve_intent", lambda q, tf: ("snippets", ""))
+    monkeypatch.setattr(M, "_search_timeout", lambda: 180)
+
+    async def indexed():
+        return ["NOVUS-STACK"]
+
+    async def no_cache(*a, **k):
+        return None
+
+    async def skip_cache_write(*a, **k):
+        return False
+
+    async def inner(*a, **k):
+        return "ok"
+
+    monkeypatch.setattr(M, "_indexed_project_names", indexed)
+    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
+    monkeypatch.setattr(M, "_engram_save_map", skip_cache_write)
+    monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
+
+    seen = {}
+    real_wait_for = asyncio.wait_for
+
+    async def spy(fut, timeout):
+        seen["timeout"] = timeout
+        return await real_wait_for(fut, timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", spy)
+    asyncio.run(M._search_novus_knowledge_public_impl(
+        "snippet of X", "auto", ["NOVUS-STACK"]))
+    assert seen["timeout"] == 180
+
+
+def test_cancellation_is_not_turned_into_a_timeout(monkeypatch):
+    monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_index_stamp", lambda projects: "")
+    monkeypatch.setattr(M, "_resolve_intent", lambda q, tf: ("snippets", ""))
+
+    async def indexed():
+        return ["NOVUS-STACK"]
+
+    async def no_cache(*a, **k):
+        return None
+
+    async def cancel(*a, **k):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(M, "_indexed_project_names", indexed)
+    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
+    monkeypatch.setattr(M, "_search_novus_knowledge_inner", cancel)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(M._search_novus_knowledge_public_impl(
+            "snippet of X", "auto", ["NOVUS-STACK"]))
+
+
+# ---------------------------------------------------------------------- scope
+
+def test_unknown_project_offers_candidates_without_auto_search(monkeypatch):
+    logs = []
+    monkeypatch.setattr(M, "_mcp_log", logs.append)
+    monkeypatch.setattr(M, "_resolve_intent", lambda q, tf: ("snippets", ""))
+    monkeypatch.setattr(M, "_index_stamp", lambda projects: "")
+    monkeypatch.setattr(M.os, "getcwd", lambda: "/tmp/un-worktree-sin-indexar")
+
+    async def indexed():
+        return ["NOVUS-STACK", "bench-api"]
+
+    async def no_cache(*a, **k):
+        return None
+
+    def forbidden(*a, **k):
+        raise AssertionError("no se debe buscar automáticamente en otros proyectos")
+
+    monkeypatch.setattr(M, "_indexed_project_names", indexed)
+    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
+    monkeypatch.setattr(M, "_search_novus_knowledge_inner", forbidden)
+
+    out = asyncio.run(M._search_novus_knowledge_public_impl(
+        "snippet of X", "auto", None))
+
+    assert "Proyecto no indexado" in out
+    assert "NOVUS-STACK" in out and "bench-api" in out
+    assert "projects=" in out
+    assert "No se ha buscado automáticamente en otros proyectos" in out
+    assert any("UNKNOWN_PROJECT" in msg for msg in logs)
+
+
+def test_when_index_cannot_be_listed_the_search_is_not_blocked(monkeypatch):
+    monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_resolve_intent", lambda q, tf: ("snippets", ""))
+    monkeypatch.setattr(M, "_index_stamp", lambda projects: "")
+
+    async def no_index(*a, **k):
+        return []
+
+    async def no_cache(*a, **k):
+        return None
+
+    async def skip_cache_write(*a, **k):
+        return False
+
+    async def inner(*a, **k):
+        return "respuesta normal"
+
+    monkeypatch.setattr(M, "_indexed_project_names", no_index)
+    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
+    monkeypatch.setattr(M, "_engram_save_map", skip_cache_write)
+    monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
+
+    out = asyncio.run(M._search_novus_knowledge_public_impl(
+        "snippet of X", "auto", ["NOVUS-STACK"]))
+    assert out == "respuesta normal"
+
+
+# -------------------------------------------------------------------- recorte
+
+def test_declared_cut_keeps_exact_recovery_and_complete_output_stays_complete():
+    _small = "\n\n" + M._CAB_SUPERFICIE + " (literal del índice)\n" + "  a.ts\n      f()\n"
+    assert M._presupuesto_single("cab", {"superficie": _small},
+                                 "code", "snippets") == "cab" + _small
+
+    _big = ("\n\n" + M._CAB_SUPERFICIE + " (literal del índice)\n_n_\n"
+            + "  mod/fichero.ts\n" + "      symbol(value: Record<string, unknown>)\n" * 3000)
+    _out = M._presupuesto_single("cab", {"superficie": _big},
+                                 "architecture map", "architecture")
+    assert "omitidas por presupuesto" in _out
+    assert 'type_filter="contract"' in _out
+
+
+def test_compact_answer_keeps_full_output_in_private_file():
+    from pathlib import Path
+
+    answer = ("evidencia literal\n" * 1000) + "última línea"
+    compact = M._compact_mcp_answer(answer)
+    report = Path(compact.splitlines()[0].split("`")[1])
+    try:
+        assert len(compact) < 16_000
+        assert report.read_text(encoding="utf-8") == answer
+        assert report.stat().st_mode & 0o077 == 0
+        assert M._compact_mcp_answer("respuesta breve") == "respuesta breve"
+    finally:
+        report.unlink()

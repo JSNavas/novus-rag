@@ -97,7 +97,7 @@ def save(data: dict) -> bool:
         except OSError:
             pass
         import sys
-        print(f"⚠️ novus_telemetry: no se pudo guardar: {e}", file=sys.stderr)
+        print(f"⚠️ novus_telemetry: no se pudo save: {e}", file=sys.stderr)
         return False
 
 

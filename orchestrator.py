@@ -17,7 +17,7 @@ import os
 import re
 import time
 
-import memory
+import novus_memory as memory
 
 MAX_INTENTOS = 3
 _RX_TICKET = re.compile(r"\b(P\d+-[A-Z])\b")
@@ -258,7 +258,7 @@ def politica(rol_: str, texto: str = "") -> str:
 # ── Plans and tickets (Engram) ─────────────────────────────────────────────
 def _siguiente_plan(project: str) -> int:
     n = 0
-    for e in memory.leer(project):
+    for e in memory.read(project):
         m = re.match(r"P(\d+)\b", e.get("title", ""))
         if m:
             n = max(n, int(m.group(1)))
@@ -275,13 +275,13 @@ def register_plan(project: str, titulo: str, tarea: str, subtareas: list[dict]) 
     titulo = re.sub(r"^\s*P\d+\s*:\s*", "", titulo)
     for st in subtareas:
         st["title"] = re.sub(r"^\s*P\d+-[A-Z]+\s*:\s*", "", st.get("title", ""))
-    memory.guardar(project, "task", f"{plan}: {titulo}", tarea, replace=True, status="in_progress",
+    memory.save(project, "task", f"{plan}: {titulo}", tarea, replace=True, status="in_progress",
                     plan=plan)
     tickets = []
     for i, st in enumerate(subtareas):
         t = f"{plan}-{chr(65 + i)}"
         files = st.get("files") or []
-        memory.guardar(project, "task", f"{t}: {st['title']}", st.get("detail", ""), replace=True,
+        memory.save(project, "task", f"{t}: {st['title']}", st.get("detail", ""), replace=True,
                         status="pending", plan=plan, files=", ".join(files) if isinstance(files, list) else files,
                         workdir=st.get("workdir", ""), branch=st.get("branch", ""),
                         why=("depende de " + ", ".join(st["depends_on"])) if st.get("depends_on") else "")
@@ -375,7 +375,7 @@ def estilo_commits(repo: str | None, lang: str = "es") -> str:
 def _reglas_commit(project: str) -> list[str]:
     """The user's own conventions about commits: they win over the measured style."""
     try:
-        return [f"{e['title']}" + (f" ({e['rule']})" if e.get("rule") else "") for e in memory.leer(project)
+        return [f"{e['title']}" + (f" ({e['rule']})" if e.get("rule") else "") for e in memory.read(project)
                 if e.get("kind") == "convention" and re.search(r"commit", e.get("title", "") + e.get("rule", ""), re.IGNORECASE)]
     except (OSError, RuntimeError, ValueError):
         return []
@@ -408,7 +408,7 @@ def encargo(project: str, plan: str, ticket: str, st: dict) -> str:
     c = estilo_commits(w, lang)
     propias = _reglas_commit(project)
     if propias:
-        c += ("; y las convenciones del usuario: " if lang == "es" else "; and the user's conventions: ") + "; ".join(propias)
+        c += ("; y las conventions del usuario: " if lang == "es" else "; and the user's conventions: ") + "; ".join(propias)
     e = ejecutores()
     cadena = e["primary"] + e["fallback"]
     pasos = [t["guia"].format(q=consulta_de(ticket, st), proj=project)]
@@ -437,8 +437,8 @@ _CAMPOS = ("plan", "files", "why", "thread", "model", "commit", "workdir", "bran
 def _entrada(project: str, ticket: str) -> dict | None:
     # Always fresh: each MCP server caches the memory, and the planner and its sub-agents write the
     # same entry from different processes. A stale copy dropped the planner's thread and model.
-    memory._CACHE.pop(memory._proyecto(project), None)
-    return next((e for e in memory.leer(project) if e.get("title", "").startswith(ticket + ":")), None)
+    memory._CACHE.pop(memory._project(project), None)
+    return next((e for e in memory.read(project) if e.get("title", "").startswith(ticket + ":")), None)
 
 
 def actualizar(project: str, ticket: str, status: str | None = None, **campos: str) -> dict:
@@ -449,7 +449,7 @@ def actualizar(project: str, ticket: str, status: str | None = None, **campos: s
     keep.update({k: v for k, v in campos.items() if v})
     if status == "done" and not keep.get("commit") and not keep.get("reason"):
         raise ValueError(f"{ticket} done needs its commit, or a reason when nothing had to change")
-    memory.guardar(project, "task", e["title"], e.get("detail", ""), replace=True,
+    memory.save(project, "task", e["title"], e.get("detail", ""), replace=True,
                     status=status or e.get("status", "pending"), **keep)
     if status in ("done", "cancelled"):
         _cerrar_plan_si_termino(project, keep.get("plan") or ticket.rsplit("-", 1)[0])
@@ -459,21 +459,21 @@ def actualizar(project: str, ticket: str, status: str | None = None, **campos: s
 def _cerrar_plan_si_termino(project: str, plan: str) -> None:
     """The plan itself is done once every subtask is: it stayed in progress in the memory and the
     next planner read finished plans as open work."""
-    memory._CACHE.pop(memory._proyecto(project), None)
-    entradas = memory.leer(project)
+    memory._CACHE.pop(memory._project(project), None)
+    entradas = memory.read(project)
     cab = next((x for x in entradas if x.get("title", "").startswith(plan + ":")), None)
     subs = [x for x in entradas if re.match(rf"{re.escape(plan)}-[A-Z]+:", x.get("title", ""))]
     if not cab or not subs or cab.get("status") == "done":
         return
     if all(x.get("status") in ("done", "cancelled") for x in subs):
         extra = {k: cab[k] for k in _CAMPOS if cab.get(k)}
-        memory.guardar(project, "task", cab["title"], cab.get("detail", ""), replace=True,
+        memory.save(project, "task", cab["title"], cab.get("detail", ""), replace=True,
                         status="done", **extra)
 
 
 def estado_plan(project: str, plan: str) -> str:
     """The summary: what each sub-agent did, which model, and what is left."""
-    entradas = [e for e in memory.leer(project) if e.get("plan") == plan or e.get("title", "").startswith(plan + ":")]
+    entradas = [e for e in memory.read(project) if e.get("plan") == plan or e.get("title", "").startswith(plan + ":")]
     cab = next((e for e in entradas if e["title"].startswith(plan + ":")), None)
     subs = sorted((e for e in entradas if re.match(rf"{plan}-[A-Z]:", e["title"])), key=lambda e: e["title"])
     if not cab and not subs:

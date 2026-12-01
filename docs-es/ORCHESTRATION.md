@@ -98,7 +98,7 @@ subtarea, el rol ejecutor.
 [executors]
 mode = "multi"          # o "solo"
 max_parallel = 3
-primary  = ["opencode-go/beam-free", "opencode-go/hy4-flash-free", "opencode-go/hungerg-free"]
+primary  = ["opencode-go/hy4-flash"]
 fallback = ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
 ```
 

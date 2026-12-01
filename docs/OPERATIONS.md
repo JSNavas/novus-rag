@@ -201,13 +201,13 @@ an environment variable with the same name wins over the `.env`.
 
 ```bash
 export NOVUS_LLM_PROVIDER="opencode"
-export NOVUS_LLM_MODEL="opencode_go/beam-free"                     # primary
-export NOVUS_LLM_FALLBACK_MODELS="opencode_go/deepseek-v4.1-flash" # comma separated, up to 5
+export NOVUS_LLM_MODEL="opencode_go/hy4-flash"                      # primary
+export NOVUS_LLM_FALLBACK_MODELS="opencode_go/deepseek-v4.1-flash,opencode_go/glm-5.3-flash,opencode_go/gpt-6-luna"
 export NOVUS_LLM_PRIMARY_TIMEOUT="60"                               # per attempt
 ```
 
 **Fallback order: model × key.** With 2 accounts:
-`beam-free#1 → beam-free#2 → deepseek-v4.1-flash#1 → deepseek-v4.1-flash#2`. Each attempt has its
+`hy4-flash#1 → hy4-flash#2 → deepseek-v4.1-flash#1 → deepseek-v4.1-flash#2 → glm#1… → luna#1…`. Each attempt has its
 own deadline and the first valid answer is returned as soon as it arrives. Depending on the error,
 that key/model is paused:
 
@@ -222,16 +222,17 @@ that key/model is paused:
 (`NOVUS_OPENCODE_MAX_PARALLEL`). With 24, the account throttled the burst with rate-limit 429s and
 the sync aborted.
 
-**Cost.** `beam-free` is free; `deepseek-v4.1-flash` counts against your plan's quota. That is why
-beam-free goes first: while any account serves it, no quota is spent.
+**Cost.** `hy4-flash`, `deepseek-v4.1-flash`, `glm-5.3-flash` and `gpt-6-luna` are billed per token;
+`beam-free` was deprecated by OpenCode (HTTP 410, use `beam-contributor` with the data-training
+setting enabled). The primary is `hy4-flash` because it answered consistently in the planner benchmark.
 
 **Which account and model are answering.** Every hop of the chain is logged (to stderr):
 
 ```
-⚠️ LLM opencode:beam-free#1 not available in time; using opencode:beam-free#2.
+⚠️ LLM opencode:hy4-flash#1 not available in time; using opencode:hy4-flash#2.
 ```
 
-`#N` is the key number. With no such line, the first link (beam-free on key 1) is answering. To
+`#N` is the key number. With no such line, the first link (hy4-flash on key 1) is answering. To
 count them in a sync: `grep -o "using opencode:[^ ]*" <log> | sort | uniq -c`.
 
 **If every account fails**, the error says why, account by account, and suggests adding another

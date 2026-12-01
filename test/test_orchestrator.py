@@ -32,7 +32,7 @@ def engram(tmp_path, monkeypatch):
         con.commit()
         memory._CACHE.clear()
         return "#1"
-    monkeypatch.setattr(memory, "guardar", guardar)
+    monkeypatch.setattr(memory, "save", guardar)
     monkeypatch.setattr(orchestrator, "_INTENTOS", str(tmp_path / "attempts.json"))
     yield con
     con.close()

@@ -33,13 +33,13 @@ def test_guide_timeout_logs(monkeypatch):
 
     def fake_resolver(table, projects, task):
         primary = projects[0] if projects else "NOVUS-STACK"
-        return {"orden": [], "por_proyecto": {primary: {"evidencia": 0, "cands": []}}}
+        return {"orden": [], "por_project": {primary: {"evidencia": 0, "cands": []}}}
 
     monkeypatch.setattr(_tr, "resolver", fake_resolver)
     monkeypatch.setattr(_tr, "secciones", lambda table, res, primary, projects, task: "")
     monkeypatch.setattr(_tr, "cargar", lambda table, project: {})
     monkeypatch.setattr(_tr, "ficheros_de_configuracion", lambda table, projects, task: [])
-    monkeypatch.setattr(_tr, "convenciones_por_mayoria", lambda d: [])
+    monkeypatch.setattr(_tr, "conventions_por_mayoria", lambda d: [])
 
     monkeypatch.setattr(_ip, "candidatos_edicion", lambda feature_context, task: [])
     monkeypatch.setattr(_ip, "plantilla", lambda *args, **kwargs: "")

@@ -157,7 +157,7 @@ def _anthropic(base_url: str) -> "AsyncAnthropic":
 # ── OpenCode Go DIRECTO, sin fcc ─────────────────────────────────────────────
 # NOVUS_LLM_PROVIDER=opencode: el RAG llama a OpenCode Go el mismo, con las keys
 # OPENCODE_API_KEY, OPENCODE_API_KEY_2, _3... de ~/.novus-rag/.env (o del
-# entorno). La cadena es modelo x key: beam-free K1 -> K2 -> K3, luego el
+# entorno). La cadena es modelo x key: hy4-flash K1 -> K2 -> K3, luego el
 # siguiente modelo con K1 -> K2... Motivo, medido 2026-11-26: con la K1 agotada
 # (GoUsageLimitError semanal) fcc bloqueaba el proveedor entero ~50 min y la
 # K2, que respondia en <1 s, nunca se usaba.
@@ -165,16 +165,20 @@ _OPENCODE_URL = os.getenv("NOVUS_OPENCODE_URL", "https://opencode.ai/zen/go/v1/c
 _OPENCODE_SESSION = f"novus-rag-{os.getpid()}"
 
 
-def _leer_env_proyecto() -> dict[str, str]:
+def _read_project_env() -> dict[str, str]:
     """Claves de ~/.novus-rag/.env (y, como respaldo, del .env antiguo dentro del repo)."""
-    return novus_config.secretos()
+    return novus_config.secrets()
+
+
+# Backwards-compatible alias (deprecated).
+_read_env_project = _read_project_env
 
 
 def _opencode_keys() -> list[str]:
     """OPENCODE_API_KEY (o _1), OPENCODE_API_KEY_2, _3... en orden de numero.
     Las que tenga el usuario, sin tope fijo; un hueco (1 y 3, sin 2) no corta.
     El entorno manda sobre el .env del proyecto."""
-    env = {**_leer_env_proyecto(), **{k: v for k, v in os.environ.items() if k.startswith("OPENCODE_API_KEY")}}
+    env = {**_read_project_env(), **{k: v for k, v in os.environ.items() if k.startswith("OPENCODE_API_KEY")}}
     numeradas: dict[int, str] = {}
     for nombre, valor in env.items():
         m = re.fullmatch(r"OPENCODE_API_KEY(?:_(\d+))?", nombre)
@@ -425,7 +429,7 @@ def _cadena_endpoint() -> tuple[str | None, list[str], str]:
         keys = _opencode_keys()
         if not keys:
             raise LLMUnavailableError("NOVUS_LLM_PROVIDER=opencode but no OPENCODE_API_KEY in ~/.novus-rag/.env or the environment")
-        principal = os.getenv("NOVUS_LLM_MODEL") or "beam-free"
+        principal = os.getenv("NOVUS_LLM_MODEL") or "hy4-flash"
         principal = principal.split("/", 1)[-1]
         modelos_oc = [principal] + [m.split("/", 1)[-1] for m in cadena]
         cadena = [f"opencode:{m}#{i}" for m in dict.fromkeys(modelos_oc)
@@ -540,7 +544,7 @@ async def complete(
                                if _es_opencode(modelo) else
                                _complete_endpoint(base_url, prompt, system, max_tokens, plazo, modelo))
                     return await asyncio.wait_for(llamada, timeout=plazo)
-                except (LLMUnavailableError, asyncio.TimeoutError) as e:
+                except (LLMUnavailableError, TimeoutError) as e:
                     ultimo_error = e
                     _txt = str(e) or "no answer in time"
                     errores[modelo or ""] = _txt

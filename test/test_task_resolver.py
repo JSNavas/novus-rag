@@ -111,9 +111,9 @@ def test_enumeracion_de_marcas_es_un_concepto():
 
 
 def test_llamada_del_front_casa_con_la_ruta():
-    assert tr._ruta_casa("/api/client/payment/", "/api/client/payment/{id}")
-    assert not tr._ruta_casa("/api/client/payment/", "/api/client/payment/pse")
-    assert tr._ruta_casa("/api/client/payment/pse/site/config", "/api/client/payment/pse/site/config")
+    assert tr._ruta_home("/api/client/payment/", "/api/client/payment/{id}")
+    assert not tr._ruta_home("/api/client/payment/", "/api/client/payment/pse")
+    assert tr._ruta_home("/api/client/payment/pse/site/config", "/api/client/payment/pse/site/config")
 
 
 def test_lectores_de_una_tabla_por_su_entidad():
@@ -130,10 +130,10 @@ def test_lectores_de_una_tabla_por_su_entidad():
     assert any("src/q/cron.ts" in o for o in out)                 # un salto: quién llama al lector
 
 
-def test_proyecto_nombrado_como_sitio_del_cambio():
+def test_project_nombrado_como_sitio_del_cambio():
     ps = ["admin-monolith", "payouts-service"]
     t = "Reemplazar las queries en admin-monolith por llamadas al endpoint de legacy-payouts"
-    assert tr._proyecto_nombrado(t, ps, r"\b(?:en|dentro de|desde)\s+(?:el\s+|la\s+)?") == "admin-monolith"
+    assert tr._project_nombrado(t, ps, r"\b(?:en|dentro de|desde)\s+(?:el\s+|la\s+)?") == "admin-monolith"
 
 
 def test_llamadores_ambiguos_exigen_la_clase():

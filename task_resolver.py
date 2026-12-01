@@ -7,7 +7,7 @@ Cubre estos huecos:
           proyecto (directo o vía gateway), tablas y quién más las toca,
           llamadas salientes y quién las atiende
   H14     tablas compartidas entre proyectos
-  H17     convenciones medidas por MAYORÍA sobre todo el proyecto
+  H17     conventions medidas por MAYORÍA sobre todo el proyecto
   H20/H21 código vs configuración vs infra, por proyecto
   H4/H10  cuerpos literales de los métodos clave
   H11     lo que pide la tarea (números, plazos) frente a lo que hace el código
@@ -16,6 +16,7 @@ Todo lo que sale aquí es literal del índice (`ruta:línea`) o una cuenta sobre
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 import unicodedata
@@ -98,7 +99,7 @@ for _k, _v in {
     "listado": ["index", "list"], "lista": ["list", "index"], "envio": ["send", "sending", "notification"],
     "enviar": ["send", "notify"], "correo": ["mail", "email", "notification"], "correos": ["mail", "email"],
     "falla": ["fail", "failure", "error", "exception"], "fallo": ["fail", "failure", "error"],
-    "guardar": ["save", "store"], "validez": ["valid", "validity", "validation"], "valido": ["valid"],
+    "save": ["save", "store"], "validez": ["valid", "validity", "validation"], "valido": ["valid"],
     "cambia": ["change", "update"], "eliminar": ["delete", "destroy", "remove"], "borrar": ["delete", "destroy"],
     "boton": ["button"], "usuario": ["user"], "usuarios": ["user"], "permiso": ["permission", "policy", "can"],
     "permisos": ["permission", "policy", "can"], "rol": ["role"], "roles": ["role"], "pago": ["payment"],
@@ -159,7 +160,7 @@ add create update change new make allow should must
 # Verbos de la tarea que no identifican dominio: pesan poco frente a los sustantivos.
 _VERBOS_GENERICOS = {"calcular", "conectar", "modificar",
                      "eliminar", "limpiar", "configurar", "desplegar", "usar",
-                     "guardar", "cargar", "filtro", "filtrar", "boton", "servicio", "endpoints", "faltantes"}
+                     "save", "cargar", "filtro", "filtrar", "boton", "servicio", "endpoints", "faltantes"}
 
 _TECH = {
     "postgres": r"typeorm|\bpg\b|postgres|DataSource",
@@ -353,7 +354,7 @@ def _lectores(d: dict, tabla: str, excluir: str) -> list[str]:
     return list(dict.fromkeys(res))
 
 
-def _ruta_casa(llamada: str, ruta: str) -> bool:
+def _ruta_home(llamada: str, ruta: str) -> bool:
     """`/api/client/payment/` (+ id concatenado) casa con `/api/client/payment/{id}`."""
     a = [x for x in llamada.split("?")[0].strip("/").split("/")]
     b = [x for x in ruta.strip("/").split("/")]
@@ -524,7 +525,7 @@ _ALIAS_CACHE: dict[tuple[str, str], list[str]] = {}
 _IDENT_CACHE: dict[str, set] = {}
 
 
-def _partes_del_proyecto(d: dict) -> set:
+def _partes_del_project(d: dict) -> set:
     """Partes de todos los identificadores del proyecto (nombres de métodos, clases y rutas)."""
     k = d.get("project", "")
     if k not in _IDENT_CACHE:
@@ -593,7 +594,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
         d0 = cargar(table, p0)
         if not d0 or d0.get("vacio"):
             continue
-        idents = _partes_del_proyecto(d0)
+        idents = _partes_del_project(d0)
         for b in list(terms):
             if any(v in idents for v in terms[b]):
                 continue
@@ -610,7 +611,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
     if _nom:
         terms = {b: v for b, v in terms.items() if b not in _nom} or terms
     es_esquema = bool(set(terms) & {"tabla", "tablas", "entidad", "columna", "campo"})
-    por_proyecto = {}
+    por_project = {}
     for p in projects:
         d = cargar(table, p)
         if not d or d.get("vacio"):
@@ -821,7 +822,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
                 if x.get("file") != c["path"]:
                     continue
                 for r in d["rutas"]:
-                    if r["verb"] == x["verb"] and _ruta_casa(x["route"], r["route"]):
+                    if r["verb"] == x["verb"] and _ruta_home(x["route"], r["route"]):
                         for h in r["handlers"]:
                             via = f"{c['path'].rsplit('/', 1)[-1]} -> {x['verb']} {r['route']}"
                             if (h, r["path"]) in vistos_h:
@@ -996,19 +997,19 @@ def resolver(table, projects: list[str], task: str) -> dict:
         ident_hits = [b for b, vs in terms.items()
                       if any(re.search(r"\b" + re.escape(v) + r"\b", ident_txt) for v in vs if len(v) >= 3)
                       and b in ("cms", "panel", "admin", "backoffice", "front", "api", "cache", "ingesta")]
-        por_proyecto[p] = {"cands": cands, "tablas": tablas, "rutas": rutas, "evidencia": round(evidencia, 1),
+        por_project[p] = {"cands": cands, "tablas": tablas, "rutas": rutas, "evidencia": round(evidencia, 1),
                            "identidad": d.get("identidad") or [], "ident_hits": ident_hits,
                            "terminos": sorted({h for c in cands[:30] for h in c["hits"]} |
                                               {h for v in tablas.values() for h in v["hits"]})}
-    top = max((v["evidencia"] for v in por_proyecto.values()), default=0) or 1
-    for v in por_proyecto.values():
+    top = max((v["evidencia"] for v in por_project.values()), default=0) or 1
+    for v in por_project.values():
         if v["ident_hits"]:
             v["evidencia"] = round(v["evidencia"] + 0.6 * top, 1)
     # Tarea de INTERFAZ (modal, botón, pantalla, vista, componente…): pesa el proyecto de front.
     ui = set(terms) & {"modal", "boton", "pantalla", "vista", "componente", "formulario", "tab", "pestana",
                        "front", "mostrar", "ocultar"}
     if ui:
-        for p, v in por_proyecto.items():
+        for p, v in por_project.items():
             d = cargar(table, p)
             rutas_c = [c["path"] for c in d.get("codigo", [])]
             n_ui = sum(1 for x in rutas_c if x.endswith((".tsx", ".vue", ".jsx")))
@@ -1023,15 +1024,15 @@ def resolver(table, projects: list[str], task: str) -> dict:
     # endpoint de un microservicio Laravel heredado". El proyecto tras "en" es el que se edita; el que va
     # tras "endpoint/servicio/api de" es al que se llama (ya existe). una tarea real ponía
     # de principal al microservicio por volumen de evidencia.
-    sitio = _proyecto_nombrado(task, list(por_proyecto), r"\b(?:en|dentro de|desde)\s+(?:el\s+|la\s+)?")
+    sitio = _project_nombrado(task, list(por_project), r"\b(?:en|dentro de|desde)\s+(?:el\s+|la\s+)?")
     if sitio:
-        por_proyecto[sitio]["evidencia"] = round(por_proyecto[sitio]["evidencia"] + 1.0 * top, 1)
-        por_proyecto[sitio]["ident_hits"] = sorted(set(por_proyecto[sitio].get("ident_hits", [])) | {"la tarea lo nombra como sitio del cambio"})
-    orden = sorted(por_proyecto, key=lambda p: -por_proyecto[p]["evidencia"])
-    return {"terms": terms, "por_proyecto": por_proyecto, "orden": orden, "es_esquema": es_esquema}
+        por_project[sitio]["evidencia"] = round(por_project[sitio]["evidencia"] + 1.0 * top, 1)
+        por_project[sitio]["ident_hits"] = sorted(set(por_project[sitio].get("ident_hits", [])) | {"la tarea lo nombra como sitio del cambio"})
+    orden = sorted(por_project, key=lambda p: -por_project[p]["evidencia"])
+    return {"terms": terms, "por_project": por_project, "orden": orden, "es_esquema": es_esquema}
 
 
-def _proyecto_nombrado(task: str, proyectos: list[str], prefijo: str) -> str | None:
+def _project_nombrado(task: str, proyectos: list[str], prefijo: str) -> str | None:
     """Proyecto que la tarea nombra justo después de `prefijo` ("en un monolito Symfony").
     Casa por nombre completo o sin el prefijo que comparten varios proyectos."""
     t = _sin_tildes(task or "").lower()
@@ -1174,7 +1175,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
         # Front del MISMO proyecto (Symfony Encore: assets/js) que llama la ruta.
         for c in (d.get("cruces") or []):
             if re.search(r"\.(vue|tsx|jsx|js|ts)$", c.get("file") or "") and c["verb"] == r["verb"] \
-                    and (_ruta_casa(c["route"], r["route"]) or _coinciden(c["route"], r["route"])):
+                    and (_ruta_home(c["route"], r["route"]) or _coinciden(c["route"], r["route"])):
                 out.append(f"  - ⬆️ La llama el front: `{c['file']}` (`{c['from']}`)")
         for q in todos:
             if q == p:
@@ -1365,7 +1366,7 @@ def patrones_de_nombres(d: dict) -> dict[str, dict]:
     return _naming.patrones(d.get("metodos", []))
 
 
-def patrones_del_proyecto(d: dict) -> dict:
+def patrones_del_project(d: dict) -> dict:
     """Every naming pattern of the project, measured on its own index (cached with `d`),
     with the user's own conventions from Engram on top (they win)."""
     if "_patrones" in d and time.time() - d.get("_patrones_t", 0) < 30:
@@ -1381,15 +1382,15 @@ def patrones_del_proyecto(d: dict) -> dict:
         "rutas": _naming.patron_rutas([r["route"] for r in d.get("rutas", [])]),
     }
     try:
-        import memory as _mem
-        _naming.aplicar_reglas_usuario(d["_patrones"], _mem.reglas_usuario(d.get("project", "")))
+        import novus_memory as _mem
+        _naming.apply_user_rules(d["_patrones"], _mem.user_rules(d.get("project", "")))
     except Exception:
         pass  # without Engram the measured pattern is the only one
     return d["_patrones"]
 
 
 def _nombres(d: dict) -> list[str]:
-    P = patrones_del_proyecto(d)
+    P = patrones_del_project(d)
     pats = P["metodos"]
     varios = len(pats) > 1
     out: list[str] = []
@@ -1415,7 +1416,7 @@ def _nombres(d: dict) -> list[str]:
     return out
 
 
-def convenciones_por_mayoria(d: dict) -> list[str]:
+def conventions_por_mayoria(d: dict) -> list[str]:
     por_fichero: dict[str, str] = {}
     for c in d.get("codigo", []):
         por_fichero[c["path"]] = por_fichero.get(c["path"], "") + "\n" + c["body"]
@@ -1468,12 +1469,30 @@ def convenciones_por_mayoria(d: dict) -> list[str]:
 
 
 # ── Código vs configuración vs infra (H20/H21) ────────────────────────────
+_CONFIG_VARIABLE = re.compile(
+    r"""process\.env\.([A-Z][A-Z0-9_]+)|get(?:<[^>]+>)?\(\s*['"]([A-Z][A-Z0-9_]+)['"]""",
+)
+_HTTP_ADAPTER = re.compile(r"\b(?:HttpService|HttpModule|axios|fetch|baseURL)\b")
+_TECH_ENV_PREFIX = {
+    "postgres": "DB|DATABASE|PG|POSTGRES", "reader/writer": "READ|REPLICA|DB",
+    "redis": r"(?:^|_)REDIS(?:_|$)", "mongo": "MONGO", "cognito": "COGNITO",
+    "s3": "S3|BUCKET|AWS", "sqs": "SQS|QUEUE", "cookie": "COOKIE|SESSION|JWT",
+    "logs a fichero": "LOG", "stripe": "STRIPE", "cloudfront": "CLOUDFRONT|CDN",
+    "route53": "DOMAIN|HOST",
+}
+
+
+def _config_variables(source: str) -> list[str]:
+    return [first or second for first, second in _CONFIG_VARIABLE.findall(source)]
+
+
 def tecnica(table, projects: list[str], task: str) -> list[str]:
     tl = _sin_tildes(task.lower())
     piezas = [k for k, rx in _TECH_EN_TAREA.items() if re.search(rx, tl)]
     if not piezas:
         return []
     out = []
+    http_evidence = []
     for pieza in piezas:
         filas = []
         for p in projects:
@@ -1482,13 +1501,19 @@ def tecnica(table, projects: list[str], task: str) -> list[str]:
                 continue
             rx = re.compile(_TECH[pieza])
             ficheros = sorted({c["path"] for c in d["codigo"] if rx.search(c["body"])})
-            envs = sorted({e for c in d["codigo"] for e in re.findall(
-                r"process\.env\.([A-Z][A-Z0-9_]+)|get(?:<[^>]+>)?\(\s*['\"]([A-Z][A-Z0-9_]+)['\"]", c["body"])
-                for e in [e[0] or e[1]] if e and re.search(
-                    {"postgres": "DB|DATABASE|PG|POSTGRES", "reader/writer": "READ|REPLICA|DB", "redis": "REDIS|CACHE",
-                     "mongo": "MONGO", "cognito": "COGNITO", "s3": "S3|BUCKET|AWS", "sqs": "SQS|QUEUE",
-                     "cookie": "COOKIE|SESSION|JWT", "logs a fichero": "LOG", "stripe": "STRIPE",
-                     "cloudfront": "CLOUDFRONT|CDN", "route53": "DOMAIN|HOST"}.get(pieza, "X"), e)})
+            env_pattern = _TECH_ENV_PREFIX.get(pieza, "")
+            envs = sorted({name for c in d["codigo"] if rx.search(c["body"])
+                           for name in _config_variables(c["body"])
+                           if env_pattern and re.search(env_pattern, name)})
+            if pieza == "redis":
+                for c in d["codigo"]:
+                    lines = c["body"].splitlines()
+                    for offset, source in enumerate(lines):
+                        if not _HTTP_ADAPTER.search(" ".join(lines[max(0, offset - 2):offset + 1])):
+                            continue
+                        for name in _config_variables(source):
+                            http_evidence.append(f"  - `{p}`: cliente HTTP consume `{name}` en "
+                                                  f"`{c['path']}:{c['line'] + offset}`.")
             config = [f for f in ficheros if re.search(r"config|data-source|main\.ts|module\.ts|\.env|logger", f)]
             if ficheros:
                 filas.append(f"  - `{p}`: usa {pieza} en {len(ficheros)} ficheros"
@@ -1509,6 +1534,9 @@ def tecnica(table, projects: list[str], task: str) -> list[str]:
                          + "; el cambio va en sus ficheros de configuración y variables de entorno, más la infra.")
         out.append(f"- **{pieza}** → {veredicto}")
         out.extend(filas)
+    if http_evidence:
+        out.append("- **Configuración del cliente HTTP (evidencia literal)**")
+        out.extend(list(dict.fromkeys(http_evidence))[:8])
     return out
 
 
@@ -1575,7 +1603,7 @@ def comparacion(table, res: dict, task: str) -> str:
     un microservicio NestJS"). El agente necesita los DOS lados por separado, con su
     código literal, y saber qué concepto NO existe en uno de ellos — no una guía de
     implementación del proyecto con más evidencia."""
-    pp = res.get("por_proyecto") or {}
+    pp = res.get("por_project") or {}
     t = _sin_tildes(task or "").lower()
     nombrados = [p for p in pp if re.search(r"(?<![\w-])" + re.escape(p.lower()) + r"(?![\w-])", t)]
     if len(nombrados) < 2 or not _RX_COMPARAR.search(t):
@@ -1664,8 +1692,86 @@ def migraciones_de(datos: dict, proyectos: list[str], tablas: list[str]) -> list
     return out
 
 
+_EXPIRY_CALL = re.compile(
+    r"\b(?:p?expire(?:at)?|setex|psetex|ttl|expires?At|expires?In|expiration)\b"
+    r"""|['"](?:EXAT|PXAT|EX|PX)['"]""", re.IGNORECASE,
+)
+
+
+def _operation_evidence(res: dict, data: dict, task: str = "") -> list[str]:
+    entries, expirations, expiry_inputs = [], [], []
+    for project in res["orden"]:
+        candidates = res["por_project"][project]
+        indexed = data[project]
+        routes = candidates["rutas"][:8]
+        write_paths = {r["path"] for r in routes if r["verb"] in {"POST", "PUT", "PATCH", "DELETE"}}
+        related = [r for r in indexed.get("rutas", [])
+                   if r["path"] in write_paths and r["verb"] in {"POST", "PUT", "PATCH", "DELETE"}]
+        route_keys = {(r["verb"], r["route"], r["path"]) for r in routes}
+        routes = routes + [r for r in related if (r["verb"], r["route"], r["path"]) not in route_keys][:6]
+        handlers = {handler for route in routes for handler in route["handlers"]}
+        matches = [c for c in candidates["cands"] if c["name"] in handlers]
+        matches += [c for c in indexed.get("metodos", []) if c["name"] in handlers
+                    and any(c["path"].rsplit("/", 1)[0] == path.rsplit("/", 1)[0] for path in write_paths)]
+        if candidates["cands"]:
+            score = candidates["cands"][0]["score"]
+            matches += [c for c in candidates["cands"][:12] if c["score"] >= score * 0.55]
+        for route in routes:
+            entries.append(f"- `{project}` · `{route['verb']} {route['route']}` "
+                           f"→ `{', '.join(dict.fromkeys(route['handlers']))}` · `{route['path']}:{route['line']}`")
+        seen = set()
+        for c in matches:
+            name, path = c["name"], c["path"]
+            if (name, path) in seen or not re.fullmatch(r"\w+", name) or name == c.get("cls"):
+                continue
+            seen.add((name, path))
+            line, body = definicion(indexed, name, path)
+            qualified = f"{c['cls']}.{name}" if c.get("cls") else name
+            ref = f"{path}:{line}" if line else path
+            operations = [f"{item['ops']} → {', '.join(item['tables'])}"
+                          for item in indexed.get("bd", [])
+                          if item["kind"] == "DB_IMPACT" and item["method"] == name and item["path"] == path]
+            detail = "; ".join(operations)
+            if body:
+                detail += " · Cuerpo completo: " + _query_body(project, qualified, path)
+            else:
+                detail += " · **[CUERPO NO INDEXADO]** · Lanzar: " + _query_body(project, qualified, path)
+            entries.append(f"- `{project}` · `{qualified}` · `{ref}` {detail}".rstrip())
+            lines = body.splitlines()
+            guards = [i for i, source in enumerate(lines)
+                      if re.search(r"\bif\b", source)
+                      and re.search(r"\b(?:throw|raise)\b", " ".join(lines[i:i + 3]))][:2]
+            for i in guards:
+                entries.append(f"  - Restricción literal · `{path}:{line + i}` · `{lines[i].strip()}`")
+            for offset, source in enumerate(lines):
+                if _EXPIRY_CALL.search(source):
+                    expirations.append(f"- `{project}` · `{path}:{line + offset}` · `{source.strip()}`")
+        if re.search(r"\b(?:ttl|expir\w*|caduc\w*)\b", task, re.IGNORECASE):
+            for chunk in indexed.get("codigo", []):
+                for offset, source in enumerate(chunk["body"].splitlines()):
+                    if re.search(r"\b(?:endDate|endsAt|expiresAt|expirationDate)\??\s*:\s*(?:Date|datetime)\b", source):
+                        if any(term.lower() in chunk["path"].lower()
+                               for terms in res.get("terms", {}).values() for term in terms if len(term) >= 4):
+                            expiry_inputs.append(f"- `{project}` · `{chunk['path']}:{chunk['line'] + offset}` "
+                                                 f"· `{source.strip()}`")
+    ttl = "\n".join(dict.fromkeys(expirations)) or "NO_DATA: no se recuperó evidencia directa de expiración."
+    if expiry_inputs:
+        ttl += ("\n\nFechas indexadas para calcular el TTL solicitado; verifica cuál corresponde al contador:\n"
+                + "\n".join(list(dict.fromkeys(expiry_inputs))[:8]))
+    return [
+        "## Puntos de entrada alternativos y operaciones por proyecto\n\n"
+        + ("\n".join(dict.fromkeys(entries)) or "NO_DATA: no se recuperaron operaciones para este alcance."),
+        "## Expiración y TTL\n\n" + ttl,
+    ]
+
+
+def _query_body(project: str, qualified: str, path: str) -> str:
+    query = json.dumps(f"show me the snippet of {qualified} in {path}")
+    return f'`search_novus_knowledge({query}, type_filter="code", projects=[{json.dumps(project)}])`'
+
+
 def secciones(table, res: dict, primary: str, projects: list[str], task: str) -> str:
-    pp = res.get("por_proyecto") or {}
+    pp = res.get("por_project") or {}
     if not pp:
         return ""
     out: list[str] = []
@@ -1770,6 +1876,9 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
         out.append("## 🗄️ Esquema actual de las tablas de la tarea (entidades, literal)\n\n"
                    + "\n".join(dict.fromkeys(esq[:10] + notas)))
 
+    if not cmp_:
+        out.extend(_operation_evidence(res, datos, task))
+
     # 3. Código vs configuración vs infra (H20/H21)
     tec = tecnica(table, projects, task)
     if tec:
@@ -1819,12 +1928,14 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
             ruta, ini = r.rsplit(":", 1)
             ini = int(ini) if ini.isdigit() else 1
             txt = "\n".join(lineas[:tope]) + (
-                f"\n// … RECORTADO: faltan las líneas {ini + tope}-{ini + len(lineas) - 1} ({ruta}). Antes de dar "
-                "algo por inexistente en este símbolo, lee ese tramo exacto." if len(lineas) > tope else "")
+                f"\n// … RECORTADO: faltan las líneas {ini + tope}-{ini + len(lineas) - 1} ({ruta})."
+                if len(lineas) > tope else "")
+            follow_up = ("\nLanzar: " + _query_body(c["project"], c["name"], ruta)
+                         if len(lineas) > tope else "")
             # `r` es "path:línea": endswith(".php") nunca casaba y todo salía como ```ts.
             ext = ("php" if ".php:" in r else "python" if ".py:" in r else "vue" if ".vue:" in r
                    else "tsx" if ".tsx:" in r else "ts")
-            bloques.append(f"`{r}` — `{c['name']}` ({c['project']})\n```{ext}\n{txt}\n```")
+            bloques.append(f"`{r}` — `{c['name']}` ({c['project']})\n```{ext}\n{txt}\n```{follow_up}")
         out.append("## 📄 Cuerpos literales de los puntos de cambio (del índice, byte a byte)\n\n" + "\n\n".join(bloques))
 
     # 6. Reglas del proyecto por mayoría (H17)
@@ -1834,7 +1945,10 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
             out.append(f"## ✍️ Cómo nombrar lo que crees en `{primary}` (patrón medido en su propio código)\n\n"
                        + "\n".join(nombres)
                        + "\n- Cada método nuevo sigue este patrón; `review_change` lo comprueba y señala el que no.")
-        reglas = [r for r in convenciones_por_mayoria(datos[primary]) if r not in nombres]
+        reglas = [r for r in conventions_por_mayoria(datos[primary]) if r not in nombres]
+        test_convention = re.search(r"(?m)^TESTS: .+$", datos[primary].get("conv") or "")
+        if test_convention:
+            reglas.append(f"- {test_convention.group()}")
         if reglas:
             out.append(f"## 📏 Reglas de `{primary}` (medidas sobre todo el proyecto: la mayoría manda)\n\n"
                        + "\n".join(reglas))
@@ -1891,7 +2005,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
     serv = [t for p, t in fuentes.items() if ".service." in p]
     serv_sin_q = sum(1 for t in serv if not re.search(r"createQueryBuilder|\.query\(", t))
     repo_rule = serv and serv_sin_q * 3 >= len(serv) * 2
-    pats = patrones_del_proyecto(d)["metodos"]
+    pats = patrones_del_project(d)["metodos"]
     existentes = {m["name"] for m in d.get("metodos", [])}
     conocidos = {c["path"] for c in d.get("codigo", [])}
     tablas_existentes = {t for b in d.get("bd", []) if b["kind"] == "DB_SCHEMA" for t in b["tables"]}
@@ -1915,7 +2029,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
         for ln, clave, otra in campos_repetidos(texto):
             hallazgos.append(f"- ❌ `{rel}:{ln}` `{clave}` repite el valor de `{otra}` en el mismo objeto: un dato, "
                              "un campo. Quita el duplicado y usa el nombre que ya existe (o uno solo nuevo).")
-        P = patrones_del_proyecto(d)
+        P = patrones_del_project(d)
         if rel not in conocidos:
             for f in _naming.revisar_fichero(rel, P["ficheros"]):
                 hallazgos.append(f"- ❌ {f}")
@@ -1965,8 +2079,8 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
                 hallazgos.append(f"- 🧪 `{rel}` tiene tests ({', '.join(f'`{x}`' for x in specs[:2])}) y no se tocaron: "
                                  "actualízalos para cubrir el cambio.")
     try:
-        import memory as _mem
-        hallazgos += _mem.aviso_ficheros(project, list(archivos))
+        import novus_memory as _mem
+        hallazgos += _mem.files_warning(project, list(archivos))
     except Exception:
         pass  # without Engram there is nothing remembered about these files
     return hallazgos or ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]

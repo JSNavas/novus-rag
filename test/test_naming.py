@@ -99,7 +99,7 @@ def test_python_only_counts_def_not_code_inside_strings():
 
 
 def test_words_shared_by_both_languages_do_not_decide():
-    assert n.idioma_palabras("notebook_id") != "es"
-    assert n.idioma_palabras("template_id") != "es"
-    assert n.idioma_palabras("cliente_id") == "es"
-    assert n.idioma_palabras("created_at") == "en"
+    assert n.language_words("notebook_id") != "es"
+    assert n.language_words("template_id") != "es"
+    assert n.language_words("cliente_id") == "es"
+    assert n.language_words("created_at") == "en"

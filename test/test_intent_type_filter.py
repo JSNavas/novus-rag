@@ -89,28 +89,28 @@ def test_fastpath_conventions_no_secuestra_un_type_filter_explicito():
     """El caso real medido: query con la palabra `stack` + type_filter='code'
     devolvia CONVENTIONS FAST (el catalogo del proyecto) en vez del codigo,
     saltandose el summarizer entero."""
-    assert m._quiere_conventions("show the stack of InvoiceController",
+    assert m._wants_conventions("show the stack of InvoiceController",
                                  intent="snippets", resolved_type="code") is False
 
 
 def test_fastpath_conventions_salta_cuando_de_verdad_se_piden():
-    assert m._quiere_conventions("conventions of the project",
+    assert m._wants_conventions("conventions of the project",
                                  intent="conventions", resolved_type="conventions")
     # type_filter explicito sin keyword
-    assert m._quiere_conventions("InvoiceController",
+    assert m._wants_conventions("InvoiceController",
                                  intent="conventions", resolved_type="conventions")
     # resolved_type manda aunque el intent sea otro (auto-deteccion de tipo)
-    assert m._quiere_conventions("x", intent="snippets", resolved_type="conventions")
+    assert m._wants_conventions("x", intent="snippets", resolved_type="conventions")
 
 
 def test_fastpath_conventions_por_keyword_solo_sin_intent():
     """intent=None es el camino legacy (multi/analyze_feature): ahi la keyword
     sigue siendo la unica senal disponible."""
-    assert m._quiere_conventions("naming and stack", intent=None, resolved_type=None)
-    assert m._quiere_conventions("InvoiceController", intent=None, resolved_type=None) is False
+    assert m._wants_conventions("naming and stack", intent=None, resolved_type=None)
+    assert m._wants_conventions("InvoiceController", intent=None, resolved_type=None) is False
 
 
 def test_fastpath_conventions_no_salta_con_otro_intent_declarado():
     for intent in ("snippets", "tables", "deps", "architecture", "business", "gaps"):
-        assert m._quiere_conventions("stack naming variables", intent=intent,
+        assert m._wants_conventions("stack naming variables", intent=intent,
                                      resolved_type="code") is False, intent

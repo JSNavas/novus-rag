@@ -255,7 +255,7 @@ _ES_EN = [
     ("## ✍️ Convenciones del usuario (mandan)", "## ✍️ The user's conventions (they win)"),
     ("## 🔗 Relaciones entre proyectos", "## 🔗 Relations between projects"),
     ("_Sin memoria para `", "_No memory for `"), ("se guarda con `remember`._", "is saved with `remember`._"),
-    (". Lo que el usuario decida (tareas, aplazamientos, convenciones, relaciones entre proyectos) ",
+    (". Lo que el usuario decida (tareas, aplazamientos, conventions, relaciones entre proyectos) ",
      ". What the user decides (tasks, postponements, conventions, relations between projects) "),
     ("🧠 Guardado en la memoria de `", "🧠 Saved in the memory of `"), ("⚠️ No se guardó: ", "⚠️ Not saved: "),
     ("⚠️ Engram no está instalado: no hay memoria entre chats. ", "⚠️ Engram is not installed: there is no memory between chats. "),
@@ -264,7 +264,7 @@ _ES_EN = [
     ("⛔ CONFIRMAR CON EL USUARIO ANTES DE EMPEZAR (ver la memoria del proyecto) — ", "⛔ CONFIRM WITH THE USER BEFORE STARTING (see the project memory) — "),
     (" (convención del usuario)", " (the user's convention)"), ("(convención del usuario)", "(the user's convention)"),
     ("convención del usuario", "the user's convention"),
-    ("🧠 Olvidado de la memoria de `", "🧠 Forgotten from the memory of `"), ("⚠️ No se pudo olvidar: ", "⚠️ Could not forget: "),
+    ("🧠 Olvidado de la memoria de `", "🧠 Forgotten from the memory of `"), ("⚠️ No se pudo forget: ", "⚠️ Could not forget: "),
     ("⚠️ No hay nada en la memoria de `", "⚠️ There is nothing in the memory of `"), ("` que se parezca a (", "` that resembles ("),
     ("🧠 NOVUS RAG — revisión de ", "🧠 NOVUS RAG — review of "), (" fichero(s))", " file(s))"),
     ("✅ OK: compilador y patrones del proyecto.", "✅ OK: compiler and the project's patterns."),
@@ -331,7 +331,7 @@ def traducir(texto: str, idioma: str) -> str:
 _PROFUNDIDAD = contextvars.ContextVar("novus_i18n_profundidad", default=0)
 
 
-def en_idioma(fn):
+def in_language(fn):
     """Decorador para herramientas async que devuelven texto: traduce al final según la config.
 
     Solo traduce la llamada MÁS externa: una tool que llama a otra (analyze_implementation_task →
@@ -402,7 +402,7 @@ CLI_ES_EN = [
     ("Autodetectados directorios de codigo fuera de la plantilla del stack:", "Auto-detected code directories outside the stack template:"),
     ("Detectando firma tecnológica del proyecto...", "Detecting the project's tech stack..."),
     ("Falta configurar: ", "Not configured yet: "), (" y embeddings", " and embeddings"),
-    ("Ejecuta `novus-rag init` para elegir proveedor y guardar la clave (en ", "Run `novus-rag init` to pick a provider and save the key (in "),
+    ("Ejecuta `novus-rag init` para elegir proveedor y save la clave (en ", "Run `novus-rag init` to pick a provider and save the key (in "),
     ("Estructura: ", "Structure: "), ("sin package.json identificable", "no identifiable package.json"), (" Detectado", " detected"), ("Empaquetando lógica vital (Inclusión Forzada): ", "Packing (forced includes): "),
     ("Firma desconocida o proyecto vacío. Aplicando Fallback total...", "Unknown stack or empty project. Packing the whole repo..."),
     ("(sin plantilla de stack: fallback total)", "(no stack template: whole repo)"), ("(todo el repo menos las exclusiones)", "(whole repo minus exclusions)"),

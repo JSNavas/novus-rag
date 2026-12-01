@@ -201,13 +201,13 @@ fichero:
 
 ```bash
 export NOVUS_LLM_PROVIDER="opencode"
-export NOVUS_LLM_MODEL="opencode_go/beam-free"                     # principal
-export NOVUS_LLM_FALLBACK_MODELS="opencode_go/deepseek-v4.1-flash" # separados por coma, hasta 5
+export NOVUS_LLM_MODEL="opencode_go/hy4-flash"                      # principal
+export NOVUS_LLM_FALLBACK_MODELS="opencode_go/deepseek-v4.1-flash,opencode_go/glm-5.3-flash,opencode_go/gpt-6-luna"
 export NOVUS_LLM_PRIMARY_TIMEOUT="60"                               # por intento
 ```
 
 **Orden de respaldo: modelo × clave.** Con 2 cuentas:
-`beam-free#1 → beam-free#2 → deepseek-v4.1-flash#1 → deepseek-v4.1-flash#2`. Cada intento tiene su
+`hy4-flash#1 → hy4-flash#2 → deepseek-v4.1-flash#1 → deepseek-v4.1-flash#2 → glm#1… → luna#1…`. Cada intento tiene su
 plazo y la primera respuesta válida se devuelve en cuanto llega. Según el error, esa clave/modelo
 queda en pausa:
 
@@ -222,16 +222,18 @@ queda en pausa:
 (`NOVUS_OPENCODE_MAX_PARALLEL`). Con 24, la cuenta frenaba la ráfaga con 429 de ritmo y el sync
 abortaba.
 
-**Coste.** `beam-free` es gratuito; `deepseek-v4.1-flash` descuenta de la cuota de tu plan. Por eso
-beam-free va primero: mientras alguna cuenta lo sirva, no se gasta cuota.
+**Coste.** `hy4-flash`, `deepseek-v4.1-flash`, `glm-5.3-flash` y `gpt-6-luna` se facturan por token;
+`beam-free` fue deprecado por OpenCode (HTTP 410, usa `beam-contributor` activando el ajuste de
+datos de entrenamiento). El primario es `hy4-flash` porque fue el que respondió de forma consistente
+en el benchmark de planificadores.
 
 **Qué cuenta y modelo responden.** Cada salto de la cadena queda en el log (por stderr):
 
 ```
-⚠️ LLM opencode:beam-free#1 not available in time; using opencode:beam-free#2.
+⚠️ LLM opencode:hy4-flash#1 not available in time; using opencode:hy4-flash#2.
 ```
 
-`#N` es el número de la clave. Sin ninguna línea así, responde el primer eslabón (beam-free con la
+`#N` es el número de la clave. Sin ninguna línea así, responde el primer eslabón (hy4-flash con la
 clave 1). Para contarlo en un sync: `grep -o "using opencode:[^ ]*" <log> | sort | uniq -c`.
 
 **Si fallan todas las cuentas**, el error dice por qué, cuenta por cuenta, y sugiere añadir otra

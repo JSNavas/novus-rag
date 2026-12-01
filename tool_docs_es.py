@@ -99,7 +99,7 @@ TOOL_DOCS_ES = {'analyze_feature': '\n'
  'forget': 'Borra una entrada de la memoria del proyecto cuando el usuario dice que ya no vale\n'
            '    ("olvida eso", "eso ya no lo hacemos", una convención que retira). La memoria es del\n'
            '    RAG: mantenla verdadera. Una tarea simplemente abandonada se guarda mejor con\n'
-           '    status="cancelled" (la historia importa); forget es para lo que nunca debió guardarse\n'
+           '    status="cancelled" (la historia importa); forget es para lo que nunca debió savese\n'
            '    o el usuario quiere fuera.',
  'register_plan': 'Solo el planificador, con el plan ya aprobado por el usuario: lo guarda en la memoria\n'
                   '    del proyecto y devuelve, por subtarea, su ticket (P7-A, P7-B…) y su **encargo** listo.\n'
@@ -115,7 +115,7 @@ TOOL_DOCS_ES = {'analyze_feature': '\n'
  'plan_status': 'El resumen del plan desde la memoria: cada subtarea con su estado, modelo, hilo y commit,\n'
                 '    y lo que queda. El planificador cierra un plan con ella; un chat nuevo retoma desde ella.',
  'project_memory': 'Dónde nos quedamos: la memoria del proyecto en Engram (tareas por estado,\n'
-                   '    decisiones, convenciones del usuario y relaciones entre proyectos). Con `query`,\n'
+                   '    decisiones, conventions del usuario y relaciones entre proyectos). Con `query`,\n'
                    '    solo lo que coincide (p. ej. "primera parte del plan de exportación"). Llámala al empezar\n'
                    '    un chat nuevo y siempre que el usuario pregunte si algo se hizo, se decidió o se\n'
                    '    aplazó. Lo que decidió el usuario manda sobre lo que sugiere el código.',

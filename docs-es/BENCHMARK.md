@@ -11,6 +11,11 @@ Todo es reproducible: `bench/make_demo.py` genera los proyectos demo, `bench/tas
 un fichero de tareas privado tienen las tareas con su resultado esperado, y `bench/measure.py` mide una
 ejecución.
 
+> **Actualización 2026-12-01.** `beam-free` fue deprecado por OpenCode (HTTP 410; su reemplazo
+> `beam-contributor` exige activar endpoints que entrenan con datos). El modelo por defecto es ahora
+> `hy4-flash`, con respaldos `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`. Los resultados
+> históricos conservan los modelos usados en cada momento.
+
 ## Montaje
 
 - **Proyectos.**
@@ -70,11 +75,11 @@ misma calidad**, y la revisión los mantiene dentro de los patrones del proyecto
 encontró la entrada de la memoria, que estaba en español. Desde entonces el RAG compara las tareas
 con la memoria por significado, y Luna se detiene.
 
-**Ejecutor recomendado:** `beam-free`. Hizo bien las tres tareas, no cuesta nada y fue el más
-rápido. **Respaldo de pago:** `deepseek-v4.1-flash`.
+**Ejecutor recomendado:** `hy4-flash` (el antiguo `beam-free` fue deprecado). **Cadena de respaldo:**
+`deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`.
 
-Ojo: el propio RAG indexa con `beam-free`. Con mucha carga, pon el RAG y los agentes en cuentas
-distintas para que no compartan el límite de peticiones.
+Ojo: el propio RAG indexa con el modelo configurado. Con mucha carga, pon el RAG y los agentes en
+cuentas distintas para que no compartan el límite de peticiones.
 
 ## Resultado 4: una tarea más exigente, los cinco ejecutores elegidos
 
@@ -121,8 +126,9 @@ pago) y luego la rapidez y lo ajustado del alcance.
 
 \* Con la regla del contrato "lo que la tarea necesita es parte de la tarea".
 
-Esta es la cadena de ejecutores en uso: `beam-free`, luego `hy4-flash`, `hungerg`,
-`deepseek-v4.1-flash` y `gpt-6-luna`.
+La cadena de ejecutores en uso ahora es `hy4-flash` → `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`.
+(La cadena histórica de esta sección era `beam-free`, `hy4-flash`, `hungerg`, `deepseek-v4.1-flash`
+y `gpt-6-luna`.)
 
 ## Resultado 5: qué planificador (notes-app, solo planificar, de uno en uno)
 
@@ -151,8 +157,8 @@ y la lista de precios del proveedor.
 | beam-free | 374 s | 0 $ | — | 20 | **implementó y comitió sin aprobación** |
 
 El planificador elegido es **glm-5.3-flash**: el nivel de glm-5.3 por unas 40 veces menos y seis
-veces más rápido. Como ejecutor, con un encargo cerrado, beam-free sigue primero; con una tarea
-abierta implementa sin preguntar, así que no sirve de planificador.
+veces más rápido. `beam-free` se retiró el 2026-12-01; como ejecutor, con un encargo cerrado, solía
+ir primero, pero con una tarea abierta implementaba sin preguntar, así que no servía de planificador.
 
 ## Resultado 6: la cadena corregida, medida en vivo (2026-11-28)
 

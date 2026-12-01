@@ -356,7 +356,10 @@ def _imprimir_estado_indexacion(estado: dict, *, viva: bool) -> None:
     struct = pillar.get("structural", {}).get("status", "unknown")
     res = pillar.get("summaries", {})
     print(f"  🧱 Structural (AST, schema, business): {struct}")
-    print(f"  📝 Summaries: {res.get('done', '?')}/{res.get('total', '?')} — {res.get('status', 'unknown')}")
+    if "done" in res or "total" in res:
+        print(f"  📝 Summaries: {res.get('done', '?')}/{res.get('total', '?')} — {res.get('status', 'unknown')}")
+    else:
+        print(f"  📝 Summaries: {res.get('status', 'unknown')}")
     print(f"  🕸️  Graph: {pillar.get('graph', {}).get('status', 'unknown')}")
     print(f"  📐 Conventions: {pillar.get('conventions', {}).get('status', 'unknown')}")
     pid = estado.get("pid")

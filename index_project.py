@@ -6287,7 +6287,8 @@ async def index_project():
                     _spawn_llm_continuation()
                 else:
                     write_index_state(project_name, branch, phase="done",
-                                      pillars={"summaries": {"status": "done"},
+                                      pillars={"structural": {"status": "done"},
+                                               "summaries": {"status": "done"},
                                                "graph": {"status": "done"},
                                                "conventions": {"status": "done"}},
                                       pid=None, commit_sha=_COMMIT_SHA)

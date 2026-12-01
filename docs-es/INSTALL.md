@@ -331,8 +331,8 @@ Comparten la forma `mcpServers`; solo cambia el fichero:
 ### Varias cuentas del mismo agente
 
 Dos cuentas de un agente (dos cuentas de OpenCode, dos perfiles de Claude o de Codex) suelen
-correr con **otro `HOME`** o carpeta de config, por ejemplo `~/.local/share/opencode-2`. De ahí
-salen dos cosas:
+correr con **otro `HOME`** o carpeta de config, por ejemplo la que ya use tu segunda cuenta
+(`<account-config-dir>`). De ahí salen dos cosas:
 
 1. **Cada cuenta tiene su propio config**: registra el MCP en cada cuenta, dentro del `HOME` de esa
    cuenta (en OpenCode: `HOME=<ese home> opencode mcp add --global …`).
@@ -341,7 +341,7 @@ salen dos cosas:
    servidor. `novus-rag mcp-config <cliente> --home <ese home>` lo imprime ya puesto:
 
 ```bash
-novus-rag mcp-config opencode --home ~/.local/share/opencode-2
+novus-rag mcp-config opencode --home <account-config-dir>
 # opencode mcp add --global --env HOME=$HOME novus-rag -- PY -u SRV
 ```
 

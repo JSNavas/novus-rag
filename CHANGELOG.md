@@ -60,6 +60,11 @@ All notable changes to this project are documented here. The format follows
   STACKS, Engram's optional MCP in its flow diagram, ROADMAP's language item, billed OpenCode models
   in ORCHESTRATION, the Spanish COMPARATIVE link and the illustrative build fingerprint.
 
+## [11.9.183] — 2026-12-01
+
+- Make the test layout explicit: `testpaths = ["test"]` in `pyproject.toml`. All project tests live
+  in `test/`; pytest no longer depends on discovery defaults.
+
 ## [1.0.0] — Planned
 
 First public release.

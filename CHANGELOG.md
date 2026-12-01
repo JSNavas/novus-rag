@@ -42,6 +42,11 @@ All notable changes to this project are documented here. The format follows
   that was queued without a runner and cancelled after ~15 minutes; macOS 3.13 and Ubuntu
   3.13/3.14 remain covered.
 
+## [11.9.180] — 2026-12-01
+
+- Add the missing progressive-indexing paragraph to the Spanish INSTALL; EN/ES parity is back to
+  equal sections and code blocks in every docs pair.
+
 ## [1.0.0] — Planned
 
 First public release.

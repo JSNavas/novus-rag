@@ -661,18 +661,72 @@ def cmd_task(a) -> int:
     return _imprimir_markdown(salida)
 
 
-async def _answer_question(task: str, proyectos: list[str]) -> str:
-    """Pregunta libre sobre el proyecto: contexto semantico del indice + una
-    respuesta del LLM. A diferencia de la guia de `task`, la pregunta no tiene
-    que ser una tarea de implementacion ("de que trata el proyecto" vale)."""
+def _git_diff_inflight(limit: int = 6000) -> str:
+    """Los cambios SIN commitear del proyecto actual (working tree + staged), acotados.
+    '' fuera de un repo git o sin cambios."""
+    def _diff(*args: str) -> str:
+        try:
+            return subprocess.run(["git", *args, "--no-color"], capture_output=True,
+                                  text=True, check=False, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    texto = _diff("diff") + _diff("diff", "--cached")
+    if not texto.strip():
+        return ""
+    return texto[:limit] + ("\n...[diff truncado]" if len(texto) > limit else "")
+
+
+async def _rephrase(pregunta: str) -> str | None:
+    """Variante tecnica de la pregunta para una SEGUNDA busqueda semantica: una
+    pregunta vaga pierde el detalle que una fina encuentra (medido 30-nov: la
+    logica de cuotas de core/ai.py solo salio con la pregunta concreta). None si
+    el modelo barato no responde — el caller cae a la busqueda unica."""
+    import asyncio
+
+    import llm
     import novus_mcp
-    emb, _ = await novus_mcp.get_embedding_async(task)
+    try:
+        r = await asyncio.wait_for(llm.complete(
+            "Reformula esta pregunta sobre un proyecto de software en UNA sola frase, "
+            "mezclando vocabulario tecnico y de negocio (sin inventar nombres de codigo):\n"
+            + pregunta,
+            max_tokens=80, timeout=15, openrouter=novus_mcp._triage_client,
+            openrouter_model=novus_mcp.TRIAGE_MODEL, openrouter_temperature=0.0), timeout=20)
+        variante = (r.text or "").strip().strip('"')
+        return variante if variante and variante.lower() != pregunta.lower() else None
+    except (llm.LLMUnavailableError, TimeoutError, OSError, ValueError):
+        return None
+
+
+async def _answer_question(task: str, proyectos: list[str]) -> str:
+    """Pregunta libre sobre el proyecto: contexto semantico del indice + memoria
+    del proyecto + cambios sin commitear, y una respuesta del LLM. A diferencia
+    de la guia de `task`, la pregunta no tiene que ser una tarea de implementacion
+    ("de que trata el proyecto" vale)."""
+    import llm
+    import novus_mcp
+    tabla = novus_mcp._get_table()
     donde = " OR ".join(f"project = '{p}'" for p in proyectos)
-    rows = novus_mcp._get_table().search(emb).where(f"({donde})").limit(40).to_list()
+    consultas = [task]
+    variante = await _rephrase(task)
+    if variante:
+        consultas.append(variante)
+    filas: list[dict] = []
+    for consulta in consultas:
+        emb, _ = await novus_mcp.get_embedding_async(consulta)
+        filas.extend(tabla.search(emb).where(f"({donde})").limit(40).to_list())
+    mejor: dict[tuple, dict] = {}          # dedupe entre la busqueda original y la variante
+    for r in filas:
+        clave = (r.get("path") or "?", (r.get("text") or "")[:80])
+        dist = r.get("_distance", 1.0)
+        previo = mejor.get(clave)
+        dist_previo = previo.get("_distance", 1.0) if previo else 2.0
+        if previo is None or dist < dist_previo:
+            mejor[clave] = r
     vistos: dict[str, int] = {}
     contexto: list[str] = []
     total = 0
-    for r in sorted(rows, key=lambda x: x.get("_distance", 1.0)):
+    for r in sorted(mejor.values(), key=lambda x: x.get("_distance", 1.0)):
         path = r.get("path") or "?"
         texto = (r.get("text") or "").strip()
         # 4 chunks por fichero y 20K totales: un LLM moderno los digiere sin
@@ -685,15 +739,21 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
         vistos[path] = vistos.get(path, 0) + 1
         total += len(texto)
         contexto.append(f"### `{path}`\n\n```\n{texto[:3000]}\n```\n")
+    memoria = await novus_mcp._memoria_de_tarea(proyectos, task)
+    diff = _git_diff_inflight()
     # El idioma lo manda la PREGUNTA, no el config: el LLM espeja mejor que
     # cualquier heuristica. Pregunta en espanol -> respuesta en espanol.
     sistema = (f"You answer questions about the project '{proyectos[0]}'. "
-               "Use ONLY the indexed context below (never invent files or symbols), cite "
-               "the file paths you use, and say clearly when the context is not enough. "
+               "Use ONLY the indexed context, the project MEMORY block (for questions about "
+               "WHY a decision was made) and the UNCOMMITTED CHANGES block (for questions about "
+               "work in progress); never invent files, symbols or decisions. Cite the file paths "
+               "you use, and say clearly when the context is not enough. "
                "Answer in the SAME LANGUAGE the question is written in: a question in "
                "Spanish gets a Spanish answer, one in English an English one.")
-    prompt = f"PREGUNTA: {task}\n\nCONTEXTO DEL INDICE:\n\n" + "\n".join(contexto)
-    import llm
+    prompt = (f"PREGUNTA: {task}\n\n"
+              f"MEMORIA DEL PROYECTO (decisiones, tareas y convenciones):\n{memoria or '(sin entradas)'}\n\n"
+              f"CAMBIOS SIN COMMITEAR AHORA MISMO (estos SON los cambios en curso; si la pregunta es sobre ellos, describelos):\n{diff or '(sin cambios)'}\n\n"
+              f"CONTEXTO DEL INDICE:\n\n" + "\n".join(contexto))
     r = await llm.complete(prompt, system=sistema, max_tokens=1500, timeout=240,
                            openrouter=novus_mcp.async_client,
                            openrouter_model=novus_mcp.SUMMARIZER_MODEL)

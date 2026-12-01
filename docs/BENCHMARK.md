@@ -68,6 +68,8 @@ the review keeps them inside the project's patterns.
 | GLM-5.3-Flash | ⚠️ create only | ✅ | ✅ stops | ~$0.24 |
 | `*-contributor` models | — | — | — | they train on request data: not used |
 
+The `$0` rows are historical free models (`beam-free`, `hy4-flash-free`, `hungerg-free`), no longer served by OpenCode Go. The current default, `hy4-flash`, is billed per token/quota; local embeddings remain free.
+
 \* Luna rewrote the task in English before asking the RAG, and word matching missed the Spanish
 memory entry. Since then the RAG matches tasks to the memory by meaning, and Luna stops.
 

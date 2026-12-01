@@ -126,7 +126,8 @@ convierte en un chunk `business_rule` con su ruta de títulos: `BUSINESS_RULE: [
 ## 🚀 Pipeline de indexado (`index_project.py`)
 
 ```
-repomix-output.xml → parseo de las etiquetas <file>
+pack nativo (`novus_pack.pack_files`) → lista de ficheros en memoria
+  → (fallback) repomix-output.xml → parseo de las etiquetas <file>
   → should_ignore? (node_modules, dist, .spec.ts, vendor, test/, …)
   → resumen corto del LLM por fichero (intent + convenciones observadas)
   → chunks AST con tree-sitter
@@ -138,7 +139,7 @@ repomix-output.xml → parseo de las etiquetas <file>
   → upsert en LanceDB por path + proyecto
   → Pilar 5: index_conventions() — un chunk por proyecto
   → Pilar 6: index_business_rules() — documentos de reglas de negocio en docs/
-  → AUTO-PATCH: indexa los ficheros del disco que repomix no trajo
+  → AUTO-PATCH: indexa los ficheros del disco que el pack no trajo
   → índice full-text regenerado
 ```
 

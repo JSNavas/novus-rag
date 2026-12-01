@@ -88,7 +88,7 @@ From then on the hook recognizes the project.
 | You committed straight to the indexed branch | `novus-rag update` (or `sync` if you moved files) |
 | You want continuous freshness while editing | `novus-rag watch` (optional) |
 | You changed the extractor of ONE language (e.g. PHP) | `novus-rag relang php` from the project folder: reprocesses only those indexed files (156 PHP files in ~7 min vs ~86 min for a full sync). Never touches the graph or conventions |
-| You upgraded repomix | `./venv_v9/bin/python -m pytest test/test_repomix_contract.py` **before** trusting the index |
+| You still use the Repomix fallback and upgraded it | `~/.novus-rag/venv_v9/bin/python -m pytest test/test_repomix_contract.py` **before** trusting the index (the native packer is the default) |
 
 ### Before accepting a change (no regressions)
 
@@ -116,11 +116,11 @@ See also the [command reference](COMMANDS.md).
 | `novus-rag sync` | **Full sync**: cleans artifacts, extracts the graph, packs and re-indexes everything, per `project::branch`. Does **not** write `CLAUDE.md`: the contract is delivered by the MCP. |
 | `novus-rag update` | **Incremental**: compares the disk hash with LanceDB's `file_hash` and indexes ONLY what changed; removes from the index what no longer exists on disk. Same exclusions as the sync. Needs an initial sync. |
 | `novus-rag watch` | Incremental in a loop with debounce (`--debounce`, `--intervalo`, `--once`); watches exactly what the indexer indexes. |
-| `novus-rag clean` | Removes local artifacts (`repomix-output.xml`, `graph.json`, `.graphify_analysis.json`). Does **not** touch `graphify-out/` (the graph's AST cache). |
+| `novus-rag clean` | Removes local artifacts (`repomix-output.xml` — legacy —, `graph.json`, `.graphify_analysis.json`). Does **not** touch `graphify-out/` (the graph's AST cache). |
 | `novus-rag clean-cache` | **Caches only** for the active embeddings route (indexer and MCP embeddings, summarizer, cached implementation guides, hashes, log). Stops the MCP. **The index is untouched: no re-indexing needed.** |
 | `novus-rag clean-db --yes` | **Destructive**: deletes the **active** database (the one in `novus-rag status`) and its caches; you must re-index everything afterwards. Without `--yes` it only warns. |
 | `novus-rag restart [--cliente PID]` | Stops the MCP; it restarts on the next query. With `--cliente`, only the one of that session. |
-| `novus-rag stats` | Lines and tokens of the current `repomix-output.xml`. |
+| `novus-rag stats` | Files and estimated tokens of the current native pack. |
 
 **`clean-cache` vs `clean-db`:** use `clean-cache` to free space or force fresh answers **without
 losing the index**. Use `clean-db --yes` only to throw the whole active database away. Switching

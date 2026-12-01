@@ -128,7 +128,8 @@ simply skipped. A `B-LOGIC.md` at the root is still read. Each `##/###/####` sec
 ## 🚀 Indexing pipeline (`index_project.py`)
 
 ```
-repomix-output.xml → parse <file> tags
+native pack (`novus_pack.pack_files`) → file list in memory
+  → (fallback) repomix-output.xml → parse <file> tags
   → should_ignore? (node_modules, dist, .spec.ts, vendor, test/, …)
   → short LLM summary per file (intent + observed conventions)
   → AST chunks via tree-sitter
@@ -140,7 +141,7 @@ repomix-output.xml → parse <file> tags
   → upsert into LanceDB by path + project
   → Pillar 5: index_conventions() — one chunk per project
   → Pillar 6: index_business_rules() — business-rule docs in docs/
-  → AUTO-PATCH: indexes files on disk that repomix missed
+  → AUTO-PATCH: indexes files on disk that the pack missed
   → full-text index rebuilt
 ```
 

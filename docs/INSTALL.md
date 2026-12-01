@@ -8,15 +8,16 @@ post-install verification with troubleshooting.
 ## Requirements
 
 - **Python is managed by `install.sh`**: it uses [`uv`](https://docs.astral.sh/uv/) to install
-  Python 3.12 automatically, even when your system ships 3.13+. No manual Python install is
+  Python 3.13 automatically, even when your system ships 3.11/3.12. No manual Python install is
   needed.
-- **Node.js 18+**, for Repomix (the packer).
+- **Node.js 18+** (optional), only for Repomix, the legacy XML fallback and contract oracle; the default packer is native Python.
 - **`git`**, to detect the current branch and its commit.
 - **Ollama** with `nomic-embed-text`, for the free local embeddings (`ollama pull nomic-embed-text`).
   Not needed if you choose cloud embeddings.
-- **`ruff`** (optional), the Python checker used by `review_change`
-  (`brew install ruff` or `pipx install ruff`). It must be on the global PATH: without it, `.py`
-  files pass `review_change` **without being analyzed** (`VERIFY_SKIP`).
+- **`ruff`** (optional but recommended), the Python checker used by `review_change`
+  (`brew install ruff` or `pipx install ruff`). If it is missing, `review_change` tries **`mypy`**;
+  with neither, `.py` files pass **without being analyzed** (`VERIFY_SKIP`). Both must be on the
+  global PATH.
 - No Docker, no Postgres, no Redis: everything else runs embedded.
 
 ## Setup
@@ -41,7 +42,7 @@ git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh
 ```
 
-`install.sh` creates the venvs under `~/.novus-rag` (Python 3.12 via `uv`), installs
+`install.sh` creates the venvs under `~/.novus-rag` (Python 3.13 via `uv`), installs
 `requirements.txt`, and `graphify` in its own venv
 (`~/.novus-rag/.graphify-venv/`), links `novus-rag` into `~/.local/bin` and runs
 `novus-rag init`, an **interactive wizard** that asks for language, LLM provider, keys, embeddings,
@@ -98,6 +99,8 @@ What do you use for models?
 | Claude | `claude-haiku-5-5` through your local endpoint (Clauxy, FCC…) or the Anthropic API | local `nomic-embed-text` (Anthropic has no embeddings) or `text-embedding-3-small` via OpenRouter |
 | OpenAI / Codex | `gpt-6-luna` through your local endpoint or the OpenAI API | local `nomic-embed-text` or `text-embedding-3-small` from OpenAI with the same key |
 | Another endpoint | whatever that URL serves | local `nomic-embed-text` or `text-embedding-3-small` via OpenRouter |
+
+OpenCode Go, OpenRouter, Claude and OpenAI are billed by token or plan quota. The `$0` figures in the benchmark are historical free models; local embeddings are free.
 
 The two embeddings options are the two that were measured: local and free, or
 `text-embedding-3-small` (1536 dimensions) from the provider you already have. A new install has
@@ -256,10 +259,10 @@ hand in `[llm]`. The summarizer model is set with
 | **`lancedb`** | `requirements.txt` | Local vector database (Apache Arrow). Each embeddings model has its own (`~/.novus_rag_db_nomic-embed-text`, `~/.novus_rag_db`). Vector + full-text search in the same query. |
 | **`openai`**, **`anthropic`** (SDKs) | `requirements.txt` | Async HTTP clients for OpenRouter, Ollama (OpenAI-compatible) and Anthropic-compatible endpoints. |
 | **`mcp` + `fastmcp`** | `requirements.txt` | Model Context Protocol server over stdio. |
-| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Multi-language AST parser (modular grammars). Supports Python 3.11, 3.12 and 3.13. |
+| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Multi-language AST parser (modular grammars). The parser package supports Python 3.11–3.13; NOVUS RAG itself runs on 3.13–3.14. |
 | **packer nativo** | (incluido en Python) | Empaqueta los ficheros del proyecto en memoria (sin Node ni XML). Reemplaza a repomix; `test_repomix_contract.py` se mantiene como oráculo mientras sea posible. |
 | **`graphify`** | `install.sh` puts it in `~/.novus-rag/.graphify-venv/` (or `pipx install graphifyy`) | Extracts the project's dependency graph to `graph.json` from the local AST (no keys). The Louvain communities behind the `architecture` chunks come from it. Its own venv because it needs a newer tree-sitter. |
-| **`ruff`** | `brew install ruff` / `pipx install ruff` | Python checker run by `review_change`. Global, resolved through PATH. |
+| **`ruff`** | `brew install ruff` / `pipx install ruff` | Python checker run by `review_change` (falls back to `mypy`). Global, resolved through PATH. |
 | **`engram`** (optional, separate MCP) | See [ENGRAM.md](ENGRAM.md) | Memory across sessions. Not part of this repo. |
 
 > ℹ️ tree-sitter grammars are now modular (`tree-sitter-language-pack`); the extractor keeps parity with the previous pinned set. Do not mix the legacy `tree-sitter-languages` package with the new one.
@@ -272,7 +275,7 @@ filled in). Clients: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigrav
 `~/.novus-rag/config.toml` and `~/.novus-rag/.env` on its own, even when the client is opened from the Dock
 without a shell. `NOVUS_*` variables in a registration still work and win over the file.
 
-Below, `PY` is `/path/to/novus-rag/venv_v9/bin/python` and `SRV` is `/path/to/novus-rag/novus_mcp.py`.
+Below, `PY` is `/path/to/novus-rag/venv_v9/bin/python` and `SRV` is `/path/to/novus-rag/novus_mcp.py`. `install.sh` creates `~/.novus-rag/venv_v9` and symlinks `<repo>/venv_v9`; both paths work. The native packer is the default; Repomix is optional. For pip/uv installs, use `novus-rag mcp-config` instead of these paths.
 
 ### Claude Code
 
@@ -364,7 +367,7 @@ novus-rag status
 novus-rag eval
 
 # 3. Are review_change's checkers there? (their absence is SILENT)
-which ruff || echo "⚠️ no ruff: .py files pass review_change without analysis"
+which ruff || which mypy || echo "⚠️ no ruff/mypy: .py files pass review_change without analysis"
 which tsc  || echo "ℹ️ no global tsc: the project's local one is used (node_modules/.bin)"
 
 # 4. Index a real project
@@ -416,4 +419,4 @@ curl -s https://openrouter.ai/api/v1/models/<model>/endpoints | jq -r '.data.end
   (1536d, OpenRouter)
 - **LLM**: OpenCode (`hy4-flash` → `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`), OpenRouter or any Anthropic-compatible
   endpoint
-- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular, Python 3.11-3.13)
+- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; the parser package supports Python 3.11-3.13, NOVUS RAG runs on 3.13-3.14)

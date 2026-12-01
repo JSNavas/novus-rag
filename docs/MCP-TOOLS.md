@@ -128,7 +128,7 @@ Measured on the same project (identical prompt, 4 runs): the serial pipeline of 
 
 Mandatory after every edit and before declaring a task done. One call, four parts:
 
-1. **Compiler / linter** of the project on each file (`tsc`, `eslint`, `phpstan`, `ruff`):
+1. **Compiler / linter** of the project on each file (`tsc`, `eslint`, `phpstan`, `ruff`, or `mypy` when `ruff` is missing):
    `[VERIFY_OK]`, `[VERIFY_FAILED]` with the raw errors, or `[VERIFY_SKIP] reason=…` (a missing
    checker is a false green: install it).
 2. **The project's own naming pattern**, measured on its index (one pattern per language):
@@ -249,7 +249,7 @@ When [Engram](ENGRAM.md) is installed, every answer is also stored there with a 
 Tests live in `test/`. None of them needs the network or an index:
 
 ```bash
-./venv_v9/bin/python -m pytest test
+~/.novus-rag/venv_v9/bin/python -m pytest test
 ```
 
 | Suite | What it protects |

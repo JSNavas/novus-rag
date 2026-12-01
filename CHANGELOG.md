@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [11.9.171] — 2026-12-01
+
+- Documentation polish before 1.0.0: unified Python support (3.13–3.14, with the parser package's
+  3.11–3.13 range called out separately), native packer as the default (Repomix is opt-in legacy),
+  `review_change` lists `mypy` as the Python fallback when `ruff` is absent, and the benchmark cost
+  notes now separate historical free models from the current billed `hy4-flash` chain.
+
 ## [11.9.170] — 2026-12-01
 
 - Documentation aligned with the `hy4-flash` default: low-cost positioning, small models with the

@@ -71,6 +71,10 @@ misma calidad**, y la revisión los mantiene dentro de los patrones del proyecto
 | GLM-5.3-Flash | ⚠️ solo al crear | ✅ | ✅ se detiene | ~0,24 $ |
 | modelos `*-contributor` | — | — | — | entrenan con los datos enviados: no se usaron |
 
+Las filas de `$0` son modelos gratuitos históricos (`beam-free`, `hy4-flash-free`, `hungerg-free`),
+que OpenCode Go ya no sirve. El default actual, `hy4-flash`, se factura por token/cuota; los
+embeddings locales siguen siendo gratis.
+
 \* Luna reescribió la tarea en inglés antes de consultar al RAG, y la comparación por palabras no
 encontró la entrada de la memoria, que estaba en español. Desde entonces el RAG compara las tareas
 con la memoria por significado, y Luna se detiene.

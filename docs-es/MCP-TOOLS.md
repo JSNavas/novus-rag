@@ -132,7 +132,7 @@ de LLM.
 
 Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llamada, cuatro partes:
 
-1. **Compilador / linter** del proyecto sobre cada fichero (`tsc`, `eslint`, `phpstan`, `ruff`):
+1. **Compilador / linter** del proyecto sobre cada fichero (`tsc`, `eslint`, `phpstan`, `ruff`, o `mypy` si falta `ruff`):
    `[VERIFY_OK]`, `[VERIFY_FAILED]` con los errores tal cual, o `[VERIFY_SKIP] reason=…` (un
    verificador ausente es un falso verde: instálalo).
 2. **El patrón de nombres del propio proyecto**, medido sobre su índice (uno por lenguaje):
@@ -255,7 +255,7 @@ Si tienes [Engram](ENGRAM.md), cada respuesta se guarda también ahí con una et
 Los tests viven en `test/`. Ninguno necesita red ni índice:
 
 ```bash
-./venv_v9/bin/python -m pytest test
+~/.novus-rag/venv_v9/bin/python -m pytest test
 ```
 
 | Suite | Qué protege |

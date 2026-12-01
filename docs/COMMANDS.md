@@ -21,7 +21,7 @@ project directory, on the branch you want to index.
 | `novus-rag review-msg <file>` | The commit message against the repo's style (what the `commit-msg` hook runs). |
 | `novus-rag indexed` | Exit 0 if the current project and branch are indexed (what the hooks ask). |
 | `novus-rag relang <ext...>` | Reprocesses only the already indexed files of those languages after changing their extractor (minutes, no full sync). |
-| `novus-rag graph` | Rebuilds the graph and its communities. |
+| `novus-rag graph` | Rebuilds the graph and its communities and updates the index graph. |
 | `novus-rag watch` | Incremental updates in a loop while you edit. |
 | `novus-rag pack [--dry-run]` | Builds the pack (or shows what would go in and which exclusions apply). |
 | `novus-rag status` | Effective configuration and indexed projects. |
@@ -37,7 +37,8 @@ project directory, on the branch you want to index.
 |---|---|
 | `novus-rag restart [--cliente PID]` | Stops the MCP; the client restarts it on the next query. With `--cliente`, only the one of that session. |
 | `novus-rag stats` | Files and estimated tokens of the native pack. |
-| `novus-rag telemetry [show\|reset\|record <evento>]` | Local, offline telemetry of RAG contract compliance: MCP tool calls per project/tool, filesystem exploration signals from the hooks, review_change/edit ratio and warnings when the contract was not followed. Disable with `[telemetry] enabled = false`. || `novus-rag clean` | Removes the project's local artifacts. |
+| `novus-rag telemetry [show\|reset\|record <evento>]` | Local, offline telemetry of RAG contract compliance: MCP tool calls per project/tool, filesystem exploration signals from the hooks, review_change/edit ratio and warnings when the contract was not followed. Disable with `[telemetry] enabled = false`. |
+| `novus-rag clean` | Removes the project's local artifacts. |
 | `novus-rag clean-cache` | Clears the caches of the active database without deleting the index. |
 | `novus-rag clean-db --yes` | **Destructive**: deletes the active database and its caches (without `--yes` it only warns). |
 | `novus-rag doctor` | Checks the environment: Python of the venv, venvs, native packer, graphify, Ollama + nomic-embed-text, `~/.novus-rag/.env` and its permissions. Prints the exact fix command for each failure (✅/⚠️/❌). |
@@ -47,8 +48,8 @@ project directory, on the branch you want to index.
 
 | Command | What it does |
 |---|---|
-| `novus-rag graph-build` | Extracts the project graph with graphify (local AST, no keys) and exposes it at the root. |
-| `novus-rag pack` | Builds the project's Repomix pack. |
+| `novus-rag graph-build` | Only extracts the project graph with graphify (local AST, no keys) and exposes it at the root; `graph` also updates the index. |
+| `novus-rag pack` | Same native pack as in Daily use; see above. |
 
 The summarizer model (OpenRouter route) is set in `~/.novus-rag/config.toml` → `[llm] summarizer_model`
 (or `NOVUS_SUMMARIZER_MODEL`), without touching the code. After changing it: `novus-rag restart`.

@@ -52,6 +52,8 @@ Without Engram installed, all of this is simply absent and the RAG works as befo
 
 ### Setup in Claude Code
 
+**Optional.** NOVUS RAG already exposes `remember`, `forget` and `project_memory` and uses the `engram` binary, so you do not need Engram's own MCP for the RAG. Register it only if you also want Engram's generic tools (`mem_search`, session summaries, and so on).
+
 Engram runs as an MCP server. To avoid manual approvals, allow its tools in
 `~/.claude/settings.json`:
 

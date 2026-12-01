@@ -79,7 +79,7 @@ interrupted indexing RESUMES where it stopped — it never starts from zero.
 novus-rag status your-project         # indexing level per pillar + whether the background is still running
 ```
 
-Or, with `uv` (no clone needed once published):
+Or, with `uv` (PyPI, no clone needed):
 
 ```bash
 uv tool install novus-rag
@@ -147,8 +147,9 @@ Full list and what each level means: [docs/STACKS.md](docs/STACKS.md).
 
 With [Engram](docs/ENGRAM.md), what you decide (tasks and their state, postponements, your own
 conventions, which project is the front of which back) is saved and comes back in every new chat.
-Ask to run a phase you postponed and the RAG stops to ask. The memory is read-only from NOVUS RAG's
-side; it is written through Engram's own CLI.
+Ask to run a phase you postponed and the RAG stops to ask. NOVUS RAG reads and writes the memory
+through its own MCP tools (`remember`, `forget`, `project_memory`); Engram's CLI/MCP is optional for
+direct inspection.
 
 - A memory across chats: tasks, decisions, conventions, project relations.
 - Ask to run a postponed phase and the RAG stops to ask before writing a line.

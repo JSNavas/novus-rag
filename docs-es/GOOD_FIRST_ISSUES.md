@@ -4,6 +4,8 @@ Tareas curadas y autocontenidas para nuevos contribuidores. Cada una nombra los 
 
 Antes de empezar, lee ../CONTRIBUTING.md y STACKS.md. Ejecuta la suite con `python -m pytest test` (no hace falta red ni claves).
 
+**Nota de arquitectura (2026):** los prompts/fichas de stack son modulares en `extractors/<stack>.py` y se registran en `extractors/__init__.py`. Los diccionarios `STACK_*` de `index_project.py` son alias legacy derivados de ese registro: no los edites. **Donde una issue diga "añade entradas a `STACK_GRAPH_PROMPTS` / `STACK_CONVENTIONS_PROMPTS` / `STACK_CONVENTIONS_FILES`", impleméntalo creando o ampliando `extractors/<stack>.py` y registrándolo.** La detección (`detect_stack`/`detectar_stack`) y la plantilla del pack siguen en `index_project.py`/`novus_pack.py`.
+
 Reglas generales (aplican a todas las issues de esta página):
 
 - Reglas generales, nunca reglas de un proyecto. Nada del código de un usuario concreto puede vivir en el repo; el vocabulario del proyecto se aprende de cada índice en tiempo de consulta.

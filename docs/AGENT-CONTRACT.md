@@ -37,7 +37,7 @@ filesystem rule, Round 2 and compiler-in-the-loop.
 
 | Channel | What it carries | Limit |
 |---|---|---|
-| `instructions` of `initialize` | `CORE_CONTRACT` — ~2,800 chars: filesystem vs RAG, which tool to use, intent keywords, subagents, serial-not-parallel | ~4,100 chars, so the core fits whole |
+| `instructions` of `initialize` | `CORE_CONTRACT` — ~2,800 chars: filesystem vs RAG, which tool to use, intent keywords, subagents, parallel independent calls | ~4,100 chars, so the core fits whole |
 | Tool `novus_rag_contract(section=None)` | `AGENT_CONTRACT` — the full contract, or a single section | None: it travels in the body of an answer |
 | `TOOL_DIRECTIVE` | Footer of every RAG answer, ~500 chars | The one channel the model cannot skip |
 
@@ -69,6 +69,9 @@ that agent its own `--mcp-config` without `novus-rag`, with `--strict-mcp-config
 
 > A hand-written `CLAUDE.md` with rules **specific to that repo** is still perfectly valid; both
 > live together.
+
+`sync` and `update` may still write the repo's `.git/hooks/<name>` when the global hooks are
+installed; those are git plumbing, not versioned project files.
 
 ---
 
@@ -310,7 +313,7 @@ support is marked in place, not in a footnote.
 **The rule:** *the only proof of origin is the pointer.* A body comes from the index if and only if
 it carries `[LITERAL BODY → path:line]`. Every code fence without a pointer is marked.
 
-**The header carries a build fingerprint** (`V11.9.126+5a71a3b`): the first 7 characters of the
+**The header carries a build fingerprint** (`V11.9.173+<short-sha>`): the first 7 characters of the
 module's md5. The version number goes up at release, not on every fix, so without the fingerprint
 two answers from different code look the same.
 

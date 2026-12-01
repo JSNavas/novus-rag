@@ -78,6 +78,9 @@ respetando el tope; si es procedimiento de detalle, al `AGENT_CONTRACT`.
 > Un `CLAUDE.md` escrito a mano con reglas **propias de ese repo** sigue siendo
 > perfectamente válido y conviven sin pisarse.
 
+`sync` y `update` sí pueden escribir los `.git/hooks/<nombre>` del repo cuando los hooks globales
+están instalados; es plomería de git, no ficheros versionados del proyecto.
+
 ---
 
 ## 🧱 Bloques literales: lo que NO pasa por el summarizer
@@ -337,7 +340,7 @@ sustitución se salta a propósito cuando las llaves no cuadran, y entonces lo
 que se ve es prosa del LLM. Todo fence sin puntero va marcado, tenga símbolo
 reconocible o sea un fragmento suelto.
 
-**La cabecera lleva huella del build** (`V11.9.83+5a71a3b`): los 7 primeros del
+**La cabecera lleva huella del build** (`V11.9.173+<short-sha>`): los 7 primeros del
 md5 del módulo. El número de versión sube al cerrar, no en cada arreglo, así
 que sin la huella dos respuestas de código distinto se ven iguales — y
 comparar pasadas es como se prueba esto.

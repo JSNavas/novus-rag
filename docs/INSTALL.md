@@ -260,7 +260,7 @@ hand in `[llm]`. The summarizer model is set with
 | **`openai`**, **`anthropic`** (SDKs) | `requirements.txt` | Async HTTP clients for OpenRouter, Ollama (OpenAI-compatible) and Anthropic-compatible endpoints. |
 | **`mcp` + `fastmcp`** | `requirements.txt` | Model Context Protocol server over stdio. |
 | **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Multi-language AST parser (modular grammars). The parser package supports Python 3.11–3.13; NOVUS RAG itself runs on 3.13–3.14. |
-| **packer nativo** | (incluido en Python) | Empaqueta los ficheros del proyecto en memoria (sin Node ni XML). Reemplaza a repomix; `test_repomix_contract.py` se mantiene como oráculo mientras sea posible. |
+| **native packer** | (bundled with Python) | Packs the project files in memory (no Node or XML). Replaces Repomix; `test_repomix_contract.py` remains as an oracle while possible. |
 | **`graphify`** | `install.sh` puts it in `~/.novus-rag/.graphify-venv/` (or `pipx install graphifyy`) | Extracts the project's dependency graph to `graph.json` from the local AST (no keys). The Louvain communities behind the `architecture` chunks come from it. Its own venv because it needs a newer tree-sitter. |
 | **`ruff`** | `brew install ruff` / `pipx install ruff` | Python checker run by `review_change` (falls back to `mypy`). Global, resolved through PATH. |
 | **`engram`** (optional, separate MCP) | See [ENGRAM.md](ENGRAM.md) | Memory across sessions. Not part of this repo. |

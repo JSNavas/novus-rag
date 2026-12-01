@@ -85,7 +85,7 @@ con la memoria por significado, y Luna se detiene.
 Ojo: el propio RAG indexa con el modelo configurado. Con mucha carga, pon el RAG y los agentes en
 cuentas distintas para que no compartan el límite de peticiones.
 
-## Resultado 4: una tarea más exigente, los cinco ejecutores elegidos
+## Resultado 4: una tarea más exigente, los siete ejecutores elegidos
 
 La tarea fue un registro de actividad, y en `notes-app` no existía nada parecido. Pide:
 
@@ -105,7 +105,7 @@ La tarea fue un registro de actividad, y en `notes-app` no existía nada parecid
 | GLM-5.3-Flash | 9 | ✅ | ✅ | 410 s | 0,106 $ |
 | mimo-v2.6-flash | 10 | ✅ | ✅ | 961 s | 0,025 $ |
 
-Los cinco compilaron, pasaron la revisión del `pre-commit` y mergearon. Revisado a mano: todas las
+Los siete compilaron, pasaron la revisión del `pre-commit` y mergearon. Revisado a mano: todas las
 consultas filtran por usuario y todas las acciones registran su evento.
 
 GLM-5.3-Flash y mimo-v2.6-flash habían recortado la tarea del emoji (solo al crear, sin

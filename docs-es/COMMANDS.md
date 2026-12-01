@@ -20,7 +20,7 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 | `novus-rag review-msg <fichero>` | El mensaje de commit contra el estilo del repo (lo que ejecuta el hook `commit-msg`). |
 | `novus-rag indexed` | Sale con 0 si el proyecto y la rama actuales están indexados (lo que preguntan los hooks). |
 | `novus-rag relang <ext...>` | Reprocesa solo los ficheros ya indexados de esos lenguajes tras cambiar su extractor (minutos, sin sync completo). |
-| `novus-rag graph` | Rehace el grafo y sus comunidades. |
+| `novus-rag graph` | Rehace el grafo y sus comunidades y actualiza el grafo del índice. |
 | `novus-rag watch` | Incremental en bucle mientras editas. |
 | `novus-rag pack [--dry-run]` | Genera el pack (o muestra qué entraría y qué exclusiones aplican). |
 | `novus-rag status` | Configuración efectiva y proyectos indexados. |
@@ -36,7 +36,8 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 |---|---|
 | `novus-rag restart [--cliente PID]` | Detiene el MCP; el cliente lo relanza en la próxima consulta. Con `--cliente`, solo el de esa sesión. |
 | `novus-rag stats` | Ficheros y tokens estimados del pack nativo. |
-| `novus-rag telemetry [show\|reset\|record <evento>]` | Telemetría local y offline del cumplimiento del contrato del RAG: llamadas a herramientas MCP por proyecto/herramienta, señales de exploración del filesystem desde los hooks, ratio review_change/edit y avisos cuando no se siguió el contrato. Desactivable con `[telemetry] enabled = false`. || `novus-rag clean` | Elimina los artefactos locales del proyecto. |
+| `novus-rag telemetry [show\|reset\|record <evento>]` | Telemetría local y offline del cumplimiento del contrato del RAG: llamadas a herramientas MCP por proyecto/herramienta, señales de exploración del filesystem desde los hooks, ratio review_change/edit y avisos cuando no se siguió el contrato. Desactivable con `[telemetry] enabled = false`. |
+| `novus-rag clean` | Elimina los artefactos locales del proyecto. |
 | `novus-rag clean-cache` | Limpia las cachés de la base activa sin borrar el índice. |
 | `novus-rag clean-db --yes` | **Destructivo**: borra la base activa y sus cachés (sin `--yes` solo avisa). |
 | `novus-rag doctor` | Verifica el entorno: Python del venv, venvs, packer nativo, graphify, Ollama + nomic-embed-text, `~/.novus-rag/.env` y sus permisos. Por cada fallo imprime el comando exacto de arreglo (✅/⚠️/❌). |
@@ -46,8 +47,8 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 
 | Comando | Qué hace |
 |---|---|
-| `novus-rag graph-build` | Extrae el grafo del proyecto con graphify (AST local, sin claves) y lo deja en la raíz. |
-| `novus-rag pack` | Genera el pack de Repomix del proyecto. |
+| `novus-rag graph-build` | Solo extrae el grafo del proyecto con graphify (AST local, sin claves) y lo deja en la raíz; `graph` además actualiza el índice. |
+| `novus-rag pack` | El mismo pack nativo que en Daily use; ver arriba. |
 
 El modelo del summarizer (ruta OpenRouter) se cambia en `~/.novus-rag/config.toml` → `[llm] summarizer_model`
 (o `NOVUS_SUMMARIZER_MODEL`), sin tocar el código. Después: `novus-rag restart`.

@@ -79,7 +79,7 @@ memory entry. Since then the RAG matches tasks to the memory by meaning, and Lun
 Note: the RAG itself indexes with the configured LLM. Under heavy load, put the RAG and the agents on
 different accounts so they do not share a rate limit.
 
-## Result 4: a harder task, the five chosen executors
+## Result 4: a harder task, the seven chosen executors
 
 The task was an activity log, and nothing like it existed in `notes-app`. It asks for:
 
@@ -98,7 +98,7 @@ The task was an activity log, and nothing like it existed in `notes-app`. It ask
 | GLM-5.3-Flash | 9 | ✅ | ✅ | 410 s | $0.106 |
 | mimo-v2.6-flash | 10 | ✅ | ✅ | 961 s | $0.025 |
 
-All five compiled, passed the `pre-commit` review and merged. Checked by hand: every query filters
+All seven compiled, passed the `pre-commit` review and merged. Checked by hand: every query filters
 by user, and every action records its event.
 
 GLM-5.3-Flash and mimo-v2.6-flash had cut the emoji task short (create only, no rename). Rerun
@@ -164,7 +164,7 @@ note tasks"* in the notes-app demo — migration, server PATCH and client contro
 | What | Result |
 |---|---|
 | The brief carried the model | the planner launched the sub-agent with the chain's first model **read from the brief** (the prompt never mentioned models) |
-| A real failure, handled alone | `beam-free` was geo-unavailable at launch: the planner relaunch ed with the next of the chain (`hy4-flash-free`) and wrote the swap into the memory |
+| A real failure, handled alone | `beam-free` was geo-unavailable at launch: the planner relaunched with the next of the chain (`hy4-flash-free`) and wrote the swap into the memory |
 | Cached guide | `register_plan` prepared both subtasks' guides; the briefs handed the exact call and the guides came from the cache |
 | Dirty tree, caught first | the RAG's freshness notice made the planner find the previous feature **uncommitted** in the working tree; it committed it as its own commit before branching the copies |
 | Result | 2 subtasks, 2 commits, merged into develop; the 26-check review clean |

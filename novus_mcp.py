@@ -5412,7 +5412,7 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
                        For a method's code, run a single query on that project.
         Use list_indexed_projects() for the exact names.
 
-    Calls are serialized: never run two RAG calls at once.
+    Independent RAG calls may run in parallel; a query built from another answer goes after it.
     """
     _proj = None
     if isinstance(projects, str):

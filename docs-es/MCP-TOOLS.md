@@ -124,9 +124,10 @@ consulta. Cuesta un embedding, no una llamada al LLM.
 | "Audita el módulo de pagos" | `analyze_feature("payments")` | Necesita business + arquitectura + deps |
 | "Refactoriza OrderService" | `analyze_feature("OrderService")` | Necesita convenciones + arquitectura + snippet |
 
-Medido en el mismo proyecto (mismo prompt, 4 corridas): la cadena en serie de 5 búsquedas tardaba
+Medido en el mismo proyecto grande (mismo prompt, 4 corridas): la cadena en serie de 5 búsquedas tardaba
 110 s; `analyze_feature` tarda 70 s (**-36%**) con **1** llamada al MCP en vez de 5, al mismo coste
-de LLM.
+de LLM. La salida de ejemplo de arriba es de un proyecto más pequeño (`dt=32.0s`), así que no son la
+misma ejecución.
 
 ## `review_change(paths, project=None, ticket=None)` — la única revisión tras editar
 

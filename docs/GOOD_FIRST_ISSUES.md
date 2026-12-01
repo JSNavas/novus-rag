@@ -4,6 +4,8 @@ Curated, self-contained tasks for new contributors. Each one names the exact fil
 
 Before starting, read ../CONTRIBUTING.md and STACKS.md. Run the test suite with `python -m pytest test` (no network or keys required).
 
+**Architecture note (2026):** stack prompts/files are modular in `extractors/<stack>.py` and registered in `extractors/__init__.py`. The `STACK_*` dicts in `index_project.py` are legacy aliases derived from that registry: do not edit them. **Wherever an issue below says "add entries to `STACK_GRAPH_PROMPTS` / `STACK_CONVENTIONS_PROMPTS` / `STACK_CONVENTIONS_FILES`", implement it by creating or extending `extractors/<stack>.py` and registering it.** Detection (`detect_stack`/`detectar_stack`) and the pack template still live in `index_project.py`/`novus_pack.py`.
+
 General rules (apply to every issue here):
 
 - General rules, never project rules. Nothing about a specific user's code may live in the repo; project vocabulary is learned from each index at query time.

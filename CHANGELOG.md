@@ -4,35 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [11.9.173] — 2026-12-01
+## [11.9.174] — 2026-12-01
 
-- Full EN/ES documentation parity: the Spanish INSTALL now includes the PyPI "clean path" section,
-  ARCHITECTURE has the complete stack-detection table, and GOOD_FIRST_ISSUES has a Spanish
-  counterpart. Every docs pair now has the same sections and code blocks.
+- Correct docs contradictions reported after 1.0.0 preparation: Engram is read and written through
+  NOVUS RAG's MCP tools (Engram's own MCP is optional), the contract allows independent parallel
+  queries, `sync`/`update` may write `.git/hooks` but not versioned files, PyPI is no longer
+  "once published", COMMANDS has no duplicate/broken rows, and benchmark executor counts are fixed.
+  CHANGELOG now puts the planned 1.0.0 section above the released 11.9.x entries.
 
-## [11.9.172] — 2026-12-01
-
-- Final docs cleanup: README's first paragraph now states plainly that the default LLM is billed
-  while a `$0` setup requires your own free/free-tier or local endpoint (historical OpenCode Go
-  free models are gone). Removed the last `./venv_v9` references in favor of
-  `~/.novus-rag/venv_v9`, and marked PyPI publication as done in ROADMAP.
-
-## [11.9.171] — 2026-12-01
-
-- Documentation polish before 1.0.0: unified Python support (3.13–3.14, with the parser package's
-  3.11–3.13 range called out separately), native packer as the default (Repomix is opt-in legacy),
-  `review_change` lists `mypy` as the Python fallback when `ruff` is absent, and the benchmark cost
-  notes now separate historical free models from the current billed `hy4-flash` chain.
-
-## [11.9.170] — 2026-12-01
-
-- Documentation aligned with the `hy4-flash` default: low-cost positioning, small models with the
-  same structural map, memory, conventions and review as a big model, and EN/ES parity.
-- Tool docs now describe the implementation guide's alternative entry points, TTL evidence,
-  evidence attribution and exact gap queries; unindexed projects list candidates; large answers
-  link to the full report; search timeout is 180 s.
-
-## [1.0.0] — Unreleased
+## [1.0.0] — Planned
 
 First public release.
 
@@ -208,3 +188,31 @@ First public release.
 - `novus-rag` CLI with an interactive setup wizard, layered configuration and English/Spanish output.
 - Free by default: OpenCode models with automatic fallback across accounts, and local embeddings with
   Ollama (`nomic-embed-text`).
+
+## [11.9.173] — 2026-12-01
+
+- Full EN/ES documentation parity: the Spanish INSTALL now includes the PyPI "clean path" section,
+  ARCHITECTURE has the complete stack-detection table, and GOOD_FIRST_ISSUES has a Spanish
+  counterpart. Every docs pair now has the same sections and code blocks.
+
+## [11.9.172] — 2026-12-01
+
+- Final docs cleanup: README's first paragraph now states plainly that the default LLM is billed
+  while a `$0` setup requires your own free/free-tier or local endpoint (historical OpenCode Go
+  free models are gone). Removed the last `./venv_v9` references in favor of
+  `~/.novus-rag/venv_v9`, and marked PyPI publication as done in ROADMAP.
+
+## [11.9.171] — 2026-12-01
+
+- Documentation polish before 1.0.0: unified Python support (3.13–3.14, with the parser package's
+  3.11–3.13 range called out separately), native packer as the default (Repomix is opt-in legacy),
+  `review_change` lists `mypy` as the Python fallback when `ruff` is absent, and the benchmark cost
+  notes now separate historical free models from the current billed `hy4-flash` chain.
+
+## [11.9.170] — 2026-12-01
+
+- Documentation aligned with the `hy4-flash` default: low-cost positioning, small models with the
+  same structural map, memory, conventions and review as a big model, and EN/ES parity.
+- Tool docs now describe the implementation guide's alternative entry points, TTL evidence,
+  evidence attribution and exact gap queries; unindexed projects list candidates; large answers
+  link to the full report; search timeout is 180 s.

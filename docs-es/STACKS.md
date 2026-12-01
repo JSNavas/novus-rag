@@ -48,5 +48,5 @@ entra al pack se trocea por líneas, conservando su número de línea real.
 ## Añadir un stack
 
 Un stack nuevo necesita tres cosas: su detección en `novus_pack.py` (qué ficheros entran al pack),
-los extractores de su lenguaje en `index_project.py` y una batería de tareas reales para validarlo.
+los extractores de su lenguaje en `extractors/<stack>.py` y una batería de tareas reales para validarlo.
 Mira [CONTRIBUTING.md](../CONTRIBUTING.md).

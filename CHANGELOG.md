@@ -53,6 +53,13 @@ All notable changes to this project are documented here. The format follows
   fenced code blocks and paragraph structure; user-facing docs must not contain author-machine
   names or paths. The test is part of the normal suite, so a docs-parity break blocks the release.
 
+## [11.9.182] — 2026-12-01
+
+- Resolve the remaining docs contradictions: native packer as the default in ARCHITECTURE, parallel
+  independent queries in the Spanish contract, the rule-1.2/re-read exception, modular extractors in
+  STACKS, Engram's optional MCP in its flow diagram, ROADMAP's language item, billed OpenCode models
+  in ORCHESTRATION, the Spanish COMPARATIVE link and the illustrative build fingerprint.
+
 ## [1.0.0] — Planned
 
 First public release.

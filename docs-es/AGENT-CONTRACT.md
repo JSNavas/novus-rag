@@ -39,7 +39,7 @@ silencio lo esencial: la regla del filesystem, Ronda 2 y el compiler-in-the-loop
 
 | Canal | Qué lleva | Límite |
 |---|---|---|
-| `instructions` del `initialize` | `CORE_CONTRACT` — 2.808 chars: filesystem vs RAG, qué tool usar, keywords de intent, subagentes, serie-no-paralelo | ~4.100 chars, por eso el núcleo cabe entero |
+| `instructions` del `initialize` | `CORE_CONTRACT` — 2.808 chars: filesystem vs RAG, qué tool usar, keywords de intent, subagentes, paralelo para consultas independientes | ~4.100 chars, por eso el núcleo cabe entero |
 | Tool `novus_rag_contract(section=None)` | `AGENT_CONTRACT` — las 802 líneas completas, o una sección suelta | Ninguno: viaja en el cuerpo de una respuesta |
 | `TOOL_DIRECTIVE` | Pie de cada respuesta del RAG, 515 chars | El único que el modelo no puede no leer |
 
@@ -307,9 +307,10 @@ SUMMARY: Este módulo orquesta el ciclo de vida del payout automático...
 > Cada miembro que el indexer pudo cruzar con su AST trae `[path:line]`. Si el
 > símbolo no se localizó (arrow fn asignada a const, alias, nodo del grafo que
 > es un archivo) se emite tal cual el label original. El `[path:line]` es
-> **información de ubicación**, no autorización para `Read` — la regla 1.2
-> (filesystem solo para mutación) prohíbe `Read`/`grep` para entender código.
-> Para ver el cuerpo del método, lanzar `intent=snippets` al RAG.
+> **información de ubicación**, no autorización para explorar: la regla 1.2 (filesystem solo para
+> mutación) prohíbe `Read`/`grep` para entender código. Releer un fichero que la respuesta ya apuntó,
+> para confirmar cambios sin commitear antes de editar, es la excepción permitida. Para ver el cuerpo
+> del método, lanzar `intent=snippets` al RAG.
 
 ---
 
@@ -339,7 +340,7 @@ sustitución se salta a propósito cuando las llaves no cuadran, y entonces lo
 que se ve es prosa del LLM. Todo fence sin puntero va marcado, tenga símbolo
 reconocible o sea un fragmento suelto.
 
-**La cabecera lleva huella del build** (`V11.9.173+<short-sha>`): los 7 primeros del
+**La cabecera lleva huella del build** (`V<version>+<short-sha>`, ilustrativo): los 7 primeros del
 md5 del módulo. El número de versión sube al cerrar, no en cada arreglo, así
 que sin la huella dos respuestas de código distinto se ven iguales — y
 comparar pasadas es como se prueba esto.

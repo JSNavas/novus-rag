@@ -291,8 +291,9 @@ SUMMARY: This module orchestrates the automatic payout lifecycle...
 ```
 
 > Each member the indexer could match with its AST carries `[path:line]`. That is **location
-> information**, not permission to `Read`: the filesystem is for mutation only. To see a method's
-> body, query the RAG with `intent=snippets`.
+> information**, not permission to explore: the filesystem is for mutation only. Re-reading a file
+the answer already pointed to, to confirm uncommitted changes before an edit, is the allowed
+exception. To see a method's body, query the RAG with `intent=snippets`.
 
 ---
 
@@ -317,7 +318,7 @@ support is marked in place, not in a footnote.
 **The rule:** *the only proof of origin is the pointer.* A body comes from the index if and only if
 it carries `[LITERAL BODY → path:line]`. Every code fence without a pointer is marked.
 
-**The header carries a build fingerprint** (`V11.9.173+<short-sha>`): the first 7 characters of the
+**The header carries a build fingerprint** (`V<version>+<short-sha>`, illustrative): the first 7 characters of the
 module's md5. The version number goes up at release, not on every fix, so without the fingerprint
 two answers from different code look the same.
 

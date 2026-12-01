@@ -1,4 +1,4 @@
-[← Volver al README](../README.md) · [Benchmark](BENCHMARK.md)
+[← Volver al README](../README.es.md) · [Benchmark](BENCHMARK.md)
 
 # Demo comparativa: la misma tarea, con y sin NOVUS RAG
 

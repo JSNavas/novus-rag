@@ -113,7 +113,7 @@ esperas: escala cuentas, no solo el número. El servidor atiende `max_parallel` 
 vez (mínimo 4), así que lo sigue solo.
 
 **Mezclar proveedores.** Un planificador en un proveedor (por ejemplo tu suscripción de Claude) con
-subagentes en otro (modelos gratis de OpenCode) necesita un cliente que pueda lanzar los dos, como
+subagentes en otro (modelos de OpenCode, con cuota del plan) necesita un cliente que pueda lanzar los dos, como
 T3. Un proxy local como FCC también puede asignar los niveles de Claude Code a otros modelos; ver
 [INSTALL.md](INSTALL.md).
 

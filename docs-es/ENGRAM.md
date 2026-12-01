@@ -94,5 +94,9 @@ Al terminar la sesión:
   mem_session_summary → guardar qué se hizo y qué quedó pendiente
 ```
 
+`mem_search` y `mem_session_summary` son del MCP **opcional** de Engram. La misma memoria ya está
+disponible desde NOVUS RAG con `project_memory`, `remember` y `forget`; registra el MCP de Engram solo
+si además quieres sus herramientas genéricas.
+
 El contrato del agente (`novus_rules.py`, entregado por el MCP) hace de `analyze_feature` la ruta por
 defecto: una llamada en vez de una cadena de búsquedas en serie.

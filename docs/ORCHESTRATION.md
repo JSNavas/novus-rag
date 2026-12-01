@@ -111,7 +111,7 @@ accounts, beyond 3-4 at once the rate limits answer with 429s and waits: scale a
 the number. The server serves `max_parallel` + 1 queries at once (at least 4), so it follows.
 
 **Mixing providers.** A planner on one provider (say your Claude subscription) with sub-agents on
-another (free OpenCode models) needs a client that can launch both, such as T3. A local proxy like
+another (OpenCode models, billed against the plan quota) needs a client that can launch both, such as T3. A local proxy like
 FCC can also map Claude Code's tiers to other models; see [INSTALL.md](INSTALL.md).
 
 ## Without Engram

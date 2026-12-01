@@ -70,6 +70,8 @@ that agent its own `--mcp-config` without `novus-rag`, with `--strict-mcp-config
 > A hand-written `CLAUDE.md` with rules **specific to that repo** is still perfectly valid; both
 > live together.
 
+`novus-rag clean` no longer deletes `CLAUDE.md`: if the project has one, it is respected.
+
 `sync` and `update` may still write the repo's `.git/hooks/<name>` when the global hooks are
 installed; those are git plumbing, not versioned project files.
 
@@ -114,6 +116,8 @@ what gets trimmed is prose:
 ## 📖 Usage guide for agents
 
 ### Type auto-detection by keywords (`type_filter="auto"`)
+
+The MCP infers the type automatically when the query contains these keywords:
 
 | Keywords in the query | Inferred type |
 |---|---|

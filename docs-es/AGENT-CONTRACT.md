@@ -124,9 +124,9 @@ literales y lo que se recorta es prosa:
 
 ---
 
-### 📖 Guía de uso para agentes — cómo usar el RAG correctamente
+## 📖 Guía de uso para agentes — cómo usar el RAG correctamente
 
-#### Auto-detección de tipo por keywords (cuando `type_filter="auto"`)
+### Auto-detección de tipo por keywords (cuando `type_filter="auto"`)
 
 El MCP infiere el tipo automáticamente si la query contiene estas palabras:
 
@@ -147,7 +147,7 @@ El MCP infiere el tipo automáticamente si la query contiene estas palabras:
   - Ejemplo: `"¿qué depende de OrderStatusService?"` → fuerza `type_filter="dependencies"` (no contiene `"inject"`).
   - Ejemplo: `"providers del PaymentsQueueModule"` → fuerza `type_filter="dependencies"` (módulos no tienen keywords de inyección).
 
-#### Tabla de referencia rápida — cuándo forzar cada tipo
+### Tabla de referencia rápida — cuándo forzar cada tipo
 
 | Necesito saber... | type_filter | Cuándo forzarlo |
 |---|---|---|
@@ -163,7 +163,7 @@ El MCP infiere el tipo automáticamente si la query contiene estas palabras:
 | Reglas de negocio de los documentos del proyecto (docs/) | `"business_rule"` | Para auditorías código↔negocio |
 | Exploración amplia de un flujo completo | `"all"` o sin filtro | Consultas multi-dominio |
 
-#### Pipeline de consulta recomendado para agentes
+### Pipeline de consulta recomendado para agentes
 
 **Caso 0 — tarea del tablero (ticket real, en lenguaje natural):**
 
@@ -191,10 +191,9 @@ snippets en un solo reporte y puede empezar a implementar sin más queries
 > la call a `analyze_feature` (es otro servidor MCP, no compite por el stdio
 > del MCP novus-rag).
 
-**Caso B — query puntual (1 sola sección, sin contexto adicional):**
-
-Aplica solo cuando el agente sabe que necesita EXACTAMENTE una sección. En
-ese caso usa `search_novus_knowledge` con su intent en la query.
+**Caso B — query puntual (1 sola sección, sin contexto adicional):** aplica solo cuando el agente
+sabe que necesita EXACTAMENTE una sección. En ese caso usa `search_novus_knowledge` con su intent en
+la query.
 
 **Ronda 1 (puntual) — la que depende de otra va después; las independientes pueden ir juntas:**
 ```
@@ -236,13 +235,13 @@ search_novus_knowledge(
 analyze_feature("X")
 ```
 
-#### Fallback automático del MCP
+### Fallback automático del MCP
 
 Si con el `type_filter` especificado se obtienen < 5 resultados, el MCP amplía
 automáticamente a búsqueda general sin filtro. No es necesario hacer nada — el
 agente lo recibe como si hubiera buscado sin filtro.
 
-#### Sistema de scoring del triaje (1-5)
+### Sistema de scoring del triaje (1-5)
 
 | Score | Criterio |
 |---|---|
@@ -255,7 +254,7 @@ agente lo recibe como si hubiera buscado sin filtro.
 Solo pasan al contexto final los chunks con score ≥ 3. Excepción: `architecture`
 y `dependencies` pasan con score ≥ 2 para no perder contexto estructural.
 
-#### Pipeline interno de búsqueda
+### Pipeline interno de búsqueda
 
 ```
 query → detect_type_hint() → filtro tipo en LanceDB
@@ -277,7 +276,7 @@ query → detect_type_hint() → filtro tipo en LanceDB
       → respuesta: 🚨 CONFLICT (si aplica) + COMUNIDADES + MATRIZ + SNIPPETS + DB + GAPS + 🧠 BUSINESS
 ```
 
-#### Estructura de respuesta del summarizer
+### Estructura de respuesta del summarizer
 
 ```
 ### 🕸️ COMUNIDADES DEL GRAFO
@@ -296,7 +295,7 @@ community_id=7  → MEMBERS: [...] → Proveedor externo
 > **Regla 9 del Summarizer**: Si el contexto contiene chunks `ARCH MAP: community_id=`, TODOS los `community_id` numéricos se listan explícitamente. Nunca omitidos.
 > **Regla 10 del Summarizer**: Si el contexto contiene chunks `DEPS: X depends on [...]`, se usan para resolver si la interacción entre dos servicios es DIRECTA (X inyecta Y en constructor) o INDIRECTA (X → Z → Y). Si el chunk DEPS no está, se declara GAP explícito.
 
-#### Formato de chunks de arquitectura
+### Formato de chunks de arquitectura
 
 ```
 ARCH MAP: community_id=12

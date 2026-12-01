@@ -12,7 +12,8 @@ project directory, on the branch you want to index.
 | `novus-rag` / `novus-rag help` | Help: commands and contract. |
 | `novus-rag sync [project]` | Full index of the current project and branch. |
 | `novus-rag update` | Incremental: only the files that changed (needs an initial sync). Also writes the hooks into the repo, so an agent with another HOME is reviewed and re-indexes. |
-| `novus-rag ask "<task>" -p a,b` | The same query an agent makes over MCP (`analyze_implementation_task`), from the terminal: where to change the code for a task and what else can break. |
+| `novus-rag ask "<question>" [-p a,b]` | Free questions about the project answered with the index + the LLM, in the language of the question ("what is this project about", "how does X work"): it cites the file paths it used and says when the context is not enough. |
+| `novus-rag task "<task>" -p a,b` | The same query an agent makes over MCP (`analyze_implementation_task`), from the terminal: where to change the code for a task and what else can break. |
 | `novus-rag review [files] [--staged]` | The check the pre-commit runs: the project's compiler/linter and its own naming pattern, only on changed lines. Exit 1 blocks (unless `[review] mode = "warn"`). |
 | `novus-rag memory [show [query]]` | The project memory (Engram): tasks by state, decisions, your conventions, relations. Also `memory add <task|decision|convention|relation> <title> [--status --until --why --rule --detail --files]`, `memory done task <title>`, `memory forget <kind> <title>`. A contradicting rule or a near-duplicate title is refused; `--replace` keeps the new one. |
 | `novus-rag hooks install|status|uninstall|repo` | The global git hooks (pre-commit review, post-merge re-index and task closing); `repo` writes them into this repo too. |

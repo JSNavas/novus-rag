@@ -1,0 +1,47 @@
+name: publish
+
+# Publishes to PyPI when a push to main (or a tag) carries a NEW version.
+# PyPI Trusted Publishing (OIDC): no tokens — PyPI must list this repo and
+# workflow as a trusted publisher (Project settings → Publishing).
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test-and-publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC — the only permission trusted publishing needs
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Test suite
+        run: uv run pytest test/ -q
+
+      - name: Skip if this version is already on PyPI
+        id: version
+        run: |
+          VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          if curl -sf https://pypi.org/pypi/novus-rag/json | grep -q "\"$VERSION\""; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "$VERSION is already on PyPI — nothing to publish."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+            echo "$VERSION is new — publishing."
+          fi
+
+      - name: Build
+        if: steps.version.outputs.new == 'true'
+        run: uv build
+
+      - name: Publish to PyPI
+        if: steps.version.outputs.new == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1

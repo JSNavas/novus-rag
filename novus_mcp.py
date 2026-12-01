@@ -171,35 +171,10 @@ TYPE_HINTS = {
                      "como funciona", "how does", "explica", "explain"],
 }
 
-def _load_env_from_zshrc():
-    """ÚLTIMO respaldo para clientes MCP que no heredan el shell: lee los `export` del ~/.zshrc
-    que sigan faltando. Antes ya se aplicaron el entorno, ~/.novus-rag/.env y ~/.novus-rag/config.toml
-    (novus_config, importado al principio), que son el camino para cualquier usuario."""
-    zshrc = os.path.expanduser("~/.zshrc")
-    if not os.path.exists(zshrc):
-        return
-    with open(zshrc) as f:
-        for line in f:
-            line = line.strip()
-            if line.startswith("export "):
-                line = line[7:]
-                if "=" in line:
-                    k, _, v = line.partition("=")
-                    k = k.strip()
-                    v = v.strip()
-                    # Semantica de shell: un valor entre comillas acaba EN LA COMILLA que
-                    # cierra (un `# ` despues es comentario del usuario); sin comillas, un
-                    # `# ` inline SI es comentario. El strip("...") de antes dejaba la
-                    # comilla interior y el comentario DENTRO del valor: `60" # por
-                    # intento de la cadena` revientaba cualquier float(os.getenv(...)).
-                    if v[:1] in ('"', "'"):
-                        v = v[1:].split(v[0], 1)[0]
-                    else:
-                        v = v.split(" #", 1)[0].strip()
-                    if k and not os.environ.get(k):
-                        os.environ[k] = v
-
-_load_env_from_zshrc()
+# Sin lector de ~/.zshrc: eso era un respaldo de desarrollo. El camino para
+# CUALQUIER usuario —bash, zsh o fish— es ~/.novus-rag/.env (lo lee novus_config
+# al importarse, tambien cuando el cliente MCP lo lanza una app GUI sin heredar
+# el entorno del shell) mas el entorno y config.toml.
 
 # Clave propia (NOVUS_OPENROUTER_KEY); si no existe, OPENROUTER_API_KEY.
 OPENROUTER_API_KEY = os.getenv("NOVUS_OPENROUTER_KEY") or os.getenv("OPENROUTER_API_KEY")

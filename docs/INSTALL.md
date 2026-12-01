@@ -21,6 +21,21 @@ post-install verification with troubleshooting.
 
 ## Setup
 
+**The clean path (PyPI, no shell rc):**
+
+```bash
+uv tool install novus-rag    # or, one-shot: uvx novus-rag@latest init
+novus-rag init               # the wizard: language, provider, keys, embeddings, workspace
+```
+
+`init` writes everything into `~/.novus-rag/`: `config.toml` (values) and `.env`
+(keys, mode `600`). **Your shell configuration is never read or modified** — no
+`export` lines in `.zshrc`/`.bashrc` are needed, and none are used: the setup is
+identical whatever your shell, and clients that launch the MCP from a GUI (which
+does not inherit the terminal environment) read the same `.env`.
+
+Or from the repo (development):
+
 ```bash
 git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh

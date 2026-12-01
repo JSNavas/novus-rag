@@ -10,7 +10,7 @@ agreed conventions. It is optional: NOVUS RAG works without it.
 
 The code cannot say that a phase was postponed until a date, that a Spanish project is moving to
 English, or that `shop-web` is the front of `shop-api`. Only you can, and it has to hold in every
-new chat. NOVUS RAG keeps that in Engram through two tools:
+new chat. NOVUS RAG keeps that in Engram through three tools:
 
 | Tool | What it does |
 |---|---|

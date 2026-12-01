@@ -21,13 +21,13 @@ Reglas generales (aplican a todas las issues de esta página):
 
 Etiquetas: good first issue, stack-support, python
 
-Contexto. `detect_stack()` en `index_project.py` y `detectar_stack()` en `novus_pack.py` meten cualquier proyecto Python con `fastapi` en el stack genérico `"python"`, así que los proyectos FastAPI reciben el prompt genérico de convenciones Python en vez de uno que entiende path operations, modelos Pydantic e inyección de dependencias. FastAPI solo aparece como "Indexed, not yet validated" en `docs/STACKS.md`.
+Contexto. `detect_stack()` en `index_project.py` y `detectar_stack()` en `novus_pack.py` meten cualquier proyecto Python con `fastapi` en el stack genérico `"python"`, así que los proyectos FastAPI reciben el prompt genérico de convenciones Python en vez de uno que entiende path operations, modelos Pydantic e inyección de dependencias. FastAPI solo aparece como "Indexed, not yet validated" en `docs/STACKS.md` y `docs-es/STACKS.md`.
 
 Ficheros a tocar (3):
 
 1. `novus_pack.py` - añade una rama `fastapi` a `detectar_stack()` (detecta `fastapi` en `requirements.txt` / `pyproject.toml`) y una rama de plantilla en `_plantilla()` (incluye `app/**/*`, `routers/**/*`, `schemas/**/*`, `models/**/*`).
 2. `index_project.py` - añade una rama `fastapi` a `detect_stack()`; añade entradas a `STACK_GRAPH_PROMPTS`, `STACK_CONVENTIONS_PROMPTS` y `STACK_CONVENTIONS_FILES` (`.py`).
-3. `docs/STACKS.md` - mueve FastAPI de "Indexed" a su propia fila describiendo lo que sabe el nuevo extractor (path operations, Pydantic, `Depends`).
+3. `docs/STACKS.md` y `docs-es/STACKS.md` - mueve FastAPI de "Indexed" a su propia fila describiendo lo que sabe el nuevo extractor (path operations, Pydantic, `Depends`).
 
 Criterios de aceptación:
 
@@ -47,7 +47,7 @@ Ficheros a tocar (3):
 
 1. `index_project.py` - amplía la lógica de detección de escrituras (el helper `_columnas_escritas` y el resolver de tablas) para reconocer llamadas del ORM de Django y resolver la tabla desde el nombre de la clase del modelo.
 2. `test/test_orm_writes.py` - añade casos para `objects.create(...)`, `.update(...)`, `.save()` y `bulk_create(...)`, siguiendo los casos TypeORM/Eloquent existentes.
-3. `docs/STACKS.md` - anota en la fila de Django que las escrituras del ORM (tabla + columnas) ahora se exponen.
+3. `docs/STACKS.md` y `docs-es/STACKS.md` - anota en la fila de Django que las escrituras del ORM (tabla + columnas) ahora se exponen.
 
 Criterios de aceptación:
 
@@ -67,7 +67,7 @@ Ficheros a tocar (3):
 
 1. `novus_pack.py` - afina `detectar_stack()` para devolver `"nextjs-app"` cuando exista `app/` con `layout.tsx`/`page.tsx`; si no, mantiene `"nextjs"` (Pages Router). Añade una rama de plantilla `app/` en `_plantilla()`.
 2. `index_project.py` - añade una rama `"nextjs-app"` a `detect_stack()`; añade una entrada dedicada en `STACK_CONVENTIONS_PROMPTS` que cubra route handlers, server components, ficheros `loading`/`error`/`not-found` y la frontera `use client`; añádela a `STACK_CONVENTIONS_FILES` (`.tsx`, `.ts`).
-3. `docs/STACKS.md` - divide la fila de Next.js en "Pages Router" y "App Router".
+3. `docs/STACKS.md` y `docs-es/STACKS.md` - divide la fila de Next.js en "Pages Router" y "App Router".
 
 Criterios de aceptación:
 
@@ -87,7 +87,7 @@ Ficheros a tocar (3):
 
 1. `index_project.py` - añade `'.go': 'go'` a `LANG_MAP`; añade una entrada `"go"` a `STACK_GRAPH_PROMPTS` y `STACK_CONVENTIONS_PROMPTS` (layout de paquetes, `gin.Default()`, `r.GET/POST`, firma de handler `func(c *gin.Context)`); añade `"go": ['.go']` a `STACK_CONVENTIONS_FILES`.
 2. `novus_pack.py` - detecta Go por `go.mod` en `detectar_stack()` (devuelve `"go"`) y añade una rama de plantilla en `_plantilla()` (incluye `*.go`, `go.mod`, `go.sum`).
-3. `docs/STACKS.md` - añade Go/Gin a "Indexed, not yet validated".
+3. `docs/STACKS.md` y `docs-es/STACKS.md` - añade Go/Gin a "Indexed, not yet validated".
 
 Criterios de aceptación:
 
@@ -127,7 +127,7 @@ Contexto. `STACK_CONVENTIONS_PROMPTS` y `STACK_GRAPH_PROMPTS` tienen entradas pa
 Ficheros a tocar (3):
 
 1. `index_project.py` - añade entradas `"vue"`, `"svelte"`, `"sveltekit"` y `"nuxt"` a `STACK_GRAPH_PROMPTS`, `STACK_CONVENTIONS_PROMPTS` (convenciones de componente/composable/store, SFC `script setup`, runes, `+page.svelte`, composables en `server/`) y `STACK_CONVENTIONS_FILES`.
-2. `docs/STACKS.md` - describe lo que capturan ahora las convenciones de cada stack frontend.
+2. `docs/STACKS.md` y `docs-es/STACKS.md` - describe lo que capturan ahora las convenciones de cada stack frontend.
 3. `README.md` - mantén sincronizada la lista de stacks "Validated / Indexed".
 
 Criterios de aceptación:
@@ -147,7 +147,7 @@ Ficheros a tocar (3):
 
 1. `index_project.py` - añade una rama de `Cargo.toml` a `detect_stack()` que devuelva `"rust"`; añade entradas `"rust"` a `STACK_GRAPH_PROMPTS` y `STACK_CONVENTIONS_PROMPTS` (layout crate/módulo, traits, bloques `impl`, manejo de errores con `Result`/`?`).
 2. `novus_pack.py` - detecta Rust por `Cargo.toml` en `detectar_stack()` y añade una rama de plantilla en `_plantilla()` (incluye `src/**/*`, `Cargo.toml`; `Cargo.lock` se ignora por defecto).
-3. `docs/STACKS.md` - añade Rust a "Indexed, not yet validated".
+3. `docs/STACKS.md` y `docs-es/STACKS.md` - añade Rust a "Indexed, not yet validated".
 
 Criterios de aceptación:
 
@@ -166,7 +166,7 @@ Contexto. Express y Fastify se detectan como stacks (`"express"`, `"fastify"`) p
 Ficheros a tocar (3):
 
 1. `index_project.py` - añade entradas `"express"` y `"fastify"` a `STACK_GRAPH_PROMPTS` y `STACK_CONVENTIONS_PROMPTS` (cadena de middleware, montaje de router, librería de validación, error handler).
-2. `docs/STACKS.md` - describe las nuevas convenciones capturadas para cada uno.
+2. `docs/STACKS.md` y `docs-es/STACKS.md` - describe las nuevas convenciones capturadas para cada uno.
 3. `README.md` - mantén sincronizada la redacción de los stacks soportados.
 
 Criterios de aceptación:
@@ -178,7 +178,7 @@ Criterios de aceptación:
 
 ## Cómo enviar
 
-1. Haz fork y crea una rama: `git checkout -b feat/<short-name>`.
+1. Haz fork y crea una rama: `git checkout -b feat/<nombre-corto>`.
 2. Haz el cambio más pequeño que cumpla los criterios de aceptación.
 3. Ejecuta `python -m pytest test` en local.
 4. Abre una PR con la plantilla de pull request en `.github/pull_request_template.md`.

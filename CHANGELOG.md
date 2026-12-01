@@ -65,6 +65,12 @@ All notable changes to this project are documented here. The format follows
 - Make the test layout explicit: `testpaths = ["test"]` in `pyproject.toml`. All project tests live
   in `test/`; pytest no longer depends on discovery defaults.
 
+## [11.9.184] — 2026-12-01
+
+- Final docs consistency: ENGRAM says three memory tools (remember, forget, project_memory), the
+  Spanish GOOD_FIRST_ISSUES points to both `docs/STACKS.md` and `docs-es/STACKS.md` and uses an
+  Spanish branch placeholder, and every relative Markdown link resolves.
+
 ## [1.0.0] — Planned
 
 First public release.

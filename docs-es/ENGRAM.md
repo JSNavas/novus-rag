@@ -10,7 +10,7 @@ bugs encontrados y las convenciones acordadas. Es opcional: NOVUS RAG funciona s
 
 El código no puede decir que una fase se aplazó hasta una fecha, que un proyecto en español está
 migrando al inglés o que `shop-web` es el front de `shop-api`. Solo tú puedes, y tiene que valer en
-cada chat nuevo. NOVUS RAG lo guarda en Engram con dos tools:
+cada chat nuevo. NOVUS RAG lo guarda en Engram con tres tools:
 
 | Tool | Qué hace |
 |---|---|

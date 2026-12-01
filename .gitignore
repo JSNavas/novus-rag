@@ -46,3 +46,6 @@ CLAUDE.md
 !bin/
 !bin/novus-rag
 bench-projects/
+
+# uv.lock: el CI resuelve fresco sobre los pins == (plans/RELEASE.md)
+uv.lock

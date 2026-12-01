@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 from i18n import (
     print_i18n as print,
@@ -67,11 +68,27 @@ def ignore_list(proyecto_dir: str | None = None) -> list[str]:
             if isinstance(pk.get("ignore"), list):
                 lista = [str(x) for x in pk["ignore"]]
             lista += [str(x) for x in pk.get("ignore_extra") or [] if str(x) not in lista]
-            quitar = {str(x) for x in pk.get("ignore_remove") or []}
-            lista = [x for x in lista if x not in quitar]
-    except Exception:
-        pass
+            if isinstance(pk.get("ignore_remove"), list):
+                lista = [x for x in lista if x not in {str(y) for y in pk["ignore_remove"]}]
+    except (OSError, ValueError) as exc:
+        print(f"⚠️ [pack] no pude leer las capas de config: {exc}", file=sys.stderr)
     return list(dict.fromkeys(lista))
+
+
+def get_removed_ignores(proyecto_dir: str | None = None) -> set[str]:
+    """Los patrones que las capas QUITARON del ignore (`[pack] ignore_remove`).
+    should_ignore los respeta: el pack es la fuente unica, y si el proyecto dijo
+    que `static` es codigo suyo, el indexador no puede re-ignorarlo por su cuenta."""
+    removidos: set[str] = set()
+    try:
+        import novus_config
+        for _nombre, capa in novus_config.capas(proyecto_dir if proyecto_dir is not None else os.getcwd()):
+            pk = capa.get("pack") or {}
+            if isinstance(pk.get("ignore_remove"), list):
+                removidos.update(str(x) for x in pk["ignore_remove"])
+    except (OSError, ValueError) as exc:
+        print(f"⚠️ [pack] no pude leer las capas de config (ignore_remove): {exc}", file=sys.stderr)
+    return removidos
 
 
 def _deps(raiz: str) -> set[str]:

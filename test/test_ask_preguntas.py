@@ -55,7 +55,7 @@ def test_el_contexto_deduplica_ficheros_y_acota(monkeypatch):
     monkeypatch.setattr(llm, "complete", _complete)
     salida = asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
     assert salida == "respuesta"
-    assert captura["prompt"].count("### `rep.py`") == 2      # max 2 chunks por fichero
+    assert captura["prompt"].count("### `rep.py`") == 3      # cap 4/fichero: los 3 caben
     assert "### `a0.py`" in captura["prompt"]                 # los demas entran
     assert "SAME LANGUAGE" in captura["system"]               # el idioma lo manda la pregunta
 

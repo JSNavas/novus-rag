@@ -5146,6 +5146,11 @@ def should_ignore(path):
         # Fixtures (no lógica de negocio)
         "fixtures", "mocks", "__mocks__",
     }
+    # El pack manda (doctrina del detector de huecos): si una capa QUITO un patron
+    # del ignore (`[pack] ignore_remove` en .novus-rag.toml), el indexador no puede
+    # re-ignorar ese dir por su cuenta — el `static/` de una SPA hecha a mano es
+    # codigo fuente, no assets empaquetados.
+    ignored_dirs -= _pack.get_removed_ignores(os.getcwd())
     if any(fnmatch.fnmatch(path, p) for p in patterns): return True
     parts = path.replace("\\", "/").split("/")
     if any(part in ignored_dirs for part in parts): return True

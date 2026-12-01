@@ -674,13 +674,16 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
     for r in sorted(rows, key=lambda x: x.get("_distance", 1.0)):
         path = r.get("path") or "?"
         texto = (r.get("text") or "").strip()
-        if not texto or vistos.get(path, 0) >= 2:
+        # 4 chunks por fichero y 20K totales: un LLM moderno los digiere sin
+        # pena y las preguntas de "como funciona X" necesitan el fichero ENTERO
+        # del sujeto (con 2/fichero las llamadas fetch de app.js se quedaban fuera).
+        if not texto or vistos.get(path, 0) >= 4:
             continue
-        if total + len(texto) > 14000:
+        if total + len(texto) > 20000:
             break
         vistos[path] = vistos.get(path, 0) + 1
         total += len(texto)
-        contexto.append(f"### `{path}`\n\n```\n{texto[:2400]}\n```\n")
+        contexto.append(f"### `{path}`\n\n```\n{texto[:3000]}\n```\n")
     # El idioma lo manda la PREGUNTA, no el config: el LLM espeja mejor que
     # cualquier heuristica. Pregunta en espanol -> respuesta en espanol.
     sistema = (f"You answer questions about the project '{proyectos[0]}'. "

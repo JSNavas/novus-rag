@@ -83,8 +83,9 @@ it starts from your current configuration (Enter keeps each value, unasked value
 ## LLM and embeddings providers
 
 Everything here goes in `~/.novus-rag/config.toml` (`[llm]`, `[embeddings]` and `[executors]`), written
-by the wizard. Environment variables still work and win over the file. Keys never go in the file:
-environment or `~/.novus-rag/.env` (mode 600).
+by the wizard. Environment variables still work and win over the file, so do not keep legacy
+`NOVUS_LLM_*` exports in your shell rc: they override `config.toml`. Put the chain in `[llm]` and the
+keys in `~/.novus-rag/.env` (mode 600).
 
 `novus-rag init` asks what you use and writes the right configuration for it:
 

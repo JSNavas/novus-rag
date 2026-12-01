@@ -71,6 +71,11 @@ All notable changes to this project are documented here. The format follows
   Spanish GOOD_FIRST_ISSUES points to both `docs/STACKS.md` and `docs-es/STACKS.md` and uses an
   Spanish branch placeholder, and every relative Markdown link resolves.
 
+## [11.9.185] — 2026-12-01
+
+- INSTALL EN/ES now warns that legacy `NOVUS_LLM_*` exports in a shell rc override `config.toml`;
+  the chain belongs in `[llm]` and keys in `~/.novus-rag/.env`.
+
 ## [1.0.0] — Planned
 
 First public release.

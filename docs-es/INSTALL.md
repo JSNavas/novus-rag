@@ -83,8 +83,9 @@ una copia `.bak`) y avisa si cambiar de embeddings te llevaría a otra base.
 ## Proveedores de LLM y embeddings
 
 Todo esto va en `~/.novus-rag/config.toml` (`[llm]`, `[embeddings]` y `[executors]`), que escribe el
-asistente. Las variables de entorno siguen funcionando y ganan al fichero. Las claves nunca van en
-el fichero: entorno o `~/.novus-rag/.env` (permisos 600).
+asistente. Las variables de entorno siguen funcionando y ganan al fichero, así que no dejes exports
+legacy de `NOVUS_LLM_*` en el rc del shell: pisan `config.toml`. Pon la cadena en `[llm]` y las
+claves en `~/.novus-rag/.env` (permisos 600).
 
 `novus-rag init` pregunta qué usas y escribe la configuración adecuada:
 

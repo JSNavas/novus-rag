@@ -109,9 +109,11 @@ def test_status_sin_estado_no_explota(tmp_path, monkeypatch, capsys):
 @pytest.fixture
 def sync_aislado(monkeypatch, tmp_path):
     """cmd_sync sin efectos reales: sin clean/graph/pack/indexer/hooks reales."""
-    llamadas = {"limpio": 0, "indexer": [], "purgas": 0}
+    llamadas = {"limpio": 0, "indexer": [], "purgas": 0, "pack": []}
     monkeypatch.setattr(novus_cli, "cmd_clean", lambda: None)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: None)
+    monkeypatch.setattr(novus_cli.pack, "empaquetar",
+                        lambda _d: llamadas["pack"].append(_d) or 0)
     monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "main")
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
     monkeypatch.setattr(novus_cli, "_limpiar_hashes",

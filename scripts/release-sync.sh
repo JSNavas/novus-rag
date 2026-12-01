@@ -33,9 +33,24 @@ if [ -z "$PENDIENTE" ]; then
 fi
 
 TMP="release/sync-$RANDOM"   # prefijo: el review del repo exige prefijo en las ramas
+cleanup() {
+  local rc=$?
+  if [ "$(git branch --show-current)" != "main" ]; then git checkout -q main 2>/dev/null || true; fi
+  git branch -qD "$TMP" >/dev/null 2>&1 || true
+  trap - EXIT
+  exit $rc
+}
+trap cleanup EXIT
 git checkout -q -b "$TMP" "$BASE_PUB"
 # Trae del privado cada fichero compartido que difiere — byte-idéntico.
-echo "$PENDIENTE" | while read -r f; do git checkout main -- "$f"; done
+echo "$PENDIENTE" | while read -r f; do
+  if git cat-file -e "main:$f" 2>/dev/null; then
+    git checkout main -- "$f"
+  else
+    git rm -q --cached "$f" >/dev/null 2>&1 || true   # borrado en el privado: se borra aqui
+    rm -f "$f"
+  fi
+done
 git add -A
 
 # Verificación de ida: lo staged debe ser EXACTAMENTE lo pendiente (nada mas se colo).

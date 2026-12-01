@@ -35,6 +35,13 @@ All notable changes to this project are documented here. The format follows
 - Last stale reference: DECISIONS now says the full sync takes its file set from the native pack
   (with the Repomix XML as fallback), not from Repomix as the primary path.
 
+## [11.9.179] — 2026-12-01
+
+- Fix the public `tests` workflow: it now runs only on pull requests (or manually), because the
+  `publish` workflow already tests every main push. The matrix drops the redundant macOS 3.14 job
+  that was queued without a runner and cancelled after ~15 minutes; macOS 3.13 and Ubuntu
+  3.13/3.14 remain covered.
+
 ## [1.0.0] — Planned
 
 First public release.

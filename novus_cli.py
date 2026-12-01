@@ -502,7 +502,10 @@ def cmd_restart(a) -> int:
     hijo de ese cliente (sesiones simultáneas: no matar el MCP de la sesión de al lado)."""
     patron = "novus_mcp.py"
     cmd = ["pgrep", "-P", str(a.cliente), "-f", patron] if a.cliente else ["pgrep", "-f", patron]
-    pids = subprocess.run(cmd, capture_output=True, text=True, check=False).stdout.split()
+    try:
+        pids = subprocess.run(cmd, capture_output=True, text=True, check=False).stdout.split()
+    except OSError:
+        pids = []  # no pgrep on this machine (minimal containers): nothing to stop
     if not pids:
         print("ℹ️ No había MCP corriendo" + (f" para el cliente {a.cliente}." if a.cliente else "."))
         return 0
@@ -1060,8 +1063,11 @@ def cmd_demo(_a=None) -> int:
     _tope = _time.monotonic() + 20 * 60
     _aviso = 0.0
     while _time.monotonic() < _tope:
-        _viva = subprocess.run(["pgrep", "-f", "index_project.py --llm-continuation"],
-                               capture_output=True, text=True, timeout=5, check=False)
+        try:
+            _viva = subprocess.run(["pgrep", "-f", "index_project.py --llm-continuation"],
+                                   capture_output=True, text=True, timeout=5, check=False)
+        except (OSError, subprocess.SubprocessError):
+            break  # no pgrep on this machine (minimal containers): nothing to wait for
         if _viva.returncode != 0 or not (_viva.stdout or "").strip():
             break
         if _time.monotonic() - _aviso > 15:

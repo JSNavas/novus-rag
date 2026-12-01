@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [11.9.173] — 2026-12-01
+
+- Full EN/ES documentation parity: the Spanish INSTALL now includes the PyPI "clean path" section,
+  ARCHITECTURE has the complete stack-detection table, and GOOD_FIRST_ISSUES has a Spanish
+  counterpart. Every docs pair now has the same sections and code blocks.
+
 ## [11.9.172] — 2026-12-01
 
 - Final docs cleanup: README's first paragraph now states plainly that the default LLM is billed

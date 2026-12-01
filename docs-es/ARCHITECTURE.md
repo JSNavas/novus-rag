@@ -158,8 +158,24 @@ ficheros que falten.
 
 ## 🎨 Detección de stack determinista
 
-`novus_pack.py` lee `package.json` / `composer.json` / `krakend.*` en vez de adivinar por carpetas.
-La lista completa está en [STACKS.md](STACKS.md).
+`novus_pack.py` lee `package.json` / `composer.json` / `krakend.*` en vez de adivinar por
+carpetas (qué significa cada nivel de soporte: [STACKS.md](STACKS.md)):
+
+| Stack | Marcador |
+|---|---|
+| **Monorepo (apps/packages)** | `pnpm-workspace.yaml` / `turbo.json` / `nx.json` / `lerna.json` o `apps/` + `packages/` |
+| Laravel | `composer.json` (no Node) |
+| NestJS | `@nestjs/core` |
+| Next.js | `next` |
+| Remix | `@remix-run/{dev,node,react,serve}` |
+| **React Router 7** | `@react-router/{dev,node,serve}` |
+| Nuxt | `nuxt` |
+| SvelteKit | `@sveltejs/kit` |
+| Angular | `@angular/core` |
+| Vue | `vue` (sin nuxt) |
+| Svelte | `svelte` (sin sveltekit) |
+| React (Vite/CRA) | `react` o `react-dom` (sin remix/next/react-router) |
+| Express / Fastify / Node | `express` / `fastify` / fallback |
 
 **Orden por especificidad**: un proyecto Next también tiene `react`, pero Next es más específico.
 NestJS antes que Express, Nuxt antes que Vue, SvelteKit antes que Svelte. El monorepo se evalúa

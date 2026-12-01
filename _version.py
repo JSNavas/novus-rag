@@ -3,4 +3,4 @@
 # acá propague a todos los headers, logs y banners de ambos archivos.
 #
 # Bump aquí cuando cierres una versión (P*, milestone).
-NOVUS_RAG_VERSION = "V11.9.172"
+NOVUS_RAG_VERSION = "V11.9.173"

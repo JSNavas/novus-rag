@@ -13,6 +13,8 @@ General rules (apply to every issue here):
 
 ---
 
+> **Note:** Issue 5 (Python 3.13 support) is already implemented; it is kept as a historical reference.
+
 ## Issue 1 - Add FastAPI as a first-class stack
 
 Labels: good first issue, stack-support, python

@@ -59,7 +59,7 @@ into the answer or how it is interpreted. Do NOT bump for cosmetic changes.
 `novus-rag update`, `--conventions-only`, or calling it directly).
 
 ```bash
-./venv_v9/bin/python novus_banner.py
+~/.novus-rag/venv_v9/bin/python novus_banner.py
 ```
 
 It is **generated from the letters**, not pasted from a `.txt`, so the bottom line always matches

@@ -18,8 +18,10 @@ It is not a code search engine. It is a structural map read from the index, not 
 **Small models, big-model results, at low cost.** NOVUS RAG gives small models everything they
 need to plan and code like a big one: the structural map, the project memory, its own conventions
 and a review step. The default stack — OpenCode `hy4-flash` plus local embeddings with Ollama
-(`nomic-embed-text`) — keeps the bill low. Free tiers, paid providers (OpenRouter, any
-Anthropic-compatible endpoint) and a $0 setup are options, not requirements.
+(`nomic-embed-text`) — keeps the bill low; the LLM is billed by token/quota. A `$0` setup is
+possible with your own free/free-tier models or a local endpoint, but the historical free OpenCode
+Go models (`beam-free`, `hy4-flash-free`) are no longer served. OpenRouter and any
+Anthropic-compatible endpoint remain options.
 
 > Español: [README.es.md](README.es.md)
 

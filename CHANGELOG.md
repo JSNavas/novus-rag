@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [11.9.172] — 2026-12-01
+
+- Final docs cleanup: README's first paragraph now states plainly that the default LLM is billed
+  while a `$0` setup requires your own free/free-tier or local endpoint (historical OpenCode Go
+  free models are gone). Removed the last `./venv_v9` references in favor of
+  `~/.novus-rag/venv_v9`, and marked PyPI publication as done in ROADMAP.
+
 ## [11.9.171] — 2026-12-01
 
 - Documentation polish before 1.0.0: unified Python support (3.13–3.14, with the parser package's

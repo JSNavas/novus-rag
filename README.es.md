@@ -18,9 +18,11 @@ No es un buscador de código. Es un mapa estructural leído del índice, no reda
 **Modelos pequeños, resultados de modelo grande, a bajo coste.** NOVUS RAG le da a los modelos
 pequeños todo lo necesario para planificar y programar como uno grande: el mapa estructural, la
 memoria del proyecto, sus propias convenciones y un paso de revisión. El stack por defecto —OpenCode
-`hy4-flash` y embeddings locales con Ollama (`nomic-embed-text`)— mantiene la factura baja. Las capas
-gratuitas, los proveedores de pago (OpenRouter, cualquier endpoint compatible con Anthropic) y una
-configuración a $0 siguen siendo opciones, no requisitos.
+`hy4-flash` y embeddings locales con Ollama (`nomic-embed-text`)— mantiene la factura baja; el LLM se
+factura por token/cuota. Una configuración a `$0` es posible con modelos propios gratuitos o de capa
+gratuita, o con un endpoint local, pero los modelos free históricos de OpenCode Go (`beam-free`,
+`hy4-flash-free`) ya no se sirven. OpenRouter y cualquier endpoint compatible con Anthropic siguen
+siendo opciones.
 
 > English: [README.md](README.md)
 

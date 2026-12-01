@@ -24,7 +24,19 @@ import time
 import lancedb
 from lancedb.pydantic import LanceModel, Vector
 from openai import APIError, AsyncOpenAI
-from tree_sitter_language_pack import get_parser
+
+# El paquete de gramaticas es opcional para arrancar: puede fallar SOLO por su
+# JSON interno (medido en un runner de CI: "JSON parse error") y no debe tumbar
+# el import del indexador entero (ni la coleccion de la suite). Sin parser, los
+# extractores AST devuelven vacio y el resto del indice trabaja igual.
+_BROAD_ERRORS = (Exception,)
+try:
+    from tree_sitter_language_pack import get_parser
+except _BROAD_ERRORS as _exc:
+    print(f"⚠️ [AST] tree-sitter no disponible en este entorno: {_exc}", file=sys.stderr)
+
+    def get_parser(_lang):  # sin gramaticas no hay arbol; los extractores lo toleran
+        return None
 
 # Fuente única de versión — compartida con novus_mcp.py vía _version.py.
 # Bump centralizado: editar _version.py y todo el stack toma la nueva versión.

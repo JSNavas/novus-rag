@@ -6051,8 +6051,30 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     return 0
 
 
+# P7 — lock de escritura de la BD: solo UN indexador (sync fast, smart-all,
+# continuación) escribe LanceDB a la vez. Sin esto, un sync de dos proyectos
+# lanzados seguidos chocaba con la continuación del primero a mitad de insert.
+_DB_LOCK_FD = None
+
+
+def _lock_db() -> None:
+    global _DB_LOCK_FD
+    import fcntl
+    ruta = os.path.join(_cfg.USER_DIR, "state", "db.lock")
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    fd = open(ruta, "w")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("⏳ Another indexing is running — waiting for the DB (this sync "
+              "continues right after, it does not restart)...")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    _DB_LOCK_FD = fd   # se libera al salir el proceso
+
+
 async def index_project():
     global _COMMIT_SHA
+    _lock_db()
     project_name = os.path.basename(os.getcwd())
     branch = get_current_branch()
     # Se fija UNA vez por corrida, no por fichero: todos los chunks de este
@@ -6665,8 +6687,13 @@ async def index_project():
     print(f"  🌉  Cross-project calls (HTTP)  : {total_xcall}")
     print(f"  🧠  Business rules (docs/)      : {total_brule}")
     _n_conv = counts.get('conventions', 0)
-    print(f"  📐  Conventions (Pillar 5)      : {_n_conv}"
-          + ("" if _n_conv else "   ❌ MISSING"))
+    if _FAST_PHASE:
+        # Fase rápida: las convenciones NO se saltaron por fallo, vienen de
+        # camino en la continuación. El ❌ de arriba mentiría.
+        print(f"  📐  Conventions (Pillar 5)      : ⏳ indexing in the background")
+    else:
+        print(f"  📐  Conventions (Pillar 5)      : {_n_conv}"
+              + ("" if _n_conv else "   ❌ MISSING"))
     print(f"  🚀  TOTAL VECTORS IN THE RAG    : {total_vectors}")
     print("="*55)
     # Lo que no entro, dicho donde se lee el resumen. Un cero en
@@ -6693,7 +6720,7 @@ async def index_project():
     # se la inventara el modelo a partir del codigo, con el formato del
     # artefacto real. Asi estuvo `un proyecto React de prueba`, y solo se vio preguntandole al
     # indice a mano.
-    if not _n_conv:
+    if not _n_conv and not _FAST_PHASE:
         print(f"\n❌ {project_name} has NO indexed conventions"
               + (f" ({_CONVENTIONS_FALLO[-1]})" if _CONVENTIONS_FALLO else "")
               + ".")
@@ -6704,7 +6731,7 @@ async def index_project():
 
     # ── P7 — cierre del sync progresivo ──
     # Solo el SYNC TOTAL llega hasta aquí (los demás modos retornan antes).
-    if _PROGRESSIVE and not _PROGRESSIVE_WAIT:
+    if _progressive and not _PROGRESSIVE_WAIT:
         # Fase rápida terminada: el índice YA es consultable. Estado + continuación.
         _pendientes = len([p for p, h in project_hashes.items() if h == ""])
         write_index_state(project_name, branch, phase="background",

@@ -2,7 +2,7 @@
 
 # 📊 Benchmark: small models as executors, with and without the RAG
 
-The question: **can a small or free model, guided by NOVUS RAG, carry out a plan as well as a big
+The question: **can a small model, guided by NOVUS RAG, carry out a plan as well as a big
 one?** A big model plans; small models execute in their own threads, each in its own copy of the
 project. Every run is judged by what it leaves on disk, the same way for any agent.
 

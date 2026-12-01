@@ -204,7 +204,7 @@ base_url = "http://localhost:11434/v1"
 dim = 768
 
 [mcp]
-query_timeout = 150      # raise if your model is slower
+query_timeout = 180      # search budget per query; raise it on very large projects
 ```
 
 The same values as environment variables (they win over the file): `NOVUS_EMBED_MODEL`,
@@ -219,7 +219,7 @@ comes back. If every account fails, the error says why, account by account.
 
 One key (`NOVUS_OPENROUTER_KEY`) covers embeddings (`openai/text-embedding-3-small`, 1536d) and
 chat. Get it at [openrouter.ai/keys](https://openrouter.ai/keys). Choose "OpenRouter" in the
-wizard (it writes `provider = "openrouter"` so the free default never intercepts it), or set it by
+wizard (it writes `provider = "openrouter"` so the OpenCode default never intercepts it), or set it by
 hand in `[llm]`. The summarizer model is set with
 `[llm] summarizer_model` (or `NOVUS_SUMMARIZER_MODEL`); then `novus-rag restart`.
 
@@ -379,7 +379,7 @@ cd /your-project && novus-rag sync
 No usable LLM or embeddings provider was found. Run `novus-rag init`, or check with
 `novus-rag status` where the keys file is.
 
-#### Embeddings fail with the free setup
+#### Embeddings fail with the local setup
 
 Ollama is not running or the model is missing: `ollama serve` and `ollama pull nomic-embed-text`.
 

@@ -84,7 +84,7 @@ infraestructura de producción.
 
 Los chunks crudos dan al agente 30-50 KB de contexto y el modelo se pierde. El summarizer lo convierte
 en ~2-5 KB de estructura (MAPA + MATRIZ + SNIPPETS + GAPS): el agente lee menos y entiende más. No
-depende de un modelo: la configuración gratuita usa la misma cadena de OpenCode que el indexador, y
+depende de un modelo: la configuración por defecto usa la misma cadena de OpenCode que el indexador, y
 sirve cualquier proveedor. Lo que el summarizer **no** puede hacer es escribir hechos: cuerpos de
 código, esquemas y rutas salen literales del índice (ver más abajo). Su caché responde las consultas
 repetidas en menos de 2 segundos.

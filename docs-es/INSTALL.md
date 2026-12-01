@@ -191,7 +191,7 @@ base_url = "http://localhost:11434/v1"
 dim = 768
 
 [mcp]
-query_timeout = 150      # sube el valor si tu modelo es más lento
+query_timeout = 180      # presupuesto por búsqueda; súbelo en proyectos muy grandes
 ```
 
 Los mismos valores como variables de entorno (mandan sobre el fichero): `NOVUS_EMBED_MODEL`,
@@ -206,7 +206,7 @@ vuelve. Si fallan todas las cuentas, el error dice por qué, cuenta por cuenta.
 
 Una clave (`NOVUS_OPENROUTER_KEY`) cubre embeddings (`openai/text-embedding-3-small`, 1536d) y chat.
 Se saca en [openrouter.ai/keys](https://openrouter.ai/keys). Elige "OpenRouter" en el asistente
-(escribe `provider = "openrouter"`, para que el default free no lo intercepte), o ponlo a mano en
+(escribe `provider = "openrouter"`, para que el default de OpenCode no lo intercepte), o ponlo a mano en
 `[llm]`. El modelo del summarizer se fija con `[llm] summarizer_model` (o
 `NOVUS_SUMMARIZER_MODEL`); después, `novus-rag restart`.
 
@@ -367,7 +367,7 @@ cd /tu-proyecto && novus-rag sync
 No hay un proveedor de LLM o de embeddings utilizable. Ejecuta `novus-rag init`, o mira con
 `novus-rag status` dónde está el fichero de claves.
 
-#### Fallan los embeddings con la configuración gratuita
+#### Fallan los embeddings con la configuración local
 
 Ollama no está corriendo o falta el modelo: `ollama serve` y `ollama pull nomic-embed-text`.
 

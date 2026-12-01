@@ -85,7 +85,7 @@ a local developer tool that should not install production infrastructure on your
 
 Raw chunks give the agent 30-50 KB of context and the model gets lost. A summarizer turns that into
 ~2-5 KB of structure (MAP + MATRIX + SNIPPETS + GAPS): the agent reads less and understands more.
-It is model-agnostic: the free default uses the same OpenCode chain as the indexer, and any
+It is model-agnostic: the default uses the same OpenCode chain as the indexer, and any
 provider works. What the summarizer may **not** do is write facts: code bodies, schemas and routes
 go literally from the index (see below). Its cache answers repeated queries in under 2 seconds.
 

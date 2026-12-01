@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [11.9.170] — 2026-12-01
+
+- Documentation aligned with the `hy4-flash` default: low-cost positioning, small models with the
+  same structural map, memory, conventions and review as a big model, and EN/ES parity.
+- Tool docs now describe the implementation guide's alternative entry points, TTL evidence,
+  evidence attribution and exact gap queries; unindexed projects list candidates; large answers
+  link to the full report; search timeout is 180 s.
+
 ## [1.0.0] — Unreleased
 
 First public release.
@@ -11,6 +19,12 @@ First public release.
 - Default LLM is now `opencode_go/hy4-flash`, with fallbacks `deepseek-v4.1-flash` →
   `glm-5.3-flash` → `gpt-6-luna` (model × account). `beam-free` was deprecated by OpenCode
   (HTTP 410); the executor chain and all docs were updated to match.
+
+- Implementation guides now add alternative entry points with their limits, literal expiry/TTL
+  evidence, the exact follow-up query for each missing body or convention, and evidence attribution
+  to the project that implements each operation. Unindexed projects return the indexed candidates
+  and ask for an explicit `projects=[...]`. Large answers are compacted with a link to the full
+  report file, the search timeout defaults to 180 s, and Jest/e2e test conventions are indexed.
 
 - Naming unified: the contract tool is `novus_rag_contract` and the per-repo switches are
   `git config novus-rag.postmerge off` / `novus-rag.pushstate off` (the old `novus.*` keys are

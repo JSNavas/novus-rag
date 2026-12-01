@@ -15,9 +15,11 @@ where, how, and whether they should.
 
 It is not a code search engine. It is a structural map read from the index, not written by an LLM.
 
-**Runs for free:** free LLM models through OpenCode and local embeddings with Ollama
-(`nomic-embed-text`). Paid providers (OpenRouter, any Anthropic-compatible endpoint) are an
-option, not a requirement.
+**Small models, big-model results, at low cost.** NOVUS RAG gives small models everything they
+need to plan and code like a big one: the structural map, the project memory, its own conventions
+and a review step. The default stack — OpenCode `hy4-flash` plus local embeddings with Ollama
+(`nomic-embed-text`) — keeps the bill low. Free tiers, paid providers (OpenRouter, any
+Anthropic-compatible endpoint) and a $0 setup are options, not requirements.
 
 > Español: [README.es.md](README.es.md)
 
@@ -32,8 +34,8 @@ Above the fold, because they are the only claim that matters:
 | What the run measured | Result |
 |---|---|
 | Models that **stopped** a task the project memory had postponed (7 of 7) | **7 / 7** |
-| Activity-log feature: 11 files, compiled, reviewed, merged, by a free model | **$0** |
-| Small/free models reaching big-model quality on the same tasks | **all 7** |
+| Activity-log feature: 11 files, compiled, reviewed, merged, by a small model | **$0** |
+| Small models reaching big-model quality on the same tasks | **all 7** |
 
 Source and method: [docs/BENCHMARK.md](docs/BENCHMARK.md). Reproducible with `bench/make_demo.py`,
 `bench/tasks.json` and `bench/measure.py`.
@@ -42,7 +44,7 @@ Source and method: [docs/BENCHMARK.md](docs/BENCHMARK.md). Reproducible with `be
   <img src="docs/img/before-after.gif" alt="Without the RAG the agent implements a postponed task; with NOVUS RAG it stops before writing a line" width="900">
 </p>
 
-*The before/after, same task, same free model: without the RAG it implements a task the project
+*The before/after, same task, same small model: without the RAG it implements a task the project
 memory had postponed; with the RAG it stops before writing a line. Real transcripts and how to
 reproduce them: [docs/COMPARATIVE.md](docs/COMPARATIVE.md).*
 
@@ -179,7 +181,7 @@ Roles, tickets, the cached guide and the commit style travel inside the brief.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, chunk types, the six pillars, pipeline, stack detection |
 | [docs/MCP-TOOLS.md](docs/MCP-TOOLS.md) | The twelve tools, modes and intent catalog |
 | [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) | A planner and its sub-agents: roles, tickets, the cached guide |
-| [docs/BENCHMARK.md](docs/BENCHMARK.md) | Small and free models as executors, with and without the RAG |
+| [docs/BENCHMARK.md](docs/BENCHMARK.md) | Small models as executors, with and without the RAG |
 | [docs/AGENT-CONTRACT.md](docs/AGENT-CONTRACT.md) | The contract every agent follows, guarantee markers |
 | [docs/INTERNALS.md](docs/INTERNALS.md) | Hang protection, versioned caches |
 | [docs/ENGRAM.md](docs/ENGRAM.md) | Optional memory across sessions |

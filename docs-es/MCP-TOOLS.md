@@ -19,6 +19,8 @@ Recibe el texto del ticket tal cual. Devuelve, en este orden:
 | 🎯 Proyectos a tocar | principal / afectado / débil / sin evidencia, con su identidad declarada y su rol por evidencia |
 | 🗄️ Esquema actual | columnas reales de las tablas de la tarea; avisa si una tabla vive en varios proyectos; dice cómo cambia el esquema el proyecto (carpeta de migraciones, la última, cuál crea cada tabla y el nombre de la siguiente) |
 | ⚙️ ¿Código, configuración o infra? | por pieza (postgres, redis, cognito, s3, cookie, logs, cloudfront…) y por proyecto |
+| 🧭 Entradas, TTL y búsquedas exactas | puntos de entrada alternativos con sus límites, evidencia literal de expiración/TTL (`expireat`, `endDate`, `ttl`…) y la query exacta para cada cuerpo, convención de tests (Jest/e2e) o convención del proyecto que falte |
+| 🧷 Atribución de la evidencia | cada operación pertenece al proyecto que la implementa; la configuración, al adaptador que la consume, no al servicio que nombra |
 | 🔁 Mapa de propagación | llamadores (anclados a la clase si el nombre es ambiguo), ruta expuesta, quién la llama desde el front del mismo proyecto y de otros (o vía gateway), tablas y quién más las escribe y las **lee**, eventos (emisor, listeners, orden y registro), observers, componentes usados, llamadas salientes, dependencias del constructor, tests |
 | 📌 Tarea frente a código | porcentajes y plazos de la tarea frente a las líneas actuales |
 | 📄 Cuerpos literales | los métodos a modificar, del índice |
@@ -42,6 +44,11 @@ cada subagente, así que todos parten de lo que vio el planificador (medido: 43,
 la rama: entre un merge y el final del `novus-rag update` en segundo plano, avisa arriba de que el
 índice va por detrás y de qué commits difieren, para que el agente relea los ficheros que va a tocar.
 Las guías de más de una semana se borran.
+
+**Las guías largas no se cortan en silencio.** Cuando el informe supera el presupuesto del cliente, la
+respuesta se compacta y el informe completo se escribe en un fichero temporal cuya ruta va en la
+cabecera (`⚠️ Respuesta compacta · Archivo completo: …`), para que el agente pueda continuar sin perder
+el resto.
 
 Evalúala con tus propias tareas reales: `test/eval_local_cases.py` (lee
 `~/.novus-rag/casos_reales.json`, fuera del repo) o `novus-rag eval`.
@@ -193,6 +200,13 @@ Engram y vuelve en cada chat nuevo; tus convenciones ganan al patrón medido.
 Pedir un fichero entero (`"show me the snippet of notes.routes.ts"`) devuelve los bloques de ese
 fichero con su línea, hasta un presupuesto; lo que no cabe se declara con la query para pedirlo.
 
+- **Proyecto no indexado:** si el proyecto del directorio actual no tiene índice, la respuesta lista
+  los candidatos indexados y pide un `projects=[...]` explícito; no busca en otros proyectos en
+  silencio.
+- **Timeout de búsqueda:** 180 s por defecto (`NOVUS_RAG_QUERY_TIMEOUT` o `[mcp] query_timeout`); una
+  cancelación del cliente no se disfraza de timeout.
+- **`[CUERPO NO INDEXADO]`:** ahora trae la query exacta de seguimiento. Un cuerpo ausente no es lo
+  mismo que un dato ausente; lanza esa query antes de caer al filesystem.
 
 | Parámetro | Valores válidos | Descripción |
 |---|---|---|

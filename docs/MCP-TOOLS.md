@@ -18,6 +18,8 @@ Takes the ticket text as written. Returns, in this order:
 | 🎯 Projects to touch | primary / affected / weak / no evidence, with their declared identity and their role by evidence |
 | 🗄️ Current schema | real columns of the task's tables; warns when a table lives in several projects; says how the project changes its schema (migration folder, the last migration, which one creates each table and the name of the next) |
 | ⚙️ Code, configuration or infra? | per piece (postgres, redis, cognito, s3, cookie, logs, cloudfront…) and per project |
+| 🧭 Entry points, TTL and exact searches | alternative entry points with their limits, literal expiry/TTL evidence (`expireat`, `endDate`, `ttl`…) and the exact query to ask for each missing body, test convention (Jest/e2e) or project convention |
+| 🧷 Evidence attribution | each operation belongs to the project that implements it; configuration belongs to the adapter that consumes it, not to the service its name mentions |
 | 🔁 Propagation map | callers (anchored to the class when the name is ambiguous), exposed route, who calls it from the frontend of the same project and from others (or through a gateway), tables and who else writes and **reads** them, events (emitter, listeners, order and registration), observers, components used, outgoing calls, constructor dependencies, tests |
 | 📌 Task vs code | percentages and deadlines in the task against the current lines |
 | 📄 Literal bodies | the methods to change, from the index |
@@ -40,6 +42,10 @@ puts its exact call in each sub-agent's brief, so every sub-agent starts from wh
 the index still describes the branch: between a merge and the end of the background
 `novus-rag update` it says at the top that the index is behind and which commits differ, so the agent
 re-reads the files it will touch. Guides older than a week are removed.
+
+**Large guides are never cut silently.** When the report exceeds the client budget, the answer is
+compacted and the full report is written to a temporary file whose path is returned in the header
+(`⚠️ Respuesta compacta · Archivo completo: …`), so the agent can continue instead of losing the rest.
 
 Evaluate it with your own real tasks: `test/eval_local_cases.py` (reads
 `~/.novus-rag/casos_reales.json`, outside the repo) or `novus-rag eval`.
@@ -189,6 +195,12 @@ Engram and comes back in every new chat; your conventions win over the measured 
 Asking for a whole file (`"show me the snippet of notes.routes.ts"`) returns that file's blocks with
 their line, up to a budget; what does not fit is declared with the query to ask for it.
 
+- **Unindexed project:** if the current directory's project has no index, the answer lists the indexed
+  candidates and asks for an explicit `projects=[...]`; it does not search other projects silently.
+- **Search timeout:** 180 s by default (`NOVUS_RAG_QUERY_TIMEOUT` or `[mcp] query_timeout`); a client
+  cancellation is not disguised as a timeout.
+- **`[CUERPO NO INDEXADO]`:** now comes with the exact follow-up query. A missing body is not the same
+  as missing data; run that query before falling back to the filesystem.
 
 | Parameter | Valid values | Description |
 |---|---|---|

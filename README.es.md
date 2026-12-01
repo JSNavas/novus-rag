@@ -15,9 +15,12 @@ dice dónde, cómo y si deben hacerlo.
 
 No es un buscador de código. Es un mapa estructural leído del índice, no redactado por un LLM.
 
-**Funciona gratis:** modelos LLM gratuitos a través de OpenCode y embeddings locales con Ollama
-(`nomic-embed-text`). Los proveedores de pago (OpenRouter, cualquier endpoint compatible con
-Anthropic) son una opción, no un requisito.
+**Modelos pequeños, resultados de modelo grande, a bajo coste.** NOVUS RAG le da a los modelos
+pequeños todo lo necesario para planificar y programar como uno grande: el mapa estructural, la
+memoria del proyecto, sus propias convenciones y un paso de revisión. El stack por defecto —OpenCode
+`hy4-flash` y embeddings locales con Ollama (`nomic-embed-text`)— mantiene la factura baja. Las capas
+gratuitas, los proveedores de pago (OpenRouter, cualquier endpoint compatible con Anthropic) y una
+configuración a $0 siguen siendo opciones, no requisitos.
 
 > English: [README.md](README.md)
 
@@ -32,8 +35,8 @@ Arriba del pliegue, porque son la única afirmación que importa:
 | Lo que midió la ejecución | Resultado |
 |---|---|
 | Modelos que **se detuvieron** ante una tarea aplazada por la memoria del proyecto (7 de 7) | **7 / 7** |
-| Feature de registro de actividad: 11 ficheros, compilado, revisado y fusionado, con un modelo gratis | **$0** |
-| Modelos pequeños/gratis que alcanzaron la calidad de un modelo grande en las mismas tareas | **los 7** |
+| Feature de registro de actividad: 11 ficheros, compilado, revisado y fusionado, con un modelo pequeño | **$0** |
+| Modelos pequeños que alcanzaron la calidad de un modelo grande en las mismas tareas | **los 7** |
 
 Fuente y método: [docs-es/BENCHMARK.md](docs-es/BENCHMARK.md). Reproducible con `bench/make_demo.py`,
 `bench/tasks.json` y `bench/measure.py`.
@@ -42,7 +45,7 @@ Fuente y método: [docs-es/BENCHMARK.md](docs-es/BENCHMARK.md). Reproducible con
   <img src="docs/img/before-after.gif" alt="Sin el RAG el agente implementa una tarea pospuesta; con NOVUS RAG frena antes de escribir una línea" width="900">
 </p>
 
-*El antes y el después, misma tarea, mismo modelo gratuito: sin el RAG implementa una tarea que la
+*El antes y el después, misma tarea, mismo modelo pequeño: sin el RAG implementa una tarea que la
 memoria del proyecto tenía pospuesta; con el RAG frena antes de escribir una línea. Transcripciones
 reales y cómo reproducirlas: [docs-es/COMPARATIVE.md](docs-es/COMPARATIVE.md).*
 
@@ -183,7 +186,7 @@ dentro del brief.
 | [docs-es/ARCHITECTURE.md](docs-es/ARCHITECTURE.md) | Componentes, tipos de chunk, los seis pilares, pipeline, detección de stack |
 | [docs-es/MCP-TOOLS.md](docs-es/MCP-TOOLS.md) | Las doce tools, modos y catálogo de intents |
 | [docs-es/ORCHESTRATION.md](docs-es/ORCHESTRATION.md) | Un planificador y sus subagentes: roles, tickets, la guía en caché |
-| [docs-es/BENCHMARK.md](docs-es/BENCHMARK.md) | Modelos pequeños y gratis como ejecutores, con y sin el RAG |
+| [docs-es/BENCHMARK.md](docs-es/BENCHMARK.md) | Modelos pequeños como ejecutores, con y sin el RAG |
 | [docs-es/AGENT-CONTRACT.md](docs-es/AGENT-CONTRACT.md) | El contrato que sigue cada agente, marcas de garantía |
 | [docs-es/INTERNALS.md](docs-es/INTERNALS.md) | Protección contra cuelgues, cachés versionadas |
 | [docs-es/ENGRAM.md](docs-es/ENGRAM.md) | Memoria opcional entre sesiones |

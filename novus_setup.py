@@ -207,7 +207,7 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
     perfil = _perfil_actual(p_llm)
     llm = preguntar(t["llm"], perfil)
     emb_nube: dict = {}          # where text-embedding-3-small comes from in this profile
-    if llm == "1":                                    # OpenCode Go (default, free)
+    if llm == "1":                                    # OpenCode Go (default)
         datos["llm"] = {**{k: v for k, v in p_llm.items() if k not in ("base_url", "api")}, "provider": "opencode"}
         if perfil != "1":
             datos["llm"]["model"] = "opencode_go/hy4-flash"

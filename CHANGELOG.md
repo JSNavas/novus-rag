@@ -18,6 +18,12 @@ All notable changes to this project are documented here. The format follows
   `uvx` uses `~/.local/share/uv/tools/novus-rag/bin/python` and does not create `venv_v9`. Manual
   MCP registration now says this explicitly and points PyPI users to `novus-rag mcp-config`.
 
+## [11.9.176] — 2026-12-01
+
+- Document progressive sync in INSTALL, OPERATIONS and COMMANDS (structural index first, LLM phases
+  in the background, `--wait`/`--force`). Remove the local `venv_v9` name from user-facing docs:
+  PyPI/uv installs use `novus-rag mcp-config` and uv's own tool environment.
+
 ## [1.0.0] — Planned
 
 First public release.

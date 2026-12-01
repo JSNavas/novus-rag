@@ -69,6 +69,11 @@ novus-rag eval                       # test suite + evaluations (no regressions)
 Without any key the MCP and the CLI still start; `sync` stops at the beginning and tells you to run
 `novus-rag init`.
 
+`novus-rag sync` is **progressive**: the structural index (AST, schema, business rules) is queryable
+in about a minute, while summaries, graph and conventions finish in the background and resume where
+they stopped if interrupted. Use `novus-rag sync --wait` to wait for the LLM phases, or `--force` to
+reindex from zero.
+
 **Reinstalling or updating is safe.** With an existing install, `install.sh` reuses the venv,
 updates dependencies and the CLI, and **does not touch** your configuration, keys or index (vector
 database, hashes, caches). `novus-rag init` asks before reconfiguring (Enter = no); if you say yes,
@@ -275,7 +280,7 @@ filled in). Clients: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigrav
 `~/.novus-rag/config.toml` and `~/.novus-rag/.env` on its own, even when the client is opened from the Dock
 without a shell. `NOVUS_*` variables in a registration still work and win over the file.
 
-**Only for a repo clone:** `install.sh` creates `~/.novus-rag/venv_v9` and symlinks `<repo>/venv_v9`; in that case `PY=/path/to/novus-rag/venv_v9/bin/python` and `SRV=/path/to/novus-rag/novus_mcp.py`. **A `uv tool install` / `uvx` install does NOT create `venv_v9`**: uv puts the interpreter in `~/.local/share/uv/tools/novus-rag/bin/python` and the package in that environment. For those installs use `novus-rag mcp-config <client>` and let it print the exact paths. The native packer is the default; Repomix is optional.
+**Use `novus-rag mcp-config <client>`** and let it print the exact interpreter and server paths for your install. The manual `PY`/`SRV` examples below are for a repo clone (`install.sh`); with `uv tool install` / `uvx` there is no repo checkout and no local venv — uv keeps the environment under `~/.local/share/uv/tools/novus-rag/`. The native packer is the default; Repomix is optional.
 
 ### Claude Code
 

@@ -59,6 +59,10 @@ stays on. `novus-rag hooks status` to see them, `uninstall` to remove them.
 cd ~/my-project && novus-rag sync     # on the branch you want to index (usually main)
 ```
 
+`sync` is **progressive**: the structural index (AST, schema, business rules) is queryable in about a
+minute; summaries, graph and conventions continue in the background and an interrupted run resumes
+where it stopped. `novus-rag sync --wait` waits for the LLM phases; `--force` reindexes from zero.
+
 From then on the hook recognizes the project.
 
 ### Day to day
@@ -88,7 +92,7 @@ From then on the hook recognizes the project.
 | You committed straight to the indexed branch | `novus-rag update` (or `sync` if you moved files) |
 | You want continuous freshness while editing | `novus-rag watch` (optional) |
 | You changed the extractor of ONE language (e.g. PHP) | `novus-rag relang php` from the project folder: reprocesses only those indexed files (156 PHP files in ~7 min vs ~86 min for a full sync). Never touches the graph or conventions |
-| You still use the Repomix fallback and upgraded it | `~/.novus-rag/venv_v9/bin/python -m pytest test/test_repomix_contract.py` **before** trusting the index (the native packer is the default) |
+| You still use the Repomix fallback and upgraded it | `python -m pytest test/test_repomix_contract.py` **before** trusting the index, run from the repo checkout (the native packer is the default) |
 
 ### Before accepting a change (no regressions)
 

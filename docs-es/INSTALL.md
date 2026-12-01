@@ -276,7 +276,7 @@ puestas). Clientes: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravi
 `~/.novus-rag/config.toml` y `~/.novus-rag/.env` por su cuenta, aunque el cliente se abra desde el Dock sin
 shell. Las variables `NOVUS_*` en un registro siguen funcionando y ganan al fichero.
 
-**Solo para un clon del repo:** `install.sh` crea `~/.novus-rag/venv_v9` y enlaza `<repo>/venv_v9`; en ese caso `PY=/ruta/a/novus-rag/venv_v9/bin/python` y `SRV=/ruta/a/novus-rag/novus_mcp.py`. **Una instalación con `uv tool install` / `uvx` NO crea `venv_v9`**: uv deja el intérprete en `~/.local/share/uv/tools/novus-rag/bin/python` y el paquete en ese entorno. Para esas instalaciones usa `novus-rag mcp-config <cliente>` y deja que imprima las rutas exactas. El empaquetador nativo es el de por defecto; Repomix es opcional.
+**Usa `novus-rag mcp-config <cliente>`** y deja que imprima el intérprete y la ruta del servidor exactos para tu instalación. Los ejemplos manuales `PY`/`SRV` de abajo son para un clon del repo (`install.sh`); con `uv tool install` / `uvx` no hay checkout ni venv local: uv guarda el entorno en `~/.local/share/uv/tools/novus-rag/`. El empaquetador nativo es el de por defecto; Repomix es opcional.
 
 ### Claude Code
 

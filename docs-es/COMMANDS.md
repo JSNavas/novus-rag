@@ -10,7 +10,7 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 | Comando | Qué hace |
 |---|---|
 | `novus-rag` / `novus-rag help` | Ayuda: comandos y contrato. |
-| `novus-rag sync [proyecto]` | Indexado completo del proyecto y la rama actuales. |
+| `novus-rag sync [proyecto]` | Indexado completo. Por defecto es progresivo: el índice estructural se puede consultar en torno a un minuto y las fases LLM (resúmenes, grafo, convenciones) siguen en segundo plano. `--wait` espera a que terminen; `--force` reindexa desde cero. |
 | `novus-rag update` | Incremental: solo los ficheros que cambiaron (requiere un sync inicial). También escribe los hooks en el repo, para que un agente con otro HOME pase la revisión y reindexe. |
 | `novus-rag ask "<tarea>" -p a,b` | La misma consulta que hace un agente por MCP (`analyze_implementation_task`), desde la terminal: dónde cambiar el código para una tarea y qué más se puede romper. |
 | `novus-rag review [ficheros] [--staged]` | La revisión que ejecuta el pre-commit: compilador/linter del proyecto y su propio patrón de nombres, solo sobre las líneas cambiadas. Sale con 1 y bloquea (salvo `[review] mode = "warn"`). |

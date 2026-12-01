@@ -60,6 +60,11 @@ activa. `novus-rag hooks status` para verlos, `uninstall` para quitarlos.
 cd ~/mi-proyecto && novus-rag sync     # en la rama que quieras indexar (normalmente main)
 ```
 
+`sync` es **progresivo**: el índice estructural (AST, esquema, reglas de negocio) se puede consultar
+en torno a un minuto; los resúmenes, el grafo y las convenciones siguen en segundo plano y una
+ejecución interrumpida se reanuda donde se quedó. `novus-rag sync --wait` espera a las fases LLM;
+`--force` reindexa desde cero.
+
 A partir de ahí el hook reconoce el proyecto.
 
 ### El día a día
@@ -89,7 +94,7 @@ A partir de ahí el hook reconoce el proyecto.
 | Commiteaste directo en la rama indexada | `novus-rag update` (o `sync` si moviste ficheros) |
 | Quieres frescura continua mientras editas | `novus-rag watch` (opcional) |
 | Cambiaste el extractor de UN lenguaje (p. ej. PHP) | `novus-rag relang php` desde la carpeta del proyecto: reprocesa solo esos ficheros indexados (156 ficheros PHP en ~7 min frente a ~86 min de un sync completo). Nunca toca el grafo ni las convenciones |
-| Sigues usando el fallback Repomix y lo actualizaste | `~/.novus-rag/venv_v9/bin/python -m pytest test/test_repomix_contract.py` **antes** de fiarte del índice (el empaquetador nativo es el de por defecto) |
+| Sigues usando el fallback Repomix y lo actualizaste | `python -m pytest test/test_repomix_contract.py` **antes** de fiarte del índice, desde el checkout del repo (el empaquetador nativo es el de por defecto) |
 
 ### Antes de dar por bueno un cambio (sin regresiones)
 

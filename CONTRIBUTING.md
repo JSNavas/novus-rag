@@ -20,7 +20,7 @@ Please never paste API keys, `.env` files or proprietary code you are not allowe
 ```bash
 git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh
-./venv_v9/bin/python -m pytest test
+python -m pytest test
 ```
 
 The test suite needs no network, keys or index.
@@ -57,7 +57,7 @@ A new stack takes about **30 minutes**:
    - `conventions_files`: the file suffixes representative of the stack.
 3. **Register** — import the new module in `extractors/__init__.py` and add it
    to `_MODULES`.
-4. **Validate** — run `./venv_v9/bin/python -m pytest test` (no network/keys
+4. **Validate** — run `python -m pytest test` (no network/keys
    needed) and index a real project of that stack; check that conventions and
    graph chunks come out non-empty.
 5. **Document** — add a row to `docs/STACKS.md`.

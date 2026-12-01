@@ -10,7 +10,7 @@ project directory, on the branch you want to index.
 | Command | What it does |
 |---|---|
 | `novus-rag` / `novus-rag help` | Help: commands and contract. |
-| `novus-rag sync [project]` | Full index of the current project and branch. |
+| `novus-rag sync [project]` | Full index. Default is progressive: the structural index is queryable in about a minute and the LLM phases (summaries, graph, conventions) continue in the background. `--wait` waits for them; `--force` reindexes from zero. |
 | `novus-rag update` | Incremental: only the files that changed (needs an initial sync). Also writes the hooks into the repo, so an agent with another HOME is reviewed and re-indexes. |
 | `novus-rag ask "<question>" [-p a,b]` | Free questions about the project answered with the index + the LLM, in the language of the question ("what is this project about", "how does X work"): it cites the file paths it used and says when the context is not enough. |
 | `novus-rag task "<task>" -p a,b` | The same query an agent makes over MCP (`analyze_implementation_task`), from the terminal: where to change the code for a task and what else can break. |

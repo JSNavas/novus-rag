@@ -60,7 +60,7 @@ en la respuesta o a cómo se interpreta. NO subirlo por cambios cosméticos.
 `novus-rag update`, `--conventions-only`, o llamándolo directo).
 
 ```bash
-~/.novus-rag/venv_v9/bin/python novus_banner.py
+python novus_banner.py
 ```
 
 Se **genera a partir de las letras**, no de un `.txt` pegado: así la línea inferior cuadra siempre

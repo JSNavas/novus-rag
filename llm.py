@@ -407,6 +407,61 @@ def fallback_models() -> list[str]:
     return out[:5]
 
 
+def _cadena_endpoint() -> tuple[str | None, list[str], str]:
+    """(primero, cadena, base_url) tal como los usa complete(): el modelo principal
+    con sus fallbacks, cada cuenta de OpenCode como una entrada opencode:modelo#n."""
+    base_url = endpoint_base_url()
+    cadena = fallback_models()
+    primero = None
+    if opencode_directo():
+        keys = _opencode_keys()
+        if not keys:
+            raise LLMUnavailableError("NOVUS_LLM_PROVIDER=opencode but no OPENCODE_API_KEY in ~/.novus-rag/.env or the environment")
+        principal = os.getenv("NOVUS_LLM_MODEL") or "beam-free"
+        principal = principal.split("/", 1)[-1]
+        modelos_oc = [principal] + [m.split("/", 1)[-1] for m in cadena]
+        cadena = [f"opencode:{m}#{i}" for m in dict.fromkeys(modelos_oc)
+                  for i in range(1, len(keys) + 1)]
+        primero, cadena = cadena[0], cadena[1:]
+    return primero, cadena, base_url
+
+
+# Un sondeo (preflight) no es el indexador: su aviso de "el índice sigue sin LLM"
+# despistaria al usuario de `ask`, que ya recibe su propio mensaje de error.
+_preflight_silencio = False
+
+
+async def preflight(timeout: float = 10.0) -> None:
+    """Se entera AHORA de que no hay modelo (cuota agotada, key invalida, cadena
+    caida) en vez de despues de que la consulta quemo el retrieval.
+
+    Coste: 0 llamadas si una completion anterior ya dejo TODA la cadena en pausa
+    por un motivo que no vuelve en esta llamada (cuota, +1 h; "no answer", +5 min);
+    1 sonda barata (max_tokens=1) si la cadena esta viva o el fallo es solo de
+    ritmo (un 429 de ritmo vuelve en ~20 s y complete() sabe esperarlo).
+    Sin endpoint configurado no hay nada que sondear: el cliente OpenRouter del
+    punto de llamada lleva su propio comportamiento. Lanza LLMUnavailableError
+    con el motivo concreto cuando no hay nadie vivo.
+    """
+    if not endpoint_base_url():
+        return
+    primero, cadena, _ = _cadena_endpoint()
+    modelos = [primero] + cadena
+    ahora = time.monotonic()
+    falta = max((_retry_at.get(m or "", 0.0) for m in modelos), default=0.0) - ahora
+    if falta > 2 * timeout:
+        raise LLMUnavailableError(
+            f"the whole model chain is cooling down for about {int(falta // 60)} more minutes "
+            f"(quota used up or providers down, measured by the previous call)")
+    global _preflight_silencio
+    _preflight_silencio = True
+    try:
+        await complete("ping", max_tokens=1, timeout=timeout,
+                       openrouter=None, openrouter_model="")
+    finally:
+        _preflight_silencio = False
+
+
 async def complete(
     prompt: str,
     *,
@@ -425,19 +480,7 @@ async def complete(
     """
     base_url = endpoint_base_url()
     if base_url:
-        cadena = fallback_models()
-        if opencode_directo():
-            keys = _opencode_keys()
-            if not keys:
-                raise LLMUnavailableError("NOVUS_LLM_PROVIDER=opencode but no OPENCODE_API_KEY in ~/.novus-rag/.env or the environment")
-            principal = os.getenv("NOVUS_LLM_MODEL") or "beam-free"
-            principal = principal.split("/", 1)[-1]
-            modelos_oc = [principal] + [m.split("/", 1)[-1] for m in cadena]
-            cadena = [f"opencode:{m}#{i}" for m in dict.fromkeys(modelos_oc)
-                      for i in range(1, len(keys) + 1)]
-            primero, cadena = cadena[0], cadena[1:]
-        else:
-            primero = None
+        primero, cadena, _ = _cadena_endpoint()
         if not cadena and not primero:
             return await _complete_endpoint(base_url, prompt, system, max_tokens, timeout)
         # [None] = el modelo principal (NOVUS_LLM_MODEL); detras, hasta 5 de
@@ -509,7 +552,7 @@ async def complete(
                     or _es_ritmo(errores.get(m or "", "")) for m in modelos):
                 break
         global _unavailable_aviso_dado
-        if not _unavailable_aviso_dado:
+        if not _unavailable_aviso_dado and not _preflight_silencio:
             _unavailable_aviso_dado = True
             print("⚠️ LLM unavailable: the index continues WITHOUT LLM summaries/conventions "
                   "(they will be missing). Run `novus-rag sync` again when the quota renews, "

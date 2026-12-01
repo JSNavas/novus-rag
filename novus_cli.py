@@ -621,6 +621,20 @@ def cmd_ask(a) -> int:
     proyectos = [x.strip() for x in (a.projects or "").split(",") if x.strip()] or None
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         import novus_mcp  # carga el índice y los clientes sin ensuciar la salida
+        # Una guia ya cacheada no necesita modelo: se responde igual con la cadena caida.
+        _primary = (proyectos or [os.path.basename(os.getcwd())])[0]
+        _cacheada = novus_mcp._read_guide_cache(
+            novus_mcp._guide_cache_key(a.task, [_primary] + (proyectos[1:] if proyectos else [])))
+    if not _cacheada:
+        import llm
+        try:
+            asyncio.run(llm.preflight())
+        except llm.LLMUnavailableError as exc:
+            print(f"🚫 No model available right now — ask cannot answer: {exc}\n"
+                  "   Retry when the quota renews, or add another OPENCODE_API_KEY_N "
+                  "to ~/.novus-rag/.env.", file=sys.stderr)
+            return 1
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         salida = asyncio.run(novus_mcp.analyze_implementation_task(a.task, projects=proyectos))
     if sys.stdout.isatty():
         try:                                    # en una terminal: Markdown con color y paginador

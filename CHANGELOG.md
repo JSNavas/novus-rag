@@ -83,6 +83,13 @@ All notable changes to this project are documented here. The format follows
   freshness states, when to use it (and when not), qualified benchmark conditions, and a clearer
   quickstart. Structure is enforced by `test/test_docs_parity.py`.
 
+## [11.9.187] — 2026-12-01
+
+- README precision pass: cross-project is presented as one of the clearest differentiators (not
+  "hard to copy"), a small repository "may not pay off" depending on rules/repetition rather than
+  size alone, the LLM is explicitly local-or-remote depending on `[llm]`, and the opening links to
+  the Quickstart while keeping the real-task example first.
+
 ## [1.0.0] — Planned
 
 First public release.

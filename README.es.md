@@ -9,6 +9,7 @@ documentadas y las convenciones propias del proyecto. Cada hecho lleva un `path:
 No es un buscador de código genérico. Cuando cambias de proyecto o empiezas una tarea, le dice al
 agente qué debe modificar y qué puede romperse; con la memoria opcional de Engram también recupera
 decisiones y tareas pendientes de sesiones anteriores. README en inglés: [README.md](README.md).
+Empieza por el [Inicio rápido](#inicio-rápido).
 
 ## Una tarea real
 
@@ -54,7 +55,7 @@ plano sigue vivo.
 
 ## Trabajo entre proyectos
 
-Esta es la parte difícil de sustituir con una búsqueda genérica de código. El índice sigue una ruta
+Es uno de sus diferenciales más claros. El índice sigue una ruta
 desde el frontend, a través del gateway, hasta el servicio y las tablas que escribe, incluyendo los
 llamadores del otro lado y las tablas compartidas.
 
@@ -72,7 +73,9 @@ detrás de esa frontera: qué proyecto es el front de qué back y por qué exist
 
 Los hechos literales siempre llevan un `path:line`. Lo que escribió un modelo va marcado como tal, y
 una regla del usuario guardada en Engram gana sobre el patrón medido en el código. Esa separación es
-deliberada: puedes distinguir qué se extrajo, qué se infirió y qué configuraste.
+deliberada: puedes distinguir qué se extrajo, qué se infirió y qué configuraste. El LLM puede ser
+remoto o local: elige el proveedor o endpoint en `[llm]`; solo sale de la máquina lo que recibe ese
+endpoint.
 
 ## Frescura y confianza
 
@@ -92,9 +95,9 @@ y commit usó, y cuándo ya no coinciden con la realidad.
 convenciones que el agente rompe con frecuencia. Las tareas repetidas en el mismo código base son
 las que más se benefician, porque el índice y la memoria ya están preparados.
 
-No lo uses para un repositorio pequeño y uniforme, una edición puntual o un código sin documentación
-ni convenciones que proteger. El índice tiene un coste de construcción y mantenimiento; si el
-contexto es lo bastante pequeño para que el agente lo lea directamente, el RAG aporta poco.
+Puede no compensar en un repositorio pequeño y uniforme, una edición puntual o un código sin
+documentación ni convenciones que proteger. El tamaño por sí solo no lo decide: el uso repetido, las
+reglas complejas y el coste de que un agente rompa convenciones pesan más que el número de ficheros.
 
 ## Stacks y límites
 

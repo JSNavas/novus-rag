@@ -8,7 +8,8 @@ rules and the project's own conventions. Every fact comes with a verifiable `pat
 
 It is not a generic code search engine. When you change project or start a task, it tells the agent
 what to change and what can break; with the optional Engram memory it also recovers decisions and
-pending tasks from earlier sessions. Spanish README: [README.es.md](README.es.md).
+pending tasks from earlier sessions. Spanish README: [README.es.md](README.es.md). Start with the
+[Quickstart](#quickstart).
 
 ## A real task
 
@@ -54,7 +55,7 @@ running.
 
 ## Working across projects
 
-This is the part that is hard to replace with a generic code search. The index follows a route from
+This is one of its clearest differentiators. The index follows a route from
 the frontend through the gateway to the service and down to the tables it writes, including the
 callers on the other side and the shared tables.
 
@@ -72,7 +73,8 @@ that boundary: which project is the front of which back and why the split exists
 
 Literal facts always carry a `path:line`. Anything a model wrote is marked as such, and a user rule
 stored in Engram wins over the pattern measured from the code. That separation is deliberate: you can
-tell what was extracted, what was inferred and what you configured.
+tell what was extracted, what was inferred and what you configured. The LLM may be remote or local:
+choose the provider or endpoint in `[llm]`; only what that endpoint receives leaves the machine.
 
 ## Freshness and trust
 
@@ -92,9 +94,9 @@ Use it when the project has real dependencies between modules or services, docum
 conventions an agent keeps breaking. Repeated tasks in the same codebase benefit the most, because
 the index and the memory are already prepared.
 
-Do not use it for a small, uniform repository, a one-off edit, or a codebase with no documentation
-and no conventions to protect. The index has a cost to build and keep fresh; if the context is small
-enough for the agent to read directly, the RAG adds little.
+It may not pay off for a small, uniform repository, a one-off edit, or a codebase with no
+documentation or conventions to protect. Size alone does not decide it: repeated use, complex rules
+and the cost of an agent breaking conventions matter more than the file count.
 
 ## Stacks and limits
 

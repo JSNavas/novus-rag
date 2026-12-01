@@ -3,9 +3,10 @@ import json
 import os
 import sys
 import warnings
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 
 import novus_config  # noqa: F401 — rellena las NOVUS_* de ~/.novus-rag antes de leerlas
+
 try:
     import novus_pack
 except ImportError:
@@ -22,7 +23,7 @@ import time
 
 import lancedb
 from lancedb.pydantic import LanceModel, Vector
-from openai import AsyncOpenAI
+from openai import APIError, AsyncOpenAI
 from tree_sitter_language_pack import get_parser
 
 # Fuente única de versión — compartida con novus_mcp.py vía _version.py.
@@ -213,7 +214,8 @@ def business_logic_files(raiz: str = ".") -> list[str]:
             try:
                 if os.path.getsize(ruta) > BUSINESS_DOCS_MAX_BYTES:
                     continue
-                texto = open(ruta, encoding="utf-8", errors="ignore").read()
+                with open(ruta, encoding="utf-8", errors="ignore") as _f:
+                    texto = _f.read()
             except OSError:
                 continue
             hits = [m.group(0).lower() for m in _BUSINESS_SENALES.finditer(texto)]
@@ -415,7 +417,7 @@ def load_hashes():
     try:
         with open(HASH_DB_PATH, 'r') as f:
             data = json.load(f)
-    except Exception:
+    except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
@@ -540,8 +542,8 @@ def _refresh_fts_index(table):
     """
     try:
         has_fts = any(getattr(idx, "name", "") == "text_idx" for idx in table.list_indices())
-    except Exception:
-        has_fts = False
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+        has_fts = False  # driver viejo sin list_indices/FTS: compat
     if has_fts:
         table.optimize()  # incremental: solo filas sin indexar
     else:
@@ -569,7 +571,7 @@ def _open_or_create_table(db):
             # 'cambió' y los re-indexa en el próximo sync.
             table.add_columns({"file_hash": "''"})
             print("    ✅ Column 'file_hash' added.")
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
             print(f"    ⚠️ Could not migrate the schema: {e}")
             print("    If it persists, run `novus-rag clean-db` and re-index from scratch.")
     if "commit_sha" not in existing_cols:
@@ -580,7 +582,7 @@ def _open_or_create_table(db):
             # Al proximo sync completo se llenan.
             table.add_columns({"commit_sha": "''"})
             print("    ✅ Column 'commit_sha' added.")
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
             print(f"    ⚠️ Could not migrate the schema: {e}")
             print("    If it persists, run `novus-rag clean-db` and re-index from scratch.")
     return table
@@ -610,7 +612,7 @@ def get_indexed_hashes(table, project_name, branch):
         rows = table.search().where(
             f"project = '{project_name}' AND branch = '{branch}'"
         ).limit(1_000_000).select(["path", "file_hash"]).to_list()
-    except Exception as e:
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
         print(f"⚠️ Could not read hashes from LanceDB: {e}")
         return {}
     indexed = {}
@@ -653,7 +655,8 @@ def current_commit_sha(ref: str = "HEAD") -> str:
 
 def get_current_branch() -> str:
     import subprocess
-    result = subprocess.run(['git', 'branch', '--show-current'], capture_output=True, text=True, timeout=5)
+    result = subprocess.run(['git', 'branch', '--show-current'], check=False,
+                             capture_output=True, text=True, timeout=5)
     branch = result.stdout.strip()
     if not branch:
         raise RuntimeError("No se pudo detectar la rama actual. ¿Estás en un repo git?")
@@ -683,7 +686,7 @@ def resellar_rama(table, project_name: str, branch: str, sha: str) -> int:
     where = f"project = '{project_name}' AND branch = '{branch}'"
     try:
         res = table.update(where=where, values={"commit_sha": sha})
-    except Exception as e:
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
         # Un re-sellado fallido NO se calla: deja el indice con shas mezclados
         # y el MCP volvera a negarse. Mejor decirlo que fingir que cerro bien.
         print(f"⚠️  [Seal] Could not re-seal '{branch}' to {sha[:8]}: {e}\n"
@@ -1008,7 +1011,7 @@ class BatchEmbedder:
                     input=texts,
                     extra_body={"provider": {"order": EMBED_PROVIDERS}},
                 )
-            except Exception as e:
+            except (AttributeError, TypeError, ValueError, RuntimeError, OSError, APIError) as e:
                 return e
             self._stats_api_calls += 1
             self._stats_texts_embedded += len(texts)
@@ -1097,7 +1100,7 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
         if lbl_low.endswith('.module.ts') or (lbl_low.endswith('module') and not '.' in lbl_low):
             comm_modules.setdefault(comm_id, []).append(label)
 
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     arch_records: list[CodeIndex] = []
 
     async def process_comm(comm_id, members):
@@ -1626,12 +1629,13 @@ async def index_business_rules(
     if not ficheros:
         print("    ℹ️  No business-rule documents: skipped.")
         return 0
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     total = 0
     for ruta in ficheros:
         try:
-            md_text = open(ruta, "r", encoding="utf-8", errors="ignore").read()
-        except Exception as e:
+            with open(ruta, "r", encoding="utf-8", errors="ignore") as _f:
+                md_text = _f.read()
+        except OSError as e:
             print(f"    ⚠️ Could not read {ruta}: {e}")
             continue
         file_hash = get_file_hash(md_text)
@@ -1838,7 +1842,7 @@ def _ts_tablas_de_entidades(raiz: str = ".") -> dict[str, str]:
             try:
                 with open(os.path.join(dirpath, fn), encoding="utf-8", errors="ignore") as fh:
                     txt = fh.read(16384)
-            except Exception:
+            except OSError:
                 continue
             if "@Entity" in txt or "@Schema" in txt:
                 for _m in _TS_ENTITY_RE.finditer(txt):
@@ -2032,7 +2036,7 @@ def _php_tablas_de_modelos(raiz: str = ".") -> dict[str, str]:
                 try:
                     with open(os.path.join(dirpath, fn), encoding="utf-8", errors="ignore") as fh:
                         txt = fh.read(8192)
-                except Exception:
+                except OSError:
                     continue
                 if "extends Model" not in txt and "extends Authenticatable" not in txt:
                     continue
@@ -2482,7 +2486,8 @@ def _rutas_messenger(raiz: str = ".") -> dict[str, str]:
             if fn not in ("messenger.yaml", "messenger.yml"):
                 continue
             try:
-                txt = open(os.path.join(dirpath, fn), encoding="utf-8", errors="ignore").read()
+                with open(os.path.join(dirpath, fn), encoding="utf-8", errors="ignore") as _f:
+                    txt = _f.read()
             except OSError:
                 continue
             for linea in txt.splitlines():
@@ -2651,7 +2656,8 @@ def _prefijos_laravel_por_fichero(raiz: str) -> tuple:
     RouteServiceProvider: el prefijo que Laravel antepone a TODO un fichero de rutas."""
     out = []
     try:
-        txt = open(os.path.join(raiz, "app/Providers/RouteServiceProvider.php"), encoding="utf-8", errors="ignore").read()
+        with open(os.path.join(raiz, "app/Providers/RouteServiceProvider.php"), encoding="utf-8", errors="ignore") as _f:
+            txt = _f.read()
     except OSError:
         return ()
     for m in re.finditer(r"prefix\(\s*['\"]([^'\"]*)['\"]\s*\)[\s\S]{0,200}?base_path\(\s*['\"]([^'\"]+)['\"]", txt):
@@ -2793,7 +2799,8 @@ def _doctrine_entidades(raiz: str = ".") -> dict[str, str]:
             if not fn.endswith(".php"):
                 continue
             try:
-                txt = open(os.path.join(dirpath, fn), encoding="utf-8", errors="ignore").read(12000)
+                with open(os.path.join(dirpath, fn), encoding="utf-8", errors="ignore") as _f:
+                    txt = _f.read(12000)
             except OSError:
                 continue
             mt, cl = _DOC_TABLE_RE.search(txt), re.search(r"class\s+(\w+)", txt)
@@ -2917,10 +2924,9 @@ def _file_uses_db(content: str) -> tuple[bool, str | None]:
     """Detecta si el archivo realmente accede a DB y devuelve nombre de tabla si hay @Entity."""
     header = content[:4096]
     uses_db = bool(_DB_IMPORT_RE.search(header))
-    if not uses_db:
+    if not uses_db and re.search(r"\b(?:extends\s+(?:Repository|Model|EloquentBuilder)|use\s+Eloquent)", header):
         # PHP/Python: detecta extends Repository, Model, etc. en cabecera
-        if re.search(r"\b(?:extends\s+(?:Repository|Model|EloquentBuilder)|use\s+Eloquent)", header):
-            uses_db = True
+        uses_db = True
     if not uses_db:
         # PHP/Laravel. Mirar solo la CABECERA no sirve: una Action no extiende
         # Model ni importa un driver, hace `Payment::create(...)` en el cuerpo
@@ -3177,7 +3183,7 @@ def _vue_api_publica(script: str, lang: str, componente: str, path: str) -> list
     try:
         _b = bytes(script, "utf8")
         _arbol = get_parser(lang).parse(_b)
-    except Exception:
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
         return []
 
     def _t(n) -> str:
@@ -3360,7 +3366,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         parser = get_parser(lang)
         tree = parser.parse(bytes(content, "utf8"))
         content_bytes = bytes(content, "utf8")
-    except Exception:
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
         result["chunks"] = [{"text": content, "line": 1}]
         result["health"] = f"DEBT: {fname} has {total_lines} lines and 0 public methods. [{path}]"
         return result
@@ -3392,8 +3398,8 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
     _bases_url = _bases_url_del_fichero(scan)
     try:
         result["contracts"].extend(_colas_de_fichero(scan, lang, path))
-    except Exception:
-        pass
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
+        print(f"    ⚠️ auxiliary queues extraction failed on {path}: {_e}", file=sys.stderr)
     if lang == "php":
         try:
             _sf = _rutas_symfony(content, path)
@@ -3411,16 +3417,16 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             _esq = _esquema_doctrine(content, path)
             if _esq:
                 result["db_impact"].append(_esq)
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
+            print(f"    ⚠️ doctrine schema extraction failed on {path}: {_e}", file=sys.stderr)
     if lang in ("typescript", "tsx", "javascript") and ("@Entity" in scan or "@Schema" in scan):
         try:
             result["db_impact"].extend(_esquema_de_entidades(scan, path))
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
+            print(f"    ⚠️ entity metadata extraction failed on {path}: {_e}", file=sys.stderr)
     try:
         _ct = _contrato_de_tests(path)
-    except Exception:
+    except (OSError, ValueError):
         _ct = None
     if _ct:
         result["contracts"].append(_ct)
@@ -4030,9 +4036,9 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                     if len(parts) > 3:
                         parts = parts[:3]
                     cleaned = '.'.join(parts).split('(')[0].strip()
-                    if len(cleaned) > 2 and cleaned not in _NOISE_CALLS:
-                        if '.' in cleaned or len(cleaned) > 4:
-                            calls.append(cleaned)
+                    if (len(cleaned) > 2 and cleaned not in _NOISE_CALLS
+                            and ('.' in cleaned or len(cleaned) > 4)):
+                        calls.append(cleaned)
             for c in n.children:
                 collect(c)
         collect(node)
@@ -4783,13 +4789,17 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
     async with file_semaphore:
         # Hash from disk so novus-rag update can compare consistently
         if file_hash is None:
-            disk_content = open(path, 'r', encoding='utf-8', errors='ignore').read() if os.path.exists(path) else content
+            if os.path.exists(path):
+                with open(path, 'r', encoding='utf-8', errors='ignore') as _pf:
+                    disk_content = _pf.read()
+            else:
+                disk_content = content
             file_hash = get_file_hash(disk_content)
         if hashes.get(path) == file_hash:
             return
 
         print(f"    🧠 Processing: {path}")
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         data_batch = []
         try:
             ext = os.path.splitext(path)[1].lower()
@@ -4851,7 +4861,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                                     openrouter_model=SYNTH_MODEL_INTENT,
                                     openrouter_extra={"reasoning": SYNTH_REASONING},
                                 ), timeout=API_TIMEOUT * (2 if os.getenv("NOVUS_LLM_FALLBACK_MODEL") else 1) + 1)
-                            except asyncio.TimeoutError as exc:
+                            except TimeoutError as exc:
                                 raise llm.LLMUnavailableError(
                                     f"tiempo total de espera agotado ({API_TIMEOUT:g}s)") from exc
                             summary = response.text.strip() or None
@@ -4863,7 +4873,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                             _INTENTS_SIN_LLM += 1
                             print(f"    ⚠️ Summary of {path} skipped, no LLM: {exc}")
                             break
-                        except Exception:
+                        except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
                             continue
 
             # Sin INTENT el fichero se indexa igual, pero sin hash: el siguiente
@@ -4939,7 +4949,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             # que pararse. Tragarlo aqui (como cualquier otro error por fichero)
             # dejaba el cortacircuitos sin efecto.
             raise
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError, KeyError, IndexError, re.error) as e:
             import traceback
             print(f"    ⚠️ Error in {path}: {e}")
             print(f"    🔍 Traceback: {traceback.format_exc()[-300:]}")
@@ -4992,22 +5002,28 @@ def _dependencias_vendidas(raiz: str = ".") -> frozenset[str]:
         if isinstance(repos, dict):
             repos = list(repos.values())
         for r in repos:
-            if isinstance(r, dict) and r.get("type") == "path":
-                if (u := _norm(r.get("url"))) and "/" not in u and u not in (".", ".."):
-                    encontrados.add(u)
-    except Exception:
-        pass
+            if (isinstance(r, dict) and r.get("type") == "path"
+                    and (u := _norm(r.get("url"))) and "/" not in u
+                    and u not in (".", "..")):
+                encontrados.add(u)
+    except FileNotFoundError:
+        pass  # sin composer.json: caso normal de cada stack que no es PHP
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        print(f"⚠️ [index] composer.json ilegible: {exc}", file=sys.stderr)
 
     try:
         with open(os.path.join(raiz, "package.json"), encoding="utf-8") as fh:
             pkg = json.load(fh)
         for clave in ("dependencies", "devDependencies", "optionalDependencies"):
             for v in (pkg.get(clave) or {}).values():
-                if isinstance(v, str) and v.startswith("file:"):
-                    if (u := _norm(v)) and "/" not in u and u not in (".", ".."):
-                        encontrados.add(u)
-    except Exception:
-        pass
+                if (isinstance(v, str) and v.startswith("file:")
+                        and (u := _norm(v)) and "/" not in u
+                        and u not in (".", "..")):
+                    encontrados.add(u)
+    except FileNotFoundError:
+        pass  # sin package.json: caso normal de cada stack que no es Node
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        print(f"⚠️ [index] package.json ilegible: {exc}", file=sys.stderr)
 
     return frozenset(encontrados)
 
@@ -5575,7 +5591,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                     openrouter_temperature=0.1,
                 )
                 return (_r.text.strip(), _r.finish_reason)
-            except Exception as _e:
+            except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
                 _ult = _e
                 if "429" not in str(_e) and "rate" not in str(_e).lower():
                     raise
@@ -5864,7 +5880,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     try:
         conventions_text = (
             f"CONVENTIONS: Patrones del proyecto {project_name}\n{_texto_c}")
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         vector = await get_embedding_async(conventions_text)
         record = CodeIndex(
             vector=vector, text=conventions_text, path="project-conventions",
@@ -5921,17 +5937,22 @@ def detect_stack() -> str:
                 return "react"
             if "express" in deps or "fastify" in deps:
                 return "node"
-        except Exception:
-            pass
+        except FileNotFoundError:
+            pass  # sin package.json: no es stack Node, seguimos probando
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
+            print(f"⚠️ [stack] package.json ilegible: {exc}", file=sys.stderr)
     if os.path.exists("requirements.txt") or os.path.exists("pyproject.toml"):
         try:
-            content = open("requirements.txt").read() if os.path.exists("requirements.txt") else open("pyproject.toml").read()
+            _manifest = "requirements.txt" if os.path.exists("requirements.txt") else "pyproject.toml"
+            with open(_manifest) as _mf:
+                content = _mf.read()
             if "django" in content.lower():
                 return "django"
             if "fastapi" in content.lower() or "flask" in content.lower():
                 return "python"
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            # el exists() de arriba ya filtro el caso normal: llegar aqui es raro
+            print(f"⚠️ [stack] {_manifest} ilegible: {exc}", file=sys.stderr)
         return "python"
     return "generic"
 
@@ -5940,6 +5961,7 @@ def detect_stack() -> str:
 # file extensions that represent it. The dicts below are re-exported from the
 # extractors package so existing call sites keep working unchanged.
 import extractors as _extractors
+
 STACK_GRAPH_PROMPTS = _extractors.STACK_GRAPH_PROMPTS
 STACK_CONVENTIONS_PROMPTS = _extractors.STACK_CONVENTIONS_PROMPTS
 STACK_CONVENTIONS_FILES = _extractors.STACK_CONVENTIONS_FILES
@@ -5961,7 +5983,7 @@ def _idioma_indexado(tipo: str) -> str:
         import novus_config
         if novus_config.output_language() == "es":
             return ""
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError):
         return ""
     if tipo == "conventions":
         return ("\nWrite the descriptions in English. Keep the field names (IDIOMA_VARIABLES, "
@@ -5995,7 +6017,9 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
 
         async def _uno(f):
             async with sem:
-                await process_file(f, open(f, 'r', encoding='utf-8', errors='ignore').read(),
+                with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
+                    _contenido = _rf.read()
+                await process_file(f, _contenido,
                                    project_name, branch, table, project_hashes, stack)
 
         try:
@@ -6026,9 +6050,10 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
             if not lang or not os.path.isfile(ruta) or should_ignore(ruta):
                 continue
             try:
-                contenido = open(ruta, 'r', encoding='utf-8', errors='ignore').read()
+                with open(ruta, 'r', encoding='utf-8', errors='ignore') as _rf:
+                    contenido = _rf.read()
                 extraido = extract_all_chunks(ruta, contenido, lang)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
                 continue
             for nombre, linea in extraido.get("symbols", {}).items():
                 symbols_map.setdefault(nombre, (ruta, linea))
@@ -6176,9 +6201,10 @@ async def index_project():
                 if not lang or not os.path.isfile(ruta):
                     continue
                 try:
-                    contenido = open(ruta, 'r', encoding='utf-8', errors='ignore').read()
+                    with open(ruta, 'r', encoding='utf-8', errors='ignore') as _rf:
+                        contenido = _rf.read()
                     extraido = extract_all_chunks(ruta, contenido, lang)
-                except Exception:
+                except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
                     continue
                 leidos += 1
                 for nombre, linea in extraido.get("symbols", {}).items():
@@ -6238,9 +6264,10 @@ async def index_project():
                 if not _doc_indexable(fpath):
                     continue
                 try:
-                    content = open(fpath, 'r', encoding='utf-8', errors='ignore').read()
+                    with open(fpath, 'r', encoding='utf-8', errors='ignore') as _rf:
+                        content = _rf.read()
                     fs_paths[fpath] = get_file_hash(content)
-                except Exception:
+                except OSError:
                     continue
 
         # El walk solo ve valid_exts, pero el sync full indexa lo que diga el
@@ -6254,8 +6281,10 @@ async def index_project():
             if not os.path.isfile(p):
                 continue
             try:
-                fs_paths[p] = get_file_hash(open(p, 'r', encoding='utf-8', errors='ignore').read())
-            except Exception:
+                with open(p, 'r', encoding='utf-8', errors='ignore') as _pf:
+                    _content = _pf.read()
+                fs_paths[p] = get_file_hash(_content)
+            except OSError:
                 # Ilegible ≠ borrado: fuera del diff, el chunk se conserva.
                 fs_paths[p] = indexed[p]
 
@@ -6265,9 +6294,13 @@ async def index_project():
         for _p in _negocio:
             if _p not in fs_paths:
                 try:
-                    fs_paths[_p] = get_file_hash(open(_p, 'r', encoding='utf-8', errors='ignore').read())
-                except Exception:
-                    pass
+                    with open(_p, 'r', encoding='utf-8', errors='ignore') as _pf:
+                        _content = _pf.read()
+                    fs_paths[_p] = get_file_hash(_content)
+                except FileNotFoundError:
+                    pass  # desaparecio entre el walk y la lectura: normal en rescates
+                except OSError as exc:
+                    print(f"⚠️ [rescue] no pude leer {_p}: {exc}", file=sys.stderr)
 
         # Diff contra LanceDB:
         #  - changed: el archivo existe en disco y su hash difiere del indexado
@@ -6339,8 +6372,12 @@ async def index_project():
                 # hizo contra LanceDB. NO queremos que el JSON intermedio haga
                 # un segundo skip que contradiga la fuente de verdad (la DB).
                 try:
+                    _contenidos = {}
+                    for f in code_changed:
+                        with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
+                            _contenidos[f] = _rf.read()
                     await asyncio.gather(*[
-                        process_file(f, open(f, 'r', encoding='utf-8', errors='ignore').read(),
+                        process_file(f, _contenidos[f],
                                      project_name, branch, table, {}, stack)
                         for f in code_changed
                     ])
@@ -6433,7 +6470,9 @@ async def index_project():
 
         async def _uno(f):
             async with sem:
-                await process_file(f, open(f, 'r', encoding='utf-8', errors='ignore').read(),
+                with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
+                    _contenido = _rf.read()
+                await process_file(f, _contenido,
                                    project_name, branch, table, project_hashes, stack)
         await asyncio.gather(*[_uno(f) for f in files])
         await embedder.drain()
@@ -6450,7 +6489,15 @@ async def index_project():
         files = [f for f in sys.argv[1:] if os.path.isfile(f)]
         if files:
             print(f"🩹 [Novus-Smart] Updating {len(files)} files on branch '{branch}'...")
-            await asyncio.gather(*[process_file(f, open(f, 'r').read(), project_name, branch, table, project_hashes, stack) for f in files])
+            _contenidos = {}
+            for f in files:
+                with open(f, 'r') as _rf:
+                    _contenidos[f] = _rf.read()
+            await asyncio.gather(*[
+                process_file(f, _contenidos[f],
+                             project_name, branch, table, project_hashes, stack)
+                for f in files
+            ])
             await embedder.drain()
             _embed_cache.flush()
             all_hashes[hash_key] = project_hashes
@@ -6475,7 +6522,7 @@ async def index_project():
     # Ctrl-C), el proyecto se quedaba vacio hasta el siguiente sync. Ahora se
     # inserta lo nuevo y despues se borra solo lo anterior a esta corrida: el
     # indice viejo sirve hasta el ultimo momento y sobrevive a un fallo.
-    _inicio_corrida = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _inicio_corrida = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     all_hashes[hash_key] = {}
     project_hashes = {}
 
@@ -6497,9 +6544,13 @@ async def index_project():
             if should_ignore(p):
                 continue
             try:
-                disk_content = open(p, 'r', encoding='utf-8', errors='ignore').read() if os.path.exists(p) else c
+                if os.path.exists(p):
+                    with open(p, 'r', encoding='utf-8', errors='ignore') as _pf:
+                        disk_content = _pf.read()
+                else:
+                    disk_content = c
                 fhash = get_file_hash(disk_content)
-            except Exception:
+            except (OSError, ValueError):
                 fhash = get_file_hash(c)
             file_tasks.append(process_file(
                 p, c, project_name, branch, table, project_hashes, stack,
@@ -6635,13 +6686,16 @@ async def index_project():
         missing_tasks = []
         for fpath in missing:
             try:
-                content = open(fpath, 'r', encoding='utf-8', errors='ignore').read()
+                with open(fpath, 'r', encoding='utf-8', errors='ignore') as _rf:
+                    content = _rf.read()
                 missing_tasks.append(process_file(
                     fpath, content, project_name, branch, table, project_hashes, stack,
                     records_sink=patch_records,
                 ))
-            except Exception:
-                pass
+            except FileNotFoundError:
+                pass  # desaparecio entre el walk y la lectura: normal en el auto-parche
+            except OSError as exc:
+                print(f"⚠️ [auto-patch] no pude leer {fpath}: {exc}", file=sys.stderr)
         if missing_tasks:
             # Su propio total: el AUTO-PATCH reutilizaba el del pack y el
             # contador se iba a "[1558/1196 130%]".
@@ -6714,7 +6768,7 @@ async def index_project():
     if _FAST_PHASE:
         # Fase rápida: las convenciones NO se saltaron por fallo, vienen de
         # camino en la continuación. El ❌ de arriba mentiría.
-        print(f"  📐  Conventions (Pillar 5)      : ⏳ indexing in the background")
+        print("  📐  Conventions (Pillar 5)      : ⏳ indexing in the background")
     else:
         print(f"  📐  Conventions (Pillar 5)      : {_n_conv}"
               + ("" if _n_conv else "   ❌ MISSING"))
@@ -6767,7 +6821,7 @@ async def index_project():
                           pid=None, commit_sha=_COMMIT_SHA)
         _spawn_llm_continuation()
         return 0
-    if _PROGRESSIVE and _PROGRESSIVE_WAIT:
+    if _progressive and _PROGRESSIVE_WAIT:
         # El usuario pidió esperar: la fase LLM corre aquí mismo, reanudable igual.
         _FAST_PHASE = False
         print("\n⏳ [Progressive --wait] completing the LLM phases in this process...")

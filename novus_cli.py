@@ -250,7 +250,8 @@ def cmd_watch(a) -> int:
 def _imprimir_status() -> None:
     e = cfg.cargar(os.getcwd())
     ej = e.get("executors") or {}
-    cadena = lambda lista: ", ".join(lista) if lista else "—"
+    def cadena(lista):
+        return ", ".join(lista) if lista else "—"
     cuentas = sorted({k for k in {**cfg.leer_env(cfg.ENV_FILE), **os.environ}
                       if re.fullmatch(r"OPENCODE_API_KEY(?:_\d+)?", k)})
     print("NOVUS RAG — configuración efectiva")
@@ -886,7 +887,7 @@ def cmd_review(a) -> int:
     bloquean = [h for h in hallazgos if h.startswith("- ❌") and en_cambio(h)]
     info = [h for h in hallazgos if not h.startswith("- ❌") and en_cambio(h) and not h.startswith("- ✅")]
     fallos, previos = [], []
-    for f, v in zip(ficheros, verif):
+    for f, v in zip(ficheros, verif, strict=False):
         if "VERIFY_FAILED" not in v:
             continue
         lineas = _lineas_de_error(v)

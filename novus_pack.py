@@ -93,8 +93,9 @@ def get_removed_ignores(proyecto_dir: str | None = None) -> set[str]:
 
 def _deps(raiz: str) -> set[str]:
     try:
-        pk = json.load(open(os.path.join(raiz, "package.json")))
-    except Exception:
+        with open(os.path.join(raiz, "package.json")) as f:
+            pk = json.load(f)
+    except (OSError, ValueError):
         return set()
     out = set()
     for k in ("dependencies", "devDependencies", "peerDependencies"):
@@ -134,7 +135,7 @@ def _existe(raiz, *p):
 def _plantilla(raiz: str, stack: str, etiqueta: str) -> tuple[list[str], str]:
     """Includes de la plantilla del stack y su etiqueta. Mismo orden de decisión que `mix`."""
     inc: list[str] = []
-    E = lambda *p: _existe(raiz, *p)  # noqa: E731
+    E = lambda *p: _existe(raiz, *p)
     hay_json = any(f.endswith(".json") for f in os.listdir(raiz))
     if any(E(f) for f in ("krakend-flexible-config.tmpl", "krakend.tmpl", "krakend.json", "krakend.yaml")):
         if E("config"): inc.append("config/**/*")
@@ -223,21 +224,27 @@ def _contar_codigo(ruta: str, tope: int = 2000) -> int:
 
 def _dependencias_vendidas(raiz: str) -> set[str]:
     """Directorios que el propio manifiesto declara dependencia instalada en sitio."""
-    norm = lambda u: (u or "").removeprefix("file:").removeprefix("./").strip("/")  # noqa: E731
+    norm = lambda u: (u or "").removeprefix("file:").removeprefix("./").strip("/")
     out = set()
     try:
-        c = json.load(open(os.path.join(raiz, "composer.json")))
+        with open(os.path.join(raiz, "composer.json")) as f:
+            c = json.load(f)
         repos = c.get("repositories") or []
         repos = list(repos.values()) if isinstance(repos, dict) else repos
         out |= {norm(r.get("url")) for r in repos if isinstance(r, dict) and r.get("type") == "path"}
-    except Exception:
-        pass
+    except FileNotFoundError:
+        pass  # sin composer.json (proyectos no-PHP) no hay dependencias vendidas
+    except (OSError, ValueError) as exc:
+        print(f"⚠️ [pack] composer.json ilegible: {exc}", file=sys.stderr)
     try:
-        pk = json.load(open(os.path.join(raiz, "package.json")))
+        with open(os.path.join(raiz, "package.json")) as f:
+            pk = json.load(f)
         for k in ("dependencies", "devDependencies", "optionalDependencies"):
             out |= {norm(v) for v in (pk.get(k) or {}).values() if isinstance(v, str) and v.startswith("file:")}
-    except Exception:
-        pass
+    except FileNotFoundError:
+        pass  # sin package.json (proyectos no-Node) no hay dependencias vendidas
+    except (OSError, ValueError) as exc:
+        print(f"⚠️ [pack] package.json ilegible: {exc}", file=sys.stderr)
     return {x for x in out if x}
 
 
@@ -321,7 +328,7 @@ def empaquetar(raiz: str = ".", log=None) -> int:
         log(etiqueta)
     esperado = os.environ.get("NOVUS_REPOMIX_EXPECTED")
     try:
-        ver = subprocess.run(["repomix", "--version"], capture_output=True, text=True).stdout.strip()
+        ver = subprocess.run(["repomix", "--version"], capture_output=True, text=True, check=False).stdout.strip()
     except FileNotFoundError:
         log("❌ repomix no está instalado (npm install -g repomix).")
         return 127
@@ -333,7 +340,7 @@ def empaquetar(raiz: str = ".", log=None) -> int:
         (["--token-budget", budget] if budget else [])
     log(("📦 Empaquetando lógica vital (Inclusión Forzada): " + ",".join(inc)) if inc else
         "⚠️ Firma desconocida o proyecto vacío. Aplicando Fallback total...")
-    p = subprocess.run(cmd, cwd=raiz, capture_output=True, text=True)
+    p = subprocess.run(cmd, cwd=raiz, capture_output=True, text=True, check=False)
     salida = _colapsar_binarios(p.stdout + p.stderr)
     log(salida.rstrip())
     if p.returncode != 0:
@@ -434,10 +441,10 @@ def _is_binary_file(path: str) -> bool:
             elif 0xE0 <= b <= 0xEF and i + 2 < total:
                 if 0x80 <= buf[i + 1] <= 0xBF and 0x80 <= buf[i + 2] <= 0xBF:
                     adv = 2
-            elif 0xF0 <= b <= 0xF7 and i + 3 < total:
-                if (0x80 <= buf[i + 1] <= 0xBF and 0x80 <= buf[i + 2] <= 0xBF
-                        and 0x80 <= buf[i + 3] <= 0xBF):
-                    adv = 3
+            elif (0xF0 <= b <= 0xF7 and i + 3 < total
+                    and 0x80 <= buf[i + 1] <= 0xBF and 0x80 <= buf[i + 2] <= 0xBF
+                    and 0x80 <= buf[i + 3] <= 0xBF):
+                adv = 3
             if adv:
                 i += adv + 1
                 continue
@@ -445,16 +452,13 @@ def _is_binary_file(path: str) -> bool:
             if i >= 32 and (suspicious * 100) / scan > 10:
                 return True
         i += 1
-    if (suspicious * 100) / scan > 10:
-        return True
-    return False
+    return (suspicious * 100) / scan > 10
 
 
 def _glob_to_regex(pattern: str, match_base: bool = False):
     """Convierte un glob (con **, *, ?, []) a regex. match_base=True permite
     que un patron sin '/' case contra el basename en cualquier nivel."""
     p = pattern.rstrip("/")
-    dir_only = pattern.endswith("/")
     if match_base and "/" not in p.lstrip("!"):
         p2 = p
     else:
@@ -620,7 +624,7 @@ def pack_files(raiz: str = ".", log=None) -> list:
     if log is None:
         log = lambda *a, **k: None
     root = os.path.abspath(raiz)
-    inc, etiqueta = includes(root, log=log)
+    inc, _etiqueta = includes(root, log=log)
     if not inc:
         inc = ["**/*"]
     ig_list = list(REPOMIX_DEFAULT_IGNORE) + list(ignore_list(root))
@@ -644,9 +648,8 @@ def pack_files(raiz: str = ".", log=None) -> list:
                 if _match_glob(rel, pat):
                     ignored_dir = True
                     break
-            if not ignored_dir:
-                if _gitignore_ignored(rel, gitignores, True):
-                    ignored_dir = True
+            if not ignored_dir and _gitignore_ignored(rel, gitignores, True):
+                ignored_dir = True
             if ignored_dir:
                 continue
             new_dirs.append(d)

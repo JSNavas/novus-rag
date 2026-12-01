@@ -256,7 +256,7 @@ Si tienes [Engram](ENGRAM.md), cada respuesta se guarda también ahí con una et
 Los tests viven en `test/`. Ninguno necesita red ni índice:
 
 ```bash
-~/.novus-rag/venv_v9/bin/python -m pytest test
+~/.novus-rag/venv_v9/bin/python -m pytest test   # solo clon del repo; los usuarios de PyPI ejecutan pytest en su propio entorno
 ```
 
 | Suite | Qué protege |

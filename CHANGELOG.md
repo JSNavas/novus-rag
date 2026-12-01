@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows
   "once published", COMMANDS has no duplicate/broken rows, and benchmark executor counts are fixed.
   CHANGELOG now puts the planned 1.0.0 section above the released 11.9.x entries.
 
+## [11.9.175] — 2026-12-01
+
+- Clarify install layouts: `venv_v9` belongs to a repo clone via `install.sh`; `uv tool install` /
+  `uvx` uses `~/.local/share/uv/tools/novus-rag/bin/python` and does not create `venv_v9`. Manual
+  MCP registration now says this explicitly and points PyPI users to `novus-rag mcp-config`.
+
 ## [1.0.0] — Planned
 
 First public release.

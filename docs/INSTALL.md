@@ -275,7 +275,7 @@ filled in). Clients: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigrav
 `~/.novus-rag/config.toml` and `~/.novus-rag/.env` on its own, even when the client is opened from the Dock
 without a shell. `NOVUS_*` variables in a registration still work and win over the file.
 
-Below, `PY` is `/path/to/novus-rag/venv_v9/bin/python` and `SRV` is `/path/to/novus-rag/novus_mcp.py`. `install.sh` creates `~/.novus-rag/venv_v9` and symlinks `<repo>/venv_v9`; both paths work. The native packer is the default; Repomix is optional. For pip/uv installs, use `novus-rag mcp-config` instead of these paths.
+**Only for a repo clone:** `install.sh` creates `~/.novus-rag/venv_v9` and symlinks `<repo>/venv_v9`; in that case `PY=/path/to/novus-rag/venv_v9/bin/python` and `SRV=/path/to/novus-rag/novus_mcp.py`. **A `uv tool install` / `uvx` install does NOT create `venv_v9`**: uv puts the interpreter in `~/.local/share/uv/tools/novus-rag/bin/python` and the package in that environment. For those installs use `novus-rag mcp-config <client>` and let it print the exact paths. The native packer is the default; Repomix is optional.
 
 ### Claude Code
 

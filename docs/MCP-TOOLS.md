@@ -250,7 +250,7 @@ When [Engram](ENGRAM.md) is installed, every answer is also stored there with a 
 Tests live in `test/`. None of them needs the network or an index:
 
 ```bash
-~/.novus-rag/venv_v9/bin/python -m pytest test
+~/.novus-rag/venv_v9/bin/python -m pytest test   # repo checkout only; PyPI users run pytest in their own env
 ```
 
 | Suite | What it protects |

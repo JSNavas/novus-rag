@@ -96,7 +96,7 @@ def endpoint_base_url() -> str | None:
 def parallel_limit(openrouter_limit: int) -> int:
     if opencode_directo():
         # Las cuentas de OpenCode Go limitan el ritmo: 24 en paralelo daban 429.
-        return min(openrouter_limit, int(os.getenv("NOVUS_OPENCODE_MAX_PARALLEL", "6")))
+        return min(openrouter_limit, int(_num_env("NOVUS_OPENCODE_MAX_PARALLEL", 6)))
     if endpoint_base_url():
         return min(openrouter_limit, ENDPOINT_MAX_PARALLEL)
     return openrouter_limit
@@ -387,12 +387,20 @@ async def _complete_openrouter(
     )
 
 
+def _num_env(nombre: str, default: float) -> float:
+    """Primer numero del valor del entorno, con el default si no hay. Los .env y
+    .zshrc crecen comentarios inline y comillas (`60" # por intento...`): un valor
+    asi nunca debe producir un traceback del CLI."""
+    m = re.search(r"-?\d+(?:\.\d+)?", os.getenv(nombre, "") or "")
+    return float(m.group()) if m else default
+
+
 _primary_retry_at = 0.0  # compat
 _retry_at: dict[str, float] = {}
 # Pausa maxima que vale la pena esperar dentro de la MISMA llamada: solo el
 # 429 de ritmo (~20 s) vuelve de verdad. Una cuota agotada (+1 h) o un
 # "no answer" (+5 min) no: para eso esta el aviso y el fallo temprano.
-_UNAVAILABLE_GRACE = float(os.getenv("NOVUS_LLM_UNAVAILABLE_GRACE", "60"))
+_UNAVAILABLE_GRACE = _num_env("NOVUS_LLM_UNAVAILABLE_GRACE", 60)
 _unavailable_aviso_dado = False
 
 
@@ -489,7 +497,7 @@ async def complete(
         # peticion esperando ~50 min (medido 2026-11-26: 3155 s) sin probar sus
         # fallbacks, asi que la cadena tiene que vivir aqui.
         modelos = [primero] + cadena
-        intento_max = float(os.getenv("NOVUS_LLM_PRIMARY_TIMEOUT", "90"))
+        intento_max = _num_env("NOVUS_LLM_PRIMARY_TIMEOUT", 90)
         fin = time.monotonic() + timeout
         ultimo_error: Exception | None = None
         errores: dict[str, str] = {}
@@ -520,7 +528,7 @@ async def complete(
                 vivos = modelos if not errores else []
                 if not vivos:
                     break
-            if None in vivos and time.time() < float(os.getenv("NOVUS_LLM_PRIMARY_RETRY_AFTER", "0")):
+            if None in vivos and time.time() < _num_env("NOVUS_LLM_PRIMARY_RETRY_AFTER", 0):
                 vivos = [m for m in vivos if m is not None] or vivos
             for i, modelo in enumerate(vivos):
                 restante = fin - time.monotonic()

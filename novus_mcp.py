@@ -186,7 +186,16 @@ def _load_env_from_zshrc():
                 if "=" in line:
                     k, _, v = line.partition("=")
                     k = k.strip()
-                    v = v.strip().strip('"').strip("'")
+                    v = v.strip()
+                    # Semantica de shell: un valor entre comillas acaba EN LA COMILLA que
+                    # cierra (un `# ` despues es comentario del usuario); sin comillas, un
+                    # `# ` inline SI es comentario. El strip("...") de antes dejaba la
+                    # comilla interior y el comentario DENTRO del valor: `60" # por
+                    # intento de la cadena` revientaba cualquier float(os.getenv(...)).
+                    if v[:1] in ('"', "'"):
+                        v = v[1:].split(v[0], 1)[0]
+                    else:
+                        v = v.split(" #", 1)[0].strip()
                     if k and not os.environ.get(k):
                         os.environ[k] = v
 

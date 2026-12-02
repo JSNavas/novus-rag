@@ -101,6 +101,11 @@ All notable changes to this project are documented here. The format follows
 - README highlights the main clients first: Codex, Claude Code, OpenCode and Antigravity, with other
   agents after them.
 
+## [11.9.190] — 2026-12-01
+
+- README Quickstart shows the MCP registration command for Codex, Claude Code, OpenCode and
+  Antigravity (plus the other supported clients), so a new user does not have to guess.
+
 ## [1.0.0] — Planned
 
 First public release.

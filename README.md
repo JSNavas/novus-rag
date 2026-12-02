@@ -34,12 +34,16 @@ tests that were not touched.
 
 ## Quickstart
 
-**PyPI, no clone:**
+**PyPI, no clone — run only your client's line:**
 
 ```bash
 uv tool install novus-rag
 novus-rag init
-novus-rag mcp-config claude
+novus-rag mcp-config codex        # Codex
+novus-rag mcp-config claude       # Claude Code
+novus-rag mcp-config opencode     # OpenCode
+novus-rag mcp-config antigravity  # Antigravity
+# other clients: cursor, cline, gemini, claude-desktop
 cd /path/to/your-project && novus-rag sync
 ```
 
@@ -48,6 +52,10 @@ cd /path/to/your-project && novus-rag sync
 ```bash
 git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh
+novus-rag mcp-config codex        # Codex
+novus-rag mcp-config claude       # Claude Code
+novus-rag mcp-config opencode     # OpenCode
+novus-rag mcp-config antigravity  # Antigravity
 cd /path/to/your-project && novus-rag sync
 ```
 

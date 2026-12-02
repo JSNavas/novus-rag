@@ -106,6 +106,12 @@ All notable changes to this project are documented here. The format follows
 - README Quickstart shows the MCP registration command for Codex, Claude Code, OpenCode and
   Antigravity (plus the other supported clients), so a new user does not have to guess.
 
+## [11.9.191] — 2026-12-01
+
+- Add Pi (pi.dev) as a supported MCP client: `novus-rag mcp-config pi` writes the entry for
+  `~/.pi/agent/mcp.json`, and the README/INSTALL/COMMANDS lists include it. JSON clients print the
+  target path on stderr, so `novus-rag mcp-config pi > ~/.pi/agent/mcp.json` produces valid JSON.
+
 ## [1.0.0] — Planned
 
 First public release.

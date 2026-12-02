@@ -278,7 +278,7 @@ FCC). `NOVUS_LLM_API_KEY` si el endpoint la pide, `[llm] model` para el modelo.
 
 `novus-rag mcp-config <cliente>` imprime el registro exacto para tu máquina (con tus rutas ya
 puestas). Clientes: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`,
-`claude-desktop`. **No** hace falta incrustar variables de entorno: el MCP lee
+`claude-desktop`, `pi`. **No** hace falta incrustar variables de entorno: el MCP lee
 `~/.novus-rag/config.toml` y `~/.novus-rag/.env` por su cuenta, aunque el cliente se abra desde el Dock sin
 shell. Las variables `NOVUS_*` en un registro siguen funcionando y ganan al fichero.
 
@@ -318,7 +318,7 @@ OpenCode solo arranca sus servidores MCP al iniciar su servicio: reinícialo des
 tras actualizar NOVUS RAG (`novus-rag restart` para los servidores, pero OpenCode no los relanza
 hasta reiniciar su servicio).
 
-### Cursor, Cline, Antigravity, Gemini CLI, Claude Desktop
+### Cursor, Cline, Antigravity, Gemini CLI, Claude Desktop, Pi
 
 Comparten la forma `mcpServers`; solo cambia el fichero:
 
@@ -329,6 +329,7 @@ Comparten la forma `mcpServers`; solo cambia el fichero:
 | Antigravity | `~/.gemini/antigravity/mcp_config.json` (MCP → Manage → View raw config) |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Pi | `~/.pi/agent/mcp.json` |
 
 ```json
 { "mcpServers": { "novus-rag": { "command": "PY", "args": ["-u", "SRV"] } } }

@@ -277,7 +277,7 @@ hand in `[llm]`. The summarizer model is set with
 
 `novus-rag mcp-config <client>` prints the exact registration for your machine (your paths already
 filled in). Clients: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`,
-`claude-desktop`. You do **not** need to embed environment variables: the MCP reads
+`claude-desktop`, `pi`. You do **not** need to embed environment variables: the MCP reads
 `~/.novus-rag/config.toml` and `~/.novus-rag/.env` on its own, even when the client is opened from the Dock
 without a shell. `NOVUS_*` variables in a registration still work and win over the file.
 
@@ -317,7 +317,7 @@ OpenCode starts its MCP servers only when its service starts: restart OpenCode a
 and after updating NOVUS RAG (`novus-rag restart` stops the servers, but OpenCode does not
 relaunch them until its service restarts).
 
-### Cursor, Cline, Antigravity, Gemini CLI, Claude Desktop
+### Cursor, Cline, Antigravity, Gemini CLI, Claude Desktop, Pi
 
 They share the `mcpServers` shape; only the file changes:
 
@@ -328,6 +328,7 @@ They share the `mcpServers` shape; only the file changes:
 | Antigravity | `~/.gemini/antigravity/mcp_config.json` (MCP → Manage → View raw config) |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Pi | `~/.pi/agent/mcp.json` |
 
 ```json
 { "mcpServers": { "novus-rag": { "command": "PY", "args": ["-u", "SRV"] } } }

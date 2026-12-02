@@ -43,6 +43,7 @@ novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
 novus-rag mcp-config opencode     # OpenCode
 novus-rag mcp-config antigravity  # Antigravity
+novus-rag mcp-config pi           # Pi (pi.dev)
 # other clients: cursor, cline, gemini, claude-desktop
 cd /path/to/your-project && novus-rag sync
 ```
@@ -56,6 +57,7 @@ novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
 novus-rag mcp-config opencode     # OpenCode
 novus-rag mcp-config antigravity  # Antigravity
+novus-rag mcp-config pi           # Pi (pi.dev)
 cd /path/to/your-project && novus-rag sync
 ```
 
@@ -179,7 +181,7 @@ See [docs/ENGRAM.md](docs/ENGRAM.md).
 ## Compatibility
 
 - Python 3.13-3.14 · macOS and Linux
-- MCP clients: Codex · Claude Code · OpenCode · Antigravity · Cursor · Cline
+- MCP clients: Codex · Claude Code · OpenCode · Antigravity · Pi · Cursor · Cline
 
 ## Contributing
 

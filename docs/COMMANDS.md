@@ -26,7 +26,7 @@ project directory, on the branch you want to index.
 | `novus-rag pack [--dry-run]` | Builds the pack (or shows what would go in and which exclusions apply). |
 | `novus-rag status` | Effective configuration and indexed projects. |
 | `novus-rag eval` | Test suite + repo evaluation + your local real tasks: the regression check. |
-| `novus-rag mcp-config <client>` | MCP registration for `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini` or `claude-desktop`; `--home <dir>` for a second account of the client. |
+| `novus-rag mcp-config <client>` | MCP registration for `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`, `claude-desktop` or `pi`; `--home <dir>` for a second account of the client. |
 | `novus-rag init` | **Interactive wizard**: language, LLM provider, keys (hidden; stored in `~/.novus-rag/.env`, mode 600), embeddings and workspace. Without an interactive terminal (or with `--defaults`) it writes the commented template. |
 | `novus-rag config [show]` / `get s.key` / `set s.key value` | Read or change a single value, e.g. `novus-rag config set output.language es`. |
 | `novus-rag list` | Projects, branches, chunks and dates in the active database. |

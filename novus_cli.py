@@ -425,6 +425,7 @@ _JSON_MCP = {
     "antigravity": "~/.gemini/antigravity/mcp_config.json (Antigravity → MCP → Manage → View raw config)",
     "gemini": "~/.gemini/settings.json",
     "claude-desktop": "~/Library/Application Support/Claude/claude_desktop_config.json",
+    "pi": "~/.pi/agent/mcp.json",
 }
 CLIENTES_MCP = ("claude", "codex", "opencode", *_JSON_MCP)
 
@@ -447,7 +448,7 @@ def cmd_mcp_config(a) -> int:
         srv_cfg = {"type": "local", "command": [py, "-u", srv], **({"environment": env} if env else {})}
         print(json.dumps({"mcp": {"servers": {"novus-rag": srv_cfg}}}, indent=2))
     elif cli in _JSON_MCP:
-        print(f"# {_JSON_MCP[cli]}")
+        print(f"# {_JSON_MCP[cli]}", file=sys.stderr)
         srv_cfg = {"command": py, "args": ["-u", srv], **({"env": env} if env else {})}
         print(json.dumps({"mcpServers": {"novus-rag": srv_cfg}}, indent=2))
     else:

@@ -25,7 +25,7 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 | `novus-rag pack [--dry-run]` | Genera el pack (o muestra qué entraría y qué exclusiones aplican). |
 | `novus-rag status` | Configuración efectiva y proyectos indexados. |
 | `novus-rag eval` | Tests + evaluación del repo + tus tareas reales locales: el control de regresiones. |
-| `novus-rag mcp-config <cliente>` | Registro del MCP para `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini` o `claude-desktop`; `--home <dir>` para una segunda cuenta del cliente. |
+| `novus-rag mcp-config <cliente>` | Registro del MCP para `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`, `claude-desktop` o `pi`; `--home <dir>` para una segunda cuenta del cliente. |
 | `novus-rag init` | **Asistente interactivo**: idioma, proveedor de LLM, claves (ocultas; se guardan en `~/.novus-rag/.env`, permisos 600), embeddings y workspace. Sin terminal interactiva (o con `--defaults`) escribe la plantilla comentada. |
 | `novus-rag config [show]` / `get s.clave` / `set s.clave valor` | Ver o cambiar un valor suelto, p. ej. `novus-rag config set output.language es`. |
 | `novus-rag list` | Proyectos, ramas, chunks y fechas de la base activa. |

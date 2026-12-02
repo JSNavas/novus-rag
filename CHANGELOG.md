@@ -229,6 +229,13 @@ All notable changes to this project are documented here. The format follows
 - New static guard: a test parses `novus_mcp.py` and fails if any internal call passes a keyword the
   callee does not accept, so a rename cannot silently break a call path again.
 
+## [11.9.204] — 2026-12-02
+
+- The `analyze_feature` trace no longer prints zeros for subqueries answered by a fast path
+  (conventions catalogue, business injection, graph map, exact symbol): those paths never reach the
+  usage recorder, so the report showed `hits=0 finish=-` and could not be told apart from "nothing
+  found". They now carry `finish=fast_path`/`cache` and the hit count derived from the answer.
+
 ## [1.0.0] — Planned
 
 First public release.

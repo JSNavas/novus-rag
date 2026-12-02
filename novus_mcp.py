@@ -11312,6 +11312,18 @@ async def analyze_feature(feature_name: str,
                     ),
                     timeout=int(os.getenv("NOVUS_RAG_QUERY_TIMEOUT", "90")),
                 )
+                # Fast paths (conventions catalogue, business injection, graph
+                # map, exact symbol) answer without going through the section
+                # that records usage, so the trace used to print zeros there.
+                # Derive what the answer proves and label the path: a zero
+                # cannot be told apart from "nothing found".
+                if trace["finish_reason"] == "-":
+                    trace["hits"] = len(re.findall(r"(?m)^✅ \[Score", result)) or "-"
+                    trace["tokens"] = 0
+                    trace["finish_reason"] = (
+                        "cache" if "Cache HIT" in result else "fast_path")
+                    if not trace["triage"]:
+                        trace["triage"] = {"reason": "fast_path"}
                 return (intent_name, result, trace)
             except asyncio.TimeoutError as _te:
                 trace["finish_reason"] = "timeout"

@@ -116,7 +116,7 @@ def _as_awaitable(value):
     return _coro()
 
 
-def _install_analyze_mocks(monkeypatch, payload):
+def _install_analyze_mocks(monkeypatch, payload, touch_trace=True):
     monkeypatch.setattr(C, "output_language", lambda: "es")
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_get_table", lambda: None)
@@ -127,7 +127,7 @@ def _install_analyze_mocks(monkeypatch, payload):
 
     async def inner(q, *a, **k):
         tr = k.get("trace")
-        if tr is not None:
+        if tr is not None and touch_trace:
             tr.update({
                 "intent": k.get("intent") or "auto",
                 "top_k": 50,
@@ -168,3 +168,16 @@ def test_analyze_trace_respects_the_budget(monkeypatch):
     assert "finish=stop" in out
     assert "tokens=111" in out
     assert "candidates=60" in out
+
+
+def test_trace_is_never_a_zero_on_fast_paths(monkeypatch):
+    """Fast paths answer without recording usage: the trace must say so."""
+    M._ANALYZE_FEATURE_CACHE.clear()
+    _install_analyze_mocks(monkeypatch, "## SECCIÓN\n\ncontenido",
+                           touch_trace=False)
+
+    out = asyncio.run(M.analyze_feature("inventory fast path probe",
+                                        projects=["NOVUS-STACK"]))
+
+    assert "finish=fast_path" in out
+    assert "finish=- " not in out

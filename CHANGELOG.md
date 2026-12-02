@@ -90,6 +90,12 @@ All notable changes to this project are documented here. The format follows
   size alone, the LLM is explicitly local-or-remote depending on `[llm]`, and the opening links to
   the Quickstart while keeping the real-task example first.
 
+## [11.9.188] — 2026-12-01
+
+- README first-use fixes: Quickstart now includes `cd <project> && novus-rag sync`; the task sample
+  is labelled illustrative (not a captured run) and distinguishes related tests from coverage; and
+  the privacy note covers both the LLM and embeddings providers, which can be local or remote.
+
 ## [1.0.0] — Planned
 
 First public release.

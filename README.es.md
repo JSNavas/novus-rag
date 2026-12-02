@@ -11,11 +11,12 @@ agente qué debe modificar y qué puede romperse; con la memoria opcional de Eng
 decisiones y tareas pendientes de sesiones anteriores. README en inglés: [README.md](README.md).
 Empieza por el [Inicio rápido](#inicio-rápido).
 
-## Una tarea real
+## Ejemplo ilustrativo
 
 Pide “añade la cancelación de pedidos”. NOVUS devuelve los métodos implicados, sus llamadores y las
-rutas expuestas, las tablas que el cambio lee y escribe, las reglas documentadas y los tests que las
-cubren — antes de que el agente edite un fichero.
+rutas expuestas, las tablas que el cambio lee y escribe, las reglas documentadas y los tests
+relacionados (encontrar un fichero no demuestra cobertura) — antes de que el agente edite un
+fichero. Es un ejemplo condensado, no una transcripción capturada.
 
 ```text
 TAREA: añadir cancelación de pedidos
@@ -24,7 +25,7 @@ RUTAS: PATCH /orders/:id/cancel -> OrdersController.cancel [src/orders/orders.co
 LLAMADORES: OrdersService.cancel [src/orders/orders.service.ts:132], PaymentsClient.refund [...]
 TABLAS: orders (status, cancelled_at), order_lines (lectura), refunds (insert)
 REGLAS: docs/ORDERS.md#cancellation (ventana de 30 días)
-TESTS: src/orders/orders.service.spec.ts
+TESTS RELACIONADOS: src/orders/orders.service.spec.ts
 ```
 
 El agente edita solo las rutas confirmadas. Después, `review_change` ejecuta el compilador o linter
@@ -39,6 +40,7 @@ y los tests que no se tocaron.
 uv tool install novus-rag
 novus-rag init
 novus-rag mcp-config claude
+cd /ruta/a/tu-proyecto && novus-rag sync
 ```
 
 **Desde el repo (desarrollo):**
@@ -46,6 +48,7 @@ novus-rag mcp-config claude
 ```bash
 git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh
+cd /ruta/a/tu-proyecto && novus-rag sync
 ```
 
 `sync` es progresivo: el índice estructural (AST, esquema, reglas de negocio) se puede consultar en
@@ -73,9 +76,10 @@ detrás de esa frontera: qué proyecto es el front de qué back y por qué exist
 
 Los hechos literales siempre llevan un `path:line`. Lo que escribió un modelo va marcado como tal, y
 una regla del usuario guardada en Engram gana sobre el patrón medido en el código. Esa separación es
-deliberada: puedes distinguir qué se extrajo, qué se infirió y qué configuraste. El LLM puede ser
-remoto o local: elige el proveedor o endpoint en `[llm]`; solo sale de la máquina lo que recibe ese
-endpoint.
+deliberada: puedes distinguir qué se extrajo, qué se infirió y qué configuraste. El procesamiento
+depende de los proveedores de LLM **y embeddings** que elijas; ambos pueden ser locales cuando el
+proveedor lo permita. Solo sale de la máquina lo que reciben esos endpoints. Ver
+[SECURITY.md](SECURITY.md).
 
 ## Frescura y confianza
 

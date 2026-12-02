@@ -11,11 +11,12 @@ what to change and what can break; with the optional Engram memory it also recov
 pending tasks from earlier sessions. Spanish README: [README.es.md](README.es.md). Start with the
 [Quickstart](#quickstart).
 
-## A real task
+## Illustrative example
 
 Ask “add order cancellation”. NOVUS returns the methods involved, their callers and exposed routes,
-the tables the change reads and writes, the documented rules and the tests that cover them — before
-the agent edits a file.
+the tables the change reads and writes, the documented rules and the related tests (a file found is
+not a coverage claim) — before the agent edits a file. This is a condensed example, not a captured
+transcript.
 
 ```text
 TASK: add order cancellation
@@ -24,7 +25,7 @@ ROUTES: PATCH /orders/:id/cancel -> OrdersController.cancel [src/orders/orders.c
 CALLERS: OrdersService.cancel [src/orders/orders.service.ts:132], PaymentsClient.refund [...]
 TABLES: orders (status, cancelled_at), order_lines (read), refunds (insert)
 RULES: docs/ORDERS.md#cancellation (30-day window)
-TESTS: src/orders/orders.service.spec.ts
+RELATED TESTS: src/orders/orders.service.spec.ts
 ```
 
 The agent edits only the confirmed paths. After editing, `review_change` runs the project's compiler
@@ -39,6 +40,7 @@ tests that were not touched.
 uv tool install novus-rag
 novus-rag init
 novus-rag mcp-config claude
+cd /path/to/your-project && novus-rag sync
 ```
 
 **From the repo (development):**
@@ -46,6 +48,7 @@ novus-rag mcp-config claude
 ```bash
 git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh
+cd /path/to/your-project && novus-rag sync
 ```
 
 `sync` is progressive: the structural index (AST, schema, business rules) is queryable in about a
@@ -73,8 +76,9 @@ that boundary: which project is the front of which back and why the split exists
 
 Literal facts always carry a `path:line`. Anything a model wrote is marked as such, and a user rule
 stored in Engram wins over the pattern measured from the code. That separation is deliberate: you can
-tell what was extracted, what was inferred and what you configured. The LLM may be remote or local:
-choose the provider or endpoint in `[llm]`; only what that endpoint receives leaves the machine.
+tell what was extracted, what was inferred and what you configured. Processing depends on the LLM
+**and embeddings** providers you choose; both can be local when the provider supports it. Only what
+those endpoints receive leaves the machine. See [SECURITY.md](SECURITY.md).
 
 ## Freshness and trust
 

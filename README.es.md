@@ -117,7 +117,7 @@ reglas complejas y el coste de que un agente rompa convenciones pesan más que e
 
 Validado con tareas reales: NestJS, Symfony, Laravel (+ DDD), Remix, Vue y KrakenD. También indexados,
 pero aún sin validar con la misma batería: Next.js, React Router 7, React, Angular, Nuxt, Svelte,
-Express, Python y Rust.
+Express, Fastify, Python y Rust.
 
 La matriz completa y qué significa cada nivel está en [docs-es/STACKS.md](docs-es/STACKS.md). El
 índice no es un compilador ni un trazador de ejecución: lee el repositorio, su AST, su grafo y sus
@@ -182,8 +182,8 @@ Ver [docs-es/ENGRAM.md](docs-es/ENGRAM.md).
 ## Compatibilidad
 
 - Python 3.13-3.14 · macOS y Linux
-- Cualquier cliente compatible con MCP por stdio; registro en una línea para Codex · Claude Code ·
-  OpenCode · Antigravity · Pi · Cursor · Cline
+- Cualquier cliente compatible con MCP por stdio. `novus-rag mcp-config` cubre `claude`, `codex`,
+  `opencode`, `antigravity`, `pi`, `cursor`, `cline`, `gemini` y `claude-desktop`.
 
 ## Contribuir
 

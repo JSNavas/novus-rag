@@ -123,6 +123,14 @@ All notable changes to this project are documented here. The format follows
   methods and rules it shows (the example previously asked to add cancellation while displaying the
   existing ones).
 
+## [11.9.194] — 2026-12-01
+
+- The READMEs now name the same MCP clients as the CLI: Quickstart, Compatibility and
+  `novus-rag mcp-config` agree on `claude`, `codex`, `opencode`, `antigravity`, `pi`, `cursor`,
+  `cline`, `gemini` and `claude-desktop`, and `test/test_docs_parity.py` fails if they drift.
+- Add Fastify to the README stacks list, matching `docs/STACKS.md`; the parity test also checks that
+  both READMEs name the same stacks.
+
 ## [1.0.0] — Planned
 
 First public release.

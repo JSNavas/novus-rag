@@ -191,6 +191,16 @@ All notable changes to this project are documented here. The format follows
   call returns the same text in 0.0 s. Mixed-language projects (`IDIOMA_*: mixto`) now produce the
   language notice too.
 
+## [11.9.201] — 2026-12-02
+
+- `search_novus_knowledge` now rescues by name the bodies its own summary marked as "not indexed":
+  the marker means "not in this query's context", not "missing". Measured on SonarAutomation, 7
+  symbols came back as `CUERPO NO INDEXADO` while `body of` returned them; now they arrive as literal
+  bodies, and one large function is declared as omitted with its real `path:line` instead of
+  pretending to be missing.
+- A body the rescue found but the budget left out is no longer announced as `NO INDEXADO`: it says
+  `CUERPO OMITIDO POR PRESUPUESTO` with the file, the line and the query that retrieves it.
+
 ## [1.0.0] — Planned
 
 First public release.

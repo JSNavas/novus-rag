@@ -4706,6 +4706,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # entera (el PRIMARY KEY compuesto de note_tags desaparecio entre dos
         # versiones sin que cambiara nada del indice).
 
+        # Sanitized BEFORE the literal block is assembled: the fixed
+        # sanitizer turns every bare `[CUERPO NO INDEXADO]` into a marker
+        # with the query to launch, and those markers are what the name
+        # retry below reads. Doing it afterwards left the retry blind.
+        summary = _sanitize_llm_output(summary, current_project)
+
         # Cuerpos LITERALES del contexto, sin pasar por el LLM. La seccion
         # 📦 SNIPPETS la escribe el summarizer, y medido en un proyecto React de prueba devolvio
         # `bulkTrashAction` con la firma de la otra feature de lotes
@@ -4786,6 +4792,49 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                         _avisos_p_c.append(aviso_partes_faltantes(
                             _s_q, _d["missing"], _d.get("total") or 1,
                             current_project))
+            # Bodies the summarizer marked as not indexed are retried by
+            # name too: the marker says "not in THIS context", not "not in
+            # the index". Measured on SonarAutomation — seven symbols came
+            # back as `[CUERPO NO INDEXADO — Lanzar: body of ...]` while
+            # `body of propagarNuevasEnCuenta` returned the whole function
+            # from the same branch. The marker only survives when the index
+            # really has no such body; code is never invented here.
+            # Budget: whatever is left of the response cap after the prose
+            # and the context bodies, capped so this block cannot push the
+            # answer past the client limit on its own. Rescued bodies that
+            # do not fit are declared with their path:line, not dropped
+            # silently.
+            _marked_budget = max(1_500, min(6_000, _TOPE_ANALYZE - 12_000
+                                           - len(summary) - len(_cuerpos_block)))
+            _marked, _omitted_marked = await _rescue_marked_bodies(
+                current_project, summary, query, presupuesto=_marked_budget)
+            _omitted_note = ""
+            for _piece in _marked:
+                _s_m = _piece["symbol"]
+                if (_piece["path"], _piece["line"]) in _vistos_c:
+                    continue
+                _vistos_c.add((_piece["path"], _piece["line"]))
+                _lit_map.setdefault(_s_m, {
+                    "path": _piece["path"], "line": _piece["line"],
+                    "text": _piece["text"]})
+                _trozos_c.append(
+                    f"`{_s_m}` @ `{_piece['path']}:{_piece['line']}`"
+                    f"\n```\n{_piece['text']}\n```")
+                if _piece.get("missing") and _s_m not in _partes_vistas:
+                    _partes_vistas.add(_s_m)
+                    _avisos_p_c.append(aviso_partes_faltantes(
+                        _s_m, _piece["missing"], _piece.get("total") or 1,
+                        current_project))
+            if _omitted_marked:
+                for _s_o, _p_o, _l_o in _omitted_marked:
+                    summary = _mark_omitted_not_missing(summary, _s_o, _p_o, _l_o)
+                _omitted_note = (
+                    "\n\n_**" + str(len(_omitted_marked)) + " cuerpos omitidos "
+                    "por presupuesto** (están indexados y su path:line es real — "
+                    "pedirlos con search_novus_knowledge(\"body of <símbolo>\", "
+                    "type_filter=\"code\"):_\n"
+                    + "\n".join(f"  `{_s}` @ `{_p}:{_l}`"
+                                for _s, _p, _l in _omitted_marked))
             if _trozos_c:
                 _aviso = ("\n⚠️ " + ", ".join(f"`{_a}`" for _a in _avisos_c)
                           + " NO estaba en el contexto recuperado de esta query: "
@@ -4798,9 +4847,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     "aquí: lo escribe el índice, no el LLM._\n"
                     + _aviso
                     + ("".join(f"\n{a}\n" for a in _avisos_p_c))
-                    + "\n\n".join(_trozos_c))
+                    + "\n\n".join(_trozos_c)
+                    + _omitted_note)
 
-        summary = _sanitize_llm_output(summary, current_project)
         # Si el literal existe, el cuerpo redactado se sustituye por un
         # puntero a el. No es "avisar de que puede diferir": es que no haya
         # dos versiones del mismo cuerpo en la misma respuesta.
@@ -8067,6 +8116,26 @@ def _degradar_punteros_omitidos(texto: str,
     return texto
 
 
+def _mark_omitted_not_missing(text: str, symbol: str, path: str,
+                              line: str) -> str:
+    """A body that did not fit is indexed, not missing: say which.
+
+    The rescue found it (`path:line` is real), but the section budget left it
+    out. Leaving `CUERPO NO INDEXADO` there would send the agent to the
+    filesystem for a body that `body of` returns in one call.
+    """
+    if not path:
+        return text
+    pattern = re.compile(
+        r"\[CUERPO NO INDEXADO[^\n]*?body of " + re.escape(symbol)
+        + r"[^\n]*\]")
+    return pattern.sub(
+        f"[CUERPO OMITIDO POR PRESUPUESTO — está indexado en {path}:{line}, "
+        f"pero NO va en esta respuesta. Lanzar: "
+        f"search_novus_knowledge(\"body of {symbol}\", type_filter=\"code\")]",
+        text)
+
+
 def _sanear_promesas(texto: str) -> str:
     """Barrido final: ninguna línea puede decir "no hace falta lanzar nada"
     si no lleva un puntero vivo al lado.
@@ -8924,6 +8993,78 @@ async def _rescue_bodies(project: str, symbols: list[str],
                     "otros": _chosen["others"], "missing": _u["missing"],
                     "total": _u["total"], "complete": _u["complete"]}
     return _res
+
+
+async def _rescue_marked_bodies(project: str, summary: str, query: str,
+                                presupuesto: int = 6000,
+                                rescue_budget: int = 12000,
+                                hints: dict[str, list[str]] | None = None
+                                ) -> tuple[list[dict], list[tuple[str, str, str]]]:
+    """Rescue by exact name every body the summary marked as not indexed.
+
+    `[CUERPO NO INDEXADO — Lanzar: ...]` means "not in the context of THIS
+    query", not "missing from the index". `_rescue_bodies` already knows how
+    to find a body by name — including split chunks — and the single-query
+    path used to print the marker without ever calling it, so a symbol the
+    index had was announced as absent and the agent went to the filesystem.
+
+    Returns `(rescued, omitted)`:
+
+    - `rescued`: dicts in the order the summary wrote the markers, each one
+      the `_rescue_bodies` row plus its `"symbol"`.
+    - `omitted`: `(symbol, path, line)` for rescued bodies that did not fit
+      in `presupuesto`, so the caller can declare them with the query that
+      retrieves them.
+
+    A symbol the index does not know appears in neither list: its marker
+    stays untouched. No code is ever fabricated to fill a body.
+    """
+    if not summary:
+        return [], []
+    _marker = (r"\[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge\("
+               r"\"body of (\w+)")
+    symbols = list(dict.fromkeys(re.findall(_marker, summary)))
+    if not symbols:
+        return [], []
+    if hints is None:
+        hints = {}
+        for _symbol in symbols:
+            _paths: list[str] = []
+            # Path hint: the file the summary wrote next to the symbol. Without
+            # it a homonym in another module can win the rescue and the
+            # pointer leads to the wrong file.
+            for _match in re.finditer(
+                    r"`" + re.escape(_symbol) + r"`|" + re.escape(_symbol) + r"\s*\(",
+                    summary):
+                _window = summary[max(0, _match.start() - 200):_match.start() + 200]
+                for _path in _RE_PATH_IN_TEXT.findall(_window):
+                    _path = _path.strip("`,.()|")
+                    if _path not in _paths:
+                        _paths.append(_path)
+                if len(_paths) >= 4:
+                    break
+            if _paths:
+                hints[_symbol] = _paths
+    rescued = await _rescue_bodies(project, symbols, presupuesto=rescue_budget,
+                                   hints=hints, consulta=query)
+    pieces: list[dict] = []
+    omitted: list[tuple[str, str, str]] = []
+    spent = 0
+    for _symbol in symbols:
+        row = rescued.get(_symbol)
+        if not row:
+            continue
+        size = len(row.get("text") or "") + len(_symbol) + 40
+        # The first body enters even if it alone exceeds the budget: an empty
+        # literal block would leave every pointer promising code that is not
+        # there. The rest is declared as omitted.
+        if pieces and spent + size > presupuesto:
+            omitted.append((_symbol, row.get("path", ""),
+                            str(row.get("line", ""))))
+            continue
+        spent += size
+        pieces.append({"symbol": _symbol, **row})
+    return pieces, omitted
 
 
 async def _literal_bodies(project: str, paths: list[str],

@@ -182,7 +182,8 @@ Ver [docs-es/ENGRAM.md](docs-es/ENGRAM.md).
 ## Compatibilidad
 
 - Python 3.13-3.14 · macOS y Linux
-- Clientes MCP: Codex · Claude Code · OpenCode · Antigravity · Pi · Cursor · Cline
+- Cualquier cliente compatible con MCP por stdio; registro en una línea para Codex · Claude Code ·
+  OpenCode · Antigravity · Pi · Cursor · Cline
 
 ## Contribuir
 

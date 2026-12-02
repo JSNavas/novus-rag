@@ -112,6 +112,11 @@ All notable changes to this project are documented here. The format follows
   `~/.pi/agent/mcp.json`, and the README/INSTALL/COMMANDS lists include it. JSON clients print the
   target path on stderr, so `novus-rag mcp-config pi > ~/.pi/agent/mcp.json` produces valid JSON.
 
+## [11.9.192] — 2026-12-01
+
+- Make the MCP contract explicit: any stdio MCP-capable client can use NOVUS RAG. `mcp-config` gives
+  one-line registration for the known clients, and INSTALL documents the generic `mcpServers` entry.
+
 ## [1.0.0] — Planned
 
 First public release.

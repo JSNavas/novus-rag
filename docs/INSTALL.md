@@ -334,6 +334,16 @@ They share the `mcpServers` shape; only the file changes:
 { "mcpServers": { "novus-rag": { "command": "PY", "args": ["-u", "SRV"] } } }
 ```
 
+### Any other MCP-capable client
+
+Any client that supports stdio MCP can use the RAG: add a `novus-rag` entry to its `mcpServers`
+configuration with the interpreter and server paths that `novus-rag mcp-config` resolves. The entry
+is the same shape as the JSON above; only the client's file changes.
+
+```json
+{ "mcpServers": { "novus-rag": { "command": "PY", "args": ["-u", "SRV"] } } }
+```
+
 ### Several accounts of the same agent
 
 Two accounts of one agent (two OpenCode accounts, two Claude or Codex profiles) usually run with

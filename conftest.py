@@ -26,6 +26,22 @@ _SCRIPTS = {"test_mcp_health", "test_chunk_integrity"}
 _PROYECTO = os.environ.get("NOVUS_TEST_PROJECT", "")
 
 
+@pytest.fixture(autouse=True)
+def _recargar_config_tras_cada_test():
+    """Varios tests recargan novus_config contra un HOME temporal y lo dejan así.
+
+    `importlib.reload` muta el módulo en sitio: el resto de la sesión seguía
+    leyendo el HOME del test (idioma de salida, rutas de la BD…) y hacía
+    fallar a tests posteriores por orden de ejecución. Al terminar cada test se
+    recarga con el entorno ya restaurado por monkeypatch.
+    """
+    yield
+    import novus_config
+    novus_config.cargar.cache_clear()
+    importlib.reload(novus_config)
+    novus_config.cargar.cache_clear()
+
+
 @pytest.fixture
 def project_root():
     if not os.path.isdir(_PROYECTO):

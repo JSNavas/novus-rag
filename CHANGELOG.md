@@ -140,6 +140,24 @@ All notable changes to this project are documented here. The format follows
 - A graphify failure is now reported and makes the command fail, and `sync` continues with an
   explicit warning instead of passing silently.
 
+## [11.9.196] — 2026-12-01
+
+- `novus-rag update` (and `sync`) rebuild the graph and reindex its communities when `graph.json`
+  changed: an incremental diff cannot see a graph rebuilt by hand, so communities stayed stale while
+  the index said "Everything in sync".
+- Long functions split as `[parte k/N]` are stitched back together: `body of <symbol>` returns the
+  whole function from the index instead of half of it plus a "not indexed" notice, and never fills
+  the gap with model-written code.
+- Synthesized answers no longer report `NO_DATA` when the index has chunks: after the budget retry
+  the summary falls back to a deterministic extractive summary (`path:line`, signature, INTENT).
+  `analyze_feature` now enforces its 40 KB cap before serializing and omits literal bodies whole,
+  listing them in an `omitidos` manifest instead of cutting a body in half.
+- The RAG says when the query language differs from the indexed code: when no keyword matches and
+  the code is in Spanish, `analyze_feature` answers short with queries in Spanish instead of
+  spending seven subqueries on generic material, and the note appears in both tools.
+- Test isolation: `conftest.py` reloads `novus_config` after every test, so a test that used a
+  temporary HOME no longer changes the config seen by later tests.
+
 ## [1.0.0] — Planned
 
 First public release.

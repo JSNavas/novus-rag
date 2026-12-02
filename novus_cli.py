@@ -23,6 +23,7 @@ un portátil y en un pipeline de CI.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -78,6 +79,62 @@ def _graph_json_actual() -> str | None:
     """El graph.json que indexa el proyecto, lo escriba graphify donde lo escriba."""
     return next((p for p in ("graph.json", os.path.join("graphify-out", "graph.json"))
                  if os.path.isfile(p)), None)
+
+
+def _estampa_grafo(proyecto: str, rama: str) -> str:
+    """Fichero que recuerda el hash del graph.json ya reindexado (por proyecto y rama)."""
+    # Mismo saneado que index_project.index_state_path: la rama puede traer "/".
+    safe = f"{proyecto}-{rama}".replace("/", "__").replace(os.sep, "__")
+    return os.path.join(cfg.USER_DIR, "state", f"{safe}-graph.txt")
+
+
+def _hash_grafo() -> str | None:
+    """sha256 del graph.json actual, o None si el proyecto no tiene grafo."""
+    ruta = _graph_json_actual()
+    if ruta is None:
+        return None
+    h = hashlib.sha256()
+    try:
+        with open(ruta, "rb") as fh:
+            for bloque in iter(lambda: fh.read(1 << 20), b""):
+                h.update(bloque)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def _refrescar_grafo(proyecto: str, rama: str, construir: bool = True) -> int:
+    """Reindexa las comunidades si graph.json cambió desde la última estampa.
+
+    `sync` reconstruye el grafo con graphify, pero el diff incremental de `update`
+    no ve graph.json (sus chunks no tienen file_hash): sin esta estampa, las
+    comunidades se quedan viejas y el update dice que todo está en sync.
+    `construir=False` lo usa `sync` cuando ya acaba de reconstruir el grafo."""
+    if construir and cmd_graph_build() != 0:
+        return 0
+    nuevo = _hash_grafo()
+    if nuevo is None:
+        return 0
+    estampa = _estampa_grafo(proyecto, rama)
+    try:
+        with open(estampa, encoding="utf-8") as fh:
+            anterior = fh.read().strip()
+    except OSError:
+        anterior = ""
+    if nuevo == anterior:
+        return 0
+    print("🕸️ [Graph] graph.json cambió: reindexando comunidades...")
+    rc = _indexer(proyecto, "--graph-only")
+    if rc != 0:
+        return rc
+    try:
+        os.makedirs(os.path.dirname(estampa), exist_ok=True)
+        with open(estampa, "w", encoding="utf-8") as fh:
+            fh.write(nuevo)
+    except OSError:
+        # Sin estampa se reindexará otra vez la próxima: peor es fallar el sync.
+        pass
+    return 0
 
 
 def _graphify() -> str | None:
@@ -204,6 +261,9 @@ def cmd_sync(a) -> int:
     cmd_clean()
     if cmd_graph_build() != 0:
         print("⚠️ [Graph] Se indexa sin refrescar el grafo; el resto del sync continúa.")
+    elif _refrescar_grafo(proyecto, rama, construir=False) != 0:
+        # El sync sigue: las comunidades son una mejora, no el índice consultable.
+        print("⚠️ [Graph] El grafo cambió pero falló su reindexado; el resto del sync continúa.")
     rc = pack.empaquetar(".")
     if rc != 0:
         return rc
@@ -253,6 +313,12 @@ def cmd_update(_a) -> int:
         # A repo indexed before the per-repo hooks existed never got them, and an agent running
         # with another HOME (a second OpenCode account) merged without re-indexing. Idempotent.
         novus_hooks.instalar_repo(".", salida=lambda *_: None)
+    proyecto = os.path.basename(os.getcwd())
+    # graph.json no entra en el diff incremental: sin esto, rehacer el grafo a mano
+    # dejaba las comunidades viejas y el update decía "Everything in sync".
+    rc = _refrescar_grafo(proyecto, rama)
+    if rc != 0:
+        return rc
     return _indexer("--smart-all")
 
 

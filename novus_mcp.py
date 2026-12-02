@@ -19,6 +19,7 @@ from openai import AsyncOpenAI
 
 import i18n as _i18n
 import novus_config
+from body_parts import aviso_partes_faltantes, parte_de, unir_partes
 
 # Contrato operativo del agente. Vive en el repo
 # para que viaje con el MCP a cualquier cliente, no solo a Claude Code.
@@ -1076,6 +1077,140 @@ def _nombres_de_metodos(chunks: list[dict]) -> list[str]:
     return nombres
 
 
+# Un bloque de contexto del summarizer. El `raw_context` los separa con
+# `--- [TYPE] PROYECTO: x | ARCHIVO: y ---`, y al final cuelgan anexos
+# globales (METHOD INDEX, CODE INDEX, conventions, DDL) que NO son chunks.
+_RE_BLOQUE_CONTEXTO = re.compile(
+    r"(?m)^--- \[([A-Z_]+)\] PROYECTO: (.*?) \| ARCHIVO: (.*?) ---\s*$")
+
+# Anexos que se pegan al raw_context pero no son chunks de código.
+_MARCAS_ANEXO_CONTEXTO = (
+    "\n--- [METHOD INDEX]", "\n--- [CODE INDEX]",
+    "\n--- [CONVENCIONES", "\n--- [DDL LITERAL]", "\n--- [TITAN",
+)
+
+
+def _chunks_de_contexto(code_context: str) -> list[tuple[str, str, str, str]]:
+    """Los chunks reales del contexto del summarizer: (tipo, proyecto, fichero, texto).
+
+    Determinista y sin LLM: es la materia prima del resumen extractivo cuando
+    el modelo devuelve vacío. Los anexos globales del final se descartan para
+    que el último chunk no arrastre medio prompt.
+    """
+    if not code_context:
+        return []
+    _marcas = list(_RE_BLOQUE_CONTEXTO.finditer(code_context))
+    _out: list[tuple[str, str, str, str]] = []
+    for _i, _m in enumerate(_marcas):
+        _fin = _marcas[_i + 1].start() if _i + 1 < len(_marcas) else len(code_context)
+        _texto = code_context[_m.end():_fin]
+        for _anexo in _MARCAS_ANEXO_CONTEXTO:
+            _k = _texto.find(_anexo)
+            if _k != -1:
+                _texto = _texto[:_k]
+        _texto = _texto.strip()
+        if _texto:
+            _out.append((_m.group(1), _m.group(2).strip(),
+                         _m.group(3).strip(), _texto))
+    return _out
+
+
+def _contexto_reducido(code_context: str, n: int = 3) -> str:
+    """El contexto recortado a sus primeros `n` chunks, para un último intento.
+
+    El presupuesto del summarizer se mide en tokens de salida, pero el
+    thinking y la respuesta compiten por él: con el contexto entero, subir
+    `max_tokens` a 12000 puede seguir sin dejar texto. Menos material es la
+    otra palanca. Devuelve el contexto intacto si ya tiene `n` chunks o menos.
+    """
+    _chunks = _chunks_de_contexto(code_context)
+    if len(_chunks) <= n:
+        return code_context
+    _partes = [f"_Contexto reducido a los primeros {n} chunks por presupuesto._"]
+    for _tipo, _proj, _arch, _texto in _chunks[:n]:
+        _partes.append(f"\n--- [{_tipo}] PROYECTO: {_proj} | ARCHIVO: {_arch} ---\n"
+                       f"{_texto}\n")
+    return "".join(_partes)
+
+
+_RE_FILE_LINE = re.compile(r"FILE:\s*(\S+?)\s*\(Line\s+(\d+)\)")
+_RE_PATH_CORCHETE = re.compile(r"\[([\w./-]+\.\w+)(?::(\d+))?\]")
+_RE_INTENT_CHUNK = re.compile(r"(?mi)^\s*(?:INTENT|SUMMARY|RESUMEN)\s*:\s*(.+?)\s*$")
+
+
+def _firma_del_chunk(texto: str) -> str:
+    """La primera firma/declaración legible de un chunk, sin inventar nada.
+
+    Un chunk CODE suele abrir con `FILE: ... (Line N)` y seguir con la firma
+    del método; un CONTRACT lo dice en su primera línea. Se devuelve solo una
+    línea que exista en el chunk, nunca una reconstrucción.
+    """
+    for _l in texto.split("\n"):
+        _s = _l.strip()
+        if not _s or _s.startswith(("FILE:", "//", "#", "*", "/*", "---")):
+            continue
+        if "(" in _s and ")" in _s and len(_s) <= 220:
+            return _s
+        if _s.startswith(("class ", "interface ", "def ", "function ",
+                          "export ", "const ", "type ")) and len(_s) <= 220:
+            return _s
+    return ""
+
+
+def _frase_del_chunk(texto: str) -> str:
+    """Una frase corta con datos literales del chunk (nunca una inferencia)."""
+    _firma = _firma_del_chunk(texto)
+    if _firma:
+        return _firma
+    for _l in texto.split("\n"):
+        _s = _l.strip()
+        if len(_s) >= 12 and not _s.startswith(("FILE:", "{", "}", "//", "#", "*")):
+            return _s[:160]
+    return ""
+
+
+def _resumen_extractivo(code_context: str, query: str, intent: str | None = None,
+                        motivo: str = "") -> str | None:
+    """Resumen determinista, sin LLM, cuando el summarizer no devuelve texto.
+
+    No es prosa del modelo ni una disculpa: por cada fichero relevante va su
+    `path:line`, su firma literal, el INTENT/SUMMARY del índice si el chunk lo
+    trae y una frase corta sacada del propio chunk. Devuelve None si no hay
+    ningún chunk, y entonces el caller mantiene su mensaje de no-datos.
+    """
+    _chunks = _chunks_de_contexto(code_context)
+    if not _chunks:
+        return None
+    _cab = ("RESUMEN EXTRACTIVO (sin LLM): el summarizer devolvió texto vacío"
+            + (f" ({motivo})" if motivo else "")
+            + f". Esto sale tal cual del índice para \"{query}\" — no hay prosa "
+              "generada, así que no puede haber invención.\n")
+    _items = []
+    for _tipo, _proj, _arch, _texto in _chunks[:5]:
+        _fl = _RE_FILE_LINE.search(_texto)
+        if _fl:
+            _path, _line = _fl.group(1), _fl.group(2)
+        else:
+            _pc = _RE_PATH_CORCHETE.search(_texto)
+            _path = _pc.group(1) if _pc else _arch
+            _line = (_pc.group(2) or "?") if _pc else "?"
+        _firma = _firma_del_chunk(_texto)
+        _mi = _RE_INTENT_CHUNK.search(_texto)
+        _partes = [f"- `{_tipo}` @ `{_path}:{_line}`"]
+        if _firma:
+            _partes.append(f"firma: `{_firma}`")
+        if _mi:
+            _partes.append(f"INTENT: {_mi.group(1)[:200]}")
+        _frase = _frase_del_chunk(_texto)
+        if _frase and _frase != _firma:
+            _partes.append(f"dato: {_frase}")
+        _items.append(" — ".join(_partes))
+    _resto = len(_chunks) - len(_items)
+    if _resto > 0:
+        _items.append(f"- (+{_resto} chunks más en el contexto, no listados aquí)")
+    return _cab + "\n" + "\n".join(_items)
+
+
 def _tramo_indice_metodos(raw_context: str) -> str:
     """El bloque [METHOD INDEX] del contexto, sin lo que va detrás.
 
@@ -1431,10 +1566,10 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
     except asyncio.TimeoutError:
         return "⚠️ Summarizer ocupado (timeout esperando semáforo). Reintenta la query."
     try:
-        async def _pedir(_tope: int):
+        async def _pedir(_tope: int, _prompt: str | None = None):
             return await asyncio.wait_for(
                 llm.complete(
-                    prompt,
+                    prompt if _prompt is None else _prompt,
                     system="Eres un arquitecto de software senior. Solo extraes lógica y arquitectura real.",
                     max_tokens=_tope,
                     timeout=SUMMARIZER_SOCKET_TIMEOUT,
@@ -1492,14 +1627,48 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             result = response.text
             if not result:
                 _fin2 = response.finish_reason
-                _mcp_log(f"SUMMARIZER_VACIO_2 finish={_fin2} max_tokens={_tope2} "
-                         f"query={query[:60]!r}")
-                print(f"⚠️ [Summarizer] VACÍA tambien con {_tope2} "
-                      f"(finish={_fin2}) — se declara, no se disfraza")
-                return (f"NO_DATA — el summarizer devolvió texto vacío dos veces "
-                        f"(finish={_fin2}, max_tokens={_tope2}). No es falta de "
-                        f"datos en el índice: el presupuesto no alcanza para esta "
-                        f"query.")
+                # Tercer intento, sin LLM más caro: menos contexto. El
+                # presupuesto de salida compite con el thinking, y subirlo
+                # hasta 12000 puede seguir sin dejar texto. Recortar a los
+                # primeros chunks es la otra palanca, y es barata.
+                _ctx_red = _contexto_reducido(code_context, 3)
+                if _ctx_red and _ctx_red != code_context:
+                    _prompt_red = prompt.replace(code_context, _ctx_red, 1)
+                    _mcp_log(f"SUMMARIZER_CONTEXTO_REDUCIDO intent={intent} "
+                             f"chunks={len(_chunks_de_contexto(_ctx_red))} "
+                             f"query={query[:60]!r}")
+                    print("⚠️ [Summarizer] vacía otra vez — reintento con "
+                          "contexto reducido (top 3 chunks)")
+                    response = await _pedir(_tope2, _prompt_red)
+                    result = response.text
+                    _fin2 = response.finish_reason
+                    if result:
+                        _mcp_log(f"SUMMARIZER_CONTEXTO_REDUCIDO_OK intent={intent} "
+                                 f"finish={_fin2} query={query[:60]!r}")
+                if not result:
+                    # Ni con menos contexto. Se devuelve un resumen
+                    # EXTRACTIVO del índice, no un NO_DATA: había chunks y
+                    # la sección quedaba vacía por presupuesto, no por falta
+                    # de datos. Si de verdad no hay chunks, se mantiene el
+                    # mensaje de no-datos.
+                    _extractivo = _resumen_extractivo(
+                        code_context, query, intent,
+                        motivo=f"finish={_fin2}, max_tokens={_tope2}")
+                    if _extractivo is not None:
+                        _mcp_log(f"SUMMARIZER_EXTRACTIVO intent={intent} "
+                                 f"chunks={len(_chunks_de_contexto(code_context))} "
+                                 f"query={query[:60]!r}")
+                        print("⚠️ [Summarizer] sin texto tras el contexto "
+                              "reducido — se entrega resumen extractivo")
+                        return _extractivo
+                    _mcp_log(f"SUMMARIZER_VACIO_2 finish={_fin2} max_tokens={_tope2} "
+                             f"sin_chunks=1 query={query[:60]!r}")
+                    print(f"⚠️ [Summarizer] VACÍA tambien con {_tope2} "
+                          f"(finish={_fin2}) — se declara, no se disfraza")
+                    return (f"NO_DATA — el summarizer devolvió texto vacío dos veces "
+                            f"(finish={_fin2}, max_tokens={_tope2}). No es falta de "
+                            f"datos en el índice: el presupuesto no alcanza para esta "
+                            f"query.")
         # V11.9.76 — CORTE POR PRESUPUESTO, con texto. Habia tratamiento para
         # la respuesta VACIA (finish=length y content=None) pero no para la
         # respuesta CORTADA: finish=length con texto se devolvia tal cual, a
@@ -3448,6 +3617,17 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     if (_row.get('path'), (_row.get('text') or '')[:120]) not in _ya:
                         scored_results.insert(0, (_row, 4))
 
+        # D8 — un chunk CODE puede ser solo la parte k de N de una funcion
+        # partida. Se pide el resto al indice y se une ANTES de armar el
+        # contexto, para que el summarizer vea la funcion entera y no declare
+        # media funcion [CUERPO NO INDEXADO]. Los avisos de parte faltante se
+        # emiten UNA vez por simbolo, fuera del codigo.
+        _avisos_partes: list[str] = []
+        _partes_vistas: set[str] = set()
+        scored_results = await _expandir_partes_contexto(
+            scored_results, table, base_where, avisos=_avisos_partes,
+            vistos=_partes_vistas)
+
         # CAP DE CONTEXTO: en multi-proyecto tope DURO (anti-cuelgue).
         # NO se escala por N proyectos — eso fue el bug del wip.
         effective_max = MULTI_MAX_CHARS if multi_project else MAX_CHARS
@@ -3513,6 +3693,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             raw_context += new_block
             included_chunks.append(res)
             print(f"✅ [Score {score}] [{rtype}] {fname}")
+
+        if _avisos_partes:
+            raw_context += ("\n--- [PARTES FALTANTES EN EL ÍNDICE] ---\n"
+                            + "\n".join(_avisos_partes) + "\n")
 
         # Índice de métodos, para que el summarizer conserve la ortografía.
         method_names = _nombres_de_metodos(included_chunks)
@@ -4501,6 +4685,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                             or re.search(r"[A-Za-z0-9]_[A-Za-z0-9]", _w)
                             or _w.startswith("_"))]
             _avisos_c = []
+            _avisos_p_c: list[str] = []
             if _syms_q:
                 for _s_q, _d in (await _rescue_bodies(current_project, _syms_q,
                                                       consulta=query)).items():
@@ -4513,6 +4698,13 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     _trozos_c.insert(
                         0, f"`{_d['path']}:{_d['line']}` ← traído por nombre exacto"
                            f"\n```\n{_d['text']}\n```")
+                    # D8 — si ni aun asi estan todas las partes, se declara UNA
+                    # vez aqui (fuera del fence). El hueco no se rellena.
+                    if _d.get("missing") and _s_q not in _partes_vistas:
+                        _partes_vistas.add(_s_q)
+                        _avisos_p_c.append(aviso_partes_faltantes(
+                            _s_q, _d["missing"], _d.get("total") or 1,
+                            current_project))
             if _trozos_c:
                 _aviso = ("\n⚠️ " + ", ".join(f"`{_a}`" for _a in _avisos_c)
                           + " NO estaba en el contexto recuperado de esta query: "
@@ -4524,6 +4716,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     "muestra `[CUERPO LITERAL → path:line]`, el código es el de "
                     "aquí: lo escribe el índice, no el LLM._\n"
                     + _aviso
+                    + ("".join(f"\n{a}\n" for a in _avisos_p_c))
                     + "\n\n".join(_trozos_c))
 
         summary = _sanitize_llm_output(summary, current_project)
@@ -5682,6 +5875,11 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         # NO_DATA, timeouts o mensajes de no-indexado)
         if _is_cacheable_response(result):
             await _engram_save_map(_loop, _single_tag, result, project_hint=_single_proj)
+        # El aviso de idioma va en la cabecera y no se cachea: pide repetir la
+        # consulta en el idioma del código, no forma parte de la respuesta.
+        _nota_idioma = await _nota_idioma_busqueda(_single_proj, query)
+        if _nota_idioma:
+            result = f"{_nota_idioma}\n\n{result}"
         return _con_nota(_nota_intent, result)
     except asyncio.TimeoutError:
         _dt = time.perf_counter() - _t0
@@ -5934,6 +6132,91 @@ def _split_chunk(text: str) -> tuple[int | str, str]:
     if not m:
         return "?", (text or "").strip()
     return int(m.group(2)), text[m.end():].strip()
+
+
+async def _expandir_partes_contexto(scored_results: list, table,
+                                    base_where: str,
+                                    avisos: list[str] | None = None,
+                                    vistos: set[str] | None = None) -> list:
+    """Sustituye cada chunk CODE `[parte k/N]` por la funcion COMPLETA.
+
+    D8 — antes, `body of propagarNuevasEnCuenta` traia solo `[parte 1/2]`:
+    el summarizer veia media funcion y declaraba la otra mitad [CUERPO NO
+    INDEXADO], obligando a una segunda query. Las partes son filas del mismo
+    path con `[parte k/N]` y su linea real en `FILE: ... (Line N)`; se piden
+    al indice y se unen en orden (body_parts.unir_partes). Si falta alguna,
+    se deja lo disponible y se declara UNA vez con la query exacta — nunca se
+    rellena con codigo generado.
+    """
+    loop = asyncio.get_running_loop()
+    _cache: dict[tuple[str, str], list[str]] = {}
+    _consumidas: set[str] = set()
+    _vistos = vistos if vistos is not None else set()
+    _planes: list[tuple[dict, int, dict | None]] = []
+    for _res, _score in scored_results:
+        if _res.get("type") != "code":
+            _planes.append((_res, _score, None))
+            continue
+        _txt = _res.get("text") or ""
+        _p = parte_de(_txt)
+        if not _p["k"] or _txt in _consumidas:
+            _planes.append((_res, _score, None))
+            continue
+        _path = _res.get("path") or _p["path"] or ""
+        _proj = _res.get("project") or ""
+        _clave = (_proj, _path)
+        if _clave not in _cache:
+            _wh = (f"{base_where} AND type = 'code' AND "
+                   f"path = '{_path.replace(chr(39), chr(39) * 2)}'")
+            if _proj:
+                _wh += f" AND project = '{_proj.replace(chr(39), chr(39) * 2)}'"
+
+            def _fetch(_wh=_wh):
+                return (table.search().where(_wh)
+                        .select(["path", "text"]).limit(0)
+                        .to_arrow().to_pylist())
+            try:
+                _filas = await loop.run_in_executor(None, _fetch)
+            except (OSError, AttributeError, ValueError, RuntimeError) as _e:
+                print(f"⚠️ [Partes de chunk] fallo: {_e}")
+                _filas = []
+            _cache[_clave] = [r.get("text") or "" for r in _filas]
+        _u = unir_partes(_txt, _cache[_clave])
+        if not _u["partido"]:
+            _planes.append((_res, _score, None))
+            continue
+        # La parte 1 es la que sobrevive: una 2/N que ya tiene su 1/N en el
+        # mismo grupo se descarta (se vera entera dentro de la 1). Si la 1
+        # no esta, la parte suelta se une a lo que haya y se declara el hueco.
+        if _p["k"] != 1 and 1 in _u["found"]:
+            _consumidas.add(_txt)
+            _planes.append((_res, _score, None))
+            continue
+        if _u["text"] and _u["text"] != _txt:
+            _planes.append((_res, _score, _u))
+        else:
+            _planes.append((_res, _score, None))
+        for _otro in _cache[_clave]:
+            if _otro == _txt:
+                continue
+            _q = parte_de(_otro)
+            if _q["k"] in _u["found"] and _q["n"] == _u["total"]:
+                _consumidas.add(_otro)
+        if not _u["complete"] and avisos is not None:
+            _sym = _declared_symbol(parte_de(_u["text"])["body"]) or _path
+            _av = aviso_partes_faltantes(_sym, _u["missing"], _u["total"],
+                                         _proj or None)
+            if _sym not in _vistos:
+                _vistos.add(_sym)
+                avisos.append(_av)
+    _out: list = []
+    for _res, _score, _u in _planes:
+        if _res.get("type") == "code" and (_res.get("text") or "") in _consumidas:
+            continue
+        if _u is not None:
+            _res["text"] = _u["text"]
+        _out.append((_res, _score))
+    return _out
 
 
 _RE_DECL = re.compile(
@@ -7313,6 +7596,243 @@ def _presupuesto_single(fijo: str, bloques: dict[str, str], query: str,
         for _k in _vivos)
 
 
+# ---------------------------------------------------------------------------
+# Presupuesto DURO de analyze_feature. Los topes por bloque de arriba reparten
+# la prosa y los anexos, pero no garantizan que la respuesta ENTERA quepa: si
+# la prosa sola ya pasa del tope (medido en SonarAutomation: 49 KB con tope de
+# 40 KB), el aviso se añadía después y el cliente truncaba el bloque
+# `### 📎 CUERPOS LITERALES` a mitad. Aquí se aplica el presupuesto ANTES de
+# entregar: prosa y secciones secundarias primero, superficie después, y los
+# cuerpos literales como UNIDADES ENTERAS — o entran completos o se omiten
+# enteros y se listan con su query. Nunca se corta un cuerpo a la mitad.
+# ---------------------------------------------------------------------------
+_MARCA_CUERPOS_LIT = "\n### 📎 CUERPOS LITERALES"
+_RE_UNIDAD_CUERPO = re.compile(r"(?m)^`([^`\n]+)` @ `([^`\n]+):(\d+)`")
+_RE_OMITIDO_CUERPO = re.compile(r"(?m)^\s*`([^`\n]+)` @ `([^`\n]+):(\d+)`\s*$")
+_SECCIONES_SECUNDARIAS = (
+    "## 🧠 BUSINESS RULES",
+    "## 📐 CONVENTIONS",
+    "## 🔗 DEPENDENCIES",
+    "## 🔍 ARCHIVOS Y RUTAS",
+    "## 🗄️ TABLAS DB Y ESQUEMA",
+)
+_CABS_BLOQUES_LIT = (_CAB_ESQUEMA, _CAB_RUTAS, _CAB_SUPERFICIE)
+# Margen para el aviso de límite, que se antepone y también cuenta.
+_MARGEN_AVISO_ANALYZE = 700
+
+
+def _partir_cuerpos_literales(texto: str):
+    """(prefijo, intro, unidades, cola) del bloque 📎, o None si no lo hay.
+
+    Cada unidad es un cuerpo completo: cabecera `` `símbolo` @ `path:line` ``
+    más su fence. Es la unidad que el presupuesto puede omitir; nunca se parte.
+    """
+    _i = texto.find(_MARCA_CUERPOS_LIT)
+    if _i == -1:
+        return None
+    _prefijo = texto[:_i]
+    _prefijo = _prefijo.removesuffix("\n\n---")
+    _prefijo = _prefijo.rstrip("\n")
+    _sec = texto[_i + 1:]
+    _m = _RE_UNIDAD_CUERPO.search(_sec)
+    if not _m:
+        return (_prefijo, _sec.rstrip("\n"), [], "")
+    _intro = _sec[:_m.start()]
+    _resto = _sec[_m.start():]
+    _mc = re.search(r"(?m)^_\*\*\d+ cuerpos omitidos", _resto)
+    _cola = ""
+    if _mc:
+        _cola = _resto[_mc.start():]
+        _resto = _resto[:_mc.start()]
+    _unidades = [u.strip("\n") for u in
+                 re.split(r"(?m)(?=^`[^`\n]+` @ `[^`\n]+:\d+`)", _resto)
+                 if u.strip()]
+    return (_prefijo, _intro.rstrip("\n"), _unidades, _cola.rstrip("\n"))
+
+
+def _unir_cuerpos_literales(intro: str, unidades: list[str], cola: str) -> str:
+    _t = intro
+    if unidades:
+        _t += "\n\n" + "\n\n".join(unidades)
+    if cola.strip():
+        _t += "\n\n" + cola.strip("\n")
+    return _t
+
+
+def _recortar_prosa_analyze(sec: str, permitido: int) -> str:
+    """Recorta una sección de prosa en frontera de línea, declarándolo."""
+    _nota = ("\n\n_… resto de esta sección omitido por presupuesto de tamaño "
+             "(la respuesta entera no cabe en un resultado de tool). Pedirla "
+             "acotada con search_novus_knowledge(\"<intent> of <símbolo>\")._")
+    if permitido <= len(_nota) + 60:
+        return _nota.lstrip("\n")
+    _cab, _sep, _resto = sec.partition("\n")
+    _tope_resto = permitido - len(_cab) - len(_nota) - 1
+    if _tope_resto < 80:
+        return _nota.lstrip("\n")
+    _corte = _resto.rfind("\n", 0, _tope_resto)
+    if _corte < 60:
+        _corte = _tope_resto
+    return _cab + "\n" + _resto[:_corte].rstrip() + _nota
+
+
+def _es_seccion_secundaria(sec: str) -> bool:
+    _s = sec.lstrip()
+    return any(_s.startswith(_h) for _h in _SECCIONES_SECUNDARIAS)
+
+
+def _es_bloque_literal(sec: str) -> bool:
+    _s = sec.lstrip()
+    return any(_s.startswith(_h) for _h in _CABS_BLOQUES_LIT)
+
+
+def _ajustar_analyze_a_tope(texto: str, tope: int = _TOPE_ANALYZE,
+                            avisar: bool = True) -> str:
+    """Deja la respuesta de analyze_feature en <= `tope`, sin partir cuerpos.
+
+    Orden de concesión: (1) prosa y secciones secundarias, (2) superficie,
+    (3) cuerpos literales ENTEROS, empezando por el último. Lo omitido se
+    declara con `path:line` y la query que lo trae. `avisar=False` se usa para
+    el recorte intermedio (antes de añadir los cuerpos), donde un aviso de
+    "respuesta al límite" todavía sería falso.
+    """
+    if len(texto) <= tope:
+        return texto
+
+    _partido = _partir_cuerpos_literales(texto)
+    if _partido:
+        _prefijo, _intro, _unidades, _cola = _partido
+    else:
+        _prefijo, _intro, _unidades, _cola = texto, "", [], ""
+
+    _secciones = _prefijo.split("\n\n---\n\n") if _prefijo.strip() else []
+    _trim = False
+    _limite = tope - (_MARGEN_AVISO_ANALYZE if avisar else 0)
+
+    def _cuerpo() -> str | None:
+        if _partido is None:
+            return None
+        return _unir_cuerpos_literales(_intro, _unidades, _cola)
+
+    def _total() -> int:
+        _t = "\n\n---\n\n".join(_secciones)
+        _c = _cuerpo()
+        if _c is not None:
+            _t += ("\n\n---\n\n" if _t else "") + _c
+        return len(_t)
+
+    def _exceso() -> int:
+        return _total() - _limite
+
+    # (1) Prosa: secundarias primero, luego las primarias (architecture,
+    # snippets). Se recorta la sección más grande en cada vuelta, siempre en
+    # frontera de línea.
+    for _solo_secundarias in (True, False):
+        _agotadas: set[int] = set()
+        while _exceso() > 0:
+            _cands = [j for j, _s in enumerate(_secciones)
+                      if j not in _agotadas
+                      and not _es_bloque_literal(_s)
+                      and (_es_seccion_secundaria(_s) if _solo_secundarias
+                           else not _es_seccion_secundaria(_s))]
+            if not _cands:
+                break
+            _cands.sort(key=lambda j: -len(_secciones[j]))
+            _j = _cands[0]
+            _actual = len(_secciones[_j])
+            _permitido = max(0, _actual - _exceso() - 100)
+            _nueva = _recortar_prosa_analyze(_secciones[_j], _permitido)
+            if len(_nueva) >= _actual:
+                _agotadas.add(_j)
+                continue
+            _trim = True
+            _secciones[_j] = _nueva
+            if len(_nueva) <= len(_recortar_prosa_analyze("x", 0)) + 5:
+                _agotadas.add(_j)
+
+    # (2) Superficie: el anexo que primero se sacrifica. Si ni recortada
+    # cabe, se omite entera — nunca queda una promesa sin bloque.
+    for _cab in (_CABS_BLOQUES_LIT[2], _CABS_BLOQUES_LIT[0], _CABS_BLOQUES_LIT[1]):
+        if _exceso() <= 0:
+            break
+        _j = next((j for j, _s in enumerate(_secciones)
+                   if _s.lstrip().startswith(_cab)), None)
+        if _j is None:
+            continue
+        _clave = {_CABS_BLOQUES_LIT[0]: "esquema",
+                  _CABS_BLOQUES_LIT[1]: "rutas",
+                  _CABS_BLOQUES_LIT[2]: "superficie"}[_cab]
+        _tope_b, _pedir_b = _TOPES_BLOQUE[_clave]
+        _nuevo_tope = len(_secciones[_j]) - _exceso() - 60
+        if _nuevo_tope < 400:
+            _secciones[_j] = (f"{_cab}\n_Bloque omitido entero por presupuesto "
+                              f"de tamaño. Lanzar: {_pedir_b}._")
+        else:
+            _secciones[_j] = _recortar_bloque(_secciones[_j], _nuevo_tope, _pedir_b)
+        _trim = True
+
+    # (3) Cuerpos literales, de atrás hacia delante y ENTEROS. Cada uno que
+    # sale pasa al manifiesto con su símbolo, su path:line y su query; sus
+    # punteros se degradan para que nadie crea que el cuerpo va adjunto.
+    _nuevos_omitidos: list[tuple[str, str, str]] = []
+    while _exceso() > 0 and _unidades:
+        _m = _RE_UNIDAD_CUERPO.match(_unidades[-1])
+        if _m:
+            _nuevos_omitidos.insert(0, (_m.group(1), _m.group(2), _m.group(3)))
+        _unidades.pop()
+        _trim = True
+    if _nuevos_omitidos:
+        _previos = [(m.group(1), m.group(2), m.group(3))
+                    for m in _RE_OMITIDO_CUERPO.finditer(_cola or "")]
+        _todos = _previos + [o for o in _nuevos_omitidos if o not in _previos]
+        _cola = ("_**" + str(len(_todos)) + " cuerpos omitidos por presupuesto** "
+                 "(la respuesta completa no cabe en un resultado de tool; se "
+                 "priorizó por cercanía a la consulta). Están indexados y su "
+                 "path:line es real — pedirlos con search_novus_knowledge("
+                 "\"body of <símbolo>\", type_filter=\"code\"):_\n"
+                 + "\n".join(f"  `{_s}` @ `{_p}:{_l}`" for _s, _p, _l in _todos))
+
+    # (4) Último recurso: todavía por encima. Se sacrifican secciones enteras
+    # desde el final (sin tocar fences) hasta que quepa.
+    while _exceso() > 0 and _secciones:
+        _j = max(range(len(_secciones)), key=lambda j: len(_secciones[j]))
+        _nueva = _recortar_prosa_analyze(_secciones[_j], 0)
+        if len(_nueva) < len(_secciones[_j]):
+            _secciones[_j] = _nueva
+        elif len(_secciones) > 1:
+            _secciones.pop(_j)
+        else:
+            break
+        _trim = True
+
+    _salida = "\n\n---\n\n".join(_secciones)
+    _c = _cuerpo()
+    if _c is not None:
+        _salida += ("\n\n---\n\n" if _salida else "") + _c
+
+    if _nuevos_omitidos:
+        _salida = _degradar_punteros_omitidos(_salida, _nuevos_omitidos)
+        _salida = _sanear_promesas(_salida)
+
+    if _trim and len(_salida) > tope:
+        # Corte de seguridad en frontera de línea, fuera de fences.
+        _corte = _salida.rfind("\n", 0, tope - 80)
+        if _corte > 0:
+            _salida = _salida[:_corte].rstrip() + "\n"
+
+    if avisar and _trim:
+        _mcp_log(f"ANALYZE_TOPE recortado_a={len(_salida)} tope={tope} "
+                 f"cuerpos_omitidos={len(_nuevos_omitidos)}")
+        _aviso = _aviso_al_limite(len(_salida))
+        _sobra = len(_aviso) + len(_salida) - tope
+        if _sobra > 0 and _salida:
+            _corte = _salida.rfind("\n", 0, max(1, len(_salida) - _sobra - 40))
+            if _corte > 0:
+                _salida = _salida[:_corte].rstrip() + "\n"
+        _salida = _aviso + _salida
+    return _salida
+
+
 def _filtrar_superficie(bloque: str, foco: set[str]) -> str:
     """La superficie de los ficheros que la respuesta NO nombra se colapsa a
     su path.
@@ -7903,6 +8423,169 @@ def _desmentir_ausencias(texto: str, pruebas: dict[str, str]) -> str:
     return "\n".join(salida)
 
 
+# ── Idioma del código vs idioma de la consulta ────────────────────────────
+# El pilar de conventions YA guarda el idioma del código (`IDIOMA_VARIABLES`,
+# `IDIOMA_FUNCIONES`). Cuando la consulta llega en el otro idioma y sus palabras
+# no están en el índice, gastar 7 subqueries en material genérico es caro y
+# engañoso: se dice una vez y se piden las queries en el idioma del código.
+_NOMBRE_IDIOMA = {"es": "español", "en": "inglés"}
+
+# Palabras función, no vocabulario de dominio: distinguen el idioma de la
+# consulta sin traducir nada ni inventar sinónimos.
+_PARADAS_ES = frozenset({
+    "el", "la", "los", "las", "de", "del", "al", "que", "y", "o", "para",
+    "por", "con", "sin", "una", "un", "unos", "unas", "se", "su", "sus",
+    "es", "como", "cuando", "donde", "sobre", "entre", "desde", "hasta",
+    "nuevo", "nueva", "nuevos", "nuevas", "este", "esta", "estos", "estas",
+})
+_PARADAS_EN = frozenset({
+    "the", "of", "and", "to", "for", "with", "from", "that", "this", "is",
+    "are", "was", "were", "be", "in", "on", "into", "by", "at", "as", "or",
+    "new", "how", "when", "where", "which", "an", "it", "its",
+})
+
+
+def _idioma_consulta(texto: str) -> str | None:
+    """Idioma de la CONSULTA por sus palabras función. None si no se puede.
+
+    No traduce: solo cuenta marcadores inequívocos (`the/of/and/to` frente a
+    `el/la/de/que/y`). Con menos de dos marcas no se afirma nada, para no
+    convertir un nombre de dominio en un falso aviso de idioma.
+    """
+    palabras = re.findall(r"[a-záéíóúüñ]+", (texto or "").lower())
+    es = sum(1 for p in palabras if p in _PARADAS_ES)
+    en = sum(1 for p in palabras if p in _PARADAS_EN)
+    if en >= 2 and en > es:
+        return "en"
+    if es >= 2 and es > en:
+        return "es"
+    return None
+
+
+async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
+    """Idioma de los identificadores del código, leído del índice.
+
+    Sale del chunk `conventions` que ya indexó el proyecto (`IDIOMA_VARIABLES`
+    manda; `IDIOMA_FUNCIONES`/`IDIOMA_METODOS` son respaldo). Devuelve "es",
+    "en" o None — "mixto", NO_DATA o un proyecto sin conventions no afirman
+    nada y por tanto no producen aviso.
+    """
+    loop = asyncio.get_running_loop()
+    table = _get_table()
+    _p = project.replace("'", "''")
+    _where = f"project = '{_p}' AND type = 'conventions'"
+    if branch:
+        _where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
+
+    def _leer() -> str | None:
+        rows = (table.search().where(_where).select(["text"]).limit(5).to_list())
+        for r in rows:
+            texto = r.get("text") or ""
+            for campo in ("IDIOMA_VARIABLES", "VARIABLE_LANGUAGE",
+                          "IDIOMA_FUNCIONES", "FUNCTION_LANGUAGE",
+                          "IDIOMA_METODOS", "METHOD_LANGUAGE"):
+                m = re.search(rf"(?m)^\s*{campo}\s*:\s*([^\n]+)", texto)
+                if not m:
+                    continue
+                valor = m.group(1).strip().lower()
+                if valor.startswith(("español", "espanol", "spanish")):
+                    return "es"
+                if valor.startswith(("inglés", "ingles", "english")):
+                    return "en"
+        return None
+
+    try:
+        return await loop.run_in_executor(None, _leer)
+    except Exception as _e:
+        _mcp_log(f"IDIOMA_CODIGO failed project={project}: {_e}")
+        return None
+
+
+def _texto_aviso_idioma(project: str, faltantes: list[str],
+                        encontradas: list[str], idioma_codigo: str,
+                        idioma_consulta: str) -> str:
+    """Una línea clara: el código está en X, la consulta en Y, repetila en X."""
+    _cod = _NOMBRE_IDIOMA.get(idioma_codigo, idioma_codigo)
+    _q = _NOMBRE_IDIOMA.get(idioma_consulta, idioma_consulta)
+    _kws = ", ".join(f"'{_w}'" for _w in faltantes)
+    _verbo = "no aparece" if len(faltantes) == 1 else "no aparecen"
+    linea = (f"🌐 El código de {project} está en {_cod}; {_kws} {_verbo} "
+             f"porque la consulta está en {_q}. Repetí la consulta en {_cod} "
+             f"para una respuesta exacta.")
+    if encontradas:
+        _ok = ", ".join(f"'{_w}'" for _w in encontradas)
+        linea += f" En tu consulta sí existen {_ok}: son del código, no de la idea."
+    return linea
+
+
+async def _nota_idioma_busqueda(project: str, query: str) -> str:
+    """Aviso de idioma para `search_novus_knowledge`, o '' si no aplica."""
+    _idq = _idioma_consulta(query)
+    if not _idq:
+        return ""
+    _idc = await _idioma_codigo(project)
+    if not _idc or _idc == _idq:
+        return ""
+    _falta, _hay = await _kw_sin_match(project, query)
+    if not _falta:
+        return ""
+    _mcp_log(f"IDIOMA_AVISO search project={project} code={_idc} "
+             f"query={_idq} missing={_falta}")
+    return _texto_aviso_idioma(project, _falta, _hay, _idc, _idq)
+
+
+async def _respuesta_corta_idioma(project: str, feature: str, consulta: str,
+                                  branch: str | None, idioma_codigo: str,
+                                  idioma_consulta: str, faltantes: list[str],
+                                  encontradas: list[str], dt: float) -> str:
+    """Respuesta corta cuando NINGUNA palabra de la feature está en el índice
+    y el idioma del código no es el de la consulta: el aviso + 2-3 queries
+    construidas SOLO con el vocabulario que el índice ya devuelve."""
+    _sello = await _index_header_stamp(project)
+    _rama = _sello.get("branch") or branch
+    _cab_idx = (f" | rama={_rama} | indexed={_sello.get('indexed_at', '?')}"
+                if _rama else "")
+    _aviso = _texto_aviso_idioma(project, faltantes, encontradas,
+                                 idioma_codigo, idioma_consulta)
+    vecinos = await _nearest_indexed(project, consulta)
+    _simbolos: list[str] = []
+    _archivos: list[str] = []
+    for _linea in (vecinos or "").splitlines():
+        _l = _linea.strip()
+        if _l.startswith("símbolos:"):
+            _simbolos = [s.strip() for s in _l.split(":", 1)[1].split(",")
+                         if s.strip()]
+        elif _l.startswith("archivos:"):
+            _archivos = [s.strip() for s in _l.split(":", 1)[1].split(",")
+                         if s.strip()]
+    _consultas: list[str] = []
+    for _s in _simbolos[:2]:
+        _consultas.append(
+            f'search_novus_knowledge("snippet of {_s}", projects=["{project}"])')
+    for _p in _archivos:
+        if len(_consultas) >= 3:
+            break
+        _stem = os.path.basename(_p).split(".")[0]
+        if _stem and _stem not in _simbolos:
+            _consultas.append(
+                f'search_novus_knowledge("architecture of {_stem}", '
+                f'projects=["{project}"])')
+    _sug = ""
+    if _consultas:
+        _sug = ("\n\n### 🔁 Probá con el vocabulario que SÍ está indexado\n"
+                + "\n".join(f"- `{_c}`" for _c in _consultas))
+    return (
+        f"🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={project}{_cab_idx} | "
+        f"feature='{feature}' | sections=0/"
+        f"{len(_ANALYZE_FEATURE_SUBQUERIES)} | dt={dt:.1f}s | motivo=idioma]\n"
+        f"⛔ **No se lanzaron las {len(_ANALYZE_FEATURE_SUBQUERIES)} "
+        "subqueries**: ninguna palabra de la feature está en el índice y el "
+        f"código está en {_NOMBRE_IDIOMA.get(idioma_codigo, idioma_codigo)}."
+        f"\n\n{_aviso}{_sug}"
+        + (f"\n{vecinos}" if vecinos else "")
+    )
+
+
 async def _kw_sin_match(project: str, feature_name: str,
                         branch: str | None = None,
                         ) -> tuple[list[str], list[str]]:
@@ -8049,14 +8732,43 @@ async def _rescue_bodies(project: str, symbols: list[str],
             return sum(1 for _t in _toks_c if _t in _pth)
         # El mas largo es el cuerpo, no la firma suelta.
         _r, _ln, _txt = max(_cands, key=lambda t: (_afinidad(t), len(t[2])))
-        if not _txt or _gastado + len(_txt) > presupuesto:
+        # D8 — el cuerpo rescatado puede ser solo `[parte k/N]` de una funcion
+        # partida. Se piden las demas partes del MISMO path y se unen: el
+        # literal de `body of <simbolo>` tiene que ser la funcion entera.
+        _u = unir_partes(_r.get("text") or "", [])
+        if _u["partido"]:
+            _path_p = (_r.get("path") or "").replace("'", "''")
+            _proj_p = project.replace("'", "''")
+            _br_p = _br.replace("'", "''")
+
+            def _fetch_partes(_proj_p=_proj_p, _br_p=_br_p, _path_p=_path_p):
+                return (table.search()
+                        .where(f"project = '{_proj_p}' AND branch = '{_br_p}' "
+                               f"AND type = 'code' AND path = '{_path_p}'")
+                        .select(["path", "text"]).limit(0)
+                        .to_arrow().to_pylist())
+            try:
+                _filas_p = await loop.run_in_executor(None, _fetch_partes)
+            except (OSError, AttributeError, ValueError, RuntimeError) as _e:
+                print(f"⚠️ [Rescate de partes] fallo: {_e}")
+                _filas_p = []
+            _u = unir_partes(_r.get("text") or "",
+                             [x.get("text") or "" for x in _filas_p])
+            if _u["text"]:
+                if _u["line"] is not None:
+                    _ln, _txt = _split_chunk(_u["text"])
+                else:
+                    _txt = _u["text"]
+        if not _txt or (_gastado + len(_txt) > presupuesto
+                        and not _u["complete"]):
             continue
         _gastado += len(_txt)
         _otros = sorted({(t[0].get("path") or "") for t in _partidos
                          if re.search(_decl, t[2].split("\n", 1)[0])}
                         - {_r.get("path", "")})
         _res[_s] = {"path": _r.get("path", ""), "line": _ln, "text": _txt,
-                    "otros": _otros}
+                    "otros": _otros, "missing": _u["missing"],
+                    "total": _u["total"], "complete": _u["complete"]}
     return _res
 
 
@@ -9646,6 +10358,27 @@ async def analyze_feature(feature_name: str,
             None, lambda: _get_table().search().where(_scope_where).select(['path', 'text']).limit(None).to_list())
         _feature_scope = resolve_feature_scope(feature_name, _scope_rows) or feature_name
 
+    # Idioma: si la consulta viene en otro idioma que el código y NINGUNA de
+    # sus palabras está en el índice, no se gastan 7 subqueries en material
+    # genérico. Se dice y se piden las queries en el idioma del código.
+    _idioma_q = _idioma_consulta(feature_name)
+    _idioma_c = (await _idioma_codigo(_project_hint, _scope_branch)
+                 if _idioma_q else None)
+    if _idioma_q and _idioma_c and _idioma_c != _idioma_q:
+        _falta_id, _hay_id = await _kw_sin_match(
+            _project_hint, _feature_scope, _scope_branch)
+        if _falta_id and not _hay_id:
+            _corto = await _respuesta_corta_idioma(
+                _project_hint, feature_name, feature_name, _scope_branch,
+                _idioma_c, _idioma_q, _falta_id, _hay_id,
+                time.perf_counter() - _t0)
+            _mcp_log(
+                f"DONE  analyze_feature feature='{_q_short}' "
+                f"dt={time.perf_counter() - _t0:.1f}s reason=idioma "
+                f"code={_idioma_c} query={_idioma_q} subqueries=0"
+            )
+            return _corto
+
     async with _RAG_GLOBAL_SEM:
         _mcp_log(
             f"RECV  analyze_feature feature='{_q_short}' project={_project_hint} "
@@ -10236,6 +10969,13 @@ async def analyze_feature(feature_name: str,
             # pasaba: el cliente truncaba la respuesta por el final —aquí
             # mismo— y el agente no tenía forma de saber que le faltaba la
             # cola, así que planificaba con huecos sin declararlos.
+            #
+            # El presupuesto se aplica a la PROSA ANTES de añadir cuerpos: si
+            # la prosa sola ya pasa del tope (49 KB medidos con tope de 40 KB)
+            # no queda sitio para los cuerpos y el aviso llegaba tarde. Aquí
+            # se recorta prosa y superficie, nunca un cuerpo literal.
+            _texto = _ajustar_analyze_a_tope(
+                _texto, _TOPE_ANALYZE - _MIN_CUERPOS - 1_500, avisar=False)
             _presupuesto_c = max(_MIN_CUERPOS, _TOPE_ANALYZE - len(_texto))
             # RESERVA DEL SALTO. Los vecinos por llamada van ultimos en
             # prioridad, y con el presupuesto justo se caian todos: medido,
@@ -10328,19 +11068,12 @@ async def analyze_feature(feature_name: str,
         # promesa de "ya lo tienes" sin el cuerpo detras.
         _texto = _sanear_promesas(_texto)
         # Si aun con los bloques filtrados y los cuerpos a presupuesto la
-        # respuesta pasa del tope, lo dice la PRIMERA linea. El cliente trunca
-        # por el final, así que un aviso al final no lo lee nadie: el agente
-        # tiene que saber en la primera línea que puede faltarle la cola, para
-        # pedirla en vez de seguir como si la respuesta estuviese entera.
-        if len(_texto) > _TOPE_ANALYZE:
-            _texto = (
-                f"⚠️ **RESPUESTA AL LÍMITE DE TAMAÑO** ({len(_texto) // 1000} KB "
-                f"sobre un tope de {_TOPE_ANALYZE // 1000} KB). Si no ves el "
-                "bloque `### 📎 CUERPOS LITERALES` al final, tu cliente la ha "
-                "truncado: lo que falta son cuerpos de código, no prosa. "
-                "Pedilos uno a uno con search_novus_knowledge(\"body of "
-                "<símbolo>\", type_filter=\"code\") antes de escribir un plan.\n\n"
-                + _texto)
+        # respuesta pasa del tope, se aplica el presupuesto DURO aquí: prosa y
+        # secciones secundarias primero, superficie después, y los cuerpos
+        # literales ENTEROS (o se omiten y se listan con su query). El aviso
+        # va en la PRIMERA linea y cuenta dentro del tope; nunca se parte un
+        # cuerpo a la mitad.
+        _texto = _ajustar_analyze_a_tope(_texto, _TOPE_ANALYZE)
         sections_rendered = [_texto]
 
         _dt = time.perf_counter() - _t0
@@ -10412,6 +11145,20 @@ async def analyze_feature(feature_name: str,
             _kws = ", ".join(f"'{_w}'" for _w in _faltantes)
             _donde = (f"{_project_hint}::{_rama}, {_sello.get('chunks', '?')} chunks"
                       if _rama else _project_hint)
+            # Si el idioma del código no es el de la consulta, la causa de la
+            # ausencia no es "no está indexado" sino "está con otro nombre".
+            # Va ARRIBA de todo y en una línea.
+            _idq = _idioma_consulta(feature_name)
+            _idc = (await _idioma_codigo(_project_hint, _rama or _scope_branch)
+                    if _idq else None)
+            _nota_idioma = ""
+            if _idq and _idc and _idc != _idq:
+                _nota_idioma = "\n" + _texto_aviso_idioma(
+                    _project_hint, _faltantes, _encontradas, _idc, _idq) + "\n"
+                _mcp_log(
+                    f"IDIOMA_AVISO analyze_feature feature='{_q_short}' "
+                    f"code={_idc} query={_idq} missing={_faltantes}"
+                )
             if _encontradas:
                 # V11.9.73 — que falte UNA keyword no convierte la respuesta en
                 # un sustituto. Medido por el usuario: una query con
@@ -10422,13 +11169,13 @@ async def analyze_feature(feature_name: str,
                 # de verdad tampoco se lee.
                 _ok = ", ".join(f"'{_w}'" for _w in _encontradas)
                 _aviso = (
-                    f"\nℹ️ {_kws} no aparece en el índice ({_donde}); "
+                    f"{_nota_idioma}\nℹ️ {_kws} no aparece en el índice ({_donde}); "
                     f"{_ok} sí. Lo que sigue se construyó sobre eso: si "
                     f"esperabas algo específico de {_kws}, no está indexado."
                 )
             else:
                 _aviso = (
-                    f"\n⚠️ Sin coincidencias para {_kws} en el índice ({_donde}): "
+                    f"{_nota_idioma}\n⚠️ Sin coincidencias para {_kws} en el índice ({_donde}): "
                     f"ni fichero, ni símbolo, ni tabla.\n"
                     f"   Lo que sigue es el contexto más cercano, NO la feature "
                     f"pedida. Antes de planificar sobre esto: comprobá que el "
@@ -10438,7 +11185,7 @@ async def analyze_feature(feature_name: str,
 
         _mem_af = (await _memoria_de_tarea([_project_hint], feature_name)
                    if _i18n._PROFUNDIDAD.get() <= 1 else "")
-        return (
+        _respuesta_final = (
             f"🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}"
             f"{_cab_idx} | "
             f"feature='{feature_name}' | sections={_n_secciones}/{len(results)}"
@@ -10448,9 +11195,15 @@ async def analyze_feature(feature_name: str,
             # Engram's memory only when called directly: inside analyze_implementation_task the
             # guide already puts it at the top.
             + (f"\n{_mem_af}" if _mem_af else "")
-            + f"\n---\n\n"
+            + "\n---\n\n"
             + "\n\n---\n\n".join(sections_rendered)
         )
+        # La cabecera, el aviso de frescura y la memoria también cuentan: el
+        # tope es de la RESPUESTA, no solo de las secciones. Además el wrapper
+        # de la tool añade TOOL_DIRECTIVE después; se reserva su espacio aquí
+        # para que el texto entregado al cliente quepa de verdad.
+        return _ajustar_analyze_a_tope(
+            _respuesta_final, _TOPE_ANALYZE - len(TOOL_DIRECTIVE))
 
 
 _VERIFY_TIMEOUT_SECONDS = 60

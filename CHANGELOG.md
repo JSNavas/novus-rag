@@ -164,6 +164,12 @@ All notable changes to this project are documented here. The format follows
   `None` instead of letting `_get_table` raise (`no project indexed yet`), which broke the suite on a
   clean CI runner. The notice is an extra and cannot take the query down.
 
+## [11.9.198] — 2026-12-01
+
+- The `analyze_feature` budget test fixes the output language to Spanish instead of relying on the
+  machine's config: on a clean CI runner the default is English, headings are translated, and the
+  test looked for the Spanish ones.
+
 ## [1.0.0] — Planned
 
 First public release.

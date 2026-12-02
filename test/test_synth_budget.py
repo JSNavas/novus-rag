@@ -18,6 +18,7 @@ omiten ENTEROS.
 import asyncio
 
 import llm as _llm
+import novus_config
 import novus_mcp as M
 
 _CTX = """---
@@ -153,6 +154,9 @@ def _bloques_de_cuerpos(texto: str) -> list[str]:
 
 
 def test_analyze_feature_respeta_el_tope_y_no_parte_cuerpos(monkeypatch):
+    # La salida se traduce según la config: en CI el default es inglés y los
+    # encabezados que comprueba el test son los del índice (español).
+    monkeypatch.setattr(novus_config, "output_language", lambda: "es")
     _instalar_mocks(monkeypatch)
     out = asyncio.run(M.analyze_feature("propagación de pistas nuevas"))
 

@@ -153,6 +153,75 @@ TRIAGE_TIMEOUT = 5  # Gemini Flash Lite responde en <1s — 5s es margen amplio
 # Tipos válidos del RAG (12 tipos — ver _version.py para versión actual)
 VALID_TYPES = {"architecture", "summary", "code", "contract", "dependencies", "health", "db_impact", "conventions", "flow", "error_path", "cross_call", "business_rule", "documentation"}
 
+# Documentation explains intent, not implementation. It stays authoritative
+# for the documentation and business pillars, but it is never evidence of what
+# the code does: a doc chunk must not displace a code chunk nor "contradict" a
+# code section. Measured on an incident report indexed under docs/: it was
+# cited as the proof that a feature exists while its real bodies never entered
+# the context.
+_CODE_EVIDENCE_TYPES = frozenset({
+    "code", "contract", "dependencies", "architecture", "flow",
+    "error_path", "cross_call", "db_impact", "summary", "conventions",
+    "health",
+})
+_CODE_INTENTS = frozenset({
+    "snippets", "architecture", "deps", "urls", "tables", "conventions", "gaps",
+})
+_DOCUMENTATION_DIRS = ("docs", "doc", "docs-es", "documentation")
+_DOCUMENTATION_EXTS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".asciidoc")
+
+
+def is_documentation_path(path: str) -> bool:
+    """True for documentation files (docs/**, *.md) regardless of chunk type."""
+    normalized = (path or "").replace("\\", "/").strip()
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    lowered = normalized.lower()
+    if lowered.endswith(_DOCUMENTATION_EXTS):
+        return True
+    return any(lowered == root or lowered.startswith(root + "/")
+               for root in _DOCUMENTATION_DIRS)
+
+
+def is_documentation_chunk(row: dict) -> bool:
+    """True when a chunk is documentation: by type or by source path."""
+    return (row.get("type") == "documentation"
+            or is_documentation_path(row.get("path", "")))
+
+
+def is_code_query(intent: str | None, type_filter: str | None,
+                  resolved_type: str | None) -> bool:
+    """Whether the query asks about code, so docs cannot stand in for code.
+
+    An explicit request for documentation (type_filter or intent) and the
+    business-rule pillar keep documentation as their source.
+    """
+    if type_filter == "documentation" or resolved_type == "documentation":
+        return False
+    if intent in ("documentation", "business"):
+        return False
+    if intent in _CODE_INTENTS:
+        return True
+    if resolved_type in _CODE_EVIDENCE_TYPES:
+        return True
+    # No signal at all: the tool's default is code, and documentation is only
+    # returned when it is explicitly requested.
+    return intent is None and resolved_type is None
+
+
+def documentation_sql_exclusion() -> str:
+    """SQL predicate that removes documentation from code evidence."""
+    return ("type != 'documentation' AND path NOT LIKE 'docs/%' AND "
+            "path NOT LIKE 'doc/%' AND path NOT LIKE 'docs-es/%' AND "
+            "path NOT LIKE '%.md' AND path NOT LIKE '%.mdx'")
+
+
+def filter_code_evidence(rows: list, code_query: bool) -> list:
+    """Drop documentation chunks from code evidence, keep everything else."""
+    if not code_query:
+        return list(rows)
+    return [row for row in rows if not is_documentation_chunk(row)]
+
 # Heurística: palabras clave en la query → type_filter automático
 TYPE_HINTS = {
     "contract":     ["firma", "retorna", "return type", "signature", "contract", "interface", "dto"],
@@ -2829,6 +2898,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # "all" o inválido → sin filtro de tipo
 
         type_label = resolved_type or "all"
+        # Code queries must not receive documentation chunks: they are not
+        # evidence of implementation and must not displace a code body.
+        code_query = is_code_query(intent, type_filter, resolved_type)
 
         # FAST PATH: queries de conventions/naming → retornar directo sin summarizer
         _is_conventions_query = _wants_conventions(query, intent, resolved_type)
@@ -2953,6 +3025,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             code_type_where = f"{base_where} AND type = '{resolved_type}' AND type != 'architecture' AND type != 'conventions'"
         else:
             code_type_where = f"{base_where} AND type != 'architecture' AND type != 'conventions'"
+        if code_query:
+            code_type_where += f" AND {documentation_sql_exclusion()}"
 
         # Embedding async — no bloquea el event loop
         emb, embed_cache_hit = await get_embedding_async(query)
@@ -2985,6 +3059,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         arch_chunks, vector_results, fts_results, conv_chunks, code_parallel_results = await asyncio.gather(
             arch_task, vector_task, fts_task, conv_task, code_parallel_task
         )
+        if code_query:
+            arch_chunks = filter_code_evidence(arch_chunks, code_query)
         print(f"🕸️ [Arch-Direct] {len(arch_chunks)} arch chunks traídos directamente")
 
         # Combinar resultados de código — code_parallel_results siempre al final
@@ -3002,6 +3078,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             else:
                 print(f"    ⚠️ Pocos resultados con type='{resolved_type}', ampliando a búsqueda general de código...")
                 no_arch_where = f"{base_where} AND type != 'architecture'"
+                if code_query:
+                    no_arch_where += f" AND {documentation_sql_exclusion()}"
                 v_fb, fts_fb = await asyncio.gather(
                     _search_lancedb(table, emb, no_arch_where, LIMIT),
                     _fts_lancedb(table, query, no_arch_where, LIMIT),
@@ -3009,6 +3087,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 combined_code = list({res['path'] + '::' + res.get('type', ''): res for res in (fts_fb + v_fb + combined_code)}.values())
 
         non_arch_chunks = combined_code
+        if code_query:
+            # Defense in depth: cached/searched rows may still carry docs.
+            non_arch_chunks = filter_code_evidence(non_arch_chunks, code_query)
 
         # Arch-Largest-Code: para archivos de comunidades críticas (boosteados), reemplazar
         # el chunk CODE que ganó la deduplicación por el chunk CODE más grande del mismo archivo.
@@ -6134,6 +6215,67 @@ def _split_chunk(text: str) -> tuple[int | str, str]:
     return int(m.group(2)), text[m.end():].strip()
 
 
+_RE_PART_MARK = re.compile(r"^\[parte\s+\d+/\d+\]\s*$")
+
+
+def _declaration_line(text: str) -> str:
+    """Return the line that carries the declaration, skipping index headers.
+
+    A chunk split by the indexer starts with `[parte k/N]` right after the
+    `FILE:` header, so the raw first line of the body is the marker, not the
+    declaration. Checking only that line rejected every chunked function even
+    though its body was indexed and reachable: the rescue then reported a
+    missing body that `body of <symbol>` returns fine.
+    """
+    _line, body = _split_chunk(text or "")
+    for line in (body or "").split("\n"):
+        if not line.strip():
+            continue
+        if _RE_PART_MARK.match(line.strip()):
+            continue
+        return line
+    return ""
+
+
+def select_body_candidate(symbol: str, rows: list[dict],
+                          hints: dict[str, list[str]] | None = None,
+                          query: str = "") -> dict | None:
+    """Pick the index row that DECLARES `symbol` (pure, no LanceDB).
+
+    The declaration has to be on the first real line of the chunk: a chunk
+    that merely calls the symbol is not its body. When the symbol has
+    homonyms, the path hint written next to it in the answer wins, then the
+    row whose path shares the most tokens with the query, then the longest
+    body (the body, not a lone signature).
+    """
+    pattern = rf"\b{re.escape(symbol)}\s*(?:=\s*(?:async\s*)?)?\("
+    all_matches = [r for r in (rows or [])
+                   if re.search(pattern, _declaration_line(r.get("text") or ""))]
+    if not all_matches:
+        return None
+    matches = all_matches
+    _hints = (hints or {}).get(symbol) or []
+    if _hints and len(matches) > 1:
+        filtered = [r for r in matches
+                    if any((r.get("path") or "").endswith(h)
+                           or h.endswith((r.get("path") or "").split("/")[-1])
+                           for h in _hints)]
+        if filtered:
+            matches = filtered
+    tokens = {t for t in re.findall(r"[a-z]{4,}", (query or "").lower())}
+
+    def _affinity(row: dict) -> int:
+        path = (row.get("path") or "").lower()
+        return sum(1 for t in tokens if t in path)
+
+    chosen = max(matches, key=lambda r: (_affinity(r), len(r.get("text") or "")))
+    others = sorted({(r.get("path") or "") for r in all_matches}
+                    - {chosen.get("path", "")})
+    return {"path": chosen.get("path", ""),
+            "text": chosen.get("text") or "",
+            "others": others}
+
+
 async def _expandir_partes_contexto(scored_results: list, table,
                                     base_where: str,
                                     avisos: list[str] | None = None,
@@ -7081,7 +7223,8 @@ _RE_AUSENCIA_ACOTADA = re.compile(
 
 
 async def _probar_en_indice(project: str, branch: str | None,
-                            nombres: list[str]) -> dict[str, str]:
+                            nombres: list[str],
+                            include_docs: bool = False) -> dict[str, str]:
     """{nombre: donde vive} para los que SI estan en el indice.
 
     Segunda fuente de prueba, al lado del rescate de cuerpos. El rescate solo
@@ -7089,6 +7232,11 @@ async def _probar_en_indice(project: str, branch: str | None,
     podia probar un parametro como `hasReminder` —que esta en 3 chunks— ni una
     columna como `remind_at`. Para desmentir un "no existe" no hace falta el
     cuerpo: basta con senalar donde esta.
+
+    Documentation chunks are excluded by default: a docs/*.md mention does not
+    prove that code exists, and using it to "contradict" a code section is the
+    exact failure this guards against. Callers that really want documentation
+    must pass include_docs=True.
     """
     if not nombres or not branch:
         return {}
@@ -7103,15 +7251,20 @@ async def _probar_en_indice(project: str, branch: str | None,
 
     def _buscar() -> dict[str, str]:
         out: dict[str, str] = {}
+        _doc_filter = "" if include_docs else f" AND {documentation_sql_exclusion()}"
         for _n in _sanos:
             _e = _n.replace("'", "''")
             try:
                 filas = (table.search()
                          .where(f"project = '{_p}' AND branch = '{_b}' AND "
-                                f"text LIKE '%{_e}%'")
+                                f"text LIKE '%{_e}%'{_doc_filter}")
                          .select(["path", "text", "type"]).limit(40).to_arrow().to_pylist())
             except Exception:
                 continue
+            if not include_docs:
+                # The SQL predicate is the fast path; this keeps synthetic or
+                # cached rows honest too.
+                filas = filter_code_evidence(filas, True)
             filas = [r for r in filas if not (r.get('type') == 'conventions' and
                      re.search(r'\b' + re.escape(_n) + r'\s*:\s*NO_DATA', r.get('text', '')))]
             if not filas:
@@ -8462,13 +8615,16 @@ def _idioma_consulta(texto: str) -> str | None:
     return None
 
 
-async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
-    """Idioma de los identificadores del código, leído del índice.
+async def _code_language_state(project: str,
+                               branch: str | None = None
+                               ) -> tuple[str, bool] | None:
+    """(language, is_mixed) of the identifiers, or None when it cannot tell.
 
-    Sale del chunk `conventions` que ya indexó el proyecto (`IDIOMA_VARIABLES`
-    manda; `IDIOMA_FUNCIONES`/`IDIOMA_METODOS` son respaldo). Devuelve "es",
-    "en" o None — "mixto", NO_DATA o un proyecto sin conventions no afirman
-    nada y por tanto no producen aviso.
+    A `mixto` verdict counts as Spanish present: the index says identifiers are
+    Spanish mixed with English, which is enough to ask for the query in Spanish
+    (the notice says exactly that). It used to be dropped, so the language
+    notice never fired in the measured case:
+    `IDIOMA_VARIABLES: mixto — fuentes, track`.
     """
     loop = asyncio.get_running_loop()
     _p = project.replace("'", "''")
@@ -8476,7 +8632,7 @@ async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
     if branch:
         _where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
 
-    def _leer() -> str | None:
+    def _leer() -> tuple[str, bool] | None:
         # El aviso de idioma es un extra: sin índice no se puede opinar, y eso
         # no puede tumbar la consulta (en CI no hay base y `_get_table` crashea).
         try:
@@ -8494,10 +8650,12 @@ async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
                 if not m:
                     continue
                 valor = m.group(1).strip().lower()
+                if valor.startswith(("mixto", "mixed", "mezcla")):
+                    return ("es", True)
                 if valor.startswith(("español", "espanol", "spanish")):
-                    return "es"
+                    return ("es", False)
                 if valor.startswith(("inglés", "ingles", "english")):
-                    return "en"
+                    return ("en", False)
         return None
 
     try:
@@ -8507,15 +8665,33 @@ async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
         return None
 
 
+async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
+    """Language of the code identifiers, read from the index.
+
+    It comes from the `conventions` chunk the project already indexed
+    (`IDIOMA_VARIABLES` wins; `IDIOMA_FUNCIONES`/`IDIOMA_METODOS` are the
+    fallback). Returns "es", "en" or None — NO_DATA or a project without
+    conventions says nothing and therefore produces no notice. A `mixto`
+    verdict returns "es": Spanish is present.
+    """
+    _state = await _code_language_state(project, branch)
+    return _state[0] if _state else None
+
+
 def _texto_aviso_idioma(project: str, faltantes: list[str],
                         encontradas: list[str], idioma_codigo: str,
-                        idioma_consulta: str) -> str:
+                        idioma_consulta: str, mixed: bool = False) -> str:
     """Una línea clara: el código está en X, la consulta en Y, repetila en X."""
     _cod = _NOMBRE_IDIOMA.get(idioma_codigo, idioma_codigo)
     _q = _NOMBRE_IDIOMA.get(idioma_consulta, idioma_consulta)
     _kws = ", ".join(f"'{_w}'" for _w in faltantes)
     _verbo = "no aparece" if len(faltantes) == 1 else "no aparecen"
-    linea = (f"🌐 El código de {project} está en {_cod}; {_kws} {_verbo} "
+    if mixed and idioma_codigo == "es":
+        _head = (f"🌐 El código de {project} mezcla español e inglés "
+                 f"(los identificadores van sobre todo en español)")
+    else:
+        _head = f"🌐 El código de {project} está en {_cod}"
+    linea = (f"{_head}; {_kws} {_verbo} "
              f"porque la consulta está en {_q}. Repetí la consulta en {_cod} "
              f"para una respuesta exacta.")
     if encontradas:
@@ -8529,21 +8705,25 @@ async def _nota_idioma_busqueda(project: str, query: str) -> str:
     _idq = _idioma_consulta(query)
     if not _idq:
         return ""
-    _idc = await _idioma_codigo(project)
-    if not _idc or _idc == _idq:
+    _state = await _code_language_state(project)
+    if not _state:
+        return ""
+    _idc, _is_mixed = _state
+    if _idc == _idq:
         return ""
     _falta, _hay = await _kw_sin_match(project, query)
     if not _falta:
         return ""
     _mcp_log(f"IDIOMA_AVISO search project={project} code={_idc} "
              f"query={_idq} missing={_falta}")
-    return _texto_aviso_idioma(project, _falta, _hay, _idc, _idq)
+    return _texto_aviso_idioma(project, _falta, _hay, _idc, _idq, _is_mixed)
 
 
 async def _respuesta_corta_idioma(project: str, feature: str, consulta: str,
                                   branch: str | None, idioma_codigo: str,
                                   idioma_consulta: str, faltantes: list[str],
-                                  encontradas: list[str], dt: float) -> str:
+                                  encontradas: list[str], dt: float,
+                                  mixed: bool = False) -> str:
     """Respuesta corta cuando NINGUNA palabra de la feature está en el índice
     y el idioma del código no es el de la consulta: el aviso + 2-3 queries
     construidas SOLO con el vocabulario que el índice ya devuelve."""
@@ -8552,7 +8732,7 @@ async def _respuesta_corta_idioma(project: str, feature: str, consulta: str,
     _cab_idx = (f" | rama={_rama} | indexed={_sello.get('indexed_at', '?')}"
                 if _rama else "")
     _aviso = _texto_aviso_idioma(project, faltantes, encontradas,
-                                 idioma_codigo, idioma_consulta)
+                                 idioma_codigo, idioma_consulta, mixed)
     vecinos = await _nearest_indexed(project, consulta)
     _simbolos: list[str] = []
     _archivos: list[str] = []
@@ -8639,7 +8819,8 @@ async def _kw_sin_match(project: str, feature_name: str,
                 continue
             try:
                 _hit = table.count_rows(
-                    f"{_where_base} AND (lower(path) LIKE '%{_raiz}%' "
+                    f"{_where_base} AND ({documentation_sql_exclusion()}) "
+                    f"AND (lower(path) LIKE '%{_raiz}%' "
                     f"OR lower(text) LIKE '%{_raiz}%')")
             except Exception:
                 return [], []
@@ -8699,48 +8880,18 @@ async def _rescue_bodies(project: str, symbols: list[str],
     _res: dict[str, dict] = {}
     _gastado = 0
     for _s in _sanos:
-        # Declaracion, no llamada: el nombre tiene que estar en la PRIMERA
-        # linea del chunk. Un chunk que solo invoca a bulkTrashAction no es
-        # su cuerpo, y devolverlo como tal es la misma mentira con otra cara.
-        _decl = rf"\b{re.escape(_s)}\s*(?:=\s*(?:async\s*)?)?\("
-        _partidos = [(r, ) + _split_chunk(r.get("text") or "") for r in rows]
-        # SOLO si la PRIMERA linea del cuerpo lo declara. El fallback laxo
-        # (buscar en los primeros 200 chars) devolvia el chunk del componente
-        # entero cuando se pedia una funcion anidada suya, y eso se habria
-        # presentado como "el literal de X" apuntando a otra linea.
-        _cands = [t for t in _partidos
-                  if re.search(_decl, t[2].split("\n", 1)[0])]
-        # Homonimos: `emptyTrash` existe en notes.repo.ts (servidor) y en
-        # api/notes.ts (wrapper fetch del cliente), y `purgeExpiredTrash` en
-        # notes.repo.ts y en trash-purge.ts. Sin pista, el puntero mandaba al
-        # fichero equivocado — un dato falso con formato de dato duro. La
-        # pista es el path que la propia respuesta escribio al lado.
-        _hs = (hints or {}).get(_s) or []
-        if _hs and len(_cands) > 1:
-            _filtrados = [t for t in _cands
-                          if any((t[0].get("path") or "").endswith(_h)
-                                 or _h.endswith((t[0].get("path") or "").split("/")[-1])
-                                 for _h in _hs)]
-            if _filtrados:
-                _cands = _filtrados
-        if not _cands:
+        # The declaration must be on the first REAL line of the chunk (the
+        # `[parte k/N]` marker is not part of it). A chunk that only calls
+        # bulkTrashAction is not its body, and returning it as such is the
+        # same lie with another face.
+        _chosen = select_body_candidate(_s, rows, hints=hints, query=consulta)
+        if not _chosen:
             continue
-        # V11.9.114 — entre homonimos, primero el que casa con la CONSULTA.
-        # Sin pista de path ganaba el mas largo: en un proyecto Python, para "football
-        # grading ... star levels", `backfillStarLevels` salio de
-        # mlb/grading/ (mas largo) y el desmentido decia "SI esta indexado —
-        # su cuerpo va al final", con el cuerpo de OTRO deporte. Un dato del
-        # fichero equivocado con formato de dato duro.
-        _toks_c = {_t for _t in re.findall(r"[a-z]{4,}", consulta.lower())}
-
-        def _afinidad(t) -> int:
-            _pth = (t[0].get("path") or "").lower()
-            return sum(1 for _t in _toks_c if _t in _pth)
-        # El mas largo es el cuerpo, no la firma suelta.
-        _r, _ln, _txt = max(_cands, key=lambda t: (_afinidad(t), len(t[2])))
-        # D8 — el cuerpo rescatado puede ser solo `[parte k/N]` de una funcion
-        # partida. Se piden las demas partes del MISMO path y se unen: el
-        # literal de `body of <simbolo>` tiene que ser la funcion entera.
+        _r = {"path": _chosen["path"], "text": _chosen["text"]}
+        _ln, _txt = _split_chunk(_chosen["text"])
+        # D8 — the rescued body may be only `[parte k/N]` of a split
+        # function. The other parts of the SAME path are fetched and joined:
+        # the literal of `body of <symbol>` has to be the whole function.
         _u = unir_partes(_r.get("text") or "", [])
         if _u["partido"]:
             _path_p = (_r.get("path") or "").replace("'", "''")
@@ -8769,11 +8920,8 @@ async def _rescue_bodies(project: str, symbols: list[str],
                         and not _u["complete"]):
             continue
         _gastado += len(_txt)
-        _otros = sorted({(t[0].get("path") or "") for t in _partidos
-                         if re.search(_decl, t[2].split("\n", 1)[0])}
-                        - {_r.get("path", "")})
         _res[_s] = {"path": _r.get("path", ""), "line": _ln, "text": _txt,
-                    "otros": _otros, "missing": _u["missing"],
+                    "otros": _chosen["others"], "missing": _u["missing"],
                     "total": _u["total"], "complete": _u["complete"]}
     return _res
 
@@ -10298,6 +10446,49 @@ async def review_change(paths: list[str] | str, project: str | None = None,
     return texto
 
 
+_ANALYZE_FEATURE_CACHE: dict[str, str] = {}
+_ANALYZE_FEATURE_CACHE_MAX = 64
+
+
+def _analyze_cache_dataset_version(project: str) -> str:
+    """Dataset version of the index, or the index stamp when it is not exposed.
+
+    The version is the exact detector: if the index was rewritten, cached text
+    describes another index and must not be served.
+    """
+    try:
+        _v = _dataset_version(_get_table())
+    except Exception:  # noqa: BLE001 - no index or version is not an error here
+        _v = None
+    if _v is None:
+        return f"stamp:{_index_stamp([project])}"
+    return f"v:{_v}"
+
+
+def _analyze_cache_key(feature_name: str, project: str,
+                       branch: str | None, dataset_version: str) -> str:
+    """Same feature + same project + same branch + same index = same report."""
+    base = "\x1f".join([
+        re.sub(r"\s+", " ", feature_name or "").strip().lower(),
+        project,
+        branch or "",
+        dataset_version,
+        NOVUS_VER,
+        str(_language_output()),
+    ])
+    return hashlib.sha256(base.encode()).hexdigest()[:32]
+
+
+def _analyze_cache_get(key: str) -> str | None:
+    return _ANALYZE_FEATURE_CACHE.get(key)
+
+
+def _analyze_cache_put(key: str, text: str) -> None:
+    _ANALYZE_FEATURE_CACHE[key] = text
+    while len(_ANALYZE_FEATURE_CACHE) > _ANALYZE_FEATURE_CACHE_MAX:
+        _ANALYZE_FEATURE_CACHE.pop(next(iter(_ANALYZE_FEATURE_CACHE)))
+
+
 @mcp.tool()
 @_with_directive
 @_i18n.in_language
@@ -10356,6 +10547,19 @@ async def analyze_feature(feature_name: str,
     # Resolve that identity from the index before expanding it into seven queries.
     _feature_scope = feature_name
     _scope_branch = await _latest_branch(_project_hint)
+    # Same feature + same project + same branch + same index = same report.
+    # The build takes minutes (D6: 88.6 s and 119.4 s for the same query);
+    # a repeated call inside the same MCP process costs a dict lookup.
+    _cache_version = _analyze_cache_dataset_version(_project_hint)
+    _cache_key = _analyze_cache_key(
+        feature_name, _project_hint, _scope_branch, _cache_version)
+    _cached = _analyze_cache_get(_cache_key)
+    if _cached is not None:
+        _mcp_log(
+            f"ANALYZE_FEATURE_CACHE hit feature='{_q_short}' "
+            f"project={_project_hint} dt={time.perf_counter() - _t0:.2f}s"
+        )
+        return _cached
     if _scope_branch:
         from rag_evidence import resolve_feature_scope
         _scope_where = (f"project = '{_project_hint.replace(chr(39), chr(39)*2)}' "
@@ -10368,8 +10572,10 @@ async def analyze_feature(feature_name: str,
     # sus palabras está en el índice, no se gastan 7 subqueries en material
     # genérico. Se dice y se piden las queries en el idioma del código.
     _idioma_q = _idioma_consulta(feature_name)
-    _idioma_c = (await _idioma_codigo(_project_hint, _scope_branch)
-                 if _idioma_q else None)
+    _lang_state = (await _code_language_state(_project_hint, _scope_branch)
+                   if _idioma_q else None)
+    _idioma_c = _lang_state[0] if _lang_state else None
+    _code_mixed = _lang_state[1] if _lang_state else False
     if _idioma_q and _idioma_c and _idioma_c != _idioma_q:
         _falta_id, _hay_id = await _kw_sin_match(
             _project_hint, _feature_scope, _scope_branch)
@@ -10377,7 +10583,7 @@ async def analyze_feature(feature_name: str,
             _corto = await _respuesta_corta_idioma(
                 _project_hint, feature_name, feature_name, _scope_branch,
                 _idioma_c, _idioma_q, _falta_id, _hay_id,
-                time.perf_counter() - _t0)
+                time.perf_counter() - _t0, _code_mixed)
             _mcp_log(
                 f"DONE  analyze_feature feature='{_q_short}' "
                 f"dt={time.perf_counter() - _t0:.1f}s reason=idioma "
@@ -11151,19 +11357,24 @@ async def analyze_feature(feature_name: str,
             _kws = ", ".join(f"'{_w}'" for _w in _faltantes)
             _donde = (f"{_project_hint}::{_rama}, {_sello.get('chunks', '?')} chunks"
                       if _rama else _project_hint)
-            # Si el idioma del código no es el de la consulta, la causa de la
-            # ausencia no es "no está indexado" sino "está con otro nombre".
-            # Va ARRIBA de todo y en una línea.
-            _idq = _idioma_consulta(feature_name)
-            _idc = (await _idioma_codigo(_project_hint, _rama or _scope_branch)
-                    if _idq else None)
+            # When the code language differs from the query language, the cause
+            # of the absence is not "not indexed" but "it has another name".
+            # This notice goes at the very top, even if other keywords did
+            # match: the report is about the closest context, not the idea.
+            _idq = _idioma_q
+            _lang_state = (await _code_language_state(
+                _project_hint, _rama or _scope_branch) if _idq else None)
+            _idc = _lang_state[0] if _lang_state else None
+            _is_mixed = _lang_state[1] if _lang_state else False
             _nota_idioma = ""
             if _idq and _idc and _idc != _idq:
                 _nota_idioma = "\n" + _texto_aviso_idioma(
-                    _project_hint, _faltantes, _encontradas, _idc, _idq) + "\n"
+                    _project_hint, _faltantes, _encontradas, _idc, _idq,
+                    _is_mixed) + "\n"
                 _mcp_log(
                     f"IDIOMA_AVISO analyze_feature feature='{_q_short}' "
-                    f"code={_idc} query={_idq} missing={_faltantes}"
+                    f"code={_idc} mixed={_is_mixed} query={_idq} "
+                    f"missing={_faltantes}"
                 )
             if _encontradas:
                 # V11.9.73 — que falte UNA keyword no convierte la respuesta en
@@ -11208,8 +11419,13 @@ async def analyze_feature(feature_name: str,
         # tope es de la RESPUESTA, no solo de las secciones. Además el wrapper
         # de la tool añade TOOL_DIRECTIVE después; se reserva su espacio aquí
         # para que el texto entregado al cliente quepa de verdad.
-        return _ajustar_analyze_a_tope(
+        _final = _ajustar_analyze_a_tope(
             _respuesta_final, _TOPE_ANALYZE - len(TOOL_DIRECTIVE))
+        # A degraded report (subqueries that never answered) is not cached:
+        # the next call must be able to rebuild it.
+        if not sections_fallidas:
+            _analyze_cache_put(_cache_key, _final)
+        return _final
 
 
 _VERIFY_TIMEOUT_SECONDS = 60

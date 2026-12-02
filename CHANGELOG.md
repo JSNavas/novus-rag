@@ -179,6 +179,18 @@ All notable changes to this project are documented here. The format follows
 - The Spanish list gains audio/music vocabulary (`fuente`, `propio`, `pista`, `canción`, `género`…).
   A project indexed before this release keeps the old verdict until its conventions are re-indexed.
 
+## [11.9.200] — 2026-12-02
+
+- Documentation no longer counts as code evidence anywhere: `_kw_sin_match` excluded it, so a word
+  that only appeared in `docs/` (`propagation` in SonarAutomation's incident report) looked present
+  and the language notice never fired. Measured: the notice now appears and the cold call dropped
+  from 133 s to 82 s.
+- Split chunks are rescued by `_rescue_bodies` again: it judged the body by the first raw line, and
+  a `[parte 1/2]` marker there discarded perfectly recoverable symbols.
+- `analyze_feature` caches per (feature, project, branch, dataset version): the second identical
+  call returns the same text in 0.0 s. Mixed-language projects (`IDIOMA_*: mixto`) now produce the
+  language notice too.
+
 ## [1.0.0] — Planned
 
 First public release.

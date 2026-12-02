@@ -13,13 +13,13 @@ Empieza por el [Inicio rápido](#inicio-rápido).
 
 ## Ejemplo ilustrativo
 
-Pide “añade la cancelación de pedidos”. NOVUS devuelve los métodos implicados, sus llamadores y las
-rutas expuestas, las tablas que el cambio lee y escribe, las reglas documentadas y los tests
-relacionados (encontrar un fichero no demuestra cobertura) — antes de que el agente edite un
-fichero. Es un ejemplo condensado, no una transcripción capturada.
+Pide “modifica la política de cancelación de pedidos”. NOVUS devuelve los métodos implicados, sus
+llamadores y las rutas expuestas, las tablas que el cambio lee y escribe, las reglas documentadas y
+los tests relacionados (encontrar un fichero no demuestra cobertura) — antes de que el agente edite
+un fichero. Es un ejemplo condensado, no una transcripción capturada.
 
 ```text
-TAREA: añadir cancelación de pedidos
+TAREA: modificar la política de cancelación de pedidos
 PROYECTO: orders-api (main)
 RUTAS: PATCH /orders/:id/cancel -> OrdersController.cancel [src/orders/orders.controller.ts:84]
 LLAMADORES: OrdersService.cancel [src/orders/orders.service.ts:132], PaymentsClient.refund [...]

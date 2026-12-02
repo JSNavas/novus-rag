@@ -13,13 +13,13 @@ pending tasks from earlier sessions. Spanish README: [README.es.md](README.es.md
 
 ## Illustrative example
 
-Ask “add order cancellation”. NOVUS returns the methods involved, their callers and exposed routes,
-the tables the change reads and writes, the documented rules and the related tests (a file found is
-not a coverage claim) — before the agent edits a file. This is a condensed example, not a captured
-transcript.
+Ask “modify the order cancellation policy”. NOVUS returns the methods involved, their callers and
+exposed routes, the tables the change reads and writes, the documented rules and the related tests
+(a file found is not a coverage claim) — before the agent edits a file. This is a condensed example,
+not a captured transcript.
 
 ```text
-TASK: add order cancellation
+TASK: modify order cancellation policy
 PROJECT: orders-api (main)
 ROUTES: PATCH /orders/:id/cancel -> OrdersController.cancel [src/orders/orders.controller.ts:84]
 CALLERS: OrdersService.cancel [src/orders/orders.service.ts:132], PaymentsClient.refund [...]

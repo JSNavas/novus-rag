@@ -117,6 +117,12 @@ All notable changes to this project are documented here. The format follows
 - Make the MCP contract explicit: any stdio MCP-capable client can use NOVUS RAG. `mcp-config` gives
   one-line registration for the known clients, and INSTALL documents the generic `mcpServers` entry.
 
+## [11.9.193] — 2026-12-01
+
+- README example now asks to **modify** the order cancellation policy, matching the cancellation
+  methods and rules it shows (the example previously asked to add cancellation while displaying the
+  existing ones).
+
 ## [1.0.0] — Planned
 
 First public release.

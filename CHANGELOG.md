@@ -220,6 +220,15 @@ All notable changes to this project are documented here. The format follows
   English (comments, docstrings, internal identifiers); index output, prompts and i18n keys stay as
   they were.
 
+## [11.9.203] — 2026-12-02
+
+- `novus_mcp.py` code is English now too: comments, private docstrings, internal identifiers and
+  logs. Product strings, markers, prompts and public tool docs stay as they were.
+- Fix a regression from that pass: a caller still passed `avisos=` after the parameter was renamed
+  to `warnings=`, and every `search_novus_knowledge` answered "Error Crítico" instead of the result.
+- New static guard: a test parses `novus_mcp.py` and fails if any internal call passes a keyword the
+  callee does not accept, so a rename cannot silently break a call path again.
+
 ## [1.0.0] — Planned
 
 First public release.

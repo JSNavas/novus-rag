@@ -170,6 +170,15 @@ All notable changes to this project are documented here. The format follows
   machine's config: on a clean CI runner the default is English, headings are translated, and the
   test looked for the Spanish ones.
 
+## [11.9.199] — 2026-12-01
+
+- The code-language verdict no longer flips to English just because the sample words are not in the
+  Spanish word list. It now needs positive English evidence in **all** cited examples: measured on
+  SonarAutomation, `IDIOMA_VARIABLES: español — fuentes, propias, estimatedDurationMs` was being
+  rewritten to "inglés", which also disabled the new query-language notice for that project.
+- The Spanish list gains audio/music vocabulary (`fuente`, `propio`, `pista`, `canción`, `género`…).
+  A project indexed before this release keeps the old verdict until its conventions are re-indexed.
+
 ## [1.0.0] — Planned
 
 First public release.

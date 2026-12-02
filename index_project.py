@@ -5431,6 +5431,132 @@ def _poner_linea_tests(texto: str, linea: str) -> str:
     return "\n".join(fuera)
 
 
+_ES_PALABRAS = {
+    "monto", "cantidad", "importe", "fecha", "hora", "nombre", "apellido",
+    "usuario", "contrasena", "clave", "correo", "pedido", "factura",
+    "cliente", "empresa", "empleado", "sueldo", "precio", "descuento",
+    "cuenta", "saldo", "pago", "cobro", "ingreso", "egreso", "deuda",
+    "busqueda", "consulta", "registro", "informe", "resumen", "detalle",
+    "listado", "archivo", "carpeta", "pantalla", "boton", "campo",
+    "crear", "obtener", "save", "borrar", "eliminar", "buscar",
+    "enviar", "listar", "actualizar", "calcular", "validar", "mostrar",
+    "ocultar", "limpiar", "cargar", "abrir", "cerrar", "agregar",
+    "quitar", "contar", "ordenar", "filtrar", "traer", "devolver",
+    # V11.9.102 — LAS 60 DE ARRIBA ERAN VOCABULARIO DE NEGOCIO, Y EL CODIGO
+    # DE INFRAESTRUCTURA NO HABLA DE FACTURAS. Medido en NOVUS-STACK: el
+    # chunk decia `IDIOMA_FUNCIONES: inglés — _huella_build, _mcp_log` —
+    # corregido POR ESTE codigo desde `español`, citando `huella`, que es
+    # castellano. El corrector que existe para que un campo no contradiga a
+    # sus ejemplos acabo firmando uno que los contradice.
+    # Criterio para entrar aqui: palabra castellana sin homografo ingles.
+    "huella", "rama", "sello", "sellar", "resellar", "purgar", "corrida",
+    "firma", "diferencia", "reindexar",
+    "empezar", "salida", "entrada", "prueba", "intento", "motivo",
+    "cuerpo", "cabeza", "texto", "idioma", "veredicto", "plantilla",
+    "relleno", "ejemplo", "aviso", "hueco", "rechazo", "frescura",
+    "tope", "recorte", "ronda", "fallo", "ficheros", "fichero",
+    "vacio", "lleno", "ancho", "largo", "corto", "nivel", "paso",
+    "rutas", "ruta", "tabla", "linea", "palabra", "numero", "cadena",
+    # V11.9.199 — vocabulario de audio/música que cita SonarAutomation y no
+    # estaba: `fuentes`/`propias` no se reconocían y el veredicto castellano
+    # se pisaba a inglés sin ninguna prueba.
+    "fuente", "propio", "propia", "lista", "pista", "cancion", "genero",
+    "artista", "tema", "sonido", "mezcla", "portada", "historial",
+    "rendimiento", "nicho", "banda", "nota", "tono", "volumen",
+}
+# Sufijos que no existen en ingles. `-ado`/`-ido` quedan fuera a proposito:
+# chocan con `upload`, `valid`, `grid`.
+_ES_SUFIJOS = ("cion", "sion", "dad", "tad", "eza", "miento", "aje",
+               "anza", "ncia")
+
+def _tiene_marca_castellana(ident: str) -> bool:
+    """¿Este identificador tiene alguna marca real de castellano?"""
+    if any(c in ident for c in "ñÑáéíóúÁÉÍÓÚ"):
+        return True
+    # camelCase / snake_case / kebab-case → piezas sueltas, sin tildes.
+    piezas = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2",
+                                          ident).lower())
+    for t in piezas:
+        if t in _ES_PALABRAS:
+            return True
+        # Plural: la lista guarda singulares. `_fields_rellenos` se
+        # escapaba por eso, teniendo `campo` y `relleno` dentro. Vale para
+        # castellano y para ingles por igual, asi que no abre la puerta a
+        # falsos positivos que el singular no abriera ya.
+        if t.endswith("s") and t[:-1] in _ES_PALABRAS:
+            return True
+        if len(t) >= 6 and t.endswith(_ES_SUFIJOS):
+            return True
+    return False
+
+# Palabras que sí son inglesas por sí solas. El corrector de abajo solo pisa
+# un veredicto "español" cuando TODOS los ejemplos son ingleses: que no se
+# reconozca una palabra castellana no prueba que sea inglesa. Medido en
+# SonarAutomation: `IDIOMA_VARIABLES: español — fuentes, propias,
+# estimatedDurationMs` se corregía a "inglés", y el código es castellano.
+_EN_PALABRAS = {
+    "the", "and", "with", "from", "for", "get", "set", "load", "save",
+    "update", "create", "delete", "find", "list", "user", "users", "file",
+    "files", "data", "value", "values", "name", "names", "id", "ids",
+    "count", "total", "config", "request", "response", "error", "message",
+    "status", "date", "time", "duration", "estimated", "item", "items",
+    "note", "notes", "page", "pages", "price", "product", "order", "orders",
+    "payment", "payments", "account", "accounts", "track", "tracks",
+    "playlist", "playlists", "audio", "image", "result", "results", "type",
+    "types", "size", "path", "paths", "index", "store", "state", "event",
+    "events", "start", "end", "open", "close", "read", "write", "new",
+    "next", "prev", "main", "core", "util", "utils", "helper", "service",
+    "services", "model", "models", "view", "views", "client", "server",
+    "api", "url", "key", "token", "hash", "cache", "queue", "task", "tasks",
+    "job", "jobs", "log", "logs", "info", "debug", "success", "failure",
+    "null", "none", "true", "false",
+}
+
+
+def _tiene_marca_inglesa(ident: str) -> bool:
+    """¿Este identificador tiene alguna palabra que solo sea inglesa?"""
+    piezas = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2",
+                                          ident or "").lower())
+    return any(t in _EN_PALABRAS for t in piezas)
+
+
+def _coherencia_idioma(txt: str) -> str:
+    """Un campo IDIOMA_* no puede decir castellano y citar solo inglés."""
+    fuera, corregidos = [], []
+    for _l in txt.split("\n"):
+        _m = re.match(r"^(IDIOMA_[A-Z_]*):(.*)$", _l)
+        if not _m:
+            fuera.append(_l)
+            continue
+        cabeza, cuerpo = _m.group(1), _m.group(2)
+        if not re.search(r"\b(español|castellano|mixto)\b", cuerpo, re.IGNORECASE):
+            fuera.append(_l)
+            continue
+        ejemplos = [e.strip("`") for e in re.findall(r"`[^`]+`", cuerpo)]
+        # Sin ejemplos no hay nada que cotejar: se respeta el veredicto.
+        # Solo se pisa el veredicto con evidencia positiva de inglés en
+        # TODOS los ejemplos; que falte una palabra castellana de la
+        # lista no convierte el identificador en inglés.
+        if (ejemplos and not any(_tiene_marca_castellana(e) for e in ejemplos)
+                and all(_tiene_marca_inglesa(e) for e in ejemplos)):
+            cuerpo = re.sub(r"\b(español|castellano|mixto)\b", "inglés",
+                            cuerpo, count=1, flags=re.IGNORECASE)
+            # V11.9.102 — EL AVISO IBA SOLO A CONSOLA, Y EL CHUNK SE LEE
+            # MESES DESPUES. Quien lo lea tiene derecho a saber que este
+            # veredicto no lo dijo el modelo: lo impuso el codigo, y con
+            # que base. Si la base es pobre —el detector no conoce la
+            # palabra— el lector lo ve en vez de creerse un `inglés` seco.
+            cuerpo += (" [veredicto impuesto en código: ningún ejemplo "
+                       "citado tiene marca de castellano]")
+            corregidos.append(cabeza)
+        fuera.append(cabeza + ":" + cuerpo)
+    if corregidos:
+        print(f"    🔧 [Conventions] language verdict corrected to "
+              f"'English' (examples without a single Spanish marker): "
+              f"{', '.join(corregidos)}")
+    return "\n".join(fuera)
+
+
 async def index_conventions(project_name, branch, table, file_matches, stack="generic",
                             records_sink: list | None = None):
     """Genera un único vector CONVENTIONS por proyecto con los patrones observados.
@@ -5809,89 +5935,6 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # convierte a castellano), y basta UN ejemplo castellano para respetar lo
     # que dijo el modelo. Un proyecto escrito de verdad en castellano cita
     # `monto` o `cantidadVisible` y no lo toca nadie.
-    _ES_PALABRAS = {
-        "monto", "cantidad", "importe", "fecha", "hora", "nombre", "apellido",
-        "usuario", "contrasena", "clave", "correo", "pedido", "factura",
-        "cliente", "empresa", "empleado", "sueldo", "precio", "descuento",
-        "cuenta", "saldo", "pago", "cobro", "ingreso", "egreso", "deuda",
-        "busqueda", "consulta", "registro", "informe", "resumen", "detalle",
-        "listado", "archivo", "carpeta", "pantalla", "boton", "campo",
-        "crear", "obtener", "save", "borrar", "eliminar", "buscar",
-        "enviar", "listar", "actualizar", "calcular", "validar", "mostrar",
-        "ocultar", "limpiar", "cargar", "abrir", "cerrar", "agregar",
-        "quitar", "contar", "ordenar", "filtrar", "traer", "devolver",
-        # V11.9.102 — LAS 60 DE ARRIBA ERAN VOCABULARIO DE NEGOCIO, Y EL CODIGO
-        # DE INFRAESTRUCTURA NO HABLA DE FACTURAS. Medido en NOVUS-STACK: el
-        # chunk decia `IDIOMA_FUNCIONES: inglés — _huella_build, _mcp_log` —
-        # corregido POR ESTE codigo desde `español`, citando `huella`, que es
-        # castellano. El corrector que existe para que un campo no contradiga a
-        # sus ejemplos acabo firmando uno que los contradice.
-        # Criterio para entrar aqui: palabra castellana sin homografo ingles.
-        "huella", "rama", "sello", "sellar", "resellar", "purgar", "corrida",
-        "firma", "diferencia", "reindexar",
-        "empezar", "salida", "entrada", "prueba", "intento", "motivo",
-        "cuerpo", "cabeza", "texto", "idioma", "veredicto", "plantilla",
-        "relleno", "ejemplo", "aviso", "hueco", "rechazo", "frescura",
-        "tope", "recorte", "ronda", "fallo", "ficheros", "fichero",
-        "vacio", "lleno", "ancho", "largo", "corto", "nivel", "paso",
-        "rutas", "ruta", "tabla", "linea", "palabra", "numero", "cadena",
-    }
-    # Sufijos que no existen en ingles. `-ado`/`-ido` quedan fuera a proposito:
-    # chocan con `upload`, `valid`, `grid`.
-    _ES_SUFIJOS = ("cion", "sion", "dad", "tad", "eza", "miento", "aje",
-                   "anza", "ncia")
-
-    def _es_castellano(ident: str) -> bool:
-        """¿Este identificador tiene alguna marca real de castellano?"""
-        if any(c in ident for c in "ñÑáéíóúÁÉÍÓÚ"):
-            return True
-        # camelCase / snake_case / kebab-case → piezas sueltas, sin tildes.
-        piezas = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2",
-                                              ident).lower())
-        for t in piezas:
-            if t in _ES_PALABRAS:
-                return True
-            # Plural: la lista guarda singulares. `_fields_rellenos` se
-            # escapaba por eso, teniendo `campo` y `relleno` dentro. Vale para
-            # castellano y para ingles por igual, asi que no abre la puerta a
-            # falsos positivos que el singular no abriera ya.
-            if t.endswith("s") and t[:-1] in _ES_PALABRAS:
-                return True
-            if len(t) >= 6 and t.endswith(_ES_SUFIJOS):
-                return True
-        return False
-
-    def _language_coherence(txt: str) -> str:
-        """Un campo IDIOMA_* no puede decir castellano y citar solo inglés."""
-        fuera, corregidos = [], []
-        for _l in txt.split("\n"):
-            _m = re.match(r"^(IDIOMA_[A-Z_]*):(.*)$", _l)
-            if not _m:
-                fuera.append(_l)
-                continue
-            cabeza, cuerpo = _m.group(1), _m.group(2)
-            if not re.search(r"\b(español|castellano|mixto)\b", cuerpo, re.IGNORECASE):
-                fuera.append(_l)
-                continue
-            ejemplos = [e.strip("`") for e in re.findall(r"`[^`]+`", cuerpo)]
-            # Sin ejemplos no hay nada que cotejar: se respeta el veredicto.
-            if ejemplos and not any(_es_castellano(e) for e in ejemplos):
-                cuerpo = re.sub(r"\b(español|castellano|mixto)\b", "inglés",
-                                cuerpo, count=1, flags=re.IGNORECASE)
-                # V11.9.102 — EL AVISO IBA SOLO A CONSOLA, Y EL CHUNK SE LEE
-                # MESES DESPUES. Quien lo lea tiene derecho a saber que este
-                # veredicto no lo dijo el modelo: lo impuso el codigo, y con
-                # que base. Si la base es pobre —el detector no conoce la
-                # palabra— el lector lo ve en vez de creerse un `inglés` seco.
-                cuerpo += (" [veredicto impuesto en código: ningún ejemplo "
-                           "citado tiene marca de castellano]")
-                corregidos.append(cabeza)
-            fuera.append(cabeza + ":" + cuerpo)
-        if corregidos:
-            print(f"    🔧 [Conventions] language verdict corrected to "
-                  f"'English' (examples without a single Spanish marker): "
-                  f"{', '.join(corregidos)}")
-        return "\n".join(fuera)
 
     _MIN_CAMPOS = 5
     _texto_c, _motivo = "", ""
@@ -5953,7 +5996,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 
     # Antes de `_recortar`: la coherencia se juzga con TODOS los ejemplos
     # que cito el modelo, no con los tres que sobreviven al recorte.
-    _texto_c = _language_coherence(_texto_c)
+    _texto_c = _coherencia_idioma(_texto_c)
     # Despues de la coherencia (que lee ejemplos) y antes de contar: un campo
     # en plantilla no puede sumar al recuento ni viajar al indice tal cual.
     _texto_c = _marcar_sin_rellenar(_texto_c)

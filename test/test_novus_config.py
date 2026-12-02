@@ -1,4 +1,4 @@
-"""Configuración única: precedencia y capas."""
+"""Single configuration: precedence and layers."""
 import importlib
 import os
 
@@ -19,35 +19,35 @@ def _cfg(monkeypatch, tmp_path, user_toml="", project_toml=None):
     return c, (str(proj) if proj else None)
 
 
-def test_defaults_sin_ficheros(monkeypatch, tmp_path):
+def test_defaults_without_files(monkeypatch, tmp_path):
     c, _ = _cfg(monkeypatch, tmp_path)
-    assert c.embed_model() == "nomic-embed-text"                      # el default free de los docs
+    assert c.embed_model() == "nomic-embed-text"                      # the docs' free default
     assert c.db_path() == os.path.expanduser("~/.novus_rag_db_nomic-embed-text")
     assert c.workspace() == "default" and c.mcp_transport() == "stdio" and c.output_language() == "en"
     assert c.autorizar(None, "cualquier-proyecto") is True
 
 
-def test_precedencia_env_sobre_usuario_sobre_defaults(monkeypatch, tmp_path):
+def test_env_over_user_over_defaults_precedence(monkeypatch, tmp_path):
     c, proj = _cfg(monkeypatch, tmp_path, '[workspace]\nname = "acme"\n[output]\nlanguage = "en"\n',
                    project_toml='[output]\nlanguage = "es"\n')
     assert c.workspace() == "acme"
-    assert c.valor("output", "language", proyecto_dir=proj) == "es"   # el proyecto pisa al usuario
+    assert c.valor("output", "language", proyecto_dir=proj) == "es"   # the project overrides the user
     monkeypatch.setenv("NOVUS_WORKSPACE", "env-gana")
     assert c.workspace() == "env-gana"
 
 
-def test_storage_uri_remota_para_fase_2(monkeypatch, tmp_path):
+def test_remote_storage_uri_for_phase_2(monkeypatch, tmp_path):
     c, _ = _cfg(monkeypatch, tmp_path, '[storage]\nuri = "s3://bucket/novus"\n')
     assert c.storage_uri() == "s3://bucket/novus" and c.db_path() == "s3://bucket/novus"
 
 
-def test_datos_separados_por_modelo_de_embeddings(monkeypatch, tmp_path):
+def test_data_separated_by_embedding_model(monkeypatch, tmp_path):
     c, _ = _cfg(monkeypatch, tmp_path)
     monkeypatch.setenv("NOVUS_EMBED_MODEL", "nomic-embed-text")
     assert c.db_path().endswith(".novus_rag_db_nomic-embed-text")
 
 
-def test_llm_y_embeddings_desde_el_fichero_sin_pisar_el_entorno(monkeypatch, tmp_path):
+def test_llm_and_embeddings_from_the_file_without_overriding_the_environment(monkeypatch, tmp_path):
     c, _ = _cfg(monkeypatch, tmp_path, '[llm]\nprovider = "opencode"\nfallback_models = ["a", "b"]\n'
                                        '[embeddings]\nmodel = "nomic-embed-text"\n')
     for v in ("NOVUS_LLM_PROVIDER", "NOVUS_LLM_FALLBACK_MODELS"):
@@ -57,10 +57,10 @@ def test_llm_y_embeddings_desde_el_fichero_sin_pisar_el_entorno(monkeypatch, tmp
     c.apply_environment()
     assert os.environ["NOVUS_LLM_PROVIDER"] == "opencode"
     assert os.environ["NOVUS_LLM_FALLBACK_MODELS"] == "a,b"
-    assert os.environ["NOVUS_EMBED_MODEL"] == "desde-env"          # el entorno siempre gana
+    assert os.environ["NOVUS_EMBED_MODEL"] == "desde-env"          # the environment always wins
 
 
-def test_por_defecto_todo_en_ingles(monkeypatch, tmp_path):
+def test_everything_in_english_by_default(monkeypatch, tmp_path):
     c, _ = _cfg(monkeypatch, tmp_path)
     import i18n
     assert c.output_language() == "en"

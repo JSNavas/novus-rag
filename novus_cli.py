@@ -1,24 +1,24 @@
-"""CLI de NOVUS RAG: `novus-rag <comando>`.
+"""NOVUS RAG CLI: `novus-rag <command>`.
 
-Todo el flujo vive en el repo: nada que copiar al shell, y la indexación es la misma función en
-un portátil y en un pipeline de CI.
+The whole flow lives in the repo: nothing to copy into the shell, and indexing is the same function
+on a laptop and in a CI pipeline.
 
-    novus-rag sync [proyecto]      indexación completa del proyecto actual (rama actual)
-    novus-rag update               incremental: solo lo que cambió
-    novus-rag relang <ext> [...]   reprocesa un lenguaje tras cambiar su extractor
-    novus-rag graph                rehace solo el grafo y sus comunidades
-    novus-rag watch                incremental en bucle mientras editas
-    novus-rag pack [--dry-run]     genera el pack (o muestra qué entraría)
-    novus-rag clean                borra los artefactos locales del sync
-    novus-rag status               configuración efectiva y proyectos indexados
-    novus-rag eval                 suite + eval del repo + tareas reales locales (sin regresiones)
-    novus-rag mcp-config <cliente> registro del MCP para claude | codex | opencode
-    novus-rag init                 crea ~/.novus-rag/config.toml con los valores por defecto
-    novus-rag restart [--cliente PID]  detiene el MCP (se relanza en la próxima consulta)
-    novus-rag stats                tokens del pack actual
-    novus-rag clean-cache          borra caches (nunca el índice)
-    novus-rag clean-db --yes       DESTRUCTIVO: borra la base activa
-    novus-rag [help]               ayuda (comandos y contrato)
+    novus-rag sync [project]       full index of the current project (current branch)
+    novus-rag update               incremental: only what changed
+    novus-rag relang <ext> [...]   reprocess a language after changing its extractor
+    novus-rag graph                rebuild only the graph and its communities
+    novus-rag watch                incremental loop while you edit
+    novus-rag pack [--dry-run]     build the pack (or show what would go in)
+    novus-rag clean                remove the local sync artifacts
+    novus-rag status               effective configuration and indexed projects
+    novus-rag eval                 suite + repo eval + real local tasks (no regressions)
+    novus-rag mcp-config <client>  MCP registration for claude | codex | opencode
+    novus-rag init                 create ~/.novus-rag/config.toml with the defaults
+    novus-rag restart [--client PID]  stop the MCP (it restarts on the next query)
+    novus-rag stats                tokens of the current pack
+    novus-rag clean-cache          remove caches (never the index)
+    novus-rag clean-db --yes       DESTRUCTIVE: remove the active database
+    novus-rag [help]               help (commands and contract)
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ from i18n import (
 )
 
 
-def _rama() -> str | None:
+def _current_branch() -> str | None:
     try:
         r = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True, check=False)
         return r.stdout.strip() or None
@@ -50,7 +50,7 @@ def _rama() -> str | None:
 
 
 def _exigir_rama() -> str:
-    b = _rama()
+    b = _current_branch()
     if not b:
         print("❌ No se pudo detectar la rama. ¿Estás en un repo git?")
         sys.exit(1)
@@ -64,7 +64,7 @@ def _indexer(*args: str) -> int:
 
 def cmd_clean(_a=None) -> int:
     print("🧹 [Novus-Clean] Iniciando purga de artefactos locales...")
-    # graphify-out/ NO se purga: es la cache por fichero del AST del grafo.
+    # graphify-out/ is NOT purged: it is the per-file AST cache of the graph.
     n = 0
     for item in ("repomix-output.xml", ".graphify_analysis.json", ".claudecode.json", ".claude/settings.json", "graph.json"):
         if os.path.exists(item):
@@ -75,22 +75,22 @@ def cmd_clean(_a=None) -> int:
     return 0
 
 
-def _graph_json_actual() -> str | None:
-    """El graph.json que indexa el proyecto, lo escriba graphify donde lo escriba."""
+def _current_graph_json() -> str | None:
+    """The graph.json the project indexes, wherever graphify writes it."""
     return next((p for p in ("graph.json", os.path.join("graphify-out", "graph.json"))
                  if os.path.isfile(p)), None)
 
 
 def _estampa_grafo(proyecto: str, rama: str) -> str:
-    """Fichero que recuerda el hash del graph.json ya reindexado (por proyecto y rama)."""
-    # Mismo saneado que index_project.index_state_path: la rama puede traer "/".
+    """File that remembers the hash of the already reindexed graph.json (per project and branch)."""
+    # Same sanitizing as index_project.index_state_path: the branch may contain "/".
     safe = f"{proyecto}-{rama}".replace("/", "__").replace(os.sep, "__")
     return os.path.join(cfg.USER_DIR, "state", f"{safe}-graph.txt")
 
 
 def _hash_grafo() -> str | None:
-    """sha256 del graph.json actual, o None si el proyecto no tiene grafo."""
-    ruta = _graph_json_actual()
+    """sha256 of the current graph.json, or None if the project has no graph."""
+    ruta = _current_graph_json()
     if ruta is None:
         return None
     h = hashlib.sha256()
@@ -104,12 +104,12 @@ def _hash_grafo() -> str | None:
 
 
 def _refrescar_grafo(proyecto: str, rama: str, construir: bool = True) -> int:
-    """Reindexa las comunidades si graph.json cambió desde la última estampa.
+    """Reindexes the communities if graph.json changed since the last stamp.
 
-    `sync` reconstruye el grafo con graphify, pero el diff incremental de `update`
-    no ve graph.json (sus chunks no tienen file_hash): sin esta estampa, las
-    comunidades se quedan viejas y el update dice que todo está en sync.
-    `construir=False` lo usa `sync` cuando ya acaba de reconstruir el grafo."""
+    `sync` rebuilds the graph with graphify, but `update`'s incremental diff
+    does not see graph.json (its chunks have no file_hash): without this stamp, the
+    communities stay stale and update says everything is in sync.
+    `construir=False` is used by `sync` when it has just rebuilt the graph."""
     if construir and cmd_graph_build() != 0:
         return 0
     nuevo = _hash_grafo()
@@ -132,24 +132,24 @@ def _refrescar_grafo(proyecto: str, rama: str, construir: bool = True) -> int:
         with open(estampa, "w", encoding="utf-8") as fh:
             fh.write(nuevo)
     except OSError:
-        # Sin estampa se reindexará otra vez la próxima: peor es fallar el sync.
+        # Without a stamp it will be reindexed next time: failing the sync is worse.
         pass
     return 0
 
 
 def _graphify() -> str | None:
-    """El binario de graphify: en el PATH o en el venv propio que crea install.sh."""
+    """The graphify binary: on PATH or in the dedicated venv created by install.sh."""
     import shutil
     return shutil.which("graphify") or next(
         (p for p in (os.path.join(REPO, ".graphify-venv", "bin", "graphify"),) if os.access(p, os.X_OK)), None)
 
 
 def cmd_graph_build(_a=None) -> int:
-    """Extrae el grafo con graphify y lo expone en la raíz.
+    """Extracts the graph with graphify and exposes it at the root.
 
-    Por defecto solo el AST (`graphify update`, o `--code-only`/`--no-semantic` en las versiones que
-    lo anuncian: local, sin claves ni coste). Con GRAPHIFY_NO_SEMANTIC=0 añade la fase semántica con
-    el backend de GRAPHIFY_LLM_BASE_URL / GRAPHIFY_LLM_API_KEY."""
+    By default only the AST (`graphify update`, or `--code-only`/`--no-semantic` in the versions
+    that advertise it: local, no keys or cost). With GRAPHIFY_NO_SEMANTIC=0 it adds the semantic phase
+    using the GRAPHIFY_LLM_BASE_URL / GRAPHIFY_LLM_API_KEY backend."""
     target = next((t for t in ("backend/src", "api/src", "src", "app") if os.path.isdir(t)), ".")
     print(f"🔍 [Graphify] Extrayendo mapa de: {target}")
     sys.stdout.flush()
@@ -164,15 +164,15 @@ def cmd_graph_build(_a=None) -> int:
         env["ANTHROPIC_BASE_URL"] = os.environ["GRAPHIFY_LLM_BASE_URL"]
     if os.environ.get("GRAPHIFY_LLM_API_KEY"):
         env["ANTHROPIC_API_KEY"] = os.environ["GRAPHIFY_LLM_API_KEY"]
-    # `graphify --help` lista los subcomandos, no los flags de `extract`; sin la
-    # segunda sonda, una versión con `--no-semantic` parecía no tener modo AST.
+    # `graphify --help` lists the subcommands, not `extract` flags; without the
+    # second probe, a version with `--no-semantic` looked like it had no AST mode.
     ayuda = ""
     for sonda in ((exe, "--help"), (exe, "extract")):
         probe = subprocess.run(sonda, capture_output=True, text=True, env=env, check=False)
         ayuda += probe.stdout + probe.stderr
     if solo_ast:
-        # `update` re-extrae el AST sin LLM y crea el grafo si no existe; es la
-        # vía de las versiones actuales. Luego caen los nombres antiguos.
+        # `update` re-extracts the AST without an LLM and creates the graph if it does not
+        # exist; it is the path for current versions. The old names come after.
         if "update <path>" in ayuda:
             args = [exe, "update", target]
         elif "--code-only" in ayuda:
@@ -189,7 +189,7 @@ def cmd_graph_build(_a=None) -> int:
     if subprocess.call(args, env=env) != 0:
         print("⚠️ [Graphify] falló: el grafo no se actualizó"
               + (" (no hay graph.json: se indexa sin comunidades)."
-                 if _graph_json_actual() is None else
+                 if _current_graph_json() is None else
                  " (se reutiliza el graph.json anterior: las comunidades pueden estar viejas)."))
         return 1
     origen = os.path.join(target, "graphify-out", "graph.json")
@@ -230,9 +230,9 @@ def _limpiar_hashes(proyecto: str, rama: str) -> None:
 
 
 def _proveedores_listos() -> str | None:
-    """None si hay con qué indexar; si no, qué falta. Indexar sin LLM ni embeddings no sirve: se
-    avisa antes de empaquetar nada, no tras procesar todo el proyecto."""
-    # El demo indexa sin LLM (solo AST + embeddings locales): no exige proveedor de LLM.
+    """None if there is something to index with; otherwise, what is missing. Indexing without an LLM
+    or embeddings is useless: warn before packing anything, not after processing the whole project."""
+    # The demo indexes without an LLM (AST + local embeddings only): it does not require an LLM provider.
     if os.environ.get("NOVUS_DEMO") == "1":
         llm_ok = True
     else:
@@ -262,15 +262,15 @@ def cmd_sync(a) -> int:
     if cmd_graph_build() != 0:
         print("⚠️ [Graph] Se indexa sin refrescar el grafo; el resto del sync continúa.")
     elif _refrescar_grafo(proyecto, rama, construir=False) != 0:
-        # El sync sigue: las comunidades son una mejora, no el índice consultable.
+        # The sync goes on: communities are an improvement, not the queryable index.
         print("⚠️ [Graph] El grafo cambió pero falló su reindexado; el resto del sync continúa.")
     rc = pack.empaquetar(".")
     if rc != 0:
         return rc
-    # El contrato del agente lo entrega el MCP (novus_rules.py): aquí no se escribe CLAUDE.md.
-    # P7 — los hashes SE CONSERVAN: el indexador salta lo no cambiado (la BD es
-    # la fuente de verdad por fichero) y una indexación interrumpida se REANUDA
-    # en vez de repetirse. Solo --force borra y reindexa todo de cero.
+    # The agent contract is delivered by the MCP (novus_rules.py): no CLAUDE.md is written here.
+    # P7 — hashes are KEPT: the indexer skips what did not change (the DB is
+    # the source of truth per file) and an interrupted index RESUMES instead of
+    # repeating. Only --force wipes and reindexes everything from scratch.
     if getattr(a, "force", False):
         _limpiar_hashes(proyecto, rama)
     print("🧠 [LanceDB] Indexando Grafo y Código...")
@@ -291,8 +291,8 @@ def cmd_sync(a) -> int:
                     os.remove(f)
             print("✅ Entorno RAG-Ready. Archivos locales purgados.")
         else:
-            # P7 — en progresivo la purga la hace la continuación al terminar:
-            # graph.json y el pack son SU insumo y deben sobrevivir al sync.
+            # P7 — in progressive mode the continuation purges on completion:
+            # graph.json and the pack are ITS input and must survive the sync.
             print("✅ Structural index ready — you can start working now.")
             print("⏳ LLM phases (summaries, graph, conventions) continue in the background.")
             print(f"    Progress: novus-rag status {proyecto}")
@@ -314,8 +314,8 @@ def cmd_update(_a) -> int:
         # with another HOME (a second OpenCode account) merged without re-indexing. Idempotent.
         novus_hooks.instalar_repo(".", salida=lambda *_: None)
     proyecto = os.path.basename(os.getcwd())
-    # graph.json no entra en el diff incremental: sin esto, rehacer el grafo a mano
-    # dejaba las comunidades viejas y el update decía "Everything in sync".
+    # graph.json does not enter the incremental diff: without this, rebuilding the graph by hand
+    # left the communities stale and update said "Everything in sync".
     rc = _refrescar_grafo(proyecto, rama)
     if rc != 0:
         return rc
@@ -342,11 +342,11 @@ def cmd_watch(a) -> int:
     return subprocess.call([cfg.python_exe(), os.path.join(REPO, "novus_watch.py"), *a.resto])
 
 
-def _imprimir_status() -> None:
+def _print_status() -> None:
     e = cfg.cargar(os.getcwd())
     ej = e.get("executors") or {}
-    def cadena(lista):
-        return ", ".join(lista) if lista else "—"
+    def chain(items):
+        return ", ".join(items) if items else "—"
     cuentas = sorted({k for k in {**cfg.read_env(cfg.ENV_FILE), **os.environ}
                       if re.fullmatch(r"OPENCODE_API_KEY(?:_\d+)?", k)})
     print("NOVUS RAG — configuración efectiva")
@@ -362,14 +362,14 @@ def _imprimir_status() -> None:
     print(f"  idioma        {cfg.output_language()}")
     print(f"  llm           {os.environ.get('NOVUS_LLM_PROVIDER') or 'openrouter'}: "
           f"{os.environ.get('NOVUS_LLM_MODEL') or '(sin modelo)'}"
-          f" → {cadena((os.environ.get('NOVUS_LLM_FALLBACK_MODELS') or '').split(','))}")
+          f" → {chain((os.environ.get('NOVUS_LLM_FALLBACK_MODELS') or '').split(','))}")
     if os.environ.get("NOVUS_LLM_BASE_URL"):
         print(f"  llm url       {os.environ['NOVUS_LLM_BASE_URL']} (api {os.environ.get('NOVUS_LLM_API', 'anthropic')})")
     if os.environ.get("NOVUS_SUMMARIZER_MODEL"):
         print(f"  summarizer    {os.environ['NOVUS_SUMMARIZER_MODEL']}")
     print(f"  ejecutores    modo {ej.get('mode', 'solo')}, hasta {ej.get('max_parallel', 0)} a la vez")
-    print(f"  cadena prim.  {cadena(ej.get('primary') or [])}")
-    print(f"  cadena resp.  {cadena(ej.get('fallback') or [])}")
+    print(f"  cadena prim.  {chain(ej.get('primary') or [])}")
+    print(f"  cadena resp.  {chain(ej.get('fallback') or [])}")
     import qa_review
     fuera = (e.get("review") or {}).get("disable") or []
     print(f"  review        {'todas activas' if not fuera else 'desactivadas: ' + ', '.join(fuera)} ({len(qa_review.CHECKS)} checks)")
@@ -387,7 +387,7 @@ def _imprimir_status() -> None:
         print("                ./install.sh  (o: pipx install graphifyy)")
     print(f"  claves        {cfg.ENV_FILE}"
           f"{f'  ({len(cuentas)} cuenta(s) de OpenCode)' if cuentas else ''}{'' if os.path.exists(cfg.ENV_FILE) else '  (no existe)'}")
-    # Telemetría local del cumplimiento del contrato del RAG.
+    # Local telemetry of compliance with the RAG contract.
     try:
         resumen = telemetry.summary(project_dir=os.getcwd(), as_text=False)
         print(f"  telemetría    {'activa' if resumen['enabled'] else 'desactivada'}  "
@@ -402,20 +402,20 @@ def _imprimir_status() -> None:
 
 
 def cmd_list_projects(_a) -> int:
-    """Proyectos, ramas y chunks de la base activa (novus_list.py)."""
+    """Projects, branches and chunks of the active database (novus_list.py)."""
     return subprocess.call([cfg.python_exe(), os.path.join(REPO, "novus_list.py")])
 
 
 def cmd_status(a) -> int:
     from novus_banner import imprimir as _banner
     _banner()
-    _imprimir_status()
-    # P7 — nivel de indexación del proyecto (progresivo + continuación): qué
-    # pilares están listos, cuántos resúmenes faltan y si el proceso de segundo
-    # plano sigue vivo. El nombre por defecto es el de la carpeta actual, como
-    # el resto de los comandos que operan sobre un proyecto. Fuera de un repo
-    # git se listan TODOS los estados conocidos: consultar cómo va el índice
-    # no debe obligar a estar dentro del proyecto.
+    _print_status()
+    # P7 — the project's indexing level (progressive + continuation): which
+    # pillars are ready, how many summaries are missing and whether the background
+    # process is still alive. The default name is the current folder's, like the
+    # rest of the commands that operate on a project. Outside a git repo ALL known
+    # states are listed: asking how the index is doing must not require being
+    # inside the project.
     proyecto = getattr(a, "proyecto", None) or os.path.basename(os.getcwd())
     try:
         import index_project as _ip
@@ -428,7 +428,7 @@ def cmd_status(a) -> int:
             print(f"\n📊 [Index level] No progressive sync state for '{proyecto}' ({rama}).\n"
                   "    Run `novus-rag sync` there to get one (or it indexed before P7).")
             return 0
-        _imprimir_estado_indexacion(estado, viva=_continuation_viva(proyecto, rama))
+        _print_index_state(estado, alive=_continuation_viva(proyecto, rama))
         return 0
     estados = _ip.list_index_states()
     if not estados:
@@ -436,13 +436,13 @@ def cmd_status(a) -> int:
               "    Run `novus-rag sync` in a project to get one.")
         return 0
     for estado in estados:
-        _imprimir_estado_indexacion(estado, viva=_continuation_viva(
+        _print_index_state(estado, alive=_continuation_viva(
             estado.get("project", ""), estado.get("branch", "")))
     return 0
 
 
-def _imprimir_estado_indexacion(estado: dict, *, viva: bool) -> None:
-    """P7 — el nivel de indexación de UN estado (proyecto+rama)."""
+def _print_index_state(estado: dict, *, alive: bool) -> None:
+    """P7 — the indexing level of ONE state (project+branch)."""
     pillar = estado.get("pillars", {})
     proyecto = estado.get("project", "?")
     rama = estado.get("branch", "?")
@@ -459,7 +459,7 @@ def _imprimir_estado_indexacion(estado: dict, *, viva: bool) -> None:
     print(f"  🕸️  Graph: {pillar.get('graph', {}).get('status', 'unknown')}")
     print(f"  📐 Conventions: {pillar.get('conventions', {}).get('status', 'unknown')}")
     pid = estado.get("pid")
-    vivo = viva
+    vivo = alive
     if pid and not vivo:
         try:
             os.kill(int(pid), 0)
@@ -476,8 +476,8 @@ def _imprimir_estado_indexacion(estado: dict, *, viva: bool) -> None:
 
 
 def _continuation_viva(proyecto: str, rama: str) -> bool:
-    """P7 — ¿hay una continuación (fase LLM) corriendo para este proyecto?
-    Mirar procesos, no solo el pid del estado: el spawn puede haber cambiado."""
+    """P7 — is a continuation (LLM phase) running for this project?
+    Look at processes, not just the state's pid: the spawn may have changed."""
     try:
         out = subprocess.run(["pgrep", "-f", "index_project.py --llm-continuation"],
                              capture_output=True, text=True, timeout=5, check=False)
@@ -500,7 +500,6 @@ def cmd_telemetry(a) -> int:
         return 0
     print(telemetry.summary(project=getattr(a, "project", None)))
     return 0
-
 
 def cmd_eval(_a) -> int:
     rc = 0
@@ -554,7 +553,7 @@ def cmd_mcp_config(a) -> int:
     return 0
 
 
-_PLANTILLA = '''# NOVUS RAG — user configuration. Everything is optional: without this file the defaults apply.
+_TEMPLATE = '''# NOVUS RAG — user configuration. Everything is optional: without this file the defaults apply.
 # Precedence: environment variables > project .novus-rag.toml > this file > defaults.
 
 [storage]
@@ -596,8 +595,8 @@ ignore_extra = []                   # your own exclusions, on top of the repo de
 
 
 def cmd_restart(a) -> int:
-    """Detiene el MCP; el cliente lo relanza en la siguiente consulta. Con --cliente PID solo el
-    hijo de ese cliente (sesiones simultáneas: no matar el MCP de la sesión de al lado)."""
+    """Stops the MCP; the client restarts it on the next query. With --cliente PID, only that
+    client's child (concurrent sessions: do not kill the MCP of the session next door)."""
     patron = "novus_mcp.py"
     cmd = ["pgrep", "-P", str(a.cliente), "-f", patron] if a.cliente else ["pgrep", "-f", patron]
     try:
@@ -620,8 +619,8 @@ def cmd_stats(_a) -> int:
     return 0
 
 
-def _caches() -> list[str]:
-    """Caches de la ruta de embeddings ACTIVA (no el índice)."""
+def _cache_files() -> list[str]:
+    """Caches of the ACTIVE embeddings path (not the index)."""
     import glob
     sufijo = "" if cfg.embed_slug() == "text-embedding-3-small" else f"_{cfg.embed_slug()}"
     nombres = [f"~/.novus_indexer_embed_cache{sufijo}.sqlite3*", f"~/.novus_indexer_embed_cache{sufijo}.json",
@@ -637,7 +636,7 @@ def _caches() -> list[str]:
 def cmd_clean_cache(_a) -> int:
     cmd_restart(argparse.Namespace(cliente=None))
     borrados = 0
-    for f in _caches():
+    for f in _cache_files():
         tam = os.path.getsize(f) if os.path.isfile(f) else 0
         os.remove(f)
         print(f"  🗑️  {f} ({tam // 1024} KB)")
@@ -650,7 +649,7 @@ def cmd_clean_cache(_a) -> int:
 
 
 def cmd_clean_db(a) -> int:
-    """DESTRUCTIVO: borra la base vectorial ACTIVA y sus caches. Hay que reindexar todo después."""
+    """DESTRUCTIVE: removes the ACTIVE vector database and its caches. Everything must be reindexed afterwards."""
     db = cfg.db_path()
     if "://" in db:
         print(f"❌ La base activa es remota ({db}): no se borra desde la CLI.")
@@ -661,7 +660,7 @@ def cmd_clean_db(a) -> int:
         return 2
     cmd_restart(argparse.Namespace(cliente=None))
     subprocess.call(["rm", "-rf", db])
-    for f in _caches():
+    for f in _cache_files():
         os.remove(f)
     print(f"🗑️ Base {db} y caches eliminados. Indexa de nuevo con `novus-rag sync` en cada proyecto.")
     return 0
@@ -673,8 +672,8 @@ def cmd_help(_a=None) -> int:
 
 
 def cmd_init(a) -> int:
-    """Asistente interactivo (idioma, proveedor, claves, embeddings, workspace). Sin terminal
-    interactiva o con --defaults: escribe la plantilla comentada si no existe."""
+    """Interactive assistant (language, provider, keys, embeddings, workspace). Without an
+    interactive terminal or with --defaults: writes the commented template if it does not exist."""
     import novus_setup
     if not getattr(a, "defaults", False) and sys.stdin.isatty():
         novus_setup.assistant(interactivo=True)
@@ -684,13 +683,13 @@ def cmd_init(a) -> int:
         print(f"Ya existe {cfg.USER_CONFIG}: no se toca.")
         return 0
     with open(cfg.USER_CONFIG, "w") as f:
-        f.write(_PLANTILLA)
+        f.write(_TEMPLATE)
     print(f"✅ Creado {cfg.USER_CONFIG}")
     return 0
 
 
 def cmd_config(a) -> int:
-    """novus-rag config [show] | get seccion.clave | set seccion.clave valor"""
+    """novus-rag config [show] | get section.key | set section.key value"""
     import novus_setup
     if a.accion in (None, "show"):
         if os.path.exists(cfg.USER_CONFIG):
@@ -718,10 +717,10 @@ def _warn_no_model(exc) -> int:
     return 1
 
 
-def _imprimir_markdown(salida: str) -> int:
-    """En una terminal: Markdown con color y paginador; en un pipe: texto plano."""
+def _print_markdown(salida: str) -> int:
+    """In a terminal: Markdown with color and a pager; in a pipe: plain text."""
     if sys.stdout.isatty():
-        try:                                    # en una terminal: Markdown con color y paginador
+        try:                                    # in a terminal: Markdown with color and a pager
             from rich.console import Console
             from rich.markdown import Markdown
             con = Console()
@@ -729,21 +728,21 @@ def _imprimir_markdown(salida: str) -> int:
                 con.print(Markdown(salida, code_theme="monokai"))
             return 0
         except (ImportError, RuntimeError, OSError, ValueError) as exc:
-            # rich ausente o el usuario salio del pager: salida plana, pero registrada
+            # rich missing or the user left the pager: plain output, but still logged
             print(f"ℹ️ salida plana (sin pager: {exc})", file=sys.stderr)
     sys.stdout.write(salida if salida.endswith("\n") else salida + "\n")
     return 0
 
 
 def cmd_task(a) -> int:
-    """La guia de implementacion que hace un agente por MCP (`analyze_implementation_task`), desde la terminal."""
+    """The implementation guide an agent gets over MCP (`analyze_implementation_task`), from the terminal."""
     import asyncio
     import contextlib
     import io
     proyectos = [x.strip() for x in (a.projects or "").split(",") if x.strip()] or None
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        import novus_mcp  # carga el índice y los clientes sin ensuciar la salida
-        # Una guia ya cacheada no necesita modelo: se responde igual con la cadena caida.
+        import novus_mcp  # loads the index and the clients without dirtying the output
+        # An already cached guide needs no model: it answers even with the chain down.
         _primary = (proyectos or [os.path.basename(os.getcwd())])[0]
         _cacheada = novus_mcp._read_guide_cache(
             novus_mcp._guide_cache_key(a.task, [_primary] + (proyectos[1:] if proyectos else [])))
@@ -755,12 +754,12 @@ def cmd_task(a) -> int:
             return _warn_no_model(exc)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         salida = asyncio.run(novus_mcp.analyze_implementation_task(a.task, projects=proyectos))
-    return _imprimir_markdown(salida)
+    return _print_markdown(salida)
 
 
 def _git_diff_inflight(limit: int = 6000) -> str:
-    """Los cambios SIN commitear del proyecto actual (working tree + staged), acotados.
-    '' fuera de un repo git o sin cambios."""
+    """The UNCOMMITTED changes of the current project (working tree + staged), bounded.
+    '' outside a git repo or with no changes."""
     def _diff(*args: str) -> str:
         try:
             return subprocess.run(["git", *args, "--no-color"], capture_output=True,
@@ -774,10 +773,10 @@ def _git_diff_inflight(limit: int = 6000) -> str:
 
 
 async def _rephrase(pregunta: str) -> str | None:
-    """Variante tecnica de la pregunta para una SEGUNDA busqueda semantica: una
-    pregunta vaga pierde el detalle que una fina encuentra (medido 30-nov: la
-    logica de cuotas de core/ai.py solo salio con la pregunta concreta). None si
-    el modelo barato no responde — el caller cae a la busqueda unica."""
+    """Technical variant of the question for a SECOND semantic search: a vague
+    question loses the detail that a sharp one finds (measured Nov 30: the quota
+    logic of core/ai.py only showed up with the concrete question). None if the
+    cheap model does not answer — the caller falls back to the single search."""
     import asyncio
 
     import llm
@@ -796,10 +795,10 @@ async def _rephrase(pregunta: str) -> str | None:
 
 
 async def _answer_question(task: str, proyectos: list[str]) -> str:
-    """Pregunta libre sobre el proyecto: contexto semantico del indice + memoria
-    del proyecto + cambios sin commitear, y una respuesta del LLM. A diferencia
-    de la guia de `task`, la pregunta no tiene que ser una tarea de implementacion
-    ("de que trata el proyecto" vale)."""
+    """Free question about the project: semantic context from the index + project
+    memory + uncommitted changes, plus an LLM answer. Unlike the `task` guide,
+    the question does not have to be an implementation task
+    ("what is the project about" is fine)."""
     import llm
     import novus_mcp
     tabla = novus_mcp._get_table()
@@ -812,7 +811,7 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
     for consulta in consultas:
         emb, _ = await novus_mcp.get_embedding_async(consulta)
         filas.extend(tabla.search(emb).where(f"({donde})").limit(40).to_list())
-    mejor: dict[tuple, dict] = {}          # dedupe entre la busqueda original y la variante
+    mejor: dict[tuple, dict] = {}          # dedupe between the original search and the variant
     for r in filas:
         clave = (r.get("path") or "?", (r.get("text") or "")[:80])
         dist = r.get("_distance", 1.0)
@@ -826,9 +825,9 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
     for r in sorted(mejor.values(), key=lambda x: x.get("_distance", 1.0)):
         path = r.get("path") or "?"
         texto = (r.get("text") or "").strip()
-        # 4 chunks por fichero y 20K totales: un LLM moderno los digiere sin
-        # pena y las preguntas de "como funciona X" necesitan el fichero ENTERO
-        # del sujeto (con 2/fichero las llamadas fetch de app.js se quedaban fuera).
+        # 4 chunks per file and 20K total: a modern LLM digests them without
+        # trouble, and "how does X work" questions need the subject's WHOLE file
+        # (with 2/file, app.js fetch calls were left out).
         if not texto or vistos.get(path, 0) >= 4:
             continue
         if total + len(texto) > 20000:
@@ -838,8 +837,8 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
         contexto.append(f"### `{path}`\n\n```\n{texto[:3000]}\n```\n")
     memoria = await novus_mcp._memoria_de_tarea(proyectos, task)
     diff = _git_diff_inflight()
-    # El idioma lo manda la PREGUNTA, no el config: el LLM espeja mejor que
-    # cualquier heuristica. Pregunta en espanol -> respuesta en espanol.
+    # The QUESTION sets the language, not the config: the LLM mirrors better than
+    # any heuristic. Spanish question -> Spanish answer.
     sistema = (f"You answer questions about the project '{proyectos[0]}'. "
                "Use ONLY the indexed context, the project MEMORY block (for questions about "
                "WHY a decision was made) and the UNCOMMITTED CHANGES block (for questions about "
@@ -860,8 +859,8 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
 
 
 def cmd_ask(a) -> int:
-    """Preguntas libres sobre el proyecto ("de que trata", "donde se X") respondidas
-    con el indice + el LLM. Para la guia de implementacion de una tarea: `novus-rag task`."""
+    """Free questions about the project ("what is it about", "where is X") answered
+    with the index + the LLM. For a task's implementation guide: `novus-rag task`."""
     import asyncio
     import contextlib
     import io
@@ -880,11 +879,11 @@ def cmd_ask(a) -> int:
             salida = asyncio.run(_answer_question(a.task, proyectos))
     except llm.LLMUnavailableError as exc:
         return _warn_no_model(exc)
-    return _imprimir_markdown(salida)
+    return _print_markdown(salida)
 
 
 # ── The hands, controlled by git (any agent or person): indexed / review / memory / hooks ──
-_CODIGO = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".php", ".py", ".go", ".java", ".kt", ".cs",
+_CODE_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".php", ".py", ".go", ".java", ".kt", ".cs",
            ".rb", ".rs", ".swift", ".dart", ".sql")
 
 
@@ -939,7 +938,7 @@ def _lineas_anadidas(raiz: str, staged: bool) -> dict[str, set[int]]:
     return res
 
 
-def _lineas_de_error(salida: str) -> set[int]:
+def _error_lines(salida: str) -> set[int]:
     """Line numbers a compiler/linter reports (ruff/tsc/eslint/phpstan/mypy formats)."""
     lineas = set()
     for rx in (r"-->\s*\S+?:(\d+):\d+", r"\.\w+\((\d+),\d+\)", r"^\s+(\d+):\d+\s+(?:error|warning)",
@@ -1008,7 +1007,7 @@ def cmd_review(a) -> int:
     raiz, proyecto, _rama = r
     os.chdir(raiz)
     nuevas = _lineas_anadidas(raiz, a.staged)
-    ficheros = list(a.paths) or [f for f in nuevas if f.endswith(_CODIGO) and os.path.exists(f)]
+    ficheros = list(a.paths) or [f for f in nuevas if f.endswith(_CODE_EXT) and os.path.exists(f)]
     if a.staged:
         try:
             telemetry.record("staged_review", project=proyecto, kind="fs")
@@ -1033,7 +1032,7 @@ def cmd_review(a) -> int:
     import i18n
     lang = cfg.output_language()
 
-    def en_cambio(h: str) -> bool:
+    def update_in(h: str) -> bool:
         m = re.search(r"`([^`]+?):(\d+)`", h)
         if m:
             tramo = re.search(r"\(líneas (\d+)-(\d+)\)", h)
@@ -1041,13 +1040,13 @@ def cmd_review(a) -> int:
                 return any(int(tramo.group(1)) <= c <= int(tramo.group(2)) for c in nuevas.get(m.group(1), set()))
             return int(m.group(2)) in nuevas.get(m.group(1), set())
         return True
-    bloquean = [h for h in hallazgos if h.startswith("- ❌") and en_cambio(h)]
-    info = [h for h in hallazgos if not h.startswith("- ❌") and en_cambio(h) and not h.startswith("- ✅")]
+    bloquean = [h for h in hallazgos if h.startswith("- ❌") and update_in(h)]
+    info = [h for h in hallazgos if not h.startswith("- ❌") and update_in(h) and not h.startswith("- ✅")]
     fallos, previos = [], []
     for f, v in zip(ficheros, verif, strict=False):
         if "VERIFY_FAILED" not in v:
             continue
-        lineas = _lineas_de_error(v)
+        lineas = _error_lines(v)
         # Errors only in lines this change did not touch are the file's old debt: shown, not blocking.
         if lineas and not (lineas & nuevas.get(f, set())):
             previos.append(f"- ℹ️ `{f}`: {len(lineas)} error(es) previos del compilador/linter fuera de tus líneas "
@@ -1102,9 +1101,9 @@ def cmd_memory(a) -> int:
             print(f"🧠 ✅ {t}")
         return 0
     if accion == "push-state":
-        refs = sys.stdin.read()                # las refs que git pasa al hook pre-push: SIEMPRE se consumen
+        refs = sys.stdin.read()                # the refs git passes to the pre-push hook: ALWAYS consumed
         memory.state_on_push(refs, r[0] if r else os.getcwd(), proyecto)
-        return 0                               # la memoria NUNCA bloquea un push
+        return 0                               # memory NEVER blocks a push
     print("usage: novus-rag memory [show [query]] | add <task|decision|convention|relation> <title> "
           "[--status S --until D --why W --rule R --detail T] | done task <title> | forget <kind> <title>")
     return 2
@@ -1148,9 +1147,9 @@ def cmd_doctor(_a=None) -> int:
 
     print("🩺 NOVUS RAG — doctor")
 
-    # 1. Venv Python (3.13-3.14: lo que las dependencias pineadas soportan de
-    # verdad — numpy 2.5.5 y pandas 3.1.1 exigen >=3.12 — y lo que la suite
-    # completa tiene verificado; requires-python del paquete coincide).
+    # 1. Venv Python (3.13-3.14: what the pinned dependencies actually support
+    # — numpy 2.5.5 and pandas 3.1.1 require >=3.12 — and what the full suite
+    # has verified; the package's requires-python matches).
     py = cfg.python_exe()
     version_txt = ""
     version_ok = False
@@ -1168,10 +1167,10 @@ def cmd_doctor(_a=None) -> int:
         fail(f"Invalid venv Python: {py} ({version_txt or 'not found'})",
              "run ./install.sh  (it installs and pins the right Python with uv)")
 
-    # 2. Entorno del CLI. En una instalación de install.sh hay venv del repo
-    # (.novus-venv / venv_v9). En una instalación empaquetada (uv tool install,
-    # uvx, pip) NO existe ese layout: el intérprete que corre la CLI ES el
-    # entorno (python_exe() = sys.executable), así que se informa en vez de fallar.
+    # 2. CLI environment. An install.sh installation has a repo venv
+    # (.novus-venv / venv_v9). A packaged install (uv tool install, uvx, pip)
+    # does NOT have that layout: the interpreter running the CLI IS the
+    # environment (python_exe() = sys.executable), so it is reported, not failed.
     env_path = None
     try:
         with open(os.path.join(REPO, ".novus-venv"), encoding="utf-8") as _fh:
@@ -1301,11 +1300,11 @@ def cmd_demo(_a=None) -> int:
             "when creating an order. Store the applied discount on the order.")
     print("🔍 [Novus-Demo] Running a real analysis...")
 
-    # P7 — el sync progresivo dejó las fases LLM (resúmenes, grafo,
-    # conventions) en segundo plano, y el análisis del demo las necesita:
-    # esperar a que la continuación termine antes del análisis. Si el LLM no
-    # está available la continuación muere rápido y el demo sigue con lo que
-    # hay (el análisis avisa de lo que falta).
+    # P7 — the progressive sync left the LLM phases (summaries, graph,
+    # conventions) in the background, and the demo analysis needs them:
+    # wait for the continuation to finish before the analysis. If the LLM is
+    # unavailable the continuation dies fast and the demo goes on with what it
+    # has (the analysis warns about what is missing).
     import time as _time
     _tope = _time.monotonic() + 20 * 60
     _aviso = 0.0
@@ -1389,7 +1388,7 @@ def main(argv=None) -> int:
     sub.add_parser("doctor").set_defaults(f=cmd_doctor)
     dm = sub.add_parser("demo"); dm.add_argument("--dir", default="/tmp/novus-rag-demo"); dm.set_defaults(f=cmd_demo)
     a = ap.parse_args(argv)
-    if not getattr(a, "f", None):          # `novus-rag` a secas: la ayuda de siempre
+    if not getattr(a, "f", None):          # bare `novus-rag`: the usual help
         return cmd_help(a)
     return a.f(a) or 0
 

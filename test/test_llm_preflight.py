@@ -13,80 +13,80 @@ import llm
 
 
 @pytest.fixture(autouse=True)
-def _limpiar_pausas():
+def _clear_pauses():
     llm._retry_at.clear()
     yield
     llm._retry_at.clear()
 
 
-def test_sin_endpoint_no_hay_nada_que_sondear(monkeypatch):
+def test_without_endpoint_there_is_nothing_to_probe(monkeypatch):
     monkeypatch.setattr(llm, "endpoint_base_url", lambda: None)
-    llamadas = []
-    monkeypatch.setattr(llm, "_complete_endpoint", lambda *a, **k: llamadas.append(1))
+    calls = []
+    monkeypatch.setattr(llm, "_complete_endpoint", lambda *a, **k: calls.append(1))
     asyncio.run(llm.preflight())
-    assert llamadas == []
+    assert calls == []
 
 
-def test_cadena_ya_pausada_falla_al_instante_y_sin_llamadas(monkeypatch):
+def test_chain_already_paused_fails_instantly_and_without_calls(monkeypatch):
     monkeypatch.setattr(llm, "endpoint_base_url", lambda: "http://endpoint")
     monkeypatch.setattr(llm, "opencode_directo", lambda: False)
     monkeypatch.setattr(llm, "fallback_models", lambda: ["a", "b"])
-    llamadas = []
-    monkeypatch.setattr(llm, "_complete_endpoint", lambda *a, **k: llamadas.append(1))
-    # La pausa larga (cuota, +1 h) es lo que deja complete() tras un agotamiento.
+    calls = []
+    monkeypatch.setattr(llm, "_complete_endpoint", lambda *a, **k: calls.append(1))
+    # The long pause (quota, +1 h) is what complete() leaves after exhaustion.
     llm._retry_at.update({"": 10 ** 12, "a": 10 ** 12, "b": 10 ** 12})
 
     with pytest.raises(llm.LLMUnavailableError) as e:
         asyncio.run(llm.preflight())
 
-    assert llamadas == []                      # 0 llamadas: lo sabe por el mapa de pausas
+    assert calls == []                      # 0 calls: it knows from the pause map
     assert "cooling down" in str(e.value)
 
 
-def test_pausa_de_ritmo_corta_sondea_en_vez_de_rendirse(monkeypatch):
+def test_short_rate_pause_probes_instead_of_giving_up(monkeypatch):
     monkeypatch.setattr(llm, "endpoint_base_url", lambda: "http://endpoint")
     monkeypatch.setattr(llm, "opencode_directo", lambda: False)
     monkeypatch.setattr(llm, "fallback_models", list)
-    # Un 429 de ritmo vuelve en ~20 s: dentro del umbral del sondeo, no un
-    # fallo instantaneo (complete() sabe esperar esa pausa el mismo).
+    # A rate 429 comes back in ~20 s: inside the probe threshold, not an
+    # instant failure (complete() knows how to wait out that pause itself).
     import time as _time
     llm._retry_at[""] = _time.monotonic() + 20
 
-    async def _viva(*a, **k):
+    async def _alive(*a, **k):
         return llm.Completion("ok", "stop", 1)
 
-    monkeypatch.setattr(llm, "_complete_endpoint", _viva)
-    asyncio.run(llm.preflight(timeout=12))     # no raise: sondó y el modelo vivo responde
+    monkeypatch.setattr(llm, "_complete_endpoint", _alive)
+    asyncio.run(llm.preflight(timeout=12))     # no raise: it probed and the live model answered
 
 
-def test_sonda_una_vez_y_avisa_con_el_motivo(monkeypatch):
+def test_probe_once_and_report_the_reason(monkeypatch):
     monkeypatch.setattr(llm, "endpoint_base_url", lambda: "http://endpoint")
     monkeypatch.setattr(llm, "opencode_directo", lambda: False)
     monkeypatch.setattr(llm, "fallback_models", lambda: ["respaldo"])
-    intentos = []
+    attempts = []
 
-    async def _muerto(*a, **k):
-        intentos.append(1)
+    async def _dead(*a, **k):
+        attempts.append(1)
         raise llm.LLMUnavailableError("OpenCode: account 1 -> beam-free: quota used up")
 
-    monkeypatch.setattr(llm, "_complete_endpoint", _muerto)
+    monkeypatch.setattr(llm, "_complete_endpoint", _dead)
 
     with pytest.raises(llm.LLMUnavailableError) as e:
         asyncio.run(llm.preflight(timeout=5))
 
-    # UNA ronda de la cadena (cada modelo una vez, sin repeticiones), en segundos:
-    # el espiral de reintentos de 90 s por modelo no existe en el sondeo.
-    assert 1 <= len(intentos) <= 2
+    # ONE round of the chain (each model once, no repeats), in seconds:
+    # the 90 s retry spiral per model does not exist in the probe.
+    assert 1 <= len(attempts) <= 2
     assert "quota used up" in str(e.value)
 
 
-def test_sonda_pasa_cuando_el_modelo_responde(monkeypatch):
+def test_probe_passes_when_the_model_answers(monkeypatch):
     monkeypatch.setattr(llm, "endpoint_base_url", lambda: "http://endpoint")
     monkeypatch.setattr(llm, "opencode_directo", lambda: False)
     monkeypatch.setattr(llm, "fallback_models", list)
 
-    async def _viva(*a, **k):
+    async def _alive(*a, **k):
         return llm.Completion("ok", "stop", 1)
 
-    monkeypatch.setattr(llm, "_complete_endpoint", _viva)
+    monkeypatch.setattr(llm, "_complete_endpoint", _alive)
     asyncio.run(llm.preflight())               # no raise

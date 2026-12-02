@@ -19,20 +19,20 @@ def engram(tmp_path, monkeypatch):
     memory._CACHE.clear()
 
     # `engram save --topic` upserts by topic: emulate it on the same table
-    def guardar(project, kind, title, detail="", replace=False, _limpiar=True, **campos):
-        lineas = [f"{k.upper()}: {v}" for k, v in campos.items() if v]
-        contenido = "\n".join(lineas) + (f"\n\n{detail}" if detail else "")
+    def store_entry(project, kind, title, detail="", replace=False, _limpiar=True, **fields):
+        lines = [f"{k.upper()}: {v}" for k, v in fields.items() if v]
+        content = "\n".join(lines) + (f"\n\n{detail}" if detail else "")
         proj = project.lower()
         topic = f"novus/{proj}/{kind}/{memory.slug(title)}"
         cur = con.execute("UPDATE observations SET content=?, updated_at=datetime('now') WHERE topic_key=?",
-                          (contenido, topic))
+                          (content, topic))
         if not cur.rowcount:
             con.execute("INSERT INTO observations (type,title,content,project,topic_key,updated_at) "
-                        "VALUES (?,?,?,?,?,datetime('now'))", (kind, title, contenido, proj, topic))
+                        "VALUES (?,?,?,?,?,datetime('now'))", (kind, title, content, proj, topic))
         con.commit()
         memory._CACHE.clear()
         return "#1"
-    monkeypatch.setattr(memory, "save", guardar)
+    monkeypatch.setattr(memory, "save", store_entry)
     monkeypatch.setattr(orchestrator, "_INTENTOS", str(tmp_path / "attempts.json"))
     yield con
     con.close()
@@ -53,14 +53,16 @@ def test_executor_never_gets_the_rules_to_launch_agents(monkeypatch):
     import novus_config as cfg
     monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {})          # no mode set: the chain decides
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
-    ej = orchestrator.politica("executor", "ticket P4-C")
-    assert "P4-C" in ej and "register_plan" not in ej and ("No lances" in ej or "Never launch" in ej)
-    pl = orchestrator.politica("planner")
+    executor_policy = orchestrator.politica("executor", "ticket P4-C")
+    assert "P4-C" in executor_policy and "register_plan" not in executor_policy and (
+        "No lances" in executor_policy or "Never launch" in executor_policy)
+    planner_policy = orchestrator.politica("planner")
     # the whole playbook, not a summary: memory, what exists, approval, copies, brief as is, diff, merge, close
     # WHAT it takes, not one way to do it: the hands are the agent's
-    for paso in ("register_plan", "`a/x`", "**3**", "plan_status", "review_change", "update_subtask"):
-        assert paso in pl, paso
-    assert ("TAL CUAL" in pl or "AS IS" in pl) and ("aprobación" in pl or "approval" in pl)
+    for step in ("register_plan", "`a/x`", "**3**", "plan_status", "review_change", "update_subtask"):
+        assert step in planner_policy, step
+    assert ("TAL CUAL" in planner_policy or "AS IS" in planner_policy) and (
+        "aprobación" in planner_policy or "approval" in planner_policy)
 
 
 def test_the_user_asks_for_a_plan_in_plain_words():
@@ -166,17 +168,17 @@ def test_generic_ui_words_reach_the_code_names():
 
 def test_the_plan_closes_when_its_last_subtask_does(engram):
     orchestrator.register_plan("notas", "Dos cosas", "x", [{"title": "Una"}, {"title": "Otra"}])
-    cab = lambda: next(e for e in memory.leer("notas") if e["title"].startswith("P1:"))
+    header = lambda: next(e for e in memory.leer("notas") if e["title"].startswith("P1:"))
     orchestrator.actualizar("notas", "P1-A", status="done", commit="a1")
-    assert cab().get("status") != "done"
+    assert header().get("status") != "done"
     orchestrator.actualizar("notas", "P1-B", status="cancelled")
-    assert cab().get("status") == "done"
+    assert header().get("status") == "done"
 
 
 def test_a_title_with_its_own_prefix_is_not_doubled(engram):
     orchestrator.register_plan("notas", "P1: Algo", "x", [{"title": "P1-A: Una"}])
-    titulos = [e["title"] for e in memory.leer("notas")]
-    assert "P1: Algo" in titulos and "P1-A: Una" in titulos
+    titles = [e["title"] for e in memory.leer("notas")]
+    assert "P1: Algo" in titles and "P1-A: Una" in titles
 
 
 def test_the_playbook_says_nothing_is_written_before_approval():

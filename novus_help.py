@@ -1,12 +1,16 @@
-"""Menú de comandos de NOVUS RAG (`novus-rag` / `novus-rag help`), en el idioma configurado."""
+"""NOVUS RAG command menu (`novus-rag` / `novus-rag help`), in the configured language.
+
+NOTE: the name `SECCIONES` is kept because test/test_novus_help.py reads it. Its
+Spanish column is user-facing content shown when output.language = "es".
+"""
 import sys
 
 import novus_config
 from _version import NOVUS_RAG_VERSION
 from novus_banner import imprimir
 
-# (comando, descripción es, descripción en) por sección. Fuente única: si se añade un subcomando a
-# la CLI, se añade aquí y sale en los dos idiomas.
+# (command, description es, description en) per section. Single source: if a subcommand is added to
+# the CLI, it is added here and shows up in both languages.
 SECCIONES = [
     (("Uso diario", "Daily use"), [
         ("novus-rag sync", "indexar el proyecto y la rama actuales", "index the current project and branch"),
@@ -53,37 +57,37 @@ SECCIONES = [
     ]),
 ]
 
-TEXTOS = {
+TEXTS = {
     "es": {
-        "lema": "Tu índice de código y conocimiento",
-        "pie": ("Ejecuta los comandos de indexación desde el directorio del proyecto, en la rama que quieras\n"
-                "indexar. Configuración: ~/.novus-rag/config.toml (idioma: [output] language = \"es\" | \"en\")."),
-        "uso": "Uso: novus-rag [comando]   ·   novus-rag <comando> --help",
+        "tagline": "Tu índice de código y conocimiento",
+        "footer": ("Ejecuta los comandos de indexación desde el directorio del proyecto, en la rama que quieras\n"
+                   "indexar. Configuración: ~/.novus-rag/config.toml (idioma: [output] language = \"es\" | \"en\")."),
+        "usage": "Uso: novus-rag [comando]   ·   novus-rag <comando> --help",
     },
     "en": {
-        "lema": "Your code and knowledge index",
-        "pie": ("Run the indexing commands from the project directory, on the branch you want to index.\n"
-                "Configuration: ~/.novus-rag/config.toml (language: [output] language = \"es\" | \"en\")."),
-        "uso": "Usage: novus-rag [command]   ·   novus-rag <command> --help",
+        "tagline": "Your code and knowledge index",
+        "footer": ("Run the indexing commands from the project directory, on the branch you want to index.\n"
+                   "Configuration: ~/.novus-rag/config.toml (language: [output] language = \"es\" | \"en\")."),
+        "usage": "Usage: novus-rag [command]   ·   novus-rag <command> --help",
     },
 }
 
 
 def main() -> int:
-    idioma = novus_config.output_language()
-    t = TEXTOS[idioma]
+    lang = novus_config.output_language()
+    t = TEXTS[lang]
     if len(sys.argv) > 1 and sys.argv[1:] not in (["--help"], ["-h"]):
-        print(t["uso"], file=sys.stderr)
+        print(t["usage"], file=sys.stderr)
         return 2
     imprimir()
-    print(f"  {t['lema']}   {NOVUS_RAG_VERSION}\n")
-    ancho = max(len(c) for _s, cmds in SECCIONES for c, _es, _en in cmds) + 2
-    for (titulo_es, titulo_en), cmds in SECCIONES:
-        print(f"{titulo_es if idioma == 'es' else titulo_en}:")
+    print(f"  {t['tagline']}   {NOVUS_RAG_VERSION}\n")
+    width = max(len(c) for _s, cmds in SECCIONES for c, _es, _en in cmds) + 2
+    for (title_es, title_en), cmds in SECCIONES:
+        print(f"{title_es if lang == 'es' else title_en}:")
         for cmd, es, en in cmds:
-            print(f"  {cmd.ljust(ancho)}{es if idioma == 'es' else en}")
+            print(f"  {cmd.ljust(width)}{es if lang == 'es' else en}")
         print()
-    print(t["pie"])
+    print(t["footer"])
     return 0
 
 

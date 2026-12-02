@@ -1,38 +1,38 @@
 """
-Contrato operativo del agente — FUENTE ÚNICA DE VERDAD.
+The agent's operating contract — SINGLE SOURCE OF TRUTH.
 
-Lo entrega el propio MCP y no un CLAUDE.md del proyecto, que lo ataría a Claude
-Code: usando el MCP desde
-cualquier otro cliente (Cursor, Cline, Windsurf, Codex…) el agente recibía
-las herramientas SIN las reglas que las gobiernan — y las reglas son la mitad
-del producto.
+It is delivered by the MCP itself and not by a project CLAUDE.md, which would tie
+it to Claude Code: when using the MCP from any other client (Cursor, Cline,
+Windsurf, Codex…) the agent received the tools WITHOUT the rules that govern
+them — and the rules are half the product.
 
-Ahora el contrato viaja por tres canales, de más a menos fiable:
+The contract now travels through three channels, from most to least reliable:
 
-1. `instructions=` de FastMCP → va en el initialize del protocolo MCP. Todo
-   cliente que respete la spec lo recibe una vez por sesión.
-2. Las descripciones de las tools (docstrings) → siempre en contexto, en
-   cualquier cliente, porque son parte del esquema de la herramienta.
-3. `TOOL_DIRECTIVE` → pie corto en cada respuesta del RAG. Es el único canal
-   que el modelo no puede no leer: llega dentro del resultado que pidió.
+1. FastMCP's `instructions=` → goes in the MCP protocol initialize. Every client
+   that respects the spec receives it once per session.
+2. The tool descriptions (docstrings) → always in context, in any client,
+   because they are part of the tool schema.
+3. `TOOL_DIRECTIVE` → a short footer on every RAG response. It is the only
+   channel the model cannot avoid reading: it arrives inside the result it asked
+   for.
 
-Este archivo es el ÚNICO sitio donde se editan las reglas. `novus-rag sync` ya no
-escribe ningún CLAUDE.md en los proyectos: sería la misma cosa dos veces, 45 KB
-de contexto por sesión, y una segunda copia con permiso para divergir — que es
-exactamente el problema del que venimos.
+This file is the ONLY place where the rules are edited. `novus-rag sync` no
+longer writes any CLAUDE.md into projects: that would be the same thing twice,
+45 KB of context per session, and a second copy free to diverge — which is
+exactly the problem we come from.
 """
 
-# Nucleo del contrato: lo que viaja en `instructions` del initialize.
+# Contract core: what travels in the initialize `instructions`.
 #
-# El limite NO es estetico. Medido contra Claude Code 2.1.314 (claude --print,
-# contando input+cache de la respuesta JSON): el cliente INGIERE `instructions`
-# pero las TRUNCA en ~4.100 chars. Nuestro contrato completo son 45 KB, de los
-# que llegaban 88 de 796 lineas (9%) — se perdia la regla del filesystem, la
-# Ronda 2 y el compiler-in-the-loop. Curva medida con este mismo texto:
-#   2.000 chars -> 811 tokens | 4.000 -> 1.514 | 8.000 -> 1.542 | 45.086 -> 1.546
-# Por eso el nucleo cabe entero y el resto se sirve bajo demanda por la tool
-# novus_rag_contract(), que no tiene limite porque viaja en el cuerpo de una
-# respuesta. Si editas esto, respeta el tope: lo que sobre se pierde callado.
+# The limit is NOT cosmetic. Measured against Claude Code 2.1.314 (claude --print,
+# counting input+cache of the JSON response): the client INGESTS `instructions`
+# but TRUNCATES them at ~4,100 chars. Our full contract is 45 KB, of which 88 of
+# 796 lines (9%) arrived — the filesystem rule, Round 2 and compiler-in-the-loop
+# were lost. Curve measured with this same text:
+#   2,000 chars -> 811 tokens | 4,000 -> 1,514 | 8,000 -> 1,542 | 45,086 -> 1,546
+# That is why the core fits whole and the rest is served on demand by the
+# novus_rag_contract() tool, which has no limit because it travels in a response
+# body. If you edit this, respect the cap: whatever overflows is lost silently.
 CORE_CONTRACT_ES = """\
 # NOVUS RAG — CONTRATO OPERATIVO (núcleo)
 Este servidor no es un buscador: es el mapa estructural del proyecto
@@ -473,16 +473,17 @@ REGLAS DURAS:
 * Respuesta final: código + matriz técnica + gaps si los hay.
 """
 
-# Pie de cada respuesta del RAG. Corto a propósito: se paga en CADA llamada.
-# Repite solo las dos reglas que el modelo rompe bajo presión: no caer al
-# filesystem y no paralelizar.
+# Footer of every RAG response. Short on purpose: it is paid on EVERY call.
+# Repeats only the two rules the model breaks under pressure: do not fall back
+# to the filesystem and do not parallelize.
 #
-# Fuera del pie, a proposito: `review_change` tras cada Edit y `novus_rag_contract()`
-# si no leiste el contrato. Ningun consumidor del servidor puede obedecer ni
-# una ni otra — el unico agente con el MCP conectado descompone y delega, no
-# edita, y el contrato ya le llega por el `instructions` del initialize. Eran
-# ~120 bytes pagados en cada respuesta para nadie. La regla de review_change
-# sigue viva donde si aplica: en el contrato (seccion 2) y en su propia respuesta.
+# Deliberately outside the footer: `review_change` after each Edit and
+# `novus_rag_contract()` if you did not read the contract. No consumer of the
+# server can obey either one — the only agent with the MCP connected decomposes
+# and delegates, it does not edit, and the contract already reaches it through
+# the initialize `instructions`. That was ~120 bytes paid on every response for
+# nobody. The review_change rule stays alive where it does apply: in the contract
+# (section 2) and in its own response.
 TOOL_DIRECTIVE_ES = """
 ---
 ⛔ NOVUS: el RAG es la fuente de verdad para ENTENDER el código. `Read`/`grep`/`find`
@@ -494,16 +495,20 @@ ese código, con su firma real, va en 📎 CUERPOS LITERALES al final.
 """
 
 
-# Inglés por defecto; el texto en español si output.language = "es". Se elige al importar (el MCP
-# lo lee al arrancar: tras cambiar el idioma, `novus-rag restart`).
-from novus_rules_en import AGENT_CONTRACT_EN, CORE_CONTRACT_EN, TOOL_DIRECTIVE_EN  # noqa: E402
+# English by default; Spanish text when output.language = "es". Chosen at import
+# time (the MCP reads it on startup: after changing the language, `novus-rag restart`).
+from novus_rules_en import (
+    AGENT_CONTRACT_EN,
+    CORE_CONTRACT_EN,
+    TOOL_DIRECTIVE_EN,
+)
 
 
 def _language() -> str:
     try:
         import novus_config
         return novus_config.output_language()
-    except Exception:
+    except Exception:  # noqa: BLE001 — optional config: English when it is unavailable
         return "en"
 
 
@@ -513,20 +518,20 @@ AGENT_CONTRACT = AGENT_CONTRACT_ES if _ES else AGENT_CONTRACT_EN
 TOOL_DIRECTIVE = TOOL_DIRECTIVE_ES if _ES else TOOL_DIRECTIVE_EN
 
 
-# Indice de secciones del contrato completo, para que novus_rag_contract(section=...)
-# pueda servir solo la parte pedida — util en subagentes con contexto corto.
+# Index of the full contract's sections, so novus_rag_contract(section=...)
+# can serve only the requested part — useful in subagents with short context.
 def contract_sections() -> list[str]:
-    """Titulos de las secciones de AGENT_CONTRACT, en orden."""
+    """Titles of the AGENT_CONTRACT sections, in order."""
     return [l.lstrip("# ").strip()
             for l in AGENT_CONTRACT.split("\n")
             if l.startswith("#") and l.strip("# ").strip()]
 
 
 def contract_section(name: str) -> str | None:
-    """Devuelve una seccion por coincidencia parcial de titulo (sin mayusculas).
+    """Return a section by partial title match (case-insensitive).
 
-    Corta desde el heading encontrado hasta el siguiente del MISMO nivel o
-    superior, para que una seccion con subsecciones venga completa.
+    Cuts from the matched heading to the next one of the SAME level or
+    higher, so a section with subsections comes back complete.
     """
     needle = name.lower().strip()
     lines = AGENT_CONTRACT.split("\n")

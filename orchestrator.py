@@ -9,6 +9,10 @@ gives is:
   - PLANS in the project memory (Engram): each subtask gets a ticket (P7-B), a state,
     a thread, a model and a commit, so a new chat knows what is left;
   - the limit of review attempts, after which a subtask goes back to the planner.
+
+NOTE: `rol`, `ejecutores`, `modo`, `politica` and `MAX_INTENTOS`/`_INTENTOS` keep their
+Spanish names because novus_mcp.py and the tests call them; `_T`/`_B` also keep their Spanish
+entry keys (test/test_orchestrator.py reads `_T[lang]["inicio"]`).
 """
 from __future__ import annotations
 
@@ -32,22 +36,22 @@ _INTENTOS = os.path.expanduser("~/.novus-rag/cache/review_attempts.json")
 
 
 # ── Role ───────────────────────────────────────────────────────────────────
-def ticket_de(texto: str) -> str | None:
-    m = _RX_TICKET.search(texto or "")
+def ticket_of(text: str) -> str | None:
+    m = _RX_TICKET.search(text or "")
     return m.group(1) if m else None
 
 
-def rol(texto: str, explicito: str | None = None) -> str:
+def rol(text: str, explicito: str | None = None) -> str:
     """planner | executor. Explicit wins; a ticket is always an executor; a question or a request
     for a plan is a planner; a concrete task to implement is an executor; when in doubt, executor
     (the safe side: it never launches agents)."""
-    if ticket_de(texto):
+    if ticket_of(text):
         return "executor"
     if explicito in ("planner", "executor"):
         return explicito
-    if _RX_EJECUTOR.search(texto or ""):
+    if _RX_EJECUTOR.search(text or ""):
         return "executor"
-    if _RX_PLANNER.search(texto or ""):
+    if _RX_PLANNER.search(text or ""):
         return "planner"
     return "executor"
 
@@ -217,12 +221,12 @@ _RX_SOLO = re.compile(r"(?i)\b(sin (sub)?agentes|sin multiagente|hazlo t[uú]|t[
 _RX_MULTI = re.compile(r"(?i)\b(con (sub)?agentes|multiagente|en paralelo|with sub-?agents|in parallel|multi-?agent)\b")
 
 
-def modo(texto: str = "") -> tuple[str, str]:
+def modo(text: str = "") -> tuple[str, str]:
     """multi | solo, and why. The request wins over the configuration; without a mode set,
     a configured chain means multi."""
-    if _RX_SOLO.search(texto or ""):
+    if _RX_SOLO.search(text or ""):
         return "solo", "texto"
-    if _RX_MULTI.search(texto or ""):
+    if _RX_MULTI.search(text or ""):
         return "multi", "texto"
     import novus_config as cfg
     m = str((cfg.cargar().get("executors") or {}).get("mode", "") or "").lower()
@@ -231,32 +235,32 @@ def modo(texto: str = "") -> tuple[str, str]:
     e = ejecutores()
     return ("multi" if e["max_parallel"] and (e["primary"] or e["fallback"]) else "solo"), "config"
 
-def politica(rol_: str, texto: str = "") -> str:
+def politica(rol_: str, text: str = "") -> str:
     """The orchestration rules that go with the guide (never instead of it)."""
     import novus_config as cfg
     t = _T["es" if cfg.output_language() == "es" else "en"]
     if rol_ == "executor":
-        tk = ticket_de(texto)
-        lineas = [x.format(n=MAX_INTENTOS) for x in t["ej"]] + ([t["ej_fin"].format(t=tk)] if tk else [])
-        return t["ej_tit"] + (t["ej_sub"].format(t=tk) if tk else "") + "\n\n" + "\n".join(f"- {x}" for x in lineas) + "\n"
+        tk = ticket_of(text)
+        lines = [x.format(n=MAX_INTENTOS) for x in t["ej"]] + ([t["ej_fin"].format(t=tk)] if tk else [])
+        return t["ej_tit"] + (t["ej_sub"].format(t=tk) if tk else "") + "\n\n" + "\n".join(f"- {x}" for x in lines) + "\n"
     paso = [x.format(n=MAX_INTENTOS) for x in t["inicio"]]
-    m, por = modo(texto)
+    m, por = modo(text)
     if m == "solo":
         paso += [x.format(n=MAX_INTENTOS) for x in t["solo"]]
-        cab = t["solo_tit"] + "\n\n" + t["solo_por"][por]
+        plan_entry = t["solo_tit"] + "\n\n" + t["solo_por"][por]
     else:
         e = ejecutores()
         n = e["max_parallel"] or 3
-        cadena = e["primary"] + e["fallback"]
-        cfg_txt = (t["multi_cfg"].format(n=n, c=" → ".join(f"`{x}`" for x in cadena)) if cadena
+        chain = e["primary"] + e["fallback"]
+        cfg_txt = (t["multi_cfg"].format(n=n, c=" → ".join(f"`{x}`" for x in chain)) if chain
                    else t["multi_sin_cadena"].format(n=n))
         paso += [x.format(n=n) for x in t["multi"]]
-        cab = t["multi_tit"] + "\n\n" + cfg_txt
-    return (cab + "\n\n" + t["filo"] + "\n\n" + "\n".join(f"{k}. {x}" for k, x in enumerate(paso, 1))
+        plan_entry = t["multi_tit"] + "\n\n" + cfg_txt
+    return (plan_entry + "\n\n" + t["filo"] + "\n\n" + "\n".join(f"{k}. {x}" for k, x in enumerate(paso, 1))
             + "\n\n" + t["cambiar"] + "\n")
 
 # ── Plans and tickets (Engram) ─────────────────────────────────────────────
-def _siguiente_plan(project: str) -> int:
+def _next_plan(project: str) -> int:
     n = 0
     for e in memory.read(project):
         m = re.match(r"P(\d+)\b", e.get("title", ""))
@@ -265,28 +269,28 @@ def _siguiente_plan(project: str) -> int:
     return n + 1
 
 
-def register_plan(project: str, titulo: str, tarea: str, subtareas: list[dict]) -> dict:
+def register_plan(project: str, titulo: str, task: str, subtasks: list[dict]) -> dict:
     """Saves the plan and one task per subtask; returns the plan id and the tickets."""
-    if not subtareas:
+    if not subtasks:
         raise ValueError("a plan needs at least one subtask")
-    n = _siguiente_plan(project)
+    n = _next_plan(project)
     plan = f"P{n}"
     # A planner that already wrote "P3: ..." in the title got "P3: P3: ..." in the memory.
     titulo = re.sub(r"^\s*P\d+\s*:\s*", "", titulo)
-    for st in subtareas:
+    for st in subtasks:
         st["title"] = re.sub(r"^\s*P\d+-[A-Z]+\s*:\s*", "", st.get("title", ""))
-    memory.save(project, "task", f"{plan}: {titulo}", tarea, replace=True, status="in_progress",
+    memory.save(project, "task", f"{plan}: {titulo}", task, replace=True, status="in_progress",
                     plan=plan)
     tickets = []
-    for i, st in enumerate(subtareas):
+    for i, st in enumerate(subtasks):
         t = f"{plan}-{chr(65 + i)}"
         files = st.get("files") or []
         memory.save(project, "task", f"{t}: {st['title']}", st.get("detail", ""), replace=True,
                         status="pending", plan=plan, files=", ".join(files) if isinstance(files, list) else files,
                         workdir=st.get("workdir", ""), branch=st.get("branch", ""),
                         why=("depende de " + ", ".join(st["depends_on"])) if st.get("depends_on") else "")
-        tickets.append({"ticket": t, "title": st["title"], "query": consulta_de(t, st),
-                        "brief": encargo(project, plan, t, st)})
+        tickets.append({"ticket": t, "title": st["title"], "query": query_for(t, st),
+                        "brief": brief_for(project, plan, t, st)})
     return {"plan": plan, "tickets": tickets}
 
 
@@ -352,27 +356,27 @@ _ES = re.compile(r"\b(añad\w*|agreg\w*|arregl\w*|corrig\w*|cambi[ao]\w*|quit[ao
 def estilo_commits(repo: str | None, lang: str = "es") -> str:
     """The commit style the repo already follows, measured on its last commits."""
     import subprocess
-    subj: list[str] = []
+    subjects: list[str] = []
     if repo and os.path.isdir(repo):
         try:
-            subj = subprocess.run(["git", "-C", repo, "log", "--no-merges", "-40", "--format=%s"], capture_output=True, check=False,
+            subjects = subprocess.run(["git", "-C", repo, "log", "--no-merges", "-40", "--format=%s"], capture_output=True, check=False,
                                   text=True, timeout=10).stdout.splitlines()
         except (OSError, subprocess.SubprocessError):
-            subj = []
+            subjects = []
     es = lang == "es"
-    if len(subj) < 5:
+    if len(subjects) < 5:
         return ("una línea, sin co-autores" if es else "one line, no co-authors")
-    conv = sum(bool(_CONVENCIONAL.match(x)) for x in subj) * 2 > len(subj)
-    espanol = sum(bool(_ES.search(_CONVENCIONAL.sub("", x))) for x in subj) * 2 > len(subj)
-    partes = []
-    if conv:
-        partes.append("Conventional Commits (`feat: …`, `fix: …`)")
-    partes.append(("en español" if espanol else "en inglés") if es else ("in Spanish" if espanol else "in English"))
-    partes.append("una línea, sin co-autores" if es else "one line, no co-authors")
-    return ", ".join(partes)
+    is_conventional = sum(bool(_CONVENCIONAL.match(x)) for x in subjects) * 2 > len(subjects)
+    is_spanish = sum(bool(_ES.search(_CONVENCIONAL.sub("", x))) for x in subjects) * 2 > len(subjects)
+    parts = []
+    if is_conventional:
+        parts.append("Conventional Commits (`feat: …`, `fix: …`)")
+    parts.append(("en español" if is_spanish else "en inglés") if es else ("in Spanish" if is_spanish else "in English"))
+    parts.append("una línea, sin co-autores" if es else "one line, no co-authors")
+    return ", ".join(parts)
 
 
-def _reglas_commit(project: str) -> list[str]:
+def _commit_rules(project: str) -> list[str]:
     """The user's own conventions about commits: they win over the measured style."""
     try:
         return [f"{e['title']}" + (f" ({e['rule']})" if e.get("rule") else "") for e in memory.read(project)
@@ -381,7 +385,7 @@ def _reglas_commit(project: str) -> list[str]:
         return []
 
 
-def consulta_de(ticket: str, st: dict) -> str:
+def query_for(ticket: str, st: dict) -> str:
     """The guide question of one subtask: its own words, so the guide covers its files."""
     f = st.get("files") or []
     f = ", ".join(f) if isinstance(f, list) else str(f)
@@ -389,7 +393,7 @@ def consulta_de(ticket: str, st: dict) -> str:
             + (f" Ficheros: {f}." if f else "")).replace('"', "'")
 
 
-def _llamada_rag(x) -> str:
+def _rag_call(x) -> str:
     """A query the planner ran, written as the exact call (text or {query, type_filter})."""
     if isinstance(x, dict):
         q = str(x.get("query", "")).replace('"', "'")
@@ -398,7 +402,7 @@ def _llamada_rag(x) -> str:
     return f'search_novus_knowledge("{str(x).replace(chr(34), chr(39))}")'
 
 
-def encargo(project: str, plan: str, ticket: str, st: dict) -> str:
+def brief_for(project: str, plan: str, ticket: str, st: dict) -> str:
     import novus_config as cfg
     lang = "es" if cfg.output_language() == "es" else "en"
     t = _B[lang]
@@ -406,32 +410,32 @@ def encargo(project: str, plan: str, ticket: str, st: dict) -> str:
     fs = ", ".join(f"`{x}`" for x in files) if isinstance(files, list) else f"`{files}`"
     w = st.get("workdir")
     c = estilo_commits(w, lang)
-    propias = _reglas_commit(project)
-    if propias:
-        c += ("; y las conventions del usuario: " if lang == "es" else "; and the user's conventions: ") + "; ".join(propias)
+    own_rules = _commit_rules(project)
+    if own_rules:
+        c += ("; y las conventions del usuario: " if lang == "es" else "; and the user's conventions: ") + "; ".join(own_rules)
     e = ejecutores()
-    cadena = e["primary"] + e["fallback"]
-    pasos = [t["guia"].format(q=consulta_de(ticket, st), proj=project)]
-    if cadena:
-        pasos.append(t["modelo"].format(m=cadena[0]))
-    pasos += [
+    chain = e["primary"] + e["fallback"]
+    steps = [t["guia"].format(q=query_for(ticket, st), proj=project)]
+    if chain:
+        steps.append(t["modelo"].format(m=chain[0]))
+    steps += [
         t["parte"].format(titulo=st["title"], det=(" " + st["detail"].strip()) if st.get("detail") else "",
                           f=t["fich"].format(f=fs) if files else ""),
-        *([t["ya"].format(q="\n".join(f"   - `{_llamada_rag(x)}`" for x in st["queries"][:8]))]
+        *([t["ya"].format(q="\n".join(f"   - `{_rag_call(x)}`" for x in st["queries"][:8]))]
           if st.get("queries") else []),
         t["review"].format(proj=project, t=ticket, n=MAX_INTENTOS),
         t["commit"].format(c=c),
         t["fin"].format(t=ticket, proj=project)
     ]
-    cab = [t["cab"].format(t=ticket, p=plan, proj=project)]
+    plan_entry = [t["cab"].format(t=ticket, p=plan, proj=project)]
     if w:
-        cab.append(t["dir"].format(w=w, b=t["rama"].format(b=st["branch"]) if st.get("branch") else ""))
+        plan_entry.append(t["dir"].format(w=w, b=t["rama"].format(b=st["branch"]) if st.get("branch") else ""))
     if st.get("depends_on"):
-        cab.append(t["dep"].format(d=", ".join(st["depends_on"])))
-    return "\n".join(cab) + "\n\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(pasos, 1))
+        plan_entry.append(t["dep"].format(d=", ".join(st["depends_on"])))
+    return "\n".join(plan_entry) + "\n\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(steps, 1))
 
 
-_CAMPOS = ("plan", "files", "why", "thread", "model", "commit", "workdir", "branch", "reason")
+_FIELDS = ("plan", "files", "why", "thread", "model", "commit", "workdir", "branch", "reason")
 
 
 def _entrada(project: str, ticket: str) -> dict | None:
@@ -445,55 +449,55 @@ def actualizar(project: str, ticket: str, status: str | None = None, **campos: s
     e = _entrada(project, ticket)
     if not e:
         raise ValueError(f"no subtask {ticket} in the memory of {project}")
-    keep = {k: e[k] for k in _CAMPOS if e.get(k)}
+    keep = {k: e[k] for k in _FIELDS if e.get(k)}
     keep.update({k: v for k, v in campos.items() if v})
     if status == "done" and not keep.get("commit") and not keep.get("reason"):
         raise ValueError(f"{ticket} done needs its commit, or a reason when nothing had to change")
     memory.save(project, "task", e["title"], e.get("detail", ""), replace=True,
                     status=status or e.get("status", "pending"), **keep)
     if status in ("done", "cancelled"):
-        _cerrar_plan_si_termino(project, keep.get("plan") or ticket.rsplit("-", 1)[0])
+        _close_plan_if_done(project, keep.get("plan") or ticket.rsplit("-", 1)[0])
     return {**e, **keep, "status": status or e.get("status")}
 
 
-def _cerrar_plan_si_termino(project: str, plan: str) -> None:
+def _close_plan_if_done(project: str, plan: str) -> None:
     """The plan itself is done once every subtask is: it stayed in progress in the memory and the
     next planner read finished plans as open work."""
     memory._CACHE.pop(memory._project(project), None)
-    entradas = memory.read(project)
-    cab = next((x for x in entradas if x.get("title", "").startswith(plan + ":")), None)
-    subs = [x for x in entradas if re.match(rf"{re.escape(plan)}-[A-Z]+:", x.get("title", ""))]
-    if not cab or not subs or cab.get("status") == "done":
+    entries = memory.read(project)
+    plan_entry = next((x for x in entries if x.get("title", "").startswith(plan + ":")), None)
+    sub_entries = [x for x in entries if re.match(rf"{re.escape(plan)}-[A-Z]+:", x.get("title", ""))]
+    if not plan_entry or not sub_entries or plan_entry.get("status") == "done":
         return
-    if all(x.get("status") in ("done", "cancelled") for x in subs):
-        extra = {k: cab[k] for k in _CAMPOS if cab.get(k)}
-        memory.save(project, "task", cab["title"], cab.get("detail", ""), replace=True,
+    if all(x.get("status") in ("done", "cancelled") for x in sub_entries):
+        extra = {k: plan_entry[k] for k in _FIELDS if plan_entry.get(k)}
+        memory.save(project, "task", plan_entry["title"], plan_entry.get("detail", ""), replace=True,
                         status="done", **extra)
 
 
 def estado_plan(project: str, plan: str) -> str:
     """The summary: what each sub-agent did, which model, and what is left."""
-    entradas = [e for e in memory.read(project) if e.get("plan") == plan or e.get("title", "").startswith(plan + ":")]
-    cab = next((e for e in entradas if e["title"].startswith(plan + ":")), None)
-    subs = sorted((e for e in entradas if re.match(rf"{plan}-[A-Z]:", e["title"])), key=lambda e: e["title"])
-    if not cab and not subs:
+    entries = [e for e in memory.read(project) if e.get("plan") == plan or e.get("title", "").startswith(plan + ":")]
+    plan_entry = next((e for e in entries if e["title"].startswith(plan + ":")), None)
+    sub_entries = sorted((e for e in entries if re.match(rf"{plan}-[A-Z]:", e["title"])), key=lambda e: e["title"])
+    if not plan_entry and not sub_entries:
         return f"_No hay un plan `{plan}` en la memory de `{project}`._\n"
-    icono = {"done": "✅", "in_progress": "🔵", "pending": "🟡", "blocked": "🧱", "cancelled": "🚫",
+    icon = {"done": "✅", "in_progress": "🔵", "pending": "🟡", "blocked": "🧱", "cancelled": "🚫",
              "postponed": "⛔"}
-    filas = [f"| {icono.get(e.get('status', 'pending'), '•')} {e['title']} | {e.get('status', 'pending')} | "
+    rows = [f"| {icon.get(e.get('status', 'pending'), '•')} {e['title']} | {e.get('status', 'pending')} | "
              f"{e.get('model', '—')} | {e.get('thread', '—')} | "
-             f"{e.get('commit') or ('— (' + e['reason'] + ')' if e.get('reason') else '—')} |" for e in subs]
-    hechas = sum(e.get("status") == "done" for e in subs)
-    pend = [e["title"] for e in subs if e.get("status") != "done"]
-    modelos: dict[str, int] = {}
-    for e in subs:
+             f"{e.get('commit') or ('— (' + e['reason'] + ')' if e.get('reason') else '—')} |" for e in sub_entries]
+    done_count = sum(e.get("status") == "done" for e in sub_entries)
+    left = [e["title"] for e in sub_entries if e.get("status") != "done"]
+    models: dict[str, int] = {}
+    for e in sub_entries:
         if e.get("model"):
-            modelos[e["model"]] = modelos.get(e["model"], 0) + 1
-    return ((f"# 🧭 {cab['title'] if cab else plan}\n\n" if cab else f"# 🧭 {plan}\n\n")
-            + f"**{hechas} de {len(subs)} subtareas hechas.**"
-            + (" Modelos: " + ", ".join(f"`{m}` ×{n}" for m, n in modelos.items()) + "." if modelos else "")
-            + "\n\n| Subtarea | Estado | Modelo | Hilo | Commit |\n|---|---|---|---|---|\n" + "\n".join(filas)
-            + ("\n\n**Pendiente:** " + "; ".join(pend) if pend else "\n\n**Plan completo.**") + "\n")
+            models[e["model"]] = models.get(e["model"], 0) + 1
+    return ((f"# 🧭 {plan_entry['title'] if plan_entry else plan}\n\n" if plan_entry else f"# 🧭 {plan}\n\n")
+            + f"**{done_count} de {len(sub_entries)} subtareas hechas.**"
+            + (" Modelos: " + ", ".join(f"`{m}` ×{n}" for m, n in models.items()) + "." if models else "")
+            + "\n\n| Subtarea | Estado | Modelo | Hilo | Commit |\n|---|---|---|---|---|\n" + "\n".join(rows)
+            + ("\n\n**Pendiente:** " + "; ".join(left) if left else "\n\n**Plan completo.**") + "\n")
 
 
 # ── Review attempts ────────────────────────────────────────────────────────
@@ -514,16 +518,16 @@ def _save_attempts(d: dict) -> None:
         pass
 
 
-def contar_intento(clave: str, fallo: bool) -> int:
+def contar_intento(key: str, failure: bool) -> int:
     """Consecutive failed reviews for a ticket (or a set of files). A pass resets it."""
     d = _read_attempts()
-    ahora = time.time()
-    d = {k: v for k, v in d.items() if ahora - v.get("t", 0) < 86400}   # a day at most
-    if not fallo:
-        d.pop(clave, None)
+    now = time.time()
+    d = {k: v for k, v in d.items() if now - v.get("t", 0) < 86400}   # a day at most
+    if not failure:
+        d.pop(key, None)
         _save_attempts(d)
         return 0
-    n = d.get(clave, {}).get("n", 0) + 1
-    d[clave] = {"n": n, "t": ahora}
+    n = d.get(key, {}).get("n", 0) + 1
+    d[key] = {"n": n, "t": now}
     _save_attempts(d)
     return n

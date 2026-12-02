@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """
-Watcher del proyecto: re-indexa incremental cuando cambia un fichero.
+Project watcher: re-indexes incrementally when a file changes.
 
-Por que no el `-w` de repomix: `novus-rag update` (--smart-all) NO lee el
-repomix-output.xml, recorre el disco y compara hashes contra LanceDB. Repackear
-el XML en cada cambio no dispararia el indexador ni actualizaria el grafo, asi
-que el watch de repomix no cierra el bucle. Lo que falta es un watcher que
-llame al indexador, y es esto.
+Why not repomix's `-w`: `novus-rag update` (--smart-all) does NOT read
+repomix-output.xml, it walks the disk and compares hashes against LanceDB.
+Repacking the XML on every change would not trigger the indexer or update the
+graph, so repomix's watch does not close the loop. What is missing is a watcher
+that calls the indexer, and this is it.
 
-Reutiliza should_ignore()/prune_walk_dirs() del indexador a proposito: lo que
-el watcher vigila es EXACTAMENTE lo que el indexador indexa. Si divergieran,
-volveriamos al bug de los 194k chunks de venv, que nacio justo de tener dos
-listas de exclusion distintas.
+It deliberately reuses should_ignore()/prune_walk_dirs() from the indexer: what
+the watcher watches is EXACTLY what the indexer indexes. If they diverged we
+would be back to the bug of the 194k chunks from venv, which was born precisely
+from having two different exclusion lists.
 
-Uso:  novus-watch [--debounce SEGUNDOS] [--intervalo SEGUNDOS] [--once]
+Usage:  novus-watch [--debounce SECONDS] [--intervalo SECONDS] [--once]
+
+NOTE: the `--intervalo` flag keeps its Spanish name because it is part of the
+documented command line (translated help text only).
 """
 import argparse
 import os
@@ -29,37 +32,37 @@ PYTHON = _cfg.python_exe()
 INDEXER = _cfg.indexer_path()
 
 
-def firmas(raiz="."):
-    """{ruta: (mtime, size)} de los ficheros que el indexador considera suyos."""
+def signatures(root="."):
+    """{path: (mtime, size)} of the files the indexer considers its own."""
     out = {}
-    for dirpath, dirs, files in os.walk(raiz):
+    for dirpath, dirs, files in os.walk(root):
         dirs[:] = prune_walk_dirs(dirs)
-        for nombre in files:
-            ruta = os.path.join(dirpath, nombre)
-            rel = os.path.relpath(ruta, raiz)
+        for name in files:
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root)
             if should_ignore(rel):
                 continue
             try:
-                st = os.stat(ruta)
+                st = os.stat(path)
             except OSError:
                 continue
             out[rel] = (st.st_mtime, st.st_size)
     return out
 
 
-def diferencias(antes, ahora):
-    nuevos = sorted(set(ahora) - set(antes))
-    borrados = sorted(set(antes) - set(ahora))
-    tocados = sorted(r for r in set(antes) & set(ahora) if antes[r] != ahora[r])
-    return nuevos, borrados, tocados
+def differences(before, now):
+    added = sorted(set(now) - set(before))
+    removed = sorted(set(before) - set(now))
+    touched = sorted(r for r in set(before) & set(now) if before[r] != now[r])
+    return added, removed, touched
 
 
-def reindexar():
-    print("🧠 [Watch] Re-indexando incremental...", flush=True)
+def reindex():
+    print("🧠 [Watch] Re-indexing incrementally...", flush=True)
     r = subprocess.run([PYTHON, INDEXER, "--smart-all"], check=False)
     if r.returncode != 0:
-        print(f"⚠️  [Watch] El indexador salio con codigo {r.returncode}. "
-              f"El indice puede estar a medias: corre `novus-rag sync` si persiste.",
+        print(f"⚠️  [Watch] The indexer exited with code {r.returncode}. "
+              f"The index may be half done: run `novus-rag sync` if it persists.",
               flush=True)
     return r.returncode
 
@@ -67,63 +70,63 @@ def reindexar():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--debounce", type=float, default=2.5,
-                    help="segundos de calma antes de re-indexar (default 2.5)")
+                    help="seconds of calm before re-indexing (default 2.5)")
     ap.add_argument("--intervalo", type=float, default=1.5,
-                    help="segundos entre sondeos del disco (default 1.5)")
+                    help="seconds between disk scans (default 1.5)")
     ap.add_argument("--once", action="store_true",
-                    help="re-indexa el primer cambio y sale (para probarlo)")
+                    help="re-index the first change and exit (to try it out)")
     args = ap.parse_args()
 
-    proyecto = os.path.basename(os.getcwd())
-    estado = firmas()
-    print(f"👁️  [Watch] {proyecto}: {len(estado)} ficheros vigilados "
-          f"(sondeo {args.intervalo}s, debounce {args.debounce}s). Ctrl-C para salir.",
+    project = os.path.basename(os.getcwd())
+    state = signatures()
+    print(f"👁️  [Watch] {project}: {len(state)} files watched "
+          f"(scan {args.intervalo}s, debounce {args.debounce}s). Ctrl-C to exit.",
           flush=True)
 
-    pendiente_desde = None
-    pendientes: set[str] = set()
+    pending_since = None
+    pending: set[str] = set()
     try:
         while True:
             time.sleep(args.intervalo)
-            ahora = firmas()
-            nuevos, borrados, tocados = diferencias(estado, ahora)
-            estado = ahora
+            now = signatures()
+            added, removed, touched = differences(state, now)
+            state = now
 
-            if nuevos or borrados or tocados:
-                for r in nuevos:
-                    pendientes.add(f"+ {r}")
-                for r in borrados:
-                    pendientes.add(f"- {r}")
-                for r in tocados:
-                    pendientes.add(f"~ {r}")
-                # Cada cambio reinicia la cuenta: durante un guardado masivo
-                # (un format-on-save, un git checkout) no queremos N indexados.
-                pendiente_desde = time.monotonic()
+            if added or removed or touched:
+                for r in added:
+                    pending.add(f"+ {r}")
+                for r in removed:
+                    pending.add(f"- {r}")
+                for r in touched:
+                    pending.add(f"~ {r}")
+                # Every change restarts the count: during a massive save
+                # (a format-on-save, a git checkout) we do not want N index runs.
+                pending_since = time.monotonic()
                 continue
 
-            if pendiente_desde is None:
+            if pending_since is None:
                 continue
-            if time.monotonic() - pendiente_desde < args.debounce:
+            if time.monotonic() - pending_since < args.debounce:
                 continue
 
-            muestra = sorted(pendientes)
-            print(f"\n📝 [Watch] {len(muestra)} cambio(s):", flush=True)
-            for linea in muestra[:12]:
-                print(f"     {linea}", flush=True)
-            if len(muestra) > 12:
-                print(f"     ... y {len(muestra) - 12} mas", flush=True)
+            sample = sorted(pending)
+            print(f"\n📝 [Watch] {len(sample)} change(s):", flush=True)
+            for line in sample[:12]:
+                print(f"     {line}", flush=True)
+            if len(sample) > 12:
+                print(f"     ... and {len(sample) - 12} more", flush=True)
 
-            reindexar()
-            # El indexado toca mtimes propios (caches, hashes); re-leer el
-            # estado DESPUES evita dispararse a si mismo en bucle.
-            estado = firmas()
-            pendientes.clear()
-            pendiente_desde = None
+            reindex()
+            # Indexing touches its own mtimes (caches, hashes); re-reading the
+            # state AFTERWARDS keeps it from triggering itself in a loop.
+            state = signatures()
+            pending.clear()
+            pending_since = None
             if args.once:
                 return 0
-            print("👁️  [Watch] A la espera.", flush=True)
+            print("👁️  [Watch] Waiting.", flush=True)
     except KeyboardInterrupt:
-        print("\n👋 [Watch] Detenido.", flush=True)
+        print("\n👋 [Watch] Stopped.", flush=True)
         return 0
 
 

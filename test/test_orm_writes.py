@@ -1,35 +1,35 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
-"""Las escrituras de un ORM, leidas como codigo (V11.9.123).
+    _os.path.abspath(__file__))))  # repo root: the tests live in test/
+"""ORM writes, read as code (V11.9.123).
 
-Todo salio de UNA respuesta multi-proyecto de backoffice (gateway + ms-customer):
+Everything came from ONE multi-project answer from backoffice (gateway + ms-customer):
 
-  1. COLUMNAS: se sacaban con `(\\w+)\\s*:` sobre el texto hasta la primera `}`.
-     `exemptIva: data.exemptIva ? 1 : 0` publicaba la columna `1`, el string
-     `'a:0:{}'` cerraba el objeto antes de tiempo (columnas `a` y `0`) y una
-     propiedad abreviada (`{ clientId }`) no salia nunca.
-  2. TABLA: un servicio NestJS escribe por un repositorio inyectado y la tabla
-     vive en otro fichero (`@Entity`). Las 31 escrituras de ms-customer salian
-     sin tabla; en orders, 5 de 40.
-  3. OPERACION: toda `.update(`/`.save(` del cuerpo contaba, de quien fuera:
-     delegar en otro servicio salia como escritura, `createQueryBuilder` era
-     una "operacion" (un SELECT se publicaba como escritura) y el `create` de
-     TypeORM, que solo arma la entidad, tambien.
-  4. WHERE de una subconsulta con el `)` de fuera pegado.
-  5. El indice de metodos del prompt tomaba palabras de la prosa ("arranque
-     (main)") y la query las convertia en "metodos obligatorios".
+  1. COLUMNS: they were pulled with `(\\w+)\\s*:` over the text up to the first `}`.
+     `exemptIva: data.exemptIva ? 1 : 0` published the column `1`, the string
+     `'a:0:{}'` closed the object early (columns `a` and `0`) and a shorthand
+     property (`{ clientId }`) never came out.
+  2. TABLE: a NestJS service writes through an injected repository and the table
+     lives in another file (`@Entity`). The 31 ms-customer writes came out
+     without a table; in orders, 5 of 40.
+  3. OPERATION: every `.update(`/`.save(` in the body counted, whoever it
+     belonged to: delegating to another service came out as a write,
+     `createQueryBuilder` was an "operation" (a SELECT published as a write) and
+     TypeORM's `create`, which only builds the entity, too.
+  4. WHERE of a subquery with the outer `)` stuck to it.
+  5. The prompt's method index took words from the prose ("arranque (main)")
+     and the query turned them into "required methods".
 """
-# novus_mcp PRIMERO: carga las claves del .zshrc al importarse.
+# novus_mcp FIRST: it loads the keys from .zshrc when imported.
 import novus_mcp as m
 import index_project as ip
 
 
 # ============================================================
-# 1. Columnas
+# 1. Columns
 # ============================================================
 
-def test_ternario_no_es_columna_y_abreviada_si():
+def test_ternary_is_not_a_column_and_shorthand_is():
     src = """repo.insert({
         clientId,
         exemptIva: data.exemptIva ? 1 : 0,
@@ -38,7 +38,7 @@ def test_ternario_no_es_columna_y_abreviada_si():
     assert ip._columnas_escritas(src) == ["clientId", "exemptIva", "status"]
 
 
-def test_string_con_llaves_no_cierra_el_objeto():
+def test_string_with_braces_does_not_close_the_object():
     src = """repo.create({
         message: params.message,
         context: params.context ? phpSerialize(params.context) : 'a:0:{}',
@@ -48,35 +48,35 @@ def test_string_con_llaves_no_cierra_el_objeto():
     assert ip._columnas_escritas(src) == ["message", "context", "formatted", "clientId"]
 
 
-def test_update_valores_segun_el_orm():
-    # TypeORM: criterio y valores. Sequelize: valores y { where }. Knex: valores.
+def test_update_values_depend_on_the_orm():
+    # TypeORM: criteria and values. Sequelize: values and { where }. Knex: values.
     assert ip._columnas_escritas("repo.update({ clientId }, { status: s })") == ["status"]
     assert ip._columnas_escritas("M.update({ a: 1, b }, { where: { id } })") == ["a", "b"]
     assert ip._columnas_escritas("knex('t').update({ a: 1 })") == ["a"]
-    # EntityManager: la entidad delante.
+    # EntityManager: the entity comes first.
     assert ip._columnas_escritas("manager.update(User, { id }, { name: n })") == ["name"]
 
 
-def test_mongo_operadores_y_comentarios():
+def test_mongo_operators_and_comments():
     src = "M.updateOne({ _id: id }, { $set: { name: n, 'x': 2 }, $inc: { hits: 1 } })"
     assert ip._columnas_escritas(src) == ["name", "x", "hits"]
     src = "repo.save({ a: 1, // it's, raro\n b: 2 /* c: 3 */ })"
     assert ip._columnas_escritas(src, comentarios=True) == ["a", "b"]
 
 
-def test_lo_que_no_es_un_objeto_no_da_columnas():
+def test_what_is_not_an_object_gives_no_columns():
     assert ip._columnas_escritas("cache.set(key, { a: 1 })") == []
     assert ip._columnas_escritas("repo.save(entity)") == []
     assert ip._columnas_escritas("repo.save({ ...dto, updatedAt: now })") == ["updatedAt"]
 
 
-def test_supabase_usa_el_mismo_lector():
+def test_supabase_uses_the_same_reader():
     _acc = ip._supabase_accesos("sb.from('t').update({ s: c ? 1 : 0, n }).eq('id', id)")
     assert _acc == [("update", "t", ["s", "n"], ["id = id"])]
 
 
 # ============================================================
-# 2-3. Tabla y operacion, sobre un proyecto NestJS de verdad (en tmp)
+# 2-3. Table and operation, on a real NestJS project (in tmp)
 # ============================================================
 
 _ENTIDADES = {
@@ -189,7 +189,7 @@ export class EpyService {
 """
 
 
-def _db_del_servicio(tmp_path, monkeypatch):
+def _service_db(tmp_path, monkeypatch):
     for _rel, _src in _ENTIDADES.items():
         _f = tmp_path / _rel
         _f.parent.mkdir(parents=True, exist_ok=True)
@@ -205,7 +205,7 @@ def _db_del_servicio(tmp_path, monkeypatch):
     return {l.split()[1]: l for l in _r["db_impact"] if l.startswith("DB_IMPACT")}
 
 
-def test_mapa_de_entidades(tmp_path, monkeypatch):
+def test_entity_map(tmp_path, monkeypatch):
     for _rel, _src in _ENTIDADES.items():
         _f = tmp_path / _rel
         _f.parent.mkdir(parents=True, exist_ok=True)
@@ -213,46 +213,46 @@ def test_mapa_de_entidades(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     ip._ts_tablas_de_entidades.cache_clear()
     try:
-        _mapa = ip._ts_tablas_de_entidades()
+        _map = ip._ts_tablas_de_entidades()
     finally:
         ip._ts_tablas_de_entidades.cache_clear()
-    assert _mapa["EpyManagement"] == "epy_management"
-    assert _mapa["ManageLogEntity"] == "manage_log"       # objeto, con schema
-    assert _mapa["UserCredit"] == "user_credit"           # @Entity() -> snake_case
-    assert _mapa["AppUserRepository"] == "user_credit"    # extends Repository<X>
-    assert _mapa["CollectRepository"] == "fantasy_teams"  # envoltorio de UN repo
-    assert "Country" not in _mapa                          # Mongoose sin collection
+    assert _map["EpyManagement"] == "epy_management"
+    assert _map["ManageLogEntity"] == "manage_log"       # object, with schema
+    assert _map["UserCredit"] == "user_credit"           # @Entity() -> snake_case
+    assert _map["AppUserRepository"] == "user_credit"    # extends Repository<X>
+    assert _map["CollectRepository"] == "fantasy_teams"  # wrapper of ONE repo
+    assert "Country" not in _map                          # Mongoose without collection
 
 
-def test_tabla_por_repositorio_inyectado(tmp_path, monkeypatch):
-    db = _db_del_servicio(tmp_path, monkeypatch)
+def test_table_through_injected_repository(tmp_path, monkeypatch):
+    db = _service_db(tmp_path, monkeypatch)
     assert "tables=[epy_management]" in db["upsertEpy"]
     assert "columns=[status]" in db["upsertEpy"]
-    assert "tables=[manage_log]" in db["saveLog"]           # getRepository local
+    assert "tables=[manage_log]" in db["saveLog"]           # local getRepository
     assert "tables=[user_credit]" in db["addCredits"]       # manager.save(var)
-    assert "tables=[user_credit]" in db["buy"]              # repositorio propio
-    assert "tables=[fantasy_teams]" in db["assignFormation"]  # retorno del metodo
+    assert "tables=[user_credit]" in db["buy"]              # own repository
+    assert "tables=[fantasy_teams]" in db["assignFormation"]  # method return
 
 
-def test_operaciones_por_receptor(tmp_path, monkeypatch):
-    db = _db_del_servicio(tmp_path, monkeypatch)
-    # create de TypeORM no escribe: lo que escribe es el save.
+def test_operations_by_receiver(tmp_path, monkeypatch):
+    db = _service_db(tmp_path, monkeypatch)
+    # TypeORM's create does not write: what writes is save.
     assert "ops=[save]" in db["buy"]
     assert "onlyBuild" not in db
-    # Delegar en otro servicio no es escribir.
+    # Delegating to another service is not writing.
     assert "updateRecognition" not in db
-    # Un SELECT por QueryBuilder no es una escritura; un DELETE si.
+    # A SELECT through QueryBuilder is not a write; a DELETE is.
     assert "listClients" not in db
     assert "ops=[delete]" in db["purge"] and "tables=[epy_management]" in db["purge"]
-    # Mongoose sin collection: el modelo, no una tabla inventada.
+    # Mongoose without collection: the model, not an invented table.
     assert "models=[Country]" in db["syncCountries"] and "tables=" not in db["syncCountries"]
 
 
 # ============================================================
-# 4. WHERE de una subconsulta
+# 4. WHERE of a subquery
 # ============================================================
 
-def test_where_sin_el_parentesis_de_fuera():
+def test_where_without_the_outer_parenthesis():
     assert ip._hasta_parentesis_sin_abrir("client_id = c.Id)") == "client_id = c.Id"
     assert ip._hasta_parentesis_sin_abrir("a = (b) AND c IN (1, 2)") == "a = (b) AND c IN (1, 2)"
     src = ("async findMultiAccounts() { return this.ds.query(`SELECT * FROM users u "
@@ -260,15 +260,15 @@ def test_where_sin_el_parentesis_de_fuera():
            "WHERE client_id = c.Id)`); }")
     _r = ip.extract_all_chunks("src/u.service.ts", "import { DataSource } from 'typeorm';\n"
                                "export class U {\n" + src + "\n}\n", "typescript")
-    _lec = [l for l in _r["db_impact"] if l.startswith("DB_READ")]
-    assert _lec and "WHERE=[client_id = c.Id]" in _lec[0]
+    _reads = [l for l in _r["db_impact"] if l.startswith("DB_READ")]
+    assert _reads and "WHERE=[client_id = c.Id]" in _reads[0]
 
 
 # ============================================================
-# 5. Indice de metodos del prompt
+# 5. The prompt's method index
 # ============================================================
 
-def test_prosa_no_aporta_palabras_como_metodos():
+def test_prose_does_not_supply_words_as_methods():
     _chunks = [
         {"type": "architecture", "text": "Interceptor que controla escritura y arranque (main). "
                                         "Rutas legal-representatives (GET/PATCH) del customer (ms). "
@@ -281,7 +281,7 @@ def test_prosa_no_aporta_palabras_como_metodos():
     assert not ({"arranque", "representatives", "customer", "configuraciones"} & _n)
 
 
-def test_indice_de_metodos_no_arrastra_lo_que_va_detras():
+def test_method_index_does_not_drag_what_follows():
     _ctx = ("\n--- [CODE] PROYECTO: p | ARCHIVO: a.ts ---\nfoo()\n"
             "\n--- [METHOD INDEX] MÉTODOS EN CONTEXTO ---\ngetUser, saveLog\n"
             "\n--- [CODE INDEX] ÚNICOS MÉTODOS ---\ngetUser @ src/modules/customer/a.ts\n"

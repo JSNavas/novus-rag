@@ -1,24 +1,25 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
-"""El pilar de contratos, lenguaje por lenguaje (V11.9.109).
+    _os.path.abspath(__file__))))  # repo root: the tests live in test/
+"""The contracts pillar, language by language (V11.9.109).
 
-Dos agujeros encontrados al verificar en vivo, de la misma familia que el
-nodo `name` de PHP: el extractor hablaba TypeScript y el lector esperaba el
-formato de TypeScript.
+Two holes found while verifying live, of the same family as the PHP `name`
+node: the extractor spoke TypeScript and the reader expected the TypeScript
+format.
 
-  1. PYTHON no tenia rama en `_extract_contract`: 0 de 306 contratos de este
-     propio repo llevaban parametros. `CONTRACT: Method _resolve_intent() in
-     novus_mcp.py` — una lista de nombres, que es justo lo que NO sirve: el
-     agente que va a llamar algo necesita la firma, y sin ella vuelve al
-     fichero.
-  2. PHP si tiene rama, pero emite `CONTRACT: store(...)` SIN el prefijo
-     `Method `, y el regex del lector lo exigia: 0 de 400 contratos de clinic-app
-     casaban, con 2.049 indexados. La superficie salia vacia para todo PHP.
+  1. PYTHON had no branch in `_extract_contract`: 0 of 306 contracts in this
+     very repo carried parameters. `CONTRACT: Method _resolve_intent() in
+     novus_mcp.py` — a list of names, which is exactly what does NOT help: the
+     agent about to call something needs the signature, and without it goes
+     back to the file.
+  2. PHP does have a branch, but it emits `CONTRACT: store(...)` WITHOUT the
+     `Method ` prefix, and the reader's regex required it: 0 of 400
+     clinic-app contracts matched, with 2,049 indexed. The surface came out
+     empty for all of PHP.
 """
-# novus_mcp PRIMERO: carga las claves del .zshrc al importarse, e
-# index_project crea su cliente al importarse. Al reves, este fichero
-# solo pasaba si otro test habia importado novus_mcp antes.
+# novus_mcp FIRST: it loads the keys from .zshrc when imported, and
+# index_project creates its client when imported. The other way around, this
+# file only passed if another test had imported novus_mcp before.
 import novus_mcp as m
 import index_project as ip
 
@@ -53,92 +54,92 @@ class K:
 '''
 
 
-def test_python_publica_parametros_y_tipos():
+def test_python_publishes_parameters_and_types():
     c = _contratos("x.py", PY_SRC, "python")
-    firmas = "\n".join(c)
-    assert "tipada(query: str, type_filter: str | None) -> tuple[str | None, str]" in firmas
-    assert "simple(a, b)" in firmas
+    signatures = "\n".join(c)
+    assert "tipada(query: str, type_filter: str | None) -> tuple[str | None, str]" in signatures
+    assert "simple(a, b)" in signatures
 
 
-def test_python_publica_los_valores_por_defecto():
-    """El defecto es parte del contrato: dice que el parametro es opcional."""
-    firmas = "\n".join(_contratos("x.py", PY_SRC, "python"))
-    assert 'con_defecto(cache_key: str = "", map_only: bool = False)' in firmas
+def test_python_publishes_default_values():
+    """The default is part of the contract: it says the parameter is optional."""
+    signatures = "\n".join(_contratos("x.py", PY_SRC, "python"))
+    assert 'con_defecto(cache_key: str = "", map_only: bool = False)' in signatures
 
 
-def test_python_no_pierde_args_ni_kwargs():
-    firmas = "\n".join(_contratos("x.py", PY_SRC, "python"))
-    assert "splats(a, *args, kw_only: int = 3, **kwargs) -> bool" in firmas
+def test_python_does_not_lose_args_or_kwargs():
+    signatures = "\n".join(_contratos("x.py", PY_SRC, "python"))
+    assert "splats(a, *args, kw_only: int = 3, **kwargs) -> bool" in signatures
 
 
-def test_python_sin_parametros_sigue_siendo_valido():
-    firmas = "\n".join(_contratos("x.py", PY_SRC, "python"))
-    assert "sin_nada() -> str" in firmas
+def test_python_without_parameters_is_still_valid():
+    signatures = "\n".join(_contratos("x.py", PY_SRC, "python"))
+    assert "sin_nada() -> str" in signatures
 
 
-def test_python_metodo_de_clase_lleva_su_scope():
+def test_python_class_method_carries_its_scope():
     c = [x for x in _contratos("x.py", PY_SRC, "python") if "metodo" in x]
     assert c and "in K" in c[0]
     assert "q: list[str] | None = None" in c[0]
 
 
-def test_ningun_contrato_python_queda_sin_firma():
-    """La regresion exacta: 0 de 306 con parametros."""
+def test_no_python_contract_is_left_without_a_signature():
+    """The exact regression: 0 of 306 with parameters."""
     c = _contratos("x.py", PY_SRC, "python")
-    con_params = [x for x in c if "()" not in x.split(" in ")[0]]
-    assert len(con_params) == 5, c  # todas menos sin_nada()
+    with_params = [x for x in c if "()" not in x.split(" in ")[0]]
+    assert len(with_params) == 5, c  # all except sin_nada()
 
 
 # ============================================================
-# 2. El lector: PHP, Python y TypeScript en la misma superficie
+# 2. The reader: PHP, Python and TypeScript on the same surface
 # ============================================================
 
-def test_la_superficie_acepta_el_formato_de_php():
+def test_the_surface_accepts_the_php_format():
     rows = [
         {"text": "CONTRACT: store($input: array, $id: int): void [app/Actions/A.php]",
          "path": "app/Actions/A.php"},
         {"text": "CONTRACT: __construct($doctor: Doctor) [app/Events/D.php]",
          "path": "app/Events/D.php"},
     ]
-    por_fichero, _ = m._group_contracts(rows)
-    assert "app/Actions/A.php" in por_fichero
-    assert "store($input: array, $id: int): void" in por_fichero["app/Actions/A.php"]
+    by_file, _ = m._group_contracts(rows)
+    assert "app/Actions/A.php" in by_file
+    assert "store($input: array, $id: int): void" in by_file["app/Actions/A.php"]
 
 
-def test_la_superficie_sigue_aceptando_method_y_function():
+def test_the_surface_still_accepts_method_and_function():
     rows = [
         {"text": "CONTRACT: Method findAll(q: string) -> Note[] in a.ts [a.ts]", "path": "a.ts"},
         {"text": "CONTRACT: Function Comp({ a, b }: Props) in b.tsx [b.tsx]", "path": "b.tsx"},
     ]
-    por_fichero, _ = m._group_contracts(rows)
-    assert len(por_fichero) == 2
+    by_file, _ = m._group_contracts(rows)
+    assert len(by_file) == 2
 
 
-def test_routes_sigue_sin_contar_como_firma():
+def test_routes_do_not_count_as_a_signature():
     rows = [{"text": "ROUTES: GET /api/x", "path": "routes/api.php"}]
-    por_fichero, solo_rutas = m._group_contracts(rows)
-    assert por_fichero == {} and solo_rutas == ["routes/api.php"]
+    by_file, routes_only = m._group_contracts(rows)
+    assert by_file == {} and routes_only == ["routes/api.php"]
 
 
-def test_los_simbolos_salen_de_php_tambien():
+def test_symbols_come_out_of_php_too():
     rows = [{"text": "CONTRACT: store($input: array): void [app/Actions/A.php]",
              "path": "app/Actions/A.php"}]
-    pares = m._simbolos_y_firmas(rows)
-    assert pares["store"] == ("app/Actions/A.php", "store($input: array): void")
+    pairs = m._simbolos_y_firmas(rows)
+    assert pairs["store"] == ("app/Actions/A.php", "store($input: array): void")
 
 
-def test_la_firma_no_arrastra_el_scope():
+def test_the_signature_does_not_drag_the_scope():
     rows = [{"text": "CONTRACT: Method _resolve_intent(q: str) -> tuple in novus_mcp.py [novus_mcp.py]",
              "path": "novus_mcp.py"}]
-    _p, firma = m._simbolos_y_firmas(rows)["_resolve_intent"]
-    assert firma == "_resolve_intent(q: str) -> tuple"
-    assert " in novus_mcp.py" not in firma
+    _p, signature = m._simbolos_y_firmas(rows)["_resolve_intent"]
+    assert signature == "_resolve_intent(q: str) -> tuple"
+    assert " in novus_mcp.py" not in signature
 
 
-# ===================================================== Rust, Vue y sin parser
-# V11.9.112. Ninguno de los tres estaba en lang_map: caian al troceo ciego de
-# 3000 chars con `line = i // 80`, sin un contrato y con path:line inventados.
-# Medido: 59 .rs de monorepo y 336 .vue (252 de clinic-app, 84 de PYAPP).
+# ===================================================== Rust, Vue and no parser
+# V11.9.112. None of the three was in lang_map: they fell back to blind chunking
+# of 3000 chars with `line = i // 80`, without a contract and with invented
+# path:line. Measured: 59 .rs in monorepo and 336 .vue (252 clinic-app, 84 PYAPP).
 
 _RS = '''use std::fmt;
 
@@ -172,20 +173,20 @@ fn crea_sesion() {
 '''
 
 
-def test_rust_publica_la_firma_completa():
+def test_rust_publishes_the_full_signature():
     _c = _contratos("src/sesion.rs", _RS, "rust")
     assert any("nueva(id: &str, intentos: u32) -> Result<Self, String> in Sesion" in x
                for x in _c), _c
 
 
-def test_rust_impl_trait_for_toma_el_tipo_no_el_trait():
-    """`impl fmt::Display for Sesion`: el metodo es de Sesion, no de Display."""
+def test_rust_impl_trait_for_takes_the_type_not_the_trait():
+    """`impl fmt::Display for Sesion`: the method belongs to Sesion, not Display."""
     _c = _contratos("src/sesion.rs", _RS, "rust")
     assert any("fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result in Sesion" in x
                for x in _c), _c
 
 
-def test_rust_struct_y_enum_son_superficie():
+def test_rust_struct_and_enum_are_surface():
     _c = _contratos("src/sesion.rs", _RS, "rust")
     assert any(x.startswith("CONTRACT: Struct Sesion {") and "pub id: String" in x
                for x in _c), _c
@@ -193,7 +194,7 @@ def test_rust_struct_y_enum_son_superficie():
                for x in _c), _c
 
 
-def test_rust_un_test_sin_parametros_sale_sin_parametros():
+def test_rust_a_test_without_parameters_comes_out_bare():
     _c = _contratos("src/sesion.rs", _RS, "rust")
     assert any("crea_sesion()" in x for x in _c), _c
 
@@ -222,63 +223,63 @@ function sumar(a: number, b: number): number {
 '''
 
 
-def _lineas_ok(src: str, chunks: list[dict]) -> list[str]:
+def _lines_ok(src: str, chunks: list[dict]) -> list[str]:
     _L = src.split("\n")
-    _mal = []
+    _bad = []
     for _ch in chunks:
         _first = next((l for l in _ch["text"].split("\n")
                        if l.strip() and not l.startswith("[parte")), "").strip()
         _real = _L[_ch["line"] - 1].strip() if 0 < _ch["line"] <= len(_L) else "<fuera>"
         if _first and _first[:25] not in _real and _real[:25] not in _first:
-            _mal.append(f"linea {_ch['line']}: {_first[:30]!r} vs {_real[:30]!r}")
-    return _mal
+            _bad.append(f"line {_ch['line']}: {_first[:30]!r} vs {_real[:30]!r}")
+    return _bad
 
 
-def test_vue_con_plantilla_primero_da_las_lineas_reales():
-    """El caso que fallo: plantilla arriba, script abajo. Con relleno de
-    espacios el fallback partia el blanco y la linea caia en la plantilla."""
+def test_vue_with_template_first_gives_the_real_lines():
+    """The case that failed: template on top, script below. With space padding
+    the fallback split the blank and the line landed in the template."""
     _r = ip.extract_all_chunks("C.vue", _VUE, "vue")
-    assert _lineas_ok(_VUE, _r["chunks"]) == []
+    assert _lines_ok(_VUE, _r["chunks"]) == []
     _sumar = next(c for c in _r["chunks"] if "function sumar" in c["text"])
     assert _sumar["line"] == 14
 
 
-def test_vue_publica_firmas_y_props_del_script():
+def test_vue_publishes_script_signatures_and_props():
     _c = ip.extract_all_chunks("C.vue", _VUE, "vue")["contracts"]
     assert any("sumar(a: number, b: number)" in x for x in _c), _c
     assert any("Interface Props" in x and "total: number" in x for x in _c), _c
 
 
-def test_vue_la_plantilla_se_indexa_con_su_linea():
+def test_vue_the_template_is_indexed_with_its_line():
     _r = ip.extract_all_chunks("C.vue", _VUE, "vue")
     _t = next(c for c in _r["chunks"] if c["text"].startswith("<template>"))
     assert _t["line"] == 1
 
 
-def test_vue_sin_script_es_solo_plantilla():
+def test_vue_without_script_is_template_only():
     _r = ip.extract_all_chunks("P.vue", "<template>\n  <p>hola</p>\n</template>\n", "vue")
     assert _r["chunks"] and _r["contracts"] == []
 
 
-def test_sin_parser_las_lineas_son_reales():
-    """Antes: `line = i // 80`. En un JSON de lineas largas la "linea 38"
-    podia ser la 4, y el agente editaba donde no era."""
+def test_without_parser_the_lines_are_real():
+    """Before: `line = i // 80`. In a JSON of long lines "line 38" could be
+    line 4, and the agent edited somewhere else."""
     _src = "\n".join('{"k%d": "%s"}' % (i, "x" * 300) for i in range(200))
     _r = ip.extract_all_chunks("datos.json", _src, None)
-    assert _lineas_ok(_src, _r["chunks"]) == []
+    assert _lines_ok(_src, _r["chunks"]) == []
     assert _r["health"] == ""
 
 
-def test_un_solo_mapa_de_extensiones():
-    """Habia tres copias y `novus-rag update` no veia lo que el sync parseaba."""
+def test_a_single_extension_map():
+    """There were three copies and `novus-rag update` did not see what sync parsed."""
     for _ext in (".rs", ".vue", ".mts", ".cts"):
         assert _ext in ip.CODE_EXTS
     assert ip.LANG_MAP[".mts"] == "typescript"
 
 
-def test_el_lector_entiende_struct_y_enum():
-    """No basta el extractor: el lector los tiraba, y _simbolos_de_superficie
-    creia que el simbolo se llamaba "Struct"."""
+def test_the_reader_understands_struct_and_enum():
+    """The extractor is not enough: the reader dropped them, and
+    _simbolos_de_superficie thought the symbol was called "Struct"."""
     _rows = [
         {"path": "src/s.rs", "text": "CONTRACT: Struct Sesion { pub id: String } [src/s.rs]"},
         {"path": "src/s.rs", "text": "CONTRACT: Enum Estado { Viva; Muerta(String) } [src/s.rs]"},
@@ -288,20 +289,20 @@ def test_el_lector_entiende_struct_y_enum():
     assert set(m._simbolos_de_superficie(_rows)) == {"Sesion", "Estado"}
 
 
-def test_los_paths_mts_y_rs_entran_al_foco():
+def test_mts_and_rs_paths_enter_the_focus():
     assert m._RE_PATH_IN_TEXT.findall("a.mts b.cts c.rs") == ["a.mts", "b.cts", "c.rs"]
 
 
-# ------------------------------------------- Vue: la API del componente (.113)
+# ------------------------------------------- Vue: the component API (.113)
 
 def _api(src):
     return [x for x in ip.extract_all_chunks("src/Caja.vue", src, "vue")["contracts"]
             if "Props {" in x or "Emits {" in x]
 
 
-def test_vue_options_api_publica_sus_props():
-    """clinic-app `InvoiceModal.vue`: sin metodos, cero contratos, y el agente
-    abria el fichero para ver `props: { invoice: Object, loading: Boolean }`."""
+def test_vue_options_api_publishes_its_props():
+    """clinic-app `InvoiceModal.vue`: no methods, zero contracts, and the agent
+    opened the file to see `props: { invoice: Object, loading: Boolean }`."""
     _src = ("<template><div/></template>\n<script>\nexport default {\n"
             "  props: { invoice: Object, loading: { type: Boolean, required: true } },\n"
             "  emits: ['close'],\n};\n</script>\n")
@@ -311,7 +312,7 @@ def test_vue_options_api_publica_sus_props():
     ]
 
 
-def test_vue_define_props_con_tipo():
+def test_vue_define_props_with_type():
     _src = ('<script setup lang="ts">\n'
             "const p = defineProps<{ value: string; tone?: 'pos' | 'neg' }>()\n"
             "</script>\n")
@@ -319,102 +320,102 @@ def test_vue_define_props_con_tipo():
         "CONTRACT: Interface CajaProps { value: string; tone?: 'pos' | 'neg' } [src/Caja.vue]"]
 
 
-def test_vue_define_props_con_objeto():
+def test_vue_define_props_with_object():
     _src = ("<script setup>\nconst p = defineProps({ id: Number, nombre: String })\n</script>\n")
     assert _api(_src) == ["CONTRACT: Interface CajaProps { id: Number; nombre: String } [src/Caja.vue]"]
 
 
-def test_vue_un_props_anidado_no_es_la_api():
+def test_vue_a_nested_props_is_not_the_api():
     _src = ("<script>\nexport default {\n  data() { return { cfg: { props: { x: 1 } } } },\n};\n</script>\n")
     assert _api(_src) == []
 
 
-# --------------------------- codigo del modelo presentado como literal (.113)
+# --------------------------- model code presented as literal (.113)
 
-def test_un_fence_copiado_del_contexto_no_se_marca():
+def test_a_fence_copied_from_the_context_is_not_flagged():
     _ctx = "FILE: a.ts (Line 3)\nfunction f(x) {\n  return x + 1\n}\n"
     _txt = "```ts\n// a.ts:3\nfunction f(x) {\n  return x + 1\n}\n```"
     assert "CÓDIGO DEL MODELO" not in m._marcar_cuerpos_del_llm(_txt, {}, "el índice", contexto=_ctx)
 
 
-def test_un_fence_redactado_se_marca_aunque_no_haya_cuerpos_literales():
-    """La plantilla de InvoiceModal reescrita con `<!-- Reason: -->` que no
-    existe en el fichero salia como codigo, sin aviso."""
+def test_a_rewritten_fence_is_flagged_even_without_literal_bodies():
+    """The InvoiceModal template rewritten with `<!-- Reason: -->` that does not
+    exist in the file came out as code, with no warning."""
     _ctx = '<div class="modal fade">\n  <span>x</span>\n</div>\n'
     _txt = ('```vue\n<!-- Reason: tres estados -->\n<div class="modal fade">\n'
             "  <span>x</span>\n</div>\n```")
     assert "CÓDIGO DEL MODELO" in m._marcar_cuerpos_del_llm(_txt, {}, "el índice", contexto=_ctx)
 
 
-def test_un_fence_identico_a_un_cuerpo_literal_no_se_marca():
-    """Medido en vivo: `export default { props }` salia con el aviso de
-    CODIGO DEL MODELO justo encima del mismo cuerpo en CUERPOS LITERALES."""
+def test_a_fence_identical_to_a_literal_body_is_not_flagged():
+    """Measured live: `export default { props }` came out with the MODEL CODE
+    warning right above the same body in LITERAL BODIES."""
     _lit = {"x": {"path": "a.vue", "line": 296,
                   "text": "export default {\n    props: { invoice: Object },\n};"}}
     _txt = "```js\nexport default {\n    props: { invoice: Object },\n};\n```"
     assert "CÓDIGO DEL MODELO" not in m._marcar_cuerpos_del_llm(_txt, _lit, "x")
 
 
-def test_body_to_pointer_sin_simbolos_tambien_marca():
-    """`_body_to_pointer` salia en `if not literales` antes de marcar nada."""
+def test_body_to_pointer_without_symbols_also_flags():
+    """`_body_to_pointer` returned early in `if not literales` before flagging anything."""
     _txt = "```html\n<!-- ... -->\n<div v-if=\"loading\">\n</div>\n```"
     assert "CÓDIGO DEL MODELO" in m._body_to_pointer(_txt, {}, "x", contexto="<p>otro</p>")
 
 
-def test_las_lineas_de_ubicacion_del_modelo_no_cuentan():
+def test_the_model_location_lines_do_not_count():
     for _l in ("// a/b.ts:36", "// resources/js/X.vue (Line 296)", "<!-- X.vue (Line 1) -->",
                "# FILE: a.py (Line 3-9)", "// a.ts:3-9"):
         assert m._RE_LINEA_UBICACION.match(_l), _l
-    # un comentario de verdad SI cuenta: si no esta en el fichero, es inventado
+    # a real comment DOES count: if it is not in the file, it is invented
     assert not m._RE_LINEA_UBICACION.match("<!-- billing / invoiced-to -->")
     _ctx = "export default {\n    props: { a: Object },\n};"
     _txt = "```js\n// src/X.vue (Line 296)\nexport default {\n    props: { a: Object },\n};\n```"
     assert "CÓDIGO DEL MODELO" not in m._marcar_cuerpos_del_llm(_txt, {}, "x", contexto=_ctx)
 
 
-# ============================ SQL: la forma, no la palabra · Supabase (.114)
+# ============================ SQL: the shape, not the word · Supabase (.114)
 
 def _db(src, lang="typescript", path="src/x.ts"):
     return ip.extract_all_chunks(path, src, lang)["db_impact"]
 
 
-def test_un_mensaje_de_error_no_es_sql():
-    """PYAPP: `update football_prediction: ${upErr.message}` salia como
-    DB_IMPACT con tabla, en el bloque que se presenta como literal."""
+def test_an_error_message_is_not_sql():
+    """PYAPP: `update football_prediction: ${upErr.message}` came out as
+    DB_IMPACT with a table, in the block presented as literal."""
     _src = ("import pg from 'pg'\nclass S {\n  async f() {\n"
             "    throw new Error(`update football_prediction: ${e.message}`)\n  }\n}\n")
     assert _db(_src) == []
 
 
-def test_texto_de_ayuda_no_es_sql():
+def test_help_text_is_not_sql():
     _src = ("import pg from 'pg'\nfunction reg(p) {\n"
             "  p.command('x').description('Update current auth profile')\n"
             "  p.command('y').description('Select the backend from the list')\n}\n")
     assert _db(_src) == []
 
 
-def test_on_conflict_do_update_set_no_es_una_tabla():
+def test_on_conflict_do_update_set_is_not_a_table():
     _src = ("import pg from 'pg'\nfunction set(k, v) {\n  db.prepare(`INSERT INTO settings (key, value) "
             "VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run(k, v)\n}\n")
     _d = _db(_src)
     assert len(_d) == 1 and "tables=[settings]" in _d[0] and "SET" not in _d[0].split("tables=")[1][:12]
 
 
-def test_el_sql_real_sigue_saliendo_y_las_columnas_del_set():
+def test_real_sql_still_comes_out_and_so_do_the_set_columns():
     _src = ("import pg from 'pg'\nfunction mover(id) {\n  db.prepare(`UPDATE jobs SET location_kind = 'remote', "
             "home_country = NULL WHERE id = ?`).run(id)\n}\n")
     _d = _db(_src)
     assert "tables=[jobs]" in _d[0] and "columns=[location_kind, home_country]" in _d[0]
 
 
-def test_on_update_no_action_de_una_fk_no_es_un_update():
+def test_on_update_no_action_of_a_fk_is_not_an_update():
     _src = ("import pg from 'pg'\nasync function up(q) {\n  await q.query(`ALTER TABLE a ADD CONSTRAINT f "
             "FOREIGN KEY (b) REFERENCES b(id) ON DELETE CASCADE ON UPDATE NO ACTION`)\n}\n")
     assert not any("UPDATE" in x and "tables=[NO]" in x for x in _db(_src))
 
 
-def test_supabase_js_da_tabla_columnas_y_where():
-    """PYAPP: 381 metodos con tabla donde antes habia 19."""
+def test_supabase_js_gives_table_columns_and_where():
+    """PYAPP: 381 methods with a table where there used to be 19."""
     _src = ("class G {\n  async backfill(p, consensus) {\n"
             "    await this.supabase.db\n      .from('football_predictions')\n"
             "      .update({ star_level: this.starLevelFor(p, consensus.get(p.game_id)) })\n"
@@ -434,22 +435,22 @@ def test_supabase_python():
     assert any("tables=[games] columns=[elo] WHERE=[id = gid]" in x for x in _d), _d
 
 
-def test_un_filtro_anidado_no_se_pierde():
-    """Una condicion que desaparece hace creer que la lectura devuelve filas
-    que no devuelve."""
+def test_a_nested_filter_is_not_lost():
+    """A condition that disappears makes you believe the read returns rows it
+    does not return."""
     _acc = ip._supabase_accesos(".from('p').select('*').eq('x', f(a, g(b))).gte('d', since)")
     assert _acc == [("select", "p", [], ["x = f(a, g(b))", "d >= since"])]
 
 
-def test_los_comentarios_no_son_fields_de_interfaz():
+def test_comments_are_not_interface_fields():
     """PYAPP api/jornada.ts: `Deporte { ...; * vive aquí: la manda el store ...}`."""
     assert ip._fields_de_interfaz(
         "interface A {\n  /** El logo.\n   * Nota: opcional */\n  logo?: string; // url: absoluta\n"
         "  url: 'http://x';\n}") == ["logo?: string", "url: 'http://x'"]
 
 
-def test_un_path_con_corchetes_no_se_queda_pegado_a_la_firma():
-    """Rutas de Next/Vercel: `api/og/[slug].ts` dejaba `in [slug].ts [api/og/[slug].ts]`."""
+def test_a_path_with_brackets_does_not_stick_to_the_signature():
+    """Next/Vercel routes: `api/og/[slug].ts` left `in [slug].ts [api/og/[slug].ts]`."""
     _rows = [{"path": "api/og/[slug].ts",
               "text": "CONTRACT: Method handler(req: Request) -> Promise<Response> in [slug].ts [api/og/[slug].ts]"},
              {"path": "src/a.ts", "text": "CONTRACT: Method findAll(x: Tag[]) -> Tag[] in a.ts [src/a.ts]"}]
@@ -458,14 +459,14 @@ def test_un_path_con_corchetes_no_se_queda_pegado_a_la_firma():
                    "src/a.ts": ["findAll(x: Tag[]) -> Tag[]"]}
 
 
-def test_columnas_armadas_en_runtime_no_se_inventan():
+def test_columns_built_at_runtime_are_not_invented():
     _src = ('import psycopg2\ndef insert_sql(cols):\n'
             '    return f"insert into predictions ({\', \'.join(cols)}) values (%s)"\n')
     _d = _db(_src, "python", "w/p.py")
     assert _d and "tables=[predictions]" in _d[0] and "columns=" not in _d[0], _d
 
 
-def test_marca_de_codigo_no_salta_si_el_fence_esta_en_otro_bloque_literal():
+def test_code_flag_does_not_fire_if_the_fence_is_in_another_literal_block():
     _txt = ("### 📦 SNIPPETS\n```ts\nfunction f(a) {\n  return a\n}\n```\n\n"
             "### 🧩 CUERPOS DE LOS FICHEROS DE LA MATRIZ (literal del índice)\n"
             "`a.ts:1`\n```\nfunction f(a) {\n  return a\n}\n```\n")
@@ -473,18 +474,18 @@ def test_marca_de_codigo_no_salta_si_el_fence_esta_en_otro_bloque_literal():
     assert "CÓDIGO DEL MODELO" not in _out
 
 
-# ========================= RPC, funciones SQL y el bloque de esquema (.115)
+# ========================= RPC, SQL functions and the schema block (.115)
 
-def test_supabase_rpc_deja_rastro():
-    """`consensusFor` llama a una funcion de Postgres: sin esto no dejaba rastro
-    de BD y el summarizer se invento un SELECT."""
+def test_supabase_rpc_leaves_a_trace():
+    """`consensusFor` calls a Postgres function: without this it left no DB
+    trace and the summarizer invented a SELECT."""
     _src = ("class S {\n  async consensusFor(ids) {\n"
             "    const { data } = await this.supabase.db.rpc('football_community_consensus', { game_ids: ids })\n"
             "    return data\n  }\n}\n")
     assert any("consensusFor ops=[RPC] rpc=[football_community_consensus]" in x for x in _db(_src)), _db(_src)
 
 
-def test_funcion_sql_con_firma_retorno_y_tablas_sin_ctes():
+def test_sql_function_with_signature_return_and_tables_without_ctes():
     _sql = ("create or replace function public.consenso(game_ids uuid[])\n"
             "returns table (game_id uuid, votes integer)\nlanguage sql stable as $$\n"
             "  with pick_rows as (select * from public.tg_picks p join tg_events e on e.id = p.event_id),\n"
@@ -497,14 +498,14 @@ def test_funcion_sql_con_firma_retorno_y_tablas_sin_ctes():
     assert "reads=[tg_picks, tg_events]" in _f[0], _f[0]
 
 
-def test_escritura_con_esquema_publico_casa():
-    """`public.tg_picks`: la tabla se leia como `public` y no casaba nunca."""
+def test_write_with_public_schema_matches():
+    """`public.tg_picks`: the table was read as `public` and never matched."""
     assert ip._sql_writes("insert into public.tg_picks (a) values (1)") == [("insert into", "tg_picks")]
     assert ip._sql_writes("update public.games set x = 1") == [("update", "games")]
 
 
-def test_la_sentencia_sql_no_se_sale_de_su_cadena():
-    """f-string de Python: antes salia `values") rows = [ f" (`."""
+def test_the_sql_statement_does_not_escape_its_string():
+    """Python f-string: before it came out as `values") rows = [ f" (`."""
     _src = ('import psycopg2\ndef main():\n'
             '    print("insert into elo (team, rating) values")\n'
             '    rows = [ f"  ({t}, {r})" for t, r in x ]\n'
@@ -513,28 +514,28 @@ def test_la_sentencia_sql_no_se_sale_de_su_cadena():
     assert _d and "SQL=[insert into elo (team, rating) values | update games set elo_applied_at = now()]" in _d[0], _d
 
 
-def test_not_is_se_escribe_is_not():
+def test_not_is_is_written_is_not():
     _acc = ip._supabase_accesos(".from('p').select('*').not('graded_at', 'is', null).not('x', 'in', '(1,2)')")
     assert _acc[0][3] == ["graded_at IS NOT null", "x NOT IN '(1,2)'"], _acc
 
 
-def test_el_bloque_de_esquema_ordena_por_la_consulta():
-    """PYAPP: la lectura de gradePending se quedaba fuera, detras de las de
-    los workers Python, porque el orden era el de la base de datos."""
+def test_the_schema_block_sorts_by_the_query():
+    """PYAPP: the gradePending read was left out, behind the Python workers'
+    reads, because the order was the database's order."""
     _k = m._relevancia_por_consulta("tables written and read by gradePending in football grading")
     _ls = ["DB_READ: _btts_capture ops=[SELECT] tables=[nation_aliases]",
            "DB_READ: gradePending ops=[SELECT] tables=[football_predictions]",
            "DB_READ: fetchMatchups ops=[SELECT] tables=[football_games]"]
     assert sorted(_ls, key=_k)[0].startswith("DB_READ: gradePending")
-    # "tables"/"read" son de la pregunta, no del dominio: no puntuan
+    # "tables"/"read" come from the question, not the domain: they do not score
     assert _k("DB_READ: x ops=[SELECT] tables=[t]") == (0,)
 
 
-# ===================== parametros de JavaScript y la firma nativa de PHP (.116)
+# ===================== JavaScript parameters and PHP's native signature (.116)
 
-def test_javascript_publica_sus_parametros():
-    """clinic-app, budget-app, js-app: 893 de 894 metodos JS sin parametros.
-    La gramatica de JS no tiene `required_parameter`."""
+def test_javascript_publishes_its_parameters():
+    """clinic-app, budget-app, js-app: 893 of 894 JS methods without parameters.
+    The JS grammar has no `required_parameter`."""
     _c = _contratos("s/paymentDraft.js",
                     "export const s = { totalPayment(state) { return 1 }, "
                     "init(invoice, opts = {}, ...rest) {} }\n", "javascript")
@@ -542,19 +543,19 @@ def test_javascript_publica_sus_parametros():
     assert any("init(invoice, opts = {}, ...rest)" in x for x in _c), _c
 
 
-def test_javascript_desestructuracion_publica_la_clave():
+def test_javascript_destructuring_publishes_the_key():
     _c = _contratos("a.js", "function f({ id: userId, name }, [a, b]) {}\n", "javascript")
     assert "f({ id, name }, [ a, b ])" in _c[0], _c
 
 
-def test_typescript_publica_opcional_y_defecto():
+def test_typescript_publishes_optional_and_default():
     _c = _contratos("a.ts", "function f(a: number, opts: Opts = {}, b?: string): void {}\n", "typescript")
     assert "f(a: number, opts: Opts = {}, b?: string) -> void" in _c[0], _c
 
 
-def test_php_firma_nativa_con_defecto():
-    """`rules($id: int)` publicaba como obligatorio un parametro opcional, y la
-    notacion hibrida disparaba FIRMA INCOMPLETA en cada metodo PHP con tipos."""
+def test_php_native_signature_with_default():
+    """`rules($id: int)` published an optional parameter as required, and the
+    hybrid notation triggered INCOMPLETE SIGNATURE on every typed PHP method."""
     _src = ("<?php\nclass Invoice {\n  public static function rules(int $id = null) {}\n"
             "  public function scopeFilter($query, array $filters): void {}\n"
             "  public function __construct(private readonly Repo $repo, ...$extra) {}\n}\n")
@@ -564,10 +565,10 @@ def test_php_firma_nativa_con_defecto():
     assert any("__construct(private readonly Repo $repo, ...$extra)" in x for x in _c), _c
 
 
-def test_migracion_laravel_down_no_es_esquema_y_up_dice_lo_que_quita():
-    """clinic-app: el indice publicaba `down ... columns=[payer_id]` y
-    `up ... columns=[payable]`, cuando el up() BORRA payer_id y crea
-    payable_id + payable_type. El agente concluia lo contrario."""
+def test_laravel_migration_down_is_not_schema_and_up_says_what_it_removes():
+    """clinic-app: the index published `down ... columns=[payer_id]` and
+    `up ... columns=[payable]`, when up() DROPS payer_id and creates
+    payable_id + payable_type. The agent concluded the opposite."""
     _src = ("<?php\nclass AddPayableFieldsToPayments extends Migration {\n"
             "  public function up() {\n    Schema::table('payments', function (Blueprint $table) {\n"
             "      $table->dropForeign(['payer_id']);\n      $table->dropColumn('payer_id');\n"
@@ -582,7 +583,7 @@ def test_migracion_laravel_down_no_es_esquema_y_up_dice_lo_que_quita():
     assert "renamed=[notes -> memo]" in _up
 
 
-def test_migracion_laravel_columnas_implicitas():
+def test_laravel_migration_implicit_columns():
     _src = ("<?php\nclass CreatePayments extends Migration {\n  public function up() {\n"
             "    Schema::create('payments', function (Blueprint $table) {\n"
             "      $table->id();\n      $table->char('code', 3);\n      $table->timestamps();\n"
@@ -592,8 +593,8 @@ def test_migracion_laravel_columnas_implicitas():
         all(c in _d[0] for c in ("id", "code", "created_at", "updated_at", "deleted_at")), _d
 
 
-def test_el_rollback_de_una_migracion_typeorm_no_es_esquema():
-    """orders: `down ops=[DELETE] tables=[fantasy_scoring_rule]` en el bloque literal."""
+def test_the_rollback_of_a_typeorm_migration_is_not_schema():
+    """orders: `down ops=[DELETE] tables=[fantasy_scoring_rule]` in the literal block."""
     _src = ("import { MigrationInterface, QueryRunner } from 'typeorm';\n"
             "export class Seed implements MigrationInterface {\n"
             "  public async up(q: QueryRunner): Promise<void> {\n"

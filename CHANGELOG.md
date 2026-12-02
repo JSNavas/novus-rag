@@ -201,6 +201,25 @@ All notable changes to this project are documented here. The format follows
 - A body the rescue found but the budget left out is no longer announced as `NO INDEXADO`: it says
   `CUERPO OMITIDO POR PRESUPUESTO` with the file, the line and the query that retrieves it.
 
+## [11.9.202] — 2026-12-02
+
+- Arrow-function consts (`const x = (...) => ...`) and function expressions now get their own code
+  chunk, so `body of x` works. The graph already listed them; only the index body was missing.
+- Body rescue looks symbols up by name instead of `name(`, so a `const` declaration with `= (` is
+  found. Measured: `body of esPropia` went from `CUERPO NO INDEXADO` to the literal body.
+- Engram seeds: matching project-memory tasks/decisions contribute their title and existing files as
+  retrieval seeds (D5 of the incident report).
+- Triage is explicit (`candidates/limit/used/dropped/reason`) and `search_novus_knowledge` accepts
+  `candidates` / `depth="deep"` to widen the pool; `analyze_feature` adds a compact per-subquery
+  trace (D4/D6).
+- Latency: `llm.py` referenced `urllib.err` in the OpenCode path and every call failed before the
+  API; an indentation regression left `stale_badge` undefined for single search with no trace; the
+  summarizer no longer repeats an identical call after an empty retry, and rescue lookups run
+  concurrently. Measured on SonarAutomation: search 85 s → 9–35 s, `analyze_feature` 153 s → 81–95 s.
+- `index_project.py`, `novus_cli.py`, `novus_rules.py` and `task_resolver.py` code translated to
+  English (comments, docstrings, internal identifiers); index output, prompts and i18n keys stay as
+  they were.
+
 ## [1.0.0] — Planned
 
 First public release.

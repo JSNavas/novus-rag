@@ -128,7 +128,7 @@ def test_project_role_summary_and_unindexed_upstream_are_explicit():
         impact,
         {"admin-frontend", "api-gateway"},
     ) == ["ms-admin-user-dashboard", "ms-admin-user-manage"]
-    # Sin datos escritos a mano del propietario: el rol no inventa arquitectura.
+    # No hand-written owner data: the role does not invent architecture.
     orders = _implementation_project_role("orders-api", "orders-cache-api")
     assert "hexagonal" not in orders.lower() and "propietario" not in orders.lower()
 
@@ -163,8 +163,8 @@ def test_multi_project_summary_distinguishes_no_edge_from_confirmed_edge():
     assert "conexión http indexada" in connected.lower()
 
 
-def test_sin_relaciones_estaticas_del_propietario():
-    # Las relaciones de producto las dice el usuario al agente; el RAG no las guarda.
+def test_without_static_owner_relationships():
+    # Product relationships are stated by the user to the agent; the RAG does not store them.
     projects = ["admin-monolith", "admin-frontend"]
     assert _owner_project_relationships(projects) == []
     summary = _cross_project_relationship_summary(projects, 0)

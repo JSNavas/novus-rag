@@ -17,145 +17,145 @@ import novus_mcp
 
 
 @pytest.fixture(autouse=True)
-def _aislado(monkeypatch):
-    """Sin memoria real, sin variante (LLM) y sin diff real: cada test decide."""
-    async def _sin_memoria(*a, **k):
+def _isolated(monkeypatch):
+    """No real memory, no variant (LLM) and no real diff: each test decides."""
+    async def _no_memory(*a, **k):
         return ""
 
-    async def _sin_variante(*a, **k):
+    async def _no_variant(*a, **k):
         return None
 
-    monkeypatch.setattr(novus_mcp, "_memoria_de_tarea", _sin_memoria)
-    monkeypatch.setattr(novus_cli, "_rephrase", _sin_variante)
+    monkeypatch.setattr(novus_mcp, "_memoria_de_tarea", _no_memory)
+    monkeypatch.setattr(novus_cli, "_rephrase", _no_variant)
     monkeypatch.setattr(novus_cli, "_git_diff_inflight", lambda *a, **k: "")
 
 
-def test_ask_cadena_muerta_falla_al_instante(monkeypatch, capsys):
-    async def _muerto():
+def test_ask_with_dead_chain_fails_instantly(monkeypatch, capsys):
+    async def _dead():
         raise llm.LLMUnavailableError("quota used up")
 
-    monkeypatch.setattr(llm, "preflight", _muerto)
+    monkeypatch.setattr(llm, "preflight", _dead)
     rc = novus_cli.cmd_ask(types.SimpleNamespace(task="de que trata", projects=""))
     assert rc == 1
     assert "No model available" in capsys.readouterr().err
 
 
-def _tabla_falsa(filas):
-    class _Busqueda:
+def _fake_table(rows):
+    class _Search:
         def __init__(self, v): self._v = v
         def where(self, _): return self
         def limit(self, _): return self
         def list_to(self): return self._v
-        to_list = list_to   # el nombre REAL de la API de LanceDB que llama el SUT
-    class _Tabla:
-        def search(self, _vec): return _Busqueda(filas)
-    return _Tabla()
+        to_list = list_to   # the REAL LanceDB API name the SUT calls
+    class _Table:
+        def search(self, _vec): return _Search(rows)
+    return _Table()
 
 
-def _capturar(monkeypatch):
-    captura = {}
+def _capture(monkeypatch):
+    captured = {}
 
     async def _complete(prompt, system=None, **k):
-        captura["prompt"] = prompt
-        captura["system"] = system or ""
+        captured["prompt"] = prompt
+        captured["system"] = system or ""
         return llm.Completion("respuesta", "stop", 10)
 
     monkeypatch.setattr(llm, "complete", _complete)
-    return captura
+    return captured
 
 
-def _emb_vacia():
+def _empty_emb():
     async def _emb(_q): return ([0.0] * 8, True)
     return _emb
 
 
-def test_el_contexto_deduplica_ficheros_y_acota(monkeypatch):
-    filas = [{"path": f"a{i}.py", "text": f"x{i}" * 300, "_distance": 0.1 + i / 10} for i in range(3)]
-    filas += [{"path": "rep.py", "text": "chunk1", "_distance": 0.05},
-              {"path": "rep.py", "text": "chunk2", "_distance": 0.06},
-              {"path": "rep.py", "text": "chunk3", "_distance": 0.07}]
-    monkeypatch.setattr(novus_mcp, "get_embedding_async", _emb_vacia())
-    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _tabla_falsa(filas))
-    captura = _capturar(monkeypatch)
-    salida = asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
-    assert salida == "respuesta"
-    assert captura["prompt"].count("### `rep.py`") == 3      # cap 4/fichero: los 3 caben
-    assert "### `a0.py`" in captura["prompt"]                 # los demas entran
-    assert "SAME LANGUAGE" in captura["system"]               # el idioma lo manda la pregunta
+def test_context_dedups_files_and_caps_size(monkeypatch):
+    rows = [{"path": f"a{i}.py", "text": f"x{i}" * 300, "_distance": 0.1 + i / 10} for i in range(3)]
+    rows += [{"path": "rep.py", "text": "chunk1", "_distance": 0.05},
+             {"path": "rep.py", "text": "chunk2", "_distance": 0.06},
+             {"path": "rep.py", "text": "chunk3", "_distance": 0.07}]
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table(rows))
+    captured = _capture(monkeypatch)
+    output = asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    assert output == "respuesta"
+    assert captured["prompt"].count("### `rep.py`") == 3      # cap 4/file: all 3 fit
+    assert "### `a0.py`" in captured["prompt"]                # the rest get in
+    assert "SAME LANGUAGE" in captured["system"]              # the question sets the language
 
 
-def test_la_memoria_del_proyecto_entra_en_el_prompt(monkeypatch):
-    async def _memoria(*a, **k):
+def test_project_memory_goes_into_the_prompt(monkeypatch):
+    async def _memory(*a, **k):
         return "DECISION #2292: el tren privado no publica"
 
-    monkeypatch.setattr(novus_mcp, "_memoria_de_tarea", _memoria)
-    monkeypatch.setattr(novus_mcp, "get_embedding_async", _emb_vacia())
-    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _tabla_falsa([]))
-    captura = _capturar(monkeypatch)
+    monkeypatch.setattr(novus_mcp, "_memoria_de_tarea", _memory)
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
+    captured = _capture(monkeypatch)
     asyncio.run(novus_cli._answer_question("por que el privado no publica", ["NOVUS-STACK"]))
-    assert "MEMORIA DEL PROYECTO" in captura["prompt"]
-    assert "DECISION #2292" in captura["prompt"]
-    assert "WHY a decision" in captura["system"]
+    assert "MEMORIA DEL PROYECTO" in captured["prompt"]
+    assert "DECISION #2292" in captured["prompt"]
+    assert "WHY a decision" in captured["system"]
 
 
-def test_el_diff_sin_commitear_entra_en_el_prompt(monkeypatch):
+def test_uncommitted_diff_goes_into_the_prompt(monkeypatch):
     monkeypatch.setattr(novus_cli, "_git_diff_inflight", lambda *a, **k: "diff --git a/x.py b/x.py")
-    monkeypatch.setattr(novus_mcp, "get_embedding_async", _emb_vacia())
-    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _tabla_falsa([]))
-    captura = _capturar(monkeypatch)
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
+    captured = _capture(monkeypatch)
     asyncio.run(novus_cli._answer_question("que estoy cambiando", ["AuraTagger"]))
-    assert "CAMBIOS SIN COMMITEAR" in captura["prompt"]
-    assert "diff --git a/x.py b/x.py" in captura["prompt"]
-    assert "work in progress" in captura["system"]
+    assert "CAMBIOS SIN COMMITEAR" in captured["prompt"]
+    assert "diff --git a/x.py b/x.py" in captured["prompt"]
+    assert "work in progress" in captured["system"]
 
 
-def test_la_variante_reformulada_hace_segunda_busqueda(monkeypatch):
-    busquedas = []
+def test_rephrased_variant_triggers_a_second_search(monkeypatch):
+    searches = []
 
-    class _Tabla:
+    class _Table:
         def search(self, emb):
-            busquedas.append(list(emb))
-            return _tabla_falsa([]).search(emb)
+            searches.append(list(emb))
+            return _fake_table([]).search(emb)
 
-    async def _variante(_q): return "variante tecnica de la pregunta"
-    monkeypatch.setattr(novus_cli, "_rephrase", _variante)
-    monkeypatch.setattr(novus_mcp, "get_embedding_async", _emb_vacia())
-    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _Tabla())
-    _capturar(monkeypatch)
+    async def _variant(_q): return "variante tecnica de la pregunta"
+    monkeypatch.setattr(novus_cli, "_rephrase", _variant)
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _Table())
+    _capture(monkeypatch)
     asyncio.run(novus_cli._answer_question("pregunta vaga", ["AuraTagger"]))
-    assert len(busquedas) == 2        # original + variante
+    assert len(searches) == 2        # original + variant
 
 
-def test_sin_variante_una_sola_busqueda(monkeypatch):
-    busquedas = []
+def test_without_variant_only_one_search(monkeypatch):
+    searches = []
 
-    class _Tabla:
+    class _Table:
         def search(self, emb):
-            busquedas.append(1)
-            return _tabla_falsa([]).search(emb)
+            searches.append(1)
+            return _fake_table([]).search(emb)
 
-    monkeypatch.setattr(novus_mcp, "get_embedding_async", _emb_vacia())
-    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _Tabla())
-    _capturar(monkeypatch)
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _Table())
+    _capture(monkeypatch)
     asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
-    assert len(busquedas) == 1
+    assert len(searches) == 1
 
 
-def test_rephrase_falla_y_devuelve_none(monkeypatch):
-    async def _roto(*a, **k):
+def test_rephrase_failure_returns_none(monkeypatch):
+    async def _broken(*a, **k):
         raise llm.LLMUnavailableError("down")
 
-    monkeypatch.setattr(llm, "complete", _roto)
+    monkeypatch.setattr(llm, "complete", _broken)
     assert asyncio.run(novus_cli._rephrase("pregunta")) is None
 
 
-def test_respuesta_vacia_es_cadena_no_disponible(monkeypatch):
-    monkeypatch.setattr(novus_mcp, "get_embedding_async", _emb_vacia())
-    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _tabla_falsa([]))
+def test_empty_answer_is_not_available_string(monkeypatch):
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
 
-    async def _vacia(*a, **k):
+    async def _empty(*a, **k):
         return llm.Completion("", "stop", 0)
 
-    monkeypatch.setattr(llm, "complete", _vacia)
+    monkeypatch.setattr(llm, "complete", _empty)
     with pytest.raises(llm.LLMUnavailableError):
         asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))

@@ -71,6 +71,54 @@ def test_vacio_dos_veces_cae_en_resumen_extractivo(monkeypatch):
     assert "Contexto reducido a los primeros 3 chunks" in llamadas[-1]
 
 
+def test_retry_result_is_reused_without_a_third_call(monkeypatch):
+    """An empty first call is retried once; that text is final.
+
+    The cut-by-budget retry used to recompute the budget from the intent's
+    initial `max_tokens` and repeat the same call, spending ~40 s to get the
+    same truncated text. If the empty retry already answered, it is reused.
+    """
+    llamadas = []
+    _texto = "## SNIPPETS\n" + ("linea\n" * 40)
+
+    async def fake_complete(prompt, **kw):
+        llamadas.append(kw.get("max_tokens"))
+        if len(llamadas) == 1:
+            return _llm.Completion("", "length", 12000)
+        return _llm.Completion(_texto, "length", 12000)
+
+    monkeypatch.setattr(M.llm, "complete", fake_complete)
+    out = asyncio.run(M.summarize_with_api_async(
+        "propagación de pistas nuevas", _CTX, intent="code"))
+
+    assert len(llamadas) == 2, llamadas
+    assert _texto in out
+    assert "RESPUESTA CORTADA POR PRESUPUESTO" in out
+
+
+def test_large_empty_context_retries_with_reduced_context(monkeypatch):
+    """>6 chunks: the full-context retry came back empty, so skip it."""
+    chunks = "\n".join(
+        f"--- [CODE] PROYECTO: proj | ARCHIVO: f{i}.ts ---\n"
+        f"FILE: src/f{i}.ts (Line {i + 1})\nfunction f{i}() {{ return {i}; }}\n"
+        for i in range(12))
+    llamadas = []
+
+    async def fake_complete(prompt, **kw):
+        llamadas.append((kw.get("max_tokens"), prompt))
+        if len(llamadas) == 1:
+            return _llm.Completion("", "length", 8000)
+        return _llm.Completion("## SNIPPETS\nok", "stop", 10)
+
+    monkeypatch.setattr(M.llm, "complete", fake_complete)
+    out = asyncio.run(M.summarize_with_api_async(
+        "propagación de pistas nuevas", chunks, intent="code"))
+
+    assert len(llamadas) == 2, llamadas
+    assert "Contexto reducido a los primeros 3 chunks" in llamadas[1][1]
+    assert "ok" in out
+
+
 def test_sin_chunks_si_es_no_data(monkeypatch):
     async def fake_complete(prompt, **_kw):
         return _llm.Completion("", "length", 12000)
@@ -122,6 +170,7 @@ def _instalar_mocks(monkeypatch):
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(M, "_memoria_de_tarea", lambda *a, **k: _as_awaitable(""))
+    monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _as_awaitable(([], [])))
 
 
 def _as_awaitable(value):

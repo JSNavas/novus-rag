@@ -1,26 +1,26 @@
-"""Configuración única de NOVUS RAG.
+"""Single source of configuration for NOVUS RAG.
 
-Una sola fuente para rutas y opciones, para que nada del código dependa de la máquina de nadie y
-para que una base compartida, otro transporte o varios workspaces sean cambiar valores de
-configuración, no refactorizar el motor.
+One source for paths and options, so that nothing in the code depends on anyone's machine and so
+that a shared base, another transport or several workspaces are a matter of changing configuration
+values, not refactoring the engine.
 
-Precedencia (de más a menos fuerte):
-    variables de entorno  >  .novus-rag.toml del proyecto  >  ~/.novus-rag/workspaces/<ws>.toml  >
-    ~/.novus-rag/config.toml  >  valores por defecto
+Precedence (from strongest to weakest):
+    environment variables  >  project .novus-rag.toml  >  ~/.novus-rag/workspaces/<ws>.toml  >
+    ~/.novus-rag/config.toml  >  defaults
 
-Las variables `NOVUS_*` históricas siguen funcionando igual (NOVUS_RAG_DB, NOVUS_RAG_HASHES,
-NOVUS_EMBED_MODEL...): el fichero de configuración es opcional.
+The historical `NOVUS_*` variables keep working the same way (NOVUS_RAG_DB, NOVUS_RAG_HASHES,
+NOVUS_EMBED_MODEL...): the configuration file is optional.
 
-Ejemplo de ~/.novus-rag/config.toml:
+Example of ~/.novus-rag/config.toml:
 
     [storage]
     uri = "file://~/.novus_rag_db"
     [mcp]
     transport = "stdio"
     [workspace]
-    name = "default"                      # un workspace por empresa/producto
+    name = "default"                      # one workspace per company/product
     [output]
-    language = "es"                       # "es" | "en"
+    language = "en"                       # "es" | "en"
 """
 from __future__ import annotations
 
@@ -33,46 +33,46 @@ except ModuleNotFoundError:  # pragma: no cover
     _toml = None
 
 def _user_dir() -> str:
-    """El directorio del usuario: ~/.novus-rag (el nombre del producto). Hereda, migrada,
-    la instalación anterior en ~/.novus: mismo contenido, mismo modo, un solo rename."""
+    """The user's directory: ~/.novus-rag (the product name). It inherits, migrated, the previous
+    installation in ~/.novus: same content, same mode, a single rename."""
     if os.environ.get("NOVUS_HOME"):
         return os.path.expanduser(os.environ["NOVUS_HOME"])
-    nuevo, viejo = os.path.expanduser("~/.novus-rag"), os.path.expanduser("~/.novus")
-    if not os.path.isdir(viejo):
-        return nuevo
-    if os.path.isdir(nuevo) and (os.path.exists(os.path.join(nuevo, "config.toml"))
-                                 or os.path.exists(os.path.join(nuevo, ".env"))):
-        return nuevo           # ya migrado y con contenido propio
+    new, old = os.path.expanduser("~/.novus-rag"), os.path.expanduser("~/.novus")
+    if not os.path.isdir(old):
+        return new
+    if os.path.isdir(new) and (os.path.exists(os.path.join(new, "config.toml"))
+                               or os.path.exists(os.path.join(new, ".env"))):
+        return new             # already migrated and with content of its own
     try:
-        if os.path.isdir(nuevo):
+        if os.path.isdir(new):
             import shutil
-            for item in os.listdir(viejo):          # el nuevo existe pero está vacío (relicario):
-                shutil.move(os.path.join(viejo, item), os.path.join(nuevo, item))
-            os.rmdir(viejo)
+            for item in os.listdir(old):            # the new one exists but is empty (leftover):
+                shutil.move(os.path.join(old, item), os.path.join(new, item))
+            os.rmdir(old)
         else:
-            os.rename(viejo, nuevo)                 # atómico: conserva claves, modo 600 y todo
-        return nuevo
+            os.rename(old, new)                     # atomic: keeps keys, mode 600 and everything
+        return new
     except OSError:
-        return viejo                # otro proceso ganó la carrera o no se pudo: se lee el viejo
+        return old                 # another process won the race or it failed: read the old one
 
 
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 USER_DIR = _user_dir()
 USER_CONFIG = os.path.join(USER_DIR, "config.toml")
 PROJECT_CONFIG_NAME = ".novus-rag.toml"
-PROJECT_CONFIG_LEGACY = ".novus.toml"   # nombre anterior en los proyectos: se sigue leyendo
+PROJECT_CONFIG_LEGACY = ".novus.toml"   # previous name in projects: still read
 
 DEFAULTS = {
     "storage": {"uri": "file://~/.novus_rag_db"},
-    # P10-B — timeout de búsqueda: 90s era la calibración original; la ruta
-    # más lenta del summarizer necesita más margen. Env/config siguen mandando.
+    # P10-B — search timeout: 90s was the original calibration; the slowest
+    # summarizer path needs more room. Env/config still win.
     "mcp": {"transport": "stdio", "host": "127.0.0.1", "port": 8765,
             "query_timeout": 180},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
-    # Perfil por defecto (docs/README/INSTALL): OpenCode con hy4-flash —beam-free
-    # fue deprecado por el proveedor— y nomic local en Ollama. OpenRouter/base_url sigue
-    # siendo opción del wizard.
+    # Default profile (docs/README/INSTALL): OpenCode with hy4-flash —beam-free
+    # was deprecated by the provider— and local nomic on Ollama. OpenRouter/base_url stays
+    # as an option of the wizard.
     "embeddings": {"model": "nomic-embed-text",
                    "base_url": "http://localhost:11434/v1", "dim": 768},
     "llm": {"provider": "opencode", "model": "opencode_go/hy4-flash",
@@ -81,21 +81,25 @@ DEFAULTS = {
 }
 
 
-def _leer_toml(ruta: str) -> dict:
-    if not _toml or not os.path.isfile(ruta):
+def _leer_toml(path: str) -> dict:
+    """Read a TOML file ({} when it is missing or unreadable).
+
+    NOTE: the name is kept in Spanish because test/test_novus_setup.py calls it.
+    """
+    if not _toml or not os.path.isfile(path):
         return {}
     try:
-        with open(ruta, "rb") as f:
+        with open(path, "rb") as f:
             return _toml.load(f)
     except (OSError, ValueError, TypeError):
         return {}
 
 
-def _mezclar(base: dict, encima: dict) -> dict:
+def _merge(base: dict, on_top: dict) -> dict:
     out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in base.items()}
-    for k, v in (encima or {}).items():
+    for k, v in (on_top or {}).items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _mezclar(out[k], v)
+            out[k] = _merge(out[k], v)
         else:
             out[k] = v
     return out
@@ -104,36 +108,44 @@ def _mezclar(base: dict, encima: dict) -> dict:
 WORKSPACES_DIR = os.path.join(USER_DIR, "workspaces")
 
 
-def capas(proyecto_dir: str | None = None) -> list[tuple[str, dict]]:
-    """Las capas de configuración en orden de menos a más fuerte:
-    usuario (~/.novus-rag/config.toml) < workspace/empresa (~/.novus-rag/workspaces/<nombre>.toml)
-    < proyecto (.novus.toml)."""
-    usuario = _leer_toml(USER_CONFIG)
-    nombre = os.environ.get("NOVUS_WORKSPACE") or (usuario.get("workspace") or {}).get("name") or "default"
-    out = [("usuario", usuario),
-           ("workspace", _leer_toml(os.path.join(WORKSPACES_DIR, f"{nombre}.toml")))]
-    if proyecto_dir:
-        _pc = PROJECT_CONFIG_NAME if os.path.isfile(os.path.join(proyecto_dir, PROJECT_CONFIG_NAME)) else PROJECT_CONFIG_LEGACY
-        out.append(("proyecto", _leer_toml(os.path.join(proyecto_dir, _pc))))
+def layers(project_dir: str | None = None) -> list[tuple[str, dict]]:
+    """The configuration layers in order from weakest to strongest:
+    user (~/.novus-rag/config.toml) < workspace/company (~/.novus-rag/workspaces/<name>.toml)
+    < project (.novus.toml)."""
+    user = _leer_toml(USER_CONFIG)
+    name = os.environ.get("NOVUS_WORKSPACE") or (user.get("workspace") or {}).get("name") or "default"
+    out = [("user", user),
+           ("workspace", _leer_toml(os.path.join(WORKSPACES_DIR, f"{name}.toml")))]
+    if project_dir:
+        _pc = PROJECT_CONFIG_NAME if os.path.isfile(os.path.join(project_dir, PROJECT_CONFIG_NAME)) else PROJECT_CONFIG_LEGACY
+        out.append(("project", _leer_toml(os.path.join(project_dir, _pc))))
     return out
 
 
 @lru_cache(maxsize=8)
-def cargar(proyecto_dir: str | None = None) -> dict:
-    """Configuración efectiva: defaults < usuario < workspace < proyecto (el env, en cada getter)."""
+def cargar(project_dir: str | None = None) -> dict:
+    """Effective configuration: defaults < user < workspace < project (env, in each getter).
+
+    NOTE: the name is kept in Spanish because many modules and the tests call it.
+    """
     cfg = DEFAULTS
-    for _nombre, capa in capas(proyecto_dir):
-        cfg = _mezclar(cfg, capa)
+    for _name, layer in layers(project_dir):
+        cfg = _merge(cfg, layer)
     return cfg
 
 
-def valor(seccion: str, clave: str, env: str | None = None, proyecto_dir: str | None = None):
+def valor(section: str, key: str, env: str | None = None, proyecto_dir: str | None = None):
+    """One configuration value, with the environment winning when present.
+
+    NOTE: the name and the `proyecto_dir` argument are kept in Spanish because novus_cli.py and
+    the tests call them.
+    """
     if env and os.environ.get(env):
         return os.environ[env]
-    return cargar(proyecto_dir).get(seccion, {}).get(clave)
+    return cargar(proyecto_dir).get(section, {}).get(key)
 
 
-# ── Embeddings y almacenamiento ───────────────────────────────────────────────
+# ── Embeddings and storage ───────────────────────────────────────────────────
 def embed_model() -> str:
     return str(valor("embeddings", "model", "NOVUS_EMBED_MODEL") or "nomic-embed-text")
 
@@ -143,15 +155,15 @@ def embed_slug() -> str:
 
 
 def _by_embed(stem: str, ext: str = "") -> str:
-    """Cada modelo de embeddings tiene sus propios datos: cambiar de ruta nunca pisa los de otra.
-    El modelo histórico (text-embedding-3-small) conserva las rutas sin sufijo."""
+    """Every embeddings model has its own data: switching never overwrites another model's.
+    The historical model (text-embedding-3-small) keeps the paths with no suffix."""
     if embed_slug() == "text-embedding-3-small":
         return stem + ext
     return f"{stem}_{embed_slug()}{ext}"
 
 
 def storage_uri() -> str:
-    """URI de la base vectorial. Por defecto `file://...`."""
+    """URI of the vector base. `file://...` by default."""
     if os.environ.get("NOVUS_RAG_DB"):
         return "file://" + os.path.expanduser(os.environ["NOVUS_RAG_DB"])
     uri = str(valor("storage", "uri") or DEFAULTS["storage"]["uri"])
@@ -161,8 +173,8 @@ def storage_uri() -> str:
 
 
 def db_path() -> str:
-    """Ruta local de la base (lo que LanceDB recibe). Para URIs remotas devuelve la URI tal cual:
-    `lancedb.connect` acepta `s3://...`."""
+    """Local path of the base (what LanceDB receives). For remote URIs it returns the URI as is:
+    `lancedb.connect` accepts `s3://...`."""
     uri = storage_uri()
     return uri.removeprefix("file://")
 
@@ -173,9 +185,9 @@ def hashes_path() -> str:
     return os.path.expanduser(_by_embed("~/.novus_rag_hashes", ".json"))
 
 
-# ── Ejecución ────────────────────────────────────────────────────────────────
+# ── Execution ────────────────────────────────────────────────────────────────
 def python_exe() -> str:
-    """El intérprete con el que corre NOVUS (el del venv del usuario, sin rutas fijas)."""
+    """The interpreter NOVUS runs with (the user's venv one, with no fixed paths)."""
     import sys
     return os.environ.get("NOVUS_PYTHON") or sys.executable
 
@@ -184,40 +196,40 @@ def indexer_path() -> str:
     return os.path.join(REPO_DIR, "index_project.py")
 
 
-# ── Proveedores de LLM y embeddings desde el fichero ────
-# El motor sigue leyendo sus variables NOVUS_* de siempre; esto solo las rellena desde
-# config.toml cuando NO están en el entorno (el entorno siempre gana). Así elegir proveedor
-# es configuración, no código, y un proveedor nuevo es un adaptador en llm.py.
-_MAPA_ENTORNO = {
+# ── LLM and embeddings providers from the file ─────────────────────────────
+# The engine keeps reading its usual NOVUS_* variables; this only fills them from
+# config.toml when they are NOT in the environment (the environment always wins). That way choosing a
+# provider is configuration, not code, and a new provider is an adapter in llm.py.
+_ENV_MAP = {
     ("llm", "provider"): "NOVUS_LLM_PROVIDER",          # "opencode" (default, free) | "openrouter" | "endpoint" (base_url)
     ("llm", "model"): "NOVUS_LLM_MODEL",
     ("llm", "fallback_models"): "NOVUS_LLM_FALLBACK_MODELS",
-    ("llm", "base_url"): "NOVUS_LLM_BASE_URL",           # proxy Anthropic-compatible (ruta B)
+    ("llm", "base_url"): "NOVUS_LLM_BASE_URL",           # Anthropic-compatible proxy (path B)
     ("llm", "api"): "NOVUS_LLM_API",                     # "anthropic" (default) | "openai": what base_url speaks
     ("llm", "primary_timeout"): "NOVUS_LLM_PRIMARY_TIMEOUT",
     ("llm", "max_parallel"): "NOVUS_OPENCODE_MAX_PARALLEL",
     ("embeddings", "model"): "NOVUS_EMBED_MODEL",
-    ("embeddings", "base_url"): "NOVUS_EMBED_BASE_URL",  # p. ej. Ollama http://localhost:11434/v1
+    ("embeddings", "base_url"): "NOVUS_EMBED_BASE_URL",  # e.g. Ollama http://localhost:11434/v1
     ("embeddings", "dim"): "NOVUS_EMBED_DIM",
     ("mcp", "query_timeout"): "NOVUS_RAG_QUERY_TIMEOUT",
-    ("llm", "summarizer_model"): "NOVUS_SUMMARIZER_MODEL",   # solo ruta OpenRouter
+    ("llm", "summarizer_model"): "NOVUS_SUMMARIZER_MODEL",   # OpenRouter path only
 }
-# Las CLAVES nunca van en config.toml: viven en el entorno o en ~/.novus-rag/.env.
+# KEYS never go in config.toml: they live in the environment or in ~/.novus-rag/.env.
 
 
 ENV_FILE = os.path.join(USER_DIR, ".env")
-REPO_ENV_FILE = os.path.join(REPO_DIR, ".env")   # ubicación anterior: se sigue leyendo como respaldo
+REPO_ENV_FILE = os.path.join(REPO_DIR, ".env")   # previous location: still read as a fallback
 
 
-def read_env(ruta: str) -> dict[str, str]:
-    """`CLAVE=valor` por línea (admite `export` y comillas; ignora comentarios)."""
+def read_env(path: str) -> dict[str, str]:
+    """`KEY=value` per line (accepts `export` and quotes; ignores comments)."""
     out: dict[str, str] = {}
     try:
-        with open(ruta, encoding="utf-8") as f:
-            for linea in f:
-                linea = linea.strip()
-                if linea and not linea.startswith("#") and "=" in linea:
-                    k, v = linea.split("=", 1)
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
                     out[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
     except OSError:
         pass
@@ -225,23 +237,23 @@ def read_env(ruta: str) -> dict[str, str]:
 
 
 def secrets() -> dict[str, str]:
-    """Claves del usuario: ~/.novus-rag/.env manda sobre el .env antiguo del repo. Fuera del repo para
-    que una instalación con pip (repo = site-packages) y un repo público no las lleven dentro."""
+    """The user's keys: ~/.novus-rag/.env wins over the repo's old .env. Outside the repo so that
+    a pip install (repo = site-packages) and a public repo do not carry them inside."""
     return {**read_env(REPO_ENV_FILE), **read_env(ENV_FILE)}
 
 
 def apply_environment() -> None:
-    """Rellena las variables que falten: primero ~/.novus-rag/.env, luego config.toml. El entorno gana."""
+    """Fills the missing variables: first ~/.novus-rag/.env, then config.toml. The environment wins."""
     for k, v in secrets().items():
-        # Las OPENCODE_API_KEY_* las lee llm.py del fichero en cada llamada (orden de respaldo
-        # dinámico); no se copian al entorno del proceso.
+        # OPENCODE_API_KEY_* are read by llm.py from the file on every call (dynamic fallback
+        # order); they are not copied into the process environment.
         if v and not k.startswith("OPENCODE_API_KEY") and not os.environ.get(k):
             os.environ[k] = v
     cfg = cargar(os.getcwd())
-    for (sec, clave), var in _MAPA_ENTORNO.items():
+    for (sec, key), var in _ENV_MAP.items():
         if os.environ.get(var):
             continue
-        v = cfg.get(sec, {}).get(clave)
+        v = cfg.get(sec, {}).get(key)
         if v is None or v == "":
             continue
         if isinstance(v, (list, tuple)):
@@ -249,7 +261,7 @@ def apply_environment() -> None:
         os.environ[var] = str(v)
 
 
-# ── Transporte, workspace e idioma ─────────────────────────────────────────────
+# ── Transport, workspace and language ────────────────────────────────────────
 def mcp_transport() -> str:
     return str(valor("mcp", "transport", "NOVUS_MCP_TRANSPORT") or "stdio")
 
@@ -273,10 +285,13 @@ def output_language() -> str:
 
 
 def autorizar(usuario: str | None, proyecto: str) -> bool:
-    """Punto único de autorización de lecturas del índice. En local siempre permite.
-    Todas las lecturas del índice pasan por aquí."""
+    """Single authorization point for index reads. Locally it always allows.
+    Every read of the index goes through here.
+
+    NOTE: the name and its arguments are kept because test/test_novus_config.py calls it.
+    """
     return True
 
 
-# Se aplica al importar: cualquier módulo que importe novus_config ve ya las NOVUS_* completas.
+# Applied on import: any module that imports novus_config already sees the full NOVUS_* set.
 apply_environment()

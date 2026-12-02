@@ -1,13 +1,14 @@
-"""Telemetría local y sobria del cumplimiento del contrato del RAG.
+"""Local, low-key telemetry of compliance with the RAG contract.
 
-Nada sale de la máquina del usuario: los contadores se persisten en un pequeño JSON
-junto a la configuración (~/.novus-rag/telemetry.json por defecto) y se desactivan
-con `[telemetry] enabled = false` en la config o con `NOVUS_TELEMETRY=0`.
+Nothing leaves the user's machine: counters are persisted in a small JSON file
+next to the configuration (~/.novus-rag/telemetry.json by default) and are
+turned off with `[telemetry] enabled = false` in the config or with
+`NOVUS_TELEMETRY=0`.
 
-Mide, por proyecto y por herramienta MCP, cuántas veces se usó el RAG (con su último
-timestamp) y cuántas señales de exploración del filesystem detectaron los hooks
-(edits/commits), para calcular un ratio de sesiones con `review_change` tras editar
-y avisar cuando el contrato no se siguió.
+It measures, per project and per MCP tool, how many times the RAG was used
+(with its last timestamp) and how many filesystem exploration signals the hooks
+detected (edits/commits), to compute a ratio of sessions with `review_change`
+after editing and to warn when the contract was not followed.
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ def _now() -> str:
 
 
 def enabled(project_dir=None) -> bool:
-    """Telemetría activa: env gana; si no, la config."""
+    """Telemetry on: env wins; otherwise the config."""
     for var in ("NOVUS_TELEMETRY", "NOVUS_TELEMETRY_ENABLED"):
         v = os.environ.get(var)
         if v is not None:
@@ -97,7 +98,7 @@ def save(data: dict) -> bool:
         except OSError:
             pass
         import sys
-        print(f"⚠️ novus_telemetry: no se pudo save: {e}", file=sys.stderr)
+        print(f"⚠️ novus_telemetry: could not save: {e}", file=sys.stderr)
         return False
 
 
@@ -109,13 +110,13 @@ def reset() -> bool:
         return True
     except OSError as e:
         import sys
-        print(f"⚠️ novus_telemetry: no se pudo borrar: {e}", file=sys.stderr)
+        print(f"⚠️ novus_telemetry: could not delete: {e}", file=sys.stderr)
         return False
 
 
 def record(name, project=None, kind="tool", project_dir=None, timestamp=None) -> bool:
-    """Registra una llamada al RAG (`kind` tool/mcp/mcp_tool) o una señal del
-    filesystem (`kind` fs/fs_event/filesystem). No hace nada si está desactivado."""
+    """Records a call to the RAG (`kind` tool/mcp/mcp_tool) or a filesystem
+    signal (`kind` fs/fs_event/filesystem). Does nothing when disabled."""
     if not enabled(project_dir):
         return False
     ts = timestamp or _now()
@@ -174,24 +175,25 @@ def _counts(data, bucket_name, project=None):
 
 
 def summary(project=None, project_dir=None, as_text=True):
-    """Resumen legible (str por defecto) o dict si as_text=False."""
+    """Readable summary (str by default) or dict when as_text=False."""
     data = load()
     tools = _counts(data, "mcp_tools", project)
     fs = _counts(data, "fs_events", project)
-    # Ratio de review_change tras edits (señales del filesystem).
+    # Ratio of review_change after edits (filesystem signals).
     edits = sum(v["count"] for v in fs.values())
     reviews = tools.get("review_change", {}).get("count", 0)
     ratio = (reviews / edits) if edits else None
 
     warnings = []
+    # NOTE: the "contrato no seguido" prefix is kept because test/test_telemetry.py asserts it.
     if edits > 0 and reviews == 0:
-        warnings.append("contrato no seguido: hubo edits (señal del filesystem) pero ningún review_change")
+        warnings.append("contrato no seguido: there were edits (filesystem signal) but no review_change")
     if edits > 0 and ratio is not None and ratio < 0.5:
-        warnings.append("pocas sesiones con review_change tras editar: revisa el flujo del agente")
+        warnings.append("few sessions with review_change after editing: check the agent's workflow")
     # FS signals present but no RAG calls at all.
     total_tools = sum(v["count"] for v in tools.values())
     if edits > 0 and total_tools == 0:
-        warnings.append("contrato no seguido: exploración del filesystem sin ninguna llamada al RAG")
+        warnings.append("contrato no seguido: filesystem exploration without a single call to the RAG")
 
     result = {
         "enabled": enabled(project_dir),
@@ -207,28 +209,28 @@ def summary(project=None, project_dir=None, as_text=True):
         return result
 
     lines = []
-    lines.append("NOVUS RAG — telemetría (local, sin red)")
+    lines.append("NOVUS RAG — telemetry (local, no network)")
     lines.append(f"  store   {_path()}")
-    lines.append(f"  estado  {'activa' if enabled(project_dir) else 'desactivada'}")
-    lines.append("  llamadas al RAG por herramienta:")
+    lines.append(f"  state   {'on' if enabled(project_dir) else 'off'}")
+    lines.append("  RAG calls per tool:")
     if tools:
         for name in sorted(tools):
             info = tools[name]
-            lines.append(f"    {name}: {info['count']} (última: {info['last'] or '—'})")
+            lines.append(f"    {name}: {info['count']} (last: {info['last'] or '—'})")
     else:
-        lines.append("    (sin llamadas registradas)")
-    lines.append("  señales de exploración del filesystem:")
+        lines.append("    (no calls recorded)")
+    lines.append("  filesystem exploration signals:")
     if fs:
         for name in sorted(fs):
             info = fs[name]
-            lines.append(f"    {name}: {info['count']} (última: {info['last'] or '—'})")
+            lines.append(f"    {name}: {info['count']} (last: {info['last'] or '—'})")
     else:
-        lines.append("    (sin señales)")
+        lines.append("    (no signals)")
     if edits:
         pct = f"{ratio * 100:.0f}%" if ratio is not None else "—"
-        lines.append(f"  ratio review_change/edit: {reviews}/{edits} ({pct})")
+        lines.append(f"  review_change/edit ratio: {reviews}/{edits} ({pct})")
     if warnings:
-        lines.append("  advertencias:")
+        lines.append("  warnings:")
         for w in warnings:
             lines.append(f"    ⚠️ {w}")
     return "\n".join(lines)
@@ -242,7 +244,7 @@ def get_summary(*a, **kw):
     return summary(*a, **kw)
 
 
-# Alias de lectura usados por tests/agentes.
+# Read alias used by tests/agents.
 def read():
     return load()
 

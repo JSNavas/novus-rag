@@ -1,4 +1,4 @@
-"""Qué entra al pack por stack (antes `mix` en el shell). Igualdad verificada con `mix` en 56 repos."""
+"""What enters the pack per stack (was `mix` in the shell). Equality verified with `mix` on 56 repos."""
 import json
 
 import novus_pack as pk
@@ -14,20 +14,20 @@ def _mk(tmp_path, files):
 
 def test_nestjs(tmp_path):
     r = _mk(tmp_path, {"package.json": json.dumps({"dependencies": {"@nestjs/core": "1"}}), "src/a.ts": "x"})
-    inc, et = pk.includes(r, log=lambda *a: None)
-    assert "NestJS" in et and inc[:2] == ["src/**/*", "package.json"]
+    inc, labels = pk.includes(r, log=lambda *a: None)
+    assert "NestJS" in labels and inc[:2] == ["src/**/*", "package.json"]
 
 
-def test_laravel_y_dependencia_vendida(tmp_path):
+def test_laravel_and_vendored_dependency(tmp_path):
     files = {"composer.json": json.dumps({"repositories": [{"type": "path", "url": "./nova"}]}),
              "app/A.php": "x", "routes/web.php": "x"}
     files.update({f"nova/src/F{i}.php": "x" for i in range(6)})
     r = _mk(tmp_path, files)
-    inc, et = pk.includes(r, log=lambda *a: None)
-    assert "Laravel" in et and "app/**/*" in inc and not any(i.startswith("nova/") for i in inc)
+    inc, labels = pk.includes(r, log=lambda *a: None)
+    assert "Laravel" in labels and "app/**/*" in inc and not any(i.startswith("nova/") for i in inc)
 
 
-def test_autodetecta_codigo_fuera_de_la_plantilla_y_salta_ocultas(tmp_path):
+def test_autodetects_code_outside_the_template_and_skips_hidden_ones(tmp_path):
     files = {"package.json": json.dumps({"dependencies": {"express": "1"}}), "src/a.js": "x"}
     files.update({f"server/f{i}.js": "x" for i in range(6)})
     files.update({f".github/f{i}.js": "x" for i in range(6)})
@@ -36,7 +36,7 @@ def test_autodetecta_codigo_fuera_de_la_plantilla_y_salta_ocultas(tmp_path):
     assert "server/**/*" in inc and not any(i.startswith(".github") for i in inc)
 
 
-def test_ignore_por_defecto_generico_y_extra_del_usuario(monkeypatch):
+def test_generic_default_ignore_and_user_extras(monkeypatch):
     monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
     ig = pk.ignore_list()
     assert "**/fonts/**" in ig and "node_modules/**" in ig
@@ -44,7 +44,7 @@ def test_ignore_por_defecto_generico_y_extra_del_usuario(monkeypatch):
     assert pk.ignore_list() == ["a/**", "b/**"]
 
 
-def test_exclusiones_por_capas_usuario_empresa_proyecto(monkeypatch, tmp_path):
+def test_exclusions_by_user_company_project_layers(monkeypatch, tmp_path):
     import importlib
 
     import novus_config
@@ -58,11 +58,11 @@ def test_exclusiones_por_capas_usuario_empresa_proyecto(monkeypatch, tmp_path):
     (proj / ".novus.toml").write_text('[pack]\nignore_extra = ["**/legacy/**"]\n')
     importlib.reload(novus_config).cargar.cache_clear()
     ig = pk.ignore_list(str(proj))
-    assert {"**/mio/**", "**/empresa/**", "**/legacy/**"} <= set(ig)      # suman las tres capas
-    assert "**/tests/**" not in ig and "node_modules/**" in ig          # la empresa quita uno; el resto sigue
+    assert {"**/mio/**", "**/empresa/**", "**/legacy/**"} <= set(ig)      # all three layers add up
+    assert "**/tests/**" not in ig and "node_modules/**" in ig          # the company removes one; the rest stays
 
 
-def test_por_defecto_la_lista_del_repo(monkeypatch, tmp_path):
+def test_the_repo_list_by_default(monkeypatch, tmp_path):
     import importlib
 
     import novus_config

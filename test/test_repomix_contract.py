@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-Verifica el contrato implicito entre repomix y el indexador.
+Verifies the implicit contract between repomix and the indexer.
 
-Por que existe: el indexador NO lee los ficheros del disco en el sync total,
-lee el `repomix-output.xml` ("fuente unica de verdad") y lo parsea con una
-regex. Todo `path:line` que el RAG publica sale de ahi. Repomix no versiona
-ese formato ni lo cubre con tests publicos, asi que un cambio de indentacion,
-de escapado o del salto de linea de apertura en un release menor nos
-desplazaria TODOS los numeros de linea sin lanzar ni un error.
+Why it exists: the indexer does NOT read the files from disk on a full sync, it
+reads `repomix-output.xml` ("single source of truth") and parses it with a
+regex. Every `path:line` the RAG publishes comes from there. Repomix does not
+version that format nor cover it with public tests, so a change of indentation,
+of escaping or of the opening newline in a minor release would shift ALL our line
+numbers without raising a single error.
 
-Ya paso una vez: el \n que repomix pone tras <file path="..."> desplazo
-124 de 124 chunks de notes-app.
+It already happened once: the \n repomix puts after <file path="..."> shifted
+124 of 124 chunks of notes-app.
 
-CORRER ESTE TEST ANTES DE CADA SUBIDA DE VERSION DE REPOMIX.
+RUN THIS TEST BEFORE EVERY REPOMIX VERSION BUMP.
 
-Usa el repomix realmente instalado, no un XML de muestra: el objetivo es
-cazar la diferencia entre lo que asumimos y lo que la herramienta emite hoy.
+It uses the actually installed repomix, not a sample XML: the goal is to catch
+the difference between what we assume and what the tool emits today.
 """
 import os
 import shutil
@@ -23,156 +23,156 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo raiz
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root
 from index_project import parse_repomix_xml
 
-# Cada caso es (ruta, contenido-en-disco). Son los casos que pueden torcer el
-# formato: caracteres que XML tiene que escapar, el propio tag de cierre dentro
-# de una cadena, ficheros sin salto final, indentacion profunda y no-ASCII.
-CASOS = {
+# Each case is (path, on-disk content). They are the cases that can twist the
+# format: characters XML has to escape, the closing tag itself inside a string,
+# files with no trailing newline, deep indentation and non-ASCII.
+CASES = {
     "src/plain.ts": (
         "export const A = 1;\n"
         "export const B = 2;\n"
-        "export const MARCA_PLAIN = 3;\n"
+        "export const MARK_PLAIN = 3;\n"
     ),
     "src/xml_chars.ts": (
-        "// < > & \" ' en un comentario\n"
+        "// < > & \" ' in a comment\n"
         "const cmp = (a: number, b: number) => a < b && b > 0;\n"
-        "const MARCA_XML = '<tag attr=\"x\">&amp;</tag>';\n"
+        "const MARK_XML = '<tag attr=\"x\">&amp;</tag>';\n"
     ),
     "src/closing_tag.ts": (
-        "// contiene el tag de cierre de repomix dentro de una cadena:\n"
+        "// contains repomix's closing tag inside a string:\n"
         "const s = \"</file>\";\n"
-        "const MARCA_CIERRE = 1;\n"
+        "const MARK_CLOSE = 1;\n"
     ),
     "src/no_trailing_nl.ts": (
         "const a = 1;\n"
-        "const MARCA_SIN_NL = 2;"  # sin \n final, a proposito
+        "const MARK_NO_NL = 2;"  # no trailing \n, on purpose
     ),
     "src/deep.py": (
         "class A:\n"
         "    def m(self):\n"
         "        if True:\n"
-        "            MARCA_PROFUNDA = 1\n"
-        "            return MARCA_PROFUNDA\n"
+        "            MARK_DEEP = 1\n"
+        "            return MARK_DEEP\n"
     ),
     "src/unicode.py": (
-        "# acentos: cañón, señal, ümlaut, 日本語\n"
-        "MARCA_UNICODE = 'ñ'\n"
+        "# accents: cañón, señal, ümlaut, 日本語\n"
+        "MARK_UNICODE = 'ñ'\n"
     ),
 }
 
 
-def construir_proyecto(raiz):
-    for ruta, contenido in CASOS.items():
-        destino = os.path.join(raiz, ruta)
-        os.makedirs(os.path.dirname(destino), exist_ok=True)
-        with open(destino, "w", encoding="utf-8") as f:
-            f.write(contenido)
-    # repomix respeta .gitignore; un repo sin git usa solo sus defaults.
-    with open(os.path.join(raiz, "package.json"), "w") as f:
+def build_project(root):
+    for path, content in CASES.items():
+        target = os.path.join(root, path)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(content)
+    # repomix respects .gitignore; a repo without git uses only its defaults.
+    with open(os.path.join(root, "package.json"), "w") as f:
         f.write('{"name":"fixture","version":"1.0.0"}\n')
 
 
-def version_repomix():
+def repomix_version():
     try:
         r = subprocess.run(["repomix", "--version"], check=False,
                            capture_output=True, text=True, timeout=60)
         return r.stdout.strip() or "?"
     except (OSError, subprocess.SubprocessError) as e:
-        return f"no disponible ({e})"
+        return f"not available ({e})"
 
 
 def main():
     if shutil.which("repomix") is None:
-        print("❌ repomix no esta instalado: el contrato no se puede verificar.")
+        print("❌ repomix is not installed: the contract cannot be verified.")
         return 1
 
-    ver = version_repomix()
-    print(f"🔎 Verificando el contrato contra repomix {ver}\n")
+    ver = repomix_version()
+    print(f"🔎 Verifying the contract against repomix {ver}\n")
 
-    fallos = []
-    avisos = []
-    with tempfile.TemporaryDirectory(prefix="novus-repomix-") as raiz:
-        construir_proyecto(raiz)
-        salida = os.path.join(raiz, "repomix-output.xml")
+    failures = []
+    warnings = []
+    with tempfile.TemporaryDirectory(prefix="novus-repomix-") as root:
+        build_project(root)
+        output = os.path.join(root, "repomix-output.xml")
         r = subprocess.run(
             ["repomix", ".", "--style", "xml", "--output", "repomix-output.xml"],
-            cwd=raiz, capture_output=True, text=True, timeout=300, check=False,
+            cwd=root, capture_output=True, text=True, timeout=300, check=False,
         )
-        if r.returncode != 0 or not os.path.exists(salida):
-            print(f"❌ repomix fallo (rc={r.returncode}):\n{r.stderr[-2000:]}")
+        if r.returncode != 0 or not os.path.exists(output):
+            print(f"❌ repomix failed (rc={r.returncode}):\n{r.stderr[-2000:]}")
             return 1
 
-        parseado = dict(parse_repomix_xml(salida))
+        parsed = dict(parse_repomix_xml(output))
 
-        # ── 1. Todos los ficheros aparecen ───────────────────────────────────
-        for ruta in CASOS:
-            if ruta not in parseado:
-                fallos.append(f"{ruta}: no aparece en el XML parseado "
-                              f"(claves: {sorted(parseado)})")
+        # ── 1. All files appear ──────────────────────────────────────────────
+        for path in CASES:
+            if path not in parsed:
+                failures.append(f"{path}: does not appear in the parsed XML "
+                                f"(keys: {sorted(parsed)})")
 
-        # ── 2. El contenido parseado es IDENTICO al del disco ────────────────
-        # Es la asercion que de verdad importa: si es identico, cada offset y
-        # cada numero de linea que calcule el indexador es el del fichero real.
-        for ruta, esperado in CASOS.items():
-            obtenido = parseado.get(ruta)
-            if obtenido is None:
+        # ── 2. The parsed content is IDENTICAL to the on-disk one ────────────
+        # This is the assertion that really matters: if it is identical, every
+        # offset and every line number the indexer computes is the real file's.
+        for path, expected in CASES.items():
+            obtained = parsed.get(path)
+            if obtained is None:
                 continue
-            if obtenido == esperado:
+            if obtained == expected:
                 continue
-            # No es identico: afecta a los numeros de linea, o solo al final?
-            if obtenido.rstrip("\n") == esperado.rstrip("\n"):
-                # Tolerado: repomix garantiza un \n antes de </file>, asi que un
-                # fichero que no termina en salto gana uno. No mueve ninguna
-                # linea, y el hash se calcula del disco (no del XML) siempre que
-                # el fichero exista. Se reporta para que quede a la vista.
-                avisos.append(
-                    f"{ruta}: difiere solo en el salto final "
-                    f"(disco {esperado.count(chr(10))} \\n, "
-                    f"xml {obtenido.count(chr(10))} \\n) — tolerado, "
-                    f"no desplaza lineas")
+            # Not identical: does it affect line numbers, or only the end?
+            if obtained.rstrip("\n") == expected.rstrip("\n"):
+                # Tolerated: repomix guarantees a \n before </file>, so a file
+                # that does not end in a newline gains one. It moves no line,
+                # and the hash is computed from disk (not the XML) whenever the
+                # file exists. It is reported so it stays visible.
+                warnings.append(
+                    f"{path}: differs only in the trailing newline "
+                    f"(disk {expected.count(chr(10))} \\n, "
+                    f"xml {obtained.count(chr(10))} \\n) — tolerated, "
+                    f"does not shift lines")
             else:
-                fallos.append(
-                    f"{ruta}: CONTENIDO DISTINTO — desplaza `path:line`.\n"
-                    f"      disco: {esperado[:90]!r}\n"
-                    f"      xml:   {obtenido[:90]!r}")
+                failures.append(
+                    f"{path}: DIFFERENT CONTENT — shifts `path:line`.\n"
+                    f"      disk: {expected[:90]!r}\n"
+                    f"      xml:  {obtained[:90]!r}")
 
-        # ── 3. Las MARCAS caen en la linea correcta ──────────────────────────
-        # Lo mismo visto como lo ve el agente: numero de linea 1-indexado.
-        for ruta, esperado in CASOS.items():
-            obtenido = parseado.get(ruta)
-            if obtenido is None:
+        # ── 3. The MARKS fall on the right line ─────────────────────────────
+        # The same seen as the agent sees it: 1-indexed line number.
+        for path, expected in CASES.items():
+            obtained = parsed.get(path)
+            if obtained is None:
                 continue
-            lineas_disco = [i for i, l in enumerate(esperado.splitlines(), 1)
-                            if "MARCA_" in l]
-            lineas_xml = [i for i, l in enumerate(obtenido.splitlines(), 1)
-                          if "MARCA_" in l]
-            if lineas_xml != lineas_disco:
-                fallos.append(
-                    f"{ruta}: las marcas estan en las lineas {lineas_disco} del "
-                    f"disco pero en {lineas_xml or 'ninguna'} del XML "
-                    f"→ el agente abriria la linea equivocada")
+            disk_lines = [i for i, l in enumerate(expected.splitlines(), 1)
+                          if "MARK_" in l]
+            xml_lines = [i for i, l in enumerate(obtained.splitlines(), 1)
+                         if "MARK_" in l]
+            if xml_lines != disk_lines:
+                failures.append(
+                    f"{path}: the marks are on lines {disk_lines} on disk "
+                    f"but on {xml_lines or 'none'} in the XML "
+                    f"→ the agent would open the wrong line")
 
-    print(f"📄 Ficheros en el fixture: {len(CASOS)}")
-    print(f"📄 Ficheros parseados:     {len(parseado)}\n")
+    print(f"📄 Files in the fixture: {len(CASES)}")
+    print(f"📄 Parsed files:         {len(parsed)}\n")
 
-    if avisos:
-        print(f"⚠️  {len(avisos)} diferencia(s) tolerada(s):")
-        for a in avisos:
+    if warnings:
+        print(f"⚠️  {len(warnings)} tolerated difference(s):")
+        for a in warnings:
             print(f"  • {a}")
         print()
 
-    if fallos:
-        print(f"❌ {len(fallos)} FALLO(S) DE CONTRATO con repomix {ver}:\n")
-        for f in fallos:
+    if failures:
+        print(f"❌ {len(failures)} CONTRACT FAILURE(S) with repomix {ver}:\n")
+        for f in failures:
             print(f"  • {f}")
-        print("\n   No subas la version de repomix hasta ajustar "
-              "parse_repomix_xml() en index_project.py.")
+        print("\n   Do not bump the repomix version until parse_repomix_xml() "
+              "in index_project.py is adjusted.")
         return 1
 
-    print(f"✅ CONTRATO OK con repomix {ver} — contenido identico al disco y "
-          f"`path:line` alineado en los {len(CASOS)} casos.")
+    print(f"✅ CONTRACT OK with repomix {ver} — content identical to disk and "
+          f"`path:line` aligned in all {len(CASES)} cases.")
     return 0
 
 

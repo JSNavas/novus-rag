@@ -21,7 +21,7 @@ describe('joinPrivateTournament', () => {});
 """
 
 
-def test_capas():
+def test_layers():
     assert ip.capa_de_ruta("src/a/a.controller.ts").startswith("adapter-in")
     assert ip.capa_de_ruta("src/a/a.service.ts") == ip.DOMINIO
     assert ip.capa_de_ruta("src/a/dto/x.dto.ts") == "dto/contrato"
@@ -30,35 +30,35 @@ def test_capas():
     assert ip.capa_de_ruta("assets/js/components/X.vue") == "ui (frontend)"
 
 
-def test_servicio_gana_al_controlador_y_al_test():
+def test_service_beats_controller_and_test():
     top = ip.candidatos_edicion(CTX, "unirse a torneo privado: joinPrivateTournament")[0]
     assert top[1] == "src/fantasy-team/fantasy-team.service.ts:120"
     assert top[2] == "joinPrivateTournament"
 
 
-def test_plantilla_nueve_puntos_y_capa():
+def test_template_has_nine_points_and_the_layer():
     out = ip.plantilla("joinPrivateTournament", "orders", CTX, "consumidores", [], "reuse", "casos",
                        "📂 orders:\n  • GET /x ← f()\n      ➜ atiende orders-cache-api: x.ts:1")
     for i in range(1, 10):
         assert f"**{i}." in out
     assert "dominio/aplicación" in out
-    assert "NotFoundException" in out  # convención de errores real
+    assert "NotFoundException" in out  # actual error convention
     assert out.index("`orders-cache-api`") < out.index("`orders` — el cambio principal")
 
 
-def test_sin_evidencia_no_inventa():
+def test_without_evidence_it_does_not_invent():
     out = ip.plantilla("algo inexistente", "p", "", "x", [], "", "", "")
     assert "NO_DATA" in out and "Probablemente sí" in out
 
 
-def test_ambiguedad_se_declara():
+def test_ambiguity_is_declared():
     ctx = ("`a/users.service.ts:1` `saveUser`\n```ts\nsaveUser(){}\n```\n"
            "`b/admin.service.ts:1` `saveAdminUser`\n```ts\nsaveAdminUser(){}\n```\n")
     out = ip.plantilla("save", "p", ctx, "", [], "", "", "")
     assert "AMBIGÜEDAD" in out
 
 
-def test_herramienta_registrada_y_helpers_no():
+def test_tool_is_registered_and_helpers_are_not():
     import novus_mcp as n
     src = open(n.__file__).read()
     i = src.index("async def analyze_implementation_task(")
@@ -67,16 +67,16 @@ def test_herramienta_registrada_y_helpers_no():
     assert "@mcp.tool()" not in src[j - 40:j]
 
 
-def test_contexto_de_guia_sin_codigo_del_modelo_y_con_tope():
+def test_guide_context_drops_model_code_and_is_capped():
     import novus_mcp as n
-    bloque = ("⚠️ **[CÓDIGO DEL MODELO, NO DEL ÍNDICE — fragmento]**\n```ts\nfoo()\n```\n")
-    ctx = ("## 🕸️ ARCHITECTURE\n### 🔗 FLUJO\n" + "x" * 9000 + "\n### 📦 SNIPPETS\n" + bloque
+    block = ("⚠️ **[CÓDIGO DEL MODELO, NO DEL ÍNDICE — fragmento]**\n```ts\nfoo()\n```\n")
+    ctx = ("## 🕸️ ARCHITECTURE\n### 🔗 FLUJO\n" + "x" * 9000 + "\n### 📦 SNIPPETS\n" + block
            + "`a.ts:1`\n```ts\nreal()\n```\n"
            + "⚠️ aviso: si no ves el bloque `📎 CUERPOS LITERALES` mira abajo\n"
            + "### 📎 CUERPOS LITERALES\ncuerpo\n")
     out = n._compact_implementation_context(ctx)
     assert "CÓDIGO DEL MODELO" not in out and "foo()" not in out
-    assert "real()" in out                      # el código del índice se queda
-    assert "recortada para la guía" in out      # el recorte se declara
-    assert "cuerpo" not in out.split("aviso")[-1].split("\n", 1)[1]  # apéndice fuera
-    assert "aviso" in out                       # y no se cortó en la mención del aviso
+    assert "real()" in out                      # index code stays
+    assert "recortada para la guía" in out      # the cut is declared
+    assert "cuerpo" not in out.split("aviso")[-1].split("\n", 1)[1]  # appendix out
+    assert "aviso" in out                       # and it did not cut at the warning mention

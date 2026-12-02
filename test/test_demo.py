@@ -1,4 +1,4 @@
-"""Tests offline de `novus-rag demo` (sin red, sin claves, sin Ollama real)."""
+"""Offline tests of `novus-rag demo` (no network, no keys, no real Ollama)."""
 import argparse
 import os
 

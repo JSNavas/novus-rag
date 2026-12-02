@@ -68,6 +68,9 @@ def _preparar(monkeypatch, idioma_codigo, *, faltantes, encontradas,
     async def memoria(_projects, _task):
         return ""
 
+    async def no_seeds(*_a, **_k):
+        return ([], [])
+
     monkeypatch.setattr(M, "_latest_branch", branch)
     monkeypatch.setattr(M, "_code_language_state", language_state)
     monkeypatch.setattr(M, "_kw_sin_match", kw)
@@ -76,6 +79,7 @@ def _preparar(monkeypatch, idioma_codigo, *, faltantes, encontradas,
     monkeypatch.setattr(M, "_has_conventions", conv)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
     monkeypatch.setattr(M, "_memoria_de_tarea", memoria)
+    monkeypatch.setattr(M, "_engram_seeds", no_seeds)
     return lanzadas
 
 

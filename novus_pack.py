@@ -1,12 +1,16 @@
-"""Qué entra al pack de cada proyecto .
+"""What goes into each project's pack.
 
-Detecta el stack por su manifiesto (package.json, composer.json, krakend.*), compone los
-includes de esa plantilla, recoge los directorios de código que la plantilla no nombra
-(autodetección por contenido), añade la documentación y aplica las exclusiones. Es Python para
-que corra igual en la máquina de cualquiera y en un pipeline de CI.
+It detects the stack from its manifest (package.json, composer.json, krakend.*), composes the
+includes of that template, collects the code directories the template does not name
+(content-based autodetection), adds the documentation and applies the exclusions. It is Python so
+that it runs the same on anyone's machine and in a CI pipeline.
 
-Escalar a un stack nuevo = una entrada más en `_plantilla()`: la detección y la autodetección
-siguen funcionando para el resto.
+Scaling to a new stack = one more entry in `_template()`: detection and autodetection keep
+working for the rest.
+
+NOTE: every string printed here is deliberately left in Spanish: i18n.py translates it by exact
+replacement at print time (this module imports `print_i18n as print`), so changing it would break
+the English output.
 """
 from __future__ import annotations
 
@@ -20,8 +24,8 @@ from i18n import (
     print_i18n as print,
 )
 
-# Exclusiones por defecto (genéricas: valen para cualquier proyecto). Cada usuario, empresa
-# (workspace) o proyecto las ajusta en su config: `[pack] ignore_extra / ignore_remove / ignore`.
+# Default exclusions (generic: they work for any project). Each user, company
+# (workspace) or project tunes them in its config: `[pack] ignore_extra / ignore_remove / ignore`.
 DEFAULT_IGNORE = [
     "repomix-output.xml", "**/lang/vendor/**", "**/database/factories/**", "**/.gitignore",
     "CHANGELOG*", "**/CHANGELOG*", "**/pull_request_template.md", "**/DataFixtures/**", "**/PHPUnit/**",
@@ -40,7 +44,7 @@ DEFAULT_IGNORE = [
 CODE_DIR_MIN = int(os.environ.get("NOVUS_CODE_DIR_MIN") or 5)
 _CODE_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php", ".go", ".rs", ".vue", ".svelte",
              ".java", ".kt")
-_ARTEFACTOS = {
+_ARTIFACTS = {
     "node_modules", "vendor", "dist", "build", "out", "target", "coverage", "var", "storage", "public", "logs",
     "tmp", "temp", "cache", "venv", ".venv", "env", "__pycache__", ".git", ".next", ".nuxt", ".turbo", ".idea",
     ".vscode", "graphify-out", "releases", "skills-releases", "patches", "screenshots", "maps", "report",
@@ -50,50 +54,52 @@ _ARTEFACTOS = {
 
 
 def ignore_list(proyecto_dir: str | None = None) -> list[str]:
-    """Exclusiones efectivas. Fuente ÚNICA para el pack y para el indexador (sync, update, auto-parche).
+    """Effective exclusions. The SINGLE source for the pack and for the indexer (sync, update, auto-patch).
 
-    Por defecto `DEFAULT_IGNORE`. Cada capa (usuario < workspace/empresa < proyecto) puede, en `[pack]`:
-      ignore        = [...]   reemplaza la lista entera desde esa capa
-      ignore_extra  = [...]   añade patrones
-      ignore_remove = [...]   quita patrones (p. ej. una empresa que sí quiere indexar sus tests)
-    `NOVUS_MASTER_IA_IGNORE` en el entorno, si existe, manda entera (compatibilidad)."""
+    `DEFAULT_IGNORE` by default. Each layer (user < workspace/company < project) can, in `[pack]`:
+      ignore        = [...]   replaces the whole list from that layer on
+      ignore_extra  = [...]   adds patterns
+      ignore_remove = [...]   removes patterns (e.g. a company that does want its tests indexed)
+    `NOVUS_MASTER_IA_IGNORE` in the environment, when present, wins whole (compatibility).
+
+    NOTE: the argument name `proyecto_dir` is part of the public signature used elsewhere."""
     env = os.environ.get("NOVUS_MASTER_IA_IGNORE")
     if env:
         return [p.strip() for p in env.split(",") if p.strip()]
-    lista = list(DEFAULT_IGNORE)
+    patterns = list(DEFAULT_IGNORE)
     try:
         import novus_config
-        for _nombre, capa in novus_config.capas(proyecto_dir if proyecto_dir is not None else os.getcwd()):
-            pk = capa.get("pack") or {}
+        for _name, layer in novus_config.layers(proyecto_dir if proyecto_dir is not None else os.getcwd()):
+            pk = layer.get("pack") or {}
             if isinstance(pk.get("ignore"), list):
-                lista = [str(x) for x in pk["ignore"]]
-            lista += [str(x) for x in pk.get("ignore_extra") or [] if str(x) not in lista]
+                patterns = [str(x) for x in pk["ignore"]]
+            patterns += [str(x) for x in pk.get("ignore_extra") or [] if str(x) not in patterns]
             if isinstance(pk.get("ignore_remove"), list):
-                lista = [x for x in lista if x not in {str(y) for y in pk["ignore_remove"]}]
+                patterns = [x for x in patterns if x not in {str(y) for y in pk["ignore_remove"]}]
     except (OSError, ValueError) as exc:
-        print(f"⚠️ [pack] no pude leer las capas de config: {exc}", file=sys.stderr)
-    return list(dict.fromkeys(lista))
+        print(f"⚠️ [pack] could not read the config layers: {exc}", file=sys.stderr)
+    return list(dict.fromkeys(patterns))
 
 
 def get_removed_ignores(proyecto_dir: str | None = None) -> set[str]:
-    """Los patrones que las capas QUITARON del ignore (`[pack] ignore_remove`).
-    should_ignore los respeta: el pack es la fuente unica, y si el proyecto dijo
-    que `static` es codigo suyo, el indexador no puede re-ignorarlo por su cuenta."""
-    removidos: set[str] = set()
+    """The patterns the layers REMOVED from ignore (`[pack] ignore_remove`).
+    should_ignore honors them: the pack is the single source, and if the project said
+    that `static` is its own code, the indexer cannot re-ignore it on its own."""
+    removed: set[str] = set()
     try:
         import novus_config
-        for _nombre, capa in novus_config.capas(proyecto_dir if proyecto_dir is not None else os.getcwd()):
-            pk = capa.get("pack") or {}
+        for _name, layer in novus_config.layers(proyecto_dir if proyecto_dir is not None else os.getcwd()):
+            pk = layer.get("pack") or {}
             if isinstance(pk.get("ignore_remove"), list):
-                removidos.update(str(x) for x in pk["ignore_remove"])
+                removed.update(str(x) for x in pk["ignore_remove"])
     except (OSError, ValueError) as exc:
-        print(f"⚠️ [pack] no pude leer las capas de config (ignore_remove): {exc}", file=sys.stderr)
-    return removidos
+        print(f"⚠️ [pack] could not read the config layers (ignore_remove): {exc}", file=sys.stderr)
+    return removed
 
 
-def _deps(raiz: str) -> set[str]:
+def _deps(root: str) -> set[str]:
     try:
-        with open(os.path.join(raiz, "package.json")) as f:
+        with open(os.path.join(root, "package.json")) as f:
             pk = json.load(f)
     except (OSError, ValueError):
         return set()
@@ -103,12 +109,12 @@ def _deps(raiz: str) -> set[str]:
     return out
 
 
-def detectar_stack(raiz: str = ".") -> tuple[str, str]:
-    """(stack, etiqueta). Marcadores más específicos primero (Next también trae react)."""
-    d = _deps(raiz)
+def detect_stack(root: str = ".") -> tuple[str, str]:
+    """(stack, label). Most specific markers first (Next also brings react)."""
+    d = _deps(root)
     if not d:
         return "", ""
-    orden = [
+    markers = [
         ("nestjs", "🟢 Estructura: NestJS Detectado", lambda: "@nestjs/core" in d),
         ("nextjs", "▲ Estructura: Next.js Detectado", lambda: "next" in d),
         ("remix", "💿 Estructura: Remix Detectado", lambda: bool(d & {"@remix-run/dev", "@remix-run/node", "@remix-run/react", "@remix-run/serve"})),
@@ -122,25 +128,25 @@ def detectar_stack(raiz: str = ".") -> tuple[str, str]:
         ("express", "🚂 Estructura: Express Detectado", lambda: "express" in d),
         ("fastify", "⚡ Estructura: Fastify Detectado", lambda: "fastify" in d),
     ]
-    for st, et, f in orden:
+    for st, label, f in markers:
         if f():
-            return st, et
+            return st, label
     return "node", "🟢 Estructura: Node.js (genérico) Detectado"
 
 
-def _existe(raiz, *p):
-    return os.path.exists(os.path.join(raiz, *p))
+def _exists(root, *p):
+    return os.path.exists(os.path.join(root, *p))
 
 
-def _plantilla(raiz: str, stack: str, etiqueta: str) -> tuple[list[str], str]:
-    """Includes de la plantilla del stack y su etiqueta. Mismo orden de decisión que `mix`."""
+def _template(root: str, stack: str, label: str) -> tuple[list[str], str]:
+    """Includes of the stack template and its label. Same decision order as the old `mix`."""
     inc: list[str] = []
-    E = lambda *p: _existe(raiz, *p)
-    hay_json = any(f.endswith(".json") for f in os.listdir(raiz))
+    E = lambda *p: _exists(root, *p)
+    has_json = any(f.endswith(".json") for f in os.listdir(root))
     if any(E(f) for f in ("krakend-flexible-config.tmpl", "krakend.tmpl", "krakend.json", "krakend.yaml")):
         if E("config"): inc.append("config/**/*")
         inc.append("*.tmpl")
-        if hay_json: inc.append("*.json")
+        if has_json: inc.append("*.json")
         if E("Makefile"): inc.append("Makefile")
         if E("docs"): inc.append("docs/**/*")
         return inc, "🕸️ Estructura: API Gateway (KrakenD) Detectado"
@@ -203,85 +209,85 @@ def _plantilla(raiz: str, stack: str, etiqueta: str) -> tuple[list[str], str]:
     elif E("config") and E("package.json"):
         inc.append("config/**/*")
         for ext in (".json", ".yaml", ".yml"):
-            if any(f.endswith(ext) for f in os.listdir(raiz)): inc.append(f"*{ext}")
+            if any(f.endswith(ext) for f in os.listdir(root)): inc.append(f"*{ext}")
         if E("Makefile"): inc.append("Makefile")
         return inc, "🕸️ Estructura: API Gateway/Config-Heavy Detectado"
-    return inc, etiqueta
+    return inc, label
 
 
-def _contar_codigo(ruta: str, tope: int = 2000) -> int:
+def _count_code(path: str, cap: int = 2000) -> int:
     n = 0
-    salta = ("node_modules", "dist", "build", "vendor", ".next", "coverage")
-    for base, dirs, files in os.walk(ruta):
-        dirs[:] = [x for x in dirs if x not in salta]
+    skip = ("node_modules", "dist", "build", "vendor", ".next", "coverage")
+    for base, dirs, files in os.walk(path):
+        dirs[:] = [x for x in dirs if x not in skip]
         for f in files:
             if f.endswith(_CODE_EXT) and ".test." not in f and ".spec." not in f and not f.endswith(".d.ts"):
                 n += 1
-                if n >= tope:
+                if n >= cap:
                     return n
     return n
 
 
-def _dependencias_vendidas(raiz: str) -> set[str]:
-    """Directorios que el propio manifiesto declara dependencia instalada en sitio."""
+def _vendored_deps(root: str) -> set[str]:
+    """Directories the manifest itself declares as a dependency installed in place."""
     norm = lambda u: (u or "").removeprefix("file:").removeprefix("./").strip("/")
     out = set()
     try:
-        with open(os.path.join(raiz, "composer.json")) as f:
+        with open(os.path.join(root, "composer.json")) as f:
             c = json.load(f)
         repos = c.get("repositories") or []
         repos = list(repos.values()) if isinstance(repos, dict) else repos
         out |= {norm(r.get("url")) for r in repos if isinstance(r, dict) and r.get("type") == "path"}
     except FileNotFoundError:
-        pass  # sin composer.json (proyectos no-PHP) no hay dependencias vendidas
+        pass  # no composer.json (non-PHP projects): no vendored dependencies
     except (OSError, ValueError) as exc:
-        print(f"⚠️ [pack] composer.json ilegible: {exc}", file=sys.stderr)
+        print(f"⚠️ [pack] unreadable composer.json: {exc}", file=sys.stderr)
     try:
-        with open(os.path.join(raiz, "package.json")) as f:
+        with open(os.path.join(root, "package.json")) as f:
             pk = json.load(f)
         for k in ("dependencies", "devDependencies", "optionalDependencies"):
             out |= {norm(v) for v in (pk.get(k) or {}).values() if isinstance(v, str) and v.startswith("file:")}
     except FileNotFoundError:
-        pass  # sin package.json (proyectos no-Node) no hay dependencias vendidas
+        pass  # no package.json (non-Node projects): no vendored dependencies
     except (OSError, ValueError) as exc:
-        print(f"⚠️ [pack] package.json ilegible: {exc}", file=sys.stderr)
+        print(f"⚠️ [pack] unreadable package.json: {exc}", file=sys.stderr)
     return {x for x in out if x}
 
 
-def _autodetectar(raiz: str, ya: list[str], log) -> list[str]:
-    ya_txt = "," + ",".join(ya) + ","
-    vendidas = _dependencias_vendidas(raiz)
+def _autodetect(root: str, already: list[str], log) -> list[str]:
+    already_txt = "," + ",".join(already) + ","
+    vendored = _vendored_deps(root)
     out = []
-    for name in sorted(os.listdir(raiz)):
-        # Las carpetas ocultas (.github, .react-router, .agents) no son código del proyecto.
-        if name.startswith(".") or not os.path.isdir(os.path.join(raiz, name)) or name in _ARTEFACTOS:
+    for name in sorted(os.listdir(root)):
+        # Hidden folders (.github, .react-router, .agents) are not project code.
+        if name.startswith(".") or not os.path.isdir(os.path.join(root, name)) or name in _ARTIFACTS:
             continue
-        if name in vendidas:
+        if name in vendored:
             log(f"   - {name}/ omitido: el manifiesto de la raiz lo declara dependencia")
             continue
-        if f",{name}/**/*," in ya_txt:
+        if f",{name}/**/*," in already_txt:
             continue
-        if f",{name}/" in ya_txt:
-            for sub in sorted(os.listdir(os.path.join(raiz, name))):
+        if f",{name}/" in already_txt:
+            for sub in sorted(os.listdir(os.path.join(root, name))):
                 subp = f"{name}/{sub}"
-                if sub.startswith(".") or not os.path.isdir(os.path.join(raiz, subp)) or sub in _ARTEFACTOS \
-                        or f",{subp}/" in ya_txt:
+                if sub.startswith(".") or not os.path.isdir(os.path.join(root, subp)) or sub in _ARTIFACTS \
+                        or f",{subp}/" in already_txt:
                     continue
-                n = _contar_codigo(os.path.join(raiz, subp))
+                n = _count_code(os.path.join(root, subp))
                 if n >= CODE_DIR_MIN:
                     out.append(f"{subp}/**/*")
                     log(f"   + {subp}/ ({n} ficheros de codigo, hermano de uno ya incluido)")
             continue
-        n = _contar_codigo(os.path.join(raiz, name))
+        n = _count_code(os.path.join(root, name))
         if n >= CODE_DIR_MIN:
             out.append(f"{name}/**/*")
             log(f"   + {name}/ ({n} ficheros de codigo)")
     return out
 
 
-def _hay_markdown(raiz: str) -> bool:
-    for base, dirs, files in os.walk(raiz):
-        if base.count(os.sep) - raiz.count(os.sep) > 2:
+def _has_markdown(root: str) -> bool:
+    for base, dirs, files in os.walk(root):
+        if base.count(os.sep) - root.count(os.sep) > 2:
             dirs[:] = []
             continue
         dirs[:] = [x for x in dirs if x != "node_modules"]
@@ -291,49 +297,56 @@ def _hay_markdown(raiz: str) -> bool:
 
 
 # Folders where a project defines its tables, wherever its stack template does not reach.
-_ESQUEMA = ("migrations", "db/migrations", "database/migrations", "database/schema", "prisma", "sql", "schema")
+_SCHEMA_FOLDERS = ("migrations", "db/migrations", "database/migrations", "database/schema", "prisma", "sql", "schema")
 
 
 def includes(raiz: str = ".", log=None) -> tuple[list[str], str]:
-    """(includes, etiqueta). Lista vacía = el pack entero menos las exclusiones (fallback total)."""
+    """(includes, label). Empty list = the whole pack minus the exclusions (total fallback).
+
+    NOTE: the `raiz` argument keeps its Spanish name because callers use it positionally and it is
+    documented; the strings passed to `log` are translated by i18n.py and stay in Spanish.
+    """
     log = log or print
-    stack, etiqueta = detectar_stack(raiz)
-    inc, etiqueta = _plantilla(raiz, stack, etiqueta)
+    stack, label = detect_stack(raiz)
+    inc, label = _template(raiz, stack, label)
     if inc:
-        auto = _autodetectar(raiz, inc, log)
+        auto = _autodetect(raiz, inc, log)
         if auto:
             log("🔍 Autodetectados directorios de codigo fuera de la plantilla del stack:")
             inc += auto
-        esquema = [f"{d}/**/*" for d in _ESQUEMA if _existe(raiz, d) and f"{d}/**/*" not in inc]
-        if esquema:
+        schema = [f"{d}/**/*" for d in _SCHEMA_FOLDERS if _exists(raiz, d) and f"{d}/**/*" not in inc]
+        if schema:
             # Tables are defined there (SQL migrations, Prisma schema): without them the
             # agent does not know how this project creates or alters a table.
             log("🗄️ Esquema y migraciones fuera de la plantilla del stack:")
-            for e in esquema:
+            for e in schema:
                 log(f"   + {e}")
-            inc += esquema
-        if _hay_markdown(raiz):
+            inc += schema
+        if _has_markdown(raiz):
             log("📚 Documentacion del proyecto (se indexa como type=documentation):")
             log("   + **/*.md (menos plans/, logs/ y demas descartes)")
             inc += ["**/*.md", "**/*.mdx"]
-    return inc, etiqueta
+    return inc, label
 
 
 def empaquetar(raiz: str = ".", log=None) -> int:
-    """Genera repomix-output.xml. Devuelve el código de salida de repomix (0 = bien)."""
+    """Builds repomix-output.xml. Returns repomix's exit code (0 = fine).
+
+    NOTE: Spanish name kept: novus_cli.py and test/test_status_indexing_level.py call it.
+    """
     log = log or print
     log("🔍 Detectando firma tecnológica del proyecto...")
-    inc, etiqueta = includes(raiz, log)
-    if etiqueta:
-        log(etiqueta)
-    esperado = os.environ.get("NOVUS_REPOMIX_EXPECTED")
+    inc, label = includes(raiz, log)
+    if label:
+        log(label)
+    expected = os.environ.get("NOVUS_REPOMIX_EXPECTED")
     try:
         ver = subprocess.run(["repomix", "--version"], capture_output=True, text=True, check=False).stdout.strip()
     except FileNotFoundError:
         log("❌ repomix no está instalado (npm install -g repomix).")
         return 127
-    if esperado and ver != esperado:
-        log(f"⚠️  repomix {ver} != esperado {esperado}: verifica con test/test_repomix_contract.py")
+    if expected and ver != expected:
+        log(f"⚠️  repomix {ver} != esperado {expected}: verifica con test/test_repomix_contract.py")
     budget = os.environ.get("NOVUS_REPOMIX_TOKEN_BUDGET")
     cmd = ["repomix"] + (["--include", ",".join(inc)] if inc else ["."]) + \
         ["--style", "xml", "--output", "repomix-output.xml", "--ignore", ",".join(ignore_list())] + \
@@ -341,8 +354,8 @@ def empaquetar(raiz: str = ".", log=None) -> int:
     log(("📦 Empaquetando lógica vital (Inclusión Forzada): " + ",".join(inc)) if inc else
         "⚠️ Firma desconocida o proyecto vacío. Aplicando Fallback total...")
     p = subprocess.run(cmd, cwd=raiz, capture_output=True, text=True, check=False)
-    salida = _colapsar_binarios(p.stdout + p.stderr)
-    log(salida.rstrip())
+    output = _collapse_binaries(p.stdout + p.stderr)
+    log(output.rstrip())
     if p.returncode != 0:
         log(f"❌ repomix fallo (rc={p.returncode}). No se indexa un pack a medias.")
         return p.returncode
@@ -352,28 +365,28 @@ def empaquetar(raiz: str = ".", log=None) -> int:
     return 0
 
 
-def _colapsar_binarios(txt: str) -> str:
-    out, dentro, n, mostrado = [], False, 0, False
-    for l in txt.splitlines():
-        if "files detected as binary" in l:
-            out.append(l); dentro, n, mostrado = True, 0, False; continue
-        if dentro and l.startswith("These files have been excluded"):
-            out.append(f"   ... ({n} ficheros binarios en total, excluidos)\n"); dentro = False
-        if dentro:
-            if re.match(r"^ *\d+\.", l):
+def _collapse_binaries(txt: str) -> str:
+    out, inside, n, shown = [], False, 0, False
+    for line in txt.splitlines():
+        if "files detected as binary" in line:
+            out.append(line); inside, n, shown = True, 0, False; continue
+        if inside and line.startswith("These files have been excluded"):
+            out.append(f"   ... ({n} ficheros binarios en total, excluidos)\n"); inside = False
+        if inside:
+            if re.match(r"^ *\d+\.", line):
                 n += 1
-                if not mostrado:
-                    out.append(l); mostrado = True
+                if not shown:
+                    out.append(line); shown = True
             continue
-        out.append(l)
+        out.append(line)
     return "\n".join(out)
 
 
-# ── Native packer (P5-A): devuelve [(ruta, contenido)] sin pasar por repomix ──
-# Reemplaza la cadena `empaquetar()` -> repomix-output.xml -> parse_repomix_xml().
-# Respeta: inclusiones por stack (includes()), ignore_list(), .gitignore, defaults de
-# repomix, binarios, symlinks y encodings. El orden de rutas replica el sortPaths de
-# repomix (directorios antes que ficheros, case-insensitive).
+# ── Native packer (P5-A): returns [(path, content)] without going through repomix ──
+# Replaces the `empaquetar()` -> repomix-output.xml -> parse_repomix_xml() chain.
+# It honors: per-stack includes (includes()), ignore_list(), .gitignore, repomix
+# defaults, binaries, symlinks and encodings. Path order replicates repomix's
+# sortPaths (directories before files, case-insensitive).
 
 REPOMIX_DEFAULT_IGNORE = [
     '.git/**', '.hg/**', '.hgignore', '.svn/**', '**/node_modules/**',
@@ -412,7 +425,7 @@ def _is_binary_file(path: str) -> bool:
         return False
     total = min(n, 512 + 3)
     scan = min(total, 512)
-    # BOMs -> texto
+    # BOMs -> text
     if n >= 3 and buf[0] == 0xEF and buf[1] == 0xBB and buf[2] == 0xBF:
         return False
     if n >= 4 and buf[0] == 0x00 and buf[1] == 0x00 and buf[2] == 0xFE and buf[3] == 0xFF:
@@ -456,8 +469,8 @@ def _is_binary_file(path: str) -> bool:
 
 
 def _glob_to_regex(pattern: str, match_base: bool = False):
-    """Convierte un glob (con **, *, ?, []) a regex. match_base=True permite
-    que un patron sin '/' case contra el basename en cualquier nivel."""
+    """Converts a glob (with **, *, ?, []) to a regex. match_base=True lets a
+    pattern without '/' match the basename at any level."""
     p = pattern.rstrip("/")
     if match_base and "/" not in p.lstrip("!"):
         p2 = p
@@ -504,7 +517,7 @@ def _glob_to_regex(pattern: str, match_base: bool = False):
 
 
 def _match_glob(path: str, pattern: str) -> bool:
-    """True si `path` (posix) casa con el patron glob."""
+    """True when `path` (posix) matches the glob pattern."""
     if not pattern:
         return False
     neg = pattern.startswith("!")
@@ -518,7 +531,7 @@ def _match_glob(path: str, pattern: str) -> bool:
 
 
 def _collect_gitignore(root: str):
-    """Lista de (base_rel, lista_de_patrones) para cada .gitignore del arbol."""
+    """List of (relative base, pattern list) for every .gitignore in the tree."""
     out = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         if ".gitignore" in filenames:
@@ -540,15 +553,15 @@ def _collect_gitignore(root: str):
 
 
 def _gitignore_ignored(relpath: str, gitignores, is_dir: bool) -> bool:
-    """Aplica patrones .gitignore con semantica basica (negacion incluida)."""
+    """Applies .gitignore patterns with basic semantics (negation included)."""
     ignored = False
-    # ordenar por profundidad de base (raiz primero)
+    # sort by base depth (root first)
     ordered = sorted(gitignores, key=lambda x: (x[0].count("/"), x[0]))
     for base, pats in ordered:
-        # solo aplica si base es ancestro (o igual) de relpath
+        # only applies when base is an ancestor of (or equal to) relpath
         if base and not (relpath == base or relpath.startswith(base + "/")):
             continue
-        # path relativo a la base del gitignore
+        # path relative to the gitignore's base
         if base:
             rel_to_base = relpath[len(base) + 1:] if relpath.startswith(base + "/") else relpath
         else:
@@ -562,10 +575,10 @@ def _gitignore_ignored(relpath: str, gitignores, is_dir: bool) -> bool:
                 continue
             dir_only = p.endswith("/")
             p = p.rstrip("/")
-            # anchoring: si el patron contiene '/' (aparte del trailing) es relativo a la base
+            # anchoring: if the pattern contains '/' (besides the trailing one) it is relative to the base
             anchored = "/" in p
-            # convertir a regex
-            # match_base: si no anchored, puede casar en cualquier nivel del rel_to_base
+            # convert to regex
+            # match_base: when not anchored, it can match at any level of rel_to_base
             if anchored:
                 target = rel_to_base
                 match_base_local = False
@@ -573,21 +586,21 @@ def _gitignore_ignored(relpath: str, gitignores, is_dir: bool) -> bool:
                 target = rel_to_base
                 match_base_local = True
             if dir_only and not is_dir:
-                # patron de directorio no aplica a ficheros, pero los ficheros dentro
-                # ya se filtran por el directorio; aqui solo marcamos directorios
-                # Para ficheros, ignoramos la regla dir_only (no aplica directamente)
+                # a directory pattern does not apply to files, but files inside it
+                # are already filtered by the directory; here we only mark directories
+                # For files, the dir_only rule is ignored (it does not apply directly)
                 pass
             rx = _glob_to_regex(p, match_base=match_base_local)
             if rx.match(target):
                 if dir_only and not is_dir:
-                    # no marcar el fichero directamente; el directorio ya se poda
+                    # do not mark the file directly; the directory is already pruned
                     continue
                 ignored = (not neg)
     return ignored
 
 
 def _sort_paths(paths):
-    """Replica sortPaths de repomix."""
+    """Replicates repomix's sortPaths."""
     def parts(p):
         return p.replace("\\", "/").split("/")
     decorated = [(p, parts(p)) for p in paths]
@@ -616,26 +629,29 @@ def _sort_paths(paths):
 
 
 def pack_files(raiz: str = ".", log=None) -> list:
-    """Packer nativo: devuelve [(ruta_rel_posix, contenido)] del repo, sin generar XML.
+    """Native packer: returns [(relative posix path, content)] of the repo, without building XML.
 
-    Respeta inclusiones por stack (novus_pack.includes), ignore_list(), defaults de
-    repomix, .gitignore, binarios, symlinks y encodings. Ordena como repomix.
+    It honors per-stack includes (novus_pack.includes), ignore_list(), repomix
+    defaults, .gitignore, binaries, symlinks and encodings. It sorts like repomix.
+
+    NOTE: the `raiz` argument keeps its Spanish name because index_project.py calls it and the
+    aliases below are public.
     """
     if log is None:
         log = lambda *a, **k: None
     root = os.path.abspath(raiz)
-    inc, _etiqueta = includes(root, log=log)
+    inc, _label = includes(root, log=log)
     if not inc:
         inc = ["**/*"]
     ig_list = list(REPOMIX_DEFAULT_IGNORE) + list(ignore_list(root))
     gitignores = _collect_gitignore(root)
 
-    # Candidatos
+    # Candidates
     collected = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         rel_dir = os.path.relpath(dirpath, root)
         rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
-        # podar directorios ignorados / symlinks
+        # prune ignored directories / symlinks
         new_dirs = []
         for d in sorted(dirnames):
             full = os.path.join(dirpath, d)
@@ -688,7 +704,7 @@ def pack_files(raiz: str = ".", log=None) -> list:
                 content = content + "\n"
             collected.append((rel_posix, content))
 
-    # ordenar rutas
+    # sort paths
     ordered_paths = _sort_paths([c[0] for c in collected])
     path_to_content = {c[0]: c[1] for c in collected}
     return [(p, path_to_content[p]) for p in ordered_paths]

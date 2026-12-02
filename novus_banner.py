@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
-"""Banner NOVUS RAG para la cabecera de los comandos del stack.
+"""NOVUS RAG banner for the header of the stack's commands.
 
-Se genera a partir de las letras y no de un .txt pegado, para que la línea
-inferior siempre cuadre con el ancho real del dibujo.
+It is generated from the letters and not from a pasted .txt, so the bottom
+line always matches the real width of the drawing.
 
-Uso:
+Usage:
     python novus_banner.py
 
-Desde Python:
+From Python:
     from novus_banner import imprimir
     imprimir()
 
-Degrada solo: si la terminal es más estrecha que el dibujo, o no admite
-UTF-8, imprime una línea de texto en vez de romper la salida con medio
-banner. Es cosmética — no puede tumbar un indexado.
+NOTE: `imprimir` keeps its Spanish name because novus_cli.py, index_project.py,
+novus_help.py and novus_list.py import it.
+
+It degrades on its own: if the terminal is narrower than the drawing, or does
+not accept UTF-8, it prints a line of text instead of breaking the output with
+half a banner. It is cosmetic — it must never bring down an index run.
 """
 import shutil
 
-# Las letras de NOVUS RAG, 6 filas cada una.
-_GLIFOS: dict[str, list[str]] = {
+# The letters of NOVUS RAG, 6 rows each.
+_GLYPHS: dict[str, list[str]] = {
     "N": ["███╗   ██╗", "████╗  ██║", "██╔██╗ ██║", "██║╚██╗██║", "██║ ╚████║", "╚═╝  ╚═══╝"],
     "O": [" ██████╗ ", "██╔═══██╗", "██║   ██║", "██║   ██║", "╚██████╔╝", " ╚═════╝ "],
     "V": ["██╗   ██╗", "██║   ██║", "██║   ██║", "╚██╗ ██╔╝", " ╚████╔╝ ", "  ╚═══╝  "],
@@ -30,35 +33,35 @@ _GLIFOS: dict[str, list[str]] = {
     " ": ["   "] * 6,
 }
 
-_TEXTO = "NOVUS RAG"
-_ALTO = 6
+_TEXT = "NOVUS RAG"
+_HEIGHT = 6
 
-# SIN color a proposito. Una version anterior lo pintaba de azul fijo
-# (\033[38;5;39m) y eso ignora el tema de la terminal: en un fondo claro o con
-# otra paleta queda peor que el color por defecto, y no hay un azul que quede
-# bien en todas. El rotulo sale con el color de texto que el usuario ya tiene
-# configurado, que es el que eligio.
+# Deliberately no color. An earlier version painted it in a fixed blue
+# (\033[38;5;39m) and that ignores the terminal's theme: on a light background
+# or with another palette it looks worse than the default color, and there is
+# no blue that looks good on all of them. The sign comes out in the text color
+# the user already has configured, which is the one they chose.
 
 
 def banner() -> str:
-    """El banner como cadena. Nunca lanza: si no cabe, degrada a una línea."""
-    filas = ["".join(_GLIFOS[c][i] for c in _TEXTO) for i in range(_ALTO)]
-    ancho = max(len(f) for f in filas)
+    """The banner as a string. It never raises: if it does not fit, it degrades to one line."""
+    rows = ["".join(_GLYPHS[c][i] for c in _TEXT) for i in range(_HEIGHT)]
+    width = max(len(r) for r in rows)
 
-    # Una terminal estrecha parte cada fila y deja un amasijo ilegible: ahí
-    # vale más una línea de texto que medio dibujo.
-    if shutil.get_terminal_size((80, 24)).columns < ancho:
-        return f"\n── {_TEXTO} ──\n"
+    # A narrow terminal splits every row and leaves an unreadable mess: there a
+    # line of text is worth more than half a drawing.
+    if shutil.get_terminal_size((80, 24)).columns < width:
+        return f"\n── {_TEXT} ──\n"
 
-    return "\n".join([""] + filas + [f"  {'─' * (ancho - 4)}", ""])
+    return "\n".join([""] + rows + [f"  {'─' * (width - 4)}", ""])
 
 
 def imprimir() -> None:
-    """Imprime el banner. Un fallo de encoding no puede romper un indexado."""
+    """Prints the banner. An encoding failure must not break an index run."""
     try:
         print(banner())
     except (UnicodeEncodeError, OSError):
-        print(f"\n── {_TEXTO} ──\n")
+        print(f"\n── {_TEXT} ──\n")
 
 
 if __name__ == "__main__":

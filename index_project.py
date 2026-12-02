@@ -1,3 +1,10 @@
+# NOTE: this module's internal code names and comments are in English, but the
+# strings written into the RAG index and the prompts sent to the LLM stay in
+# Spanish by design: they are the product output and the conventions contract.
+# Public names used by novus_cli.py / novus_mcp.py / tests keep their original
+# Spanish form (e.g. `_INTENTS_PEDIDOS`, `_coherencia_idioma`, `resellar_rama`,
+# `_columnas_escritas`, `empezar_corrida`, `_PLANTILLA`, `_plantilla` and the
+# helpers extracted from `index_conventions` by test_conventions_padding.py).
 import functools
 import json
 import os
@@ -5,7 +12,7 @@ import sys
 import warnings
 from datetime import UTC, datetime
 
-import novus_config  # noqa: F401 — rellena las NOVUS_* de ~/.novus-rag antes de leerlas
+import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
 
 try:
     import novus_pack
@@ -25,44 +32,44 @@ import lancedb
 from lancedb.pydantic import LanceModel, Vector
 from openai import APIError, AsyncOpenAI
 
-# El paquete de gramaticas es opcional para arrancar: puede fallar SOLO por su
-# JSON interno (medido en un runner de CI: "JSON parse error") y no debe tumbar
-# el import del indexador entero (ni la coleccion de la suite). Sin parser, los
-# extractores AST devuelven vacio y el resto del indice trabaja igual.
+# The grammar package is optional at startup: it can fail ONLY because of its
+# own internal JSON (measured in a CI runner: "JSON parse error") and must not
+# bring down the indexer import (nor the whole test suite). Without a parser the
+# AST extractors return empty and the rest of the index works the same way.
 _BROAD_ERRORS = (Exception,)
 try:
     from tree_sitter_language_pack import get_parser
 except _BROAD_ERRORS as _exc:
-    print(f"⚠️ [AST] tree-sitter no available en este entorno: {_exc}", file=sys.stderr)
+    print(f"⚠️ [AST] tree-sitter not available in this environment: {_exc}", file=sys.stderr)
 
-    def get_parser(_lang):  # sin gramaticas no hay arbol; los extractores lo toleran
+    def get_parser(_lang):  # without grammars there is no tree; the extractors tolerate it
         return None
 
-# Fuente única de versión — compartida con novus_mcp.py vía _version.py.
-# Bump centralizado: editar _version.py y todo el stack toma la nueva versión.
+# Single source of version — shared with novus_mcp.py via _version.py.
+# Centralized bump: edit _version.py and the whole stack picks up the new version.
 try:
     from novus_banner import imprimir as _banner
-except ImportError:                       # el banner es cosmetica, no un requisito
+except ImportError:                       # the banner is cosmetic, not a requirement
     def _banner() -> None:
         print("\n── NOVUS RAG ──\n")
 
 import llm
 from _version import NOVUS_RAG_VERSION
 
-# --- CONFIGURACIÓN TITAN (versión definida en _version.py) ---
-# V11.9.123: embeddings env-gated. Default = OpenRouter con
-# text-embedding-3-small (como siempre). Con NOVUS_EMBED_BASE_URL apuntando a
+# --- TITAN CONFIGURATION (version defined in _version.py) ---
+# V11.9.123: embeddings are env-gated. Default = OpenRouter with
+# text-embedding-3-small (as always). With NOVUS_EMBED_BASE_URL pointing to
 # Ollama (http://localhost:11434/v1) + NOVUS_EMBED_MODEL=nomic-embed-text +
-# NOVUS_EMBED_DIM=768 el index-side queda local y $0.
+# NOVUS_EMBED_DIM=768 the index side stays local and costs $0.
 MODEL_EMBED = os.getenv("NOVUS_EMBED_MODEL", "nomic-embed-text")
 _EMBED_SLUG = MODEL_EMBED.split("/")[-1]
 
-# V11.9.123 — RUTAS DINAMICAS: DB, hashes y cache se namespacen SOLOS segun el
-# modelo de embeddings activo. La ruta A (OpenRouter, modelo default) conserva
-# los paths historicos (compatibilidad total con lo ya indexado). Cualquier
-# otro modelo (ruta C: nomic local) obtiene sus propios archivos
-# (~/.novus_rag_db_nomic-embed-text, etc.): cambiar de ruta nunca pisa los
-# datos de la otra, y las dimensiones de LanceDB nunca se mezclan.
+# V11.9.123 — DYNAMIC PATHS: the DB, hashes and cache are namespaced BY THEMSELVES
+# according to the active embedding model. Route A (OpenRouter, default model)
+# keeps the historical paths (full compatibility with what is already indexed).
+# Any other model (route C: local nomic) gets its own files
+# (~/.novus_rag_db_nomic-embed-text, etc.): switching routes never overwrites
+# the other's data, and LanceDB dimensions never get mixed.
 def _by_embed(stem: str, ext: str = "") -> str:
     if _EMBED_SLUG == "text-embedding-3-small":
         return stem + ext
@@ -74,72 +81,73 @@ DB_PATH = _cfg.db_path()
 HASH_DB_PATH = _cfg.hashes_path()
 EMBED_CACHE_PATH = os.path.expanduser(
     os.getenv("NOVUS_EMBED_CACHE") or _by_embed("~/.novus_indexer_embed_cache", ".json"))
-# La dimension del modelo de embeddings. El esquema de LanceDB (CodeIndex.vector)
-# y el cache se derivan de aqui: si se cambia MODEL_EMBED hay que cambiar esto
-# en el mismo commit, y entonces el indice entero hay que reconstruirlo
-# (LanceDB no mezcla dimensiones). text-embedding-3-small=1536,
-# nomic-embed-text=768, qwen3-embedding=1024.
+# The embedding model's dimension. The LanceDB schema (CodeIndex.vector) and
+# the cache derive from it: if MODEL_EMBED changes, change this in the same
+# commit, and then rebuild the whole index (LanceDB does not mix dimensions).
+# text-embedding-3-small=1536, nomic-embed-text=768, qwen3-embedding=1024.
 EMBED_DIM = int(os.getenv("NOVUS_EMBED_DIM", "768"))
 EMBED_PROVIDERS = ["Azure", "OpenAI"]
 MAX_CONCURRENT_API_CALLS = 20
-# OJO: este semaforo envuelve TODO el procesado de un fichero, la llamada de
-# intent incluida, asi que si queda por debajo del tope de intent es EL tope
-# real y el de intent no se nota. Paso justo eso en V11.9.103: subir
-# ENDPOINT_MAX_PARALLEL a 24 no se noto porque esto estaba en 16.
-# El comentario viejo decia "el costo real ahora es CPU AST": medido sobre los
-# 400 ficheros PHP de un proyecto Laravel, el AST son 1ms por fichero, 0,3s en total. No
-# es el costo de nada. Medido con la anidacion real (120 ficheros de un proyecto Laravel):
-#     files=16 -> 3,25 fich/s    files=24 -> 4,80    files=32 -> 4,85
-# o sea 6,1 min contra 4,2 para los 1196 ficheros del proyecto. De 24 en
-# adelante manda el tope de intent, que es donde debe estar.
+# NOTE: this semaphore wraps the ENTIRE processing of a file, including the
+# intent call, so if it is below the intent cap it IS the real cap and the
+# intent one has no effect. That is exactly what happened in V11.9.103: raising
+# ENDPOINT_MAX_PARALLEL to 24 changed nothing because this was at 16.
+# The old comment said "the real cost now is AST CPU": measured over the 400
+# PHP files of a Laravel project, the AST is 1ms per file, 0.3s in total. It is
+# not the cost of anything. Measured with real nesting (120 files of a Laravel
+# project):
+#     files=16 -> 3.25 files/s    files=24 -> 4.80    files=32 -> 4.85
+# i.e. 6.1 min vs 4.2 for the project's 1196 files. Past 24 the intent cap is
+# what governs, which is where it should be.
 MAX_CONCURRENT_FILES = 32
 PROVIDERS = ["Alibaba"]
 
-# V11.9.79 — vuelve GLM 5.3 Flash a los dos trabajos de SINTESIS, y esta vez
-# con el dato encima de la mesa. La historia completa, porque es una leccion
-# cara: se cambio A GLM por coste (V11.9.64), se revirtio A GEMINI por
-# velocidad (V11.9.72) y ahora vuelve a GLM — y las tres decisiones se tomaron
-# sobre el mismo indexado de 7 minutos del que el modelo era el 5%.
+# V11.9.79 — GLM 5.3 Flash returns to both SYNTHESIS jobs, and this time with
+# the data on the table. The full story, because it was a costly lesson: we
+# switched TO GLM for cost (V11.9.64), reverted TO GEMINI for speed (V11.9.72),
+# and now it is back to GLM — and all three decisions were made on the same
+# 7-minute indexing run of which the model was only 5%.
 #
-# El cuello NUNCA fue el modelo: era el cache de embeddings, un JSON de 5,8 GB
-# que se leia y reescribia entero en cada corrida (V11.9.77). Arreglado eso,
-# un proyecto React de prueba pasa de 682s a ~12s y la fase de intent es lo unico que queda que se
-# pueda mover. Con el total en segundos en vez de minutos, los ~10s de
-# diferencia entre modelos ya no compran nada, y el 3,31x de ahorro si.
+# The bottleneck NEVER was the model: it was the embedding cache, a 5.8 GB JSON
+# that was read and rewritten whole on every run (V11.9.77). Once that was
+# fixed, a test React project went from 682s to ~12s and the intent phase is
+# the only thing left that can move. With the total in seconds instead of
+# minutes, the ~10s difference between models buys nothing, and the 3.31x
+# saving does.
 #
-# REGLA QUE QUEDA: antes de optimizar, medir el reparto. El resumen del
-# indexado lo imprime desde V11.9.77 — mirarlo cuesta cero.
+# RULE THAT STAYS: measure the breakdown before optimizing. The indexing
+# summary has been printed since V11.9.77 — looking at it costs zero.
 #
-# Lo medido sobre un proyecto React de prueba (54-57 ficheros):
-#   · intent: GLM 3,31x MAS BARATO que gemini. Gemini es mas rapido (8,4s a
-#     sem=8 contra 20,7s de GLM a sem=28), y ese es el precio.
-#   · comunidades: GLM 1,70x mas barato que deepseek-v4-flash y ademas mas
-#     preciso — sobre db.ts + app.ts + index.ts + trash-purge.ts deepseek
-#     etiquetaba "purga automatica de notas eliminadas" (un miembro, perdiendo
-#     el conjunto) y GLM "punto de entrada y orquestador". Ese texto va a la
-#     tabla COMUNIDADES DEL GRAFO que lee el agente.
+# Measured on a test React project (54-57 files):
+#   · intent: GLM 3.31x CHEAPER than gemini. Gemini is faster (8.4s at
+#     sem=8 vs 20.7s for GLM at sem=28), and that is the price.
+#   · communities: GLM 1.70x cheaper than deepseek-v4-flash and also more
+#     accurate — on db.ts + app.ts + index.ts + trash-purge.ts deepseek
+#     labelled "automatic purge of deleted notes" (one member, losing the
+#     set) while GLM said "entry point and orchestrator". That text goes to
+#     the GRAPH COMMUNITIES table that the agent reads.
 #
-# EL EFFORT NO ES OPCIONAL. `reasoning.mandatory=true` en este modelo: no se
-# puede apagar el razonamiento (400 "Reasoning is mandatory for this
-# endpoint") y su default_effort es "max", con el que gasta 5-7x tokens de
-# salida y sale MAS caro y 2-5x mas lento que lo que reemplaza. Medirlo con el
-# default y concluir "caro" fue el error que casi cierra la investigacion en
-# V11.9.64. Los efforts admitidos son solo max/high/low.
+# EFFORT IS NOT OPTIONAL. `reasoning.mandatory=true` on this model: reasoning
+# cannot be turned off (400 "Reasoning is mandatory for this endpoint") and
+# its default_effort is "max", which spends 5-7x the output tokens and comes
+# out MORE expensive and 2-5x slower than what it replaces. Measuring it with
+# the default and concluding "expensive" was the error that nearly closed the
+# investigation in V11.9.64. The only supported efforts are max/high/low.
 SYNTH_MODEL_COMMUNITY = "z-ai/glm-5.3-flash"
 SYNTH_MODEL_INTENT = "z-ai/glm-5.3-flash"
 SYNTH_REASONING = {"effort": "low"}
 
-# UN SOLO MAPA extension -> parser. Habia TRES copias (sync completo, symbols
-# de --smart-all y el recorrido por disco del AUTO-PATCH) y se desincronizaban:
-# lo que el sync parseaba, `novus-rag update` no lo veia. Lo que no esta aqui cae al
-# troceo ciego, que da `path:line` INVENTADOS (`line = i // 80`).
+# A SINGLE extension -> parser map. There used to be THREE copies (full sync,
+# --smart-all symbols and the AUTO-PATCH disk walk) and they drifted apart:
+# what sync parsed, `novus-rag update` could not see. Anything not here falls
+# back to blind chunking, which produces INVENTED `path:line` (`line = i // 80`).
 #   .mts/.cts : TypeScript.
-#   .rs       : rama propia de contratos (fn / impl / trait / struct / enum).
-#   .vue      : no hay gramatica de Vue en tree-sitter-languages; se parsea el
-#               <script> con el parser de TS/JS (ver _vue_a_script).
+#   .rs       : its own branch for contracts (fn / impl / trait / struct / enum).
+#   .vue      : there is no Vue grammar in tree-sitter-languages; the
+#               <script> is parsed with the TS/JS parser (see _vue_a_script).
 LANG_MAP = {
     '.ts': 'typescript', '.tsx': 'tsx',
-    '.js': 'javascript', '.jsx': 'tsx',   # JSX usa parser tsx (compatible)
+    '.js': 'javascript', '.jsx': 'tsx',   # JSX uses the tsx parser (compatible)
     '.mjs': 'javascript', '.cjs': 'javascript',
     '.mts': 'typescript', '.cts': 'typescript',
     '.py': 'python', '.php': 'php',
@@ -148,51 +156,52 @@ LANG_MAP = {
 }
 CODE_EXTS = frozenset(LANG_MAP)
 
-# Embedding batch — text-embedding-3-small acepta hasta 2048 inputs, 8192 tokens c/u.
-# Empacamos por tamaño de batch (texts) y por tiempo de espera máximo.
-EMBED_BATCH_SIZE = 50                # textos por request
-EMBED_BATCH_TIMEOUT = 0.30           # segundos de espera antes de flush parcial
-EMBED_MAX_PARALLEL_BATCHES = 8       # batches concurrentes hacia OpenRouter
+# Embedding batch — text-embedding-3-small accepts up to 2048 inputs, 8192 tokens each.
+# We pack by batch size (texts) and by maximum wait time.
+EMBED_BATCH_SIZE = 50                # texts per request
+EMBED_BATCH_TIMEOUT = 0.30           # seconds to wait before a partial flush
+EMBED_MAX_PARALLEL_BATCHES = 8       # concurrent batches towards OpenRouter
 
-# Chunks code: límite por chunk (usado por extract_all_chunks)
+# Code chunks: per-chunk limit (used by extract_all_chunks)
 CODE_CHUNK_MAX_CHARS = 8000
-# Documentacion: se trocea por headings y se indexa como type="documentation",
-# fuera del pilar de salud (un doc no tiene metodos publicos que medir).
+# Documentation: split by headings and indexed as type="documentation",
+# outside the health pillar (a doc has no public methods to measure).
 _MARKDOWN_EXTS = (".md", ".mdx", ".markdown", ".rst", ".txt")
-# Tope DURO por texto hacia el modelo de embeddings. El limite real es de
-# 8192 TOKENS, no de caracteres: el comentario viejo decia "~32k chars" y por
-# eso nadie lo vigilaba. CODE_CHUNK_MAX_CHARS (8000) basta para el codigo
-# normal, pero `_split_by_lines` corta por LINEAS COMPLETAS a proposito y una
-# sola linea puede pasarse: el codigo generado trae lineas de cientos de
-# miles de caracteres (standalone-validators.ts: 190.588 en una linea).
-# 20.000 chars son ~6-7k tokens para codigo denso, con margen bajo los 8192.
+# HARD CAP per text sent to the embedding model. The real limit is
+# 8192 TOKENS, not characters: the old comment said "~32k chars" and that is
+# why nobody watched it. CODE_CHUNK_MAX_CHARS (8000) is enough for normal
+# code, but `_split_by_lines` deliberately cuts at COMPLETE LINES and a
+# single line can exceed it: generated code has lines hundreds of thousands
+# of characters long (standalone-validators.ts: 190,588 on one line).
+# 20,000 chars are ~6-7k tokens for dense code, with margin below 8192.
 _MAX_EMBED_CHARS = 20_000
-# Las migraciones SQL son esquema, no prosa ni metodos. Se trocean por
-# SENTENCIA (con su linea real) y alimentan db_impact con las tablas que
-# tocan. Antes caian al fallback ciego de 3000 chars con line = i // 80 y
-# encima generaban una entrada de deuda tecnica por fichero: en un monorepo grande,
-# 459 "DEBT: 0 public methods" que eran el 6% del pilar de salud. Una
-# migracion no tiene metodos publicos que medir.
+# SQL migrations are schema, not prose or methods. They are split by
+# STATEMENT (with their real line) and feed db_impact with the tables they
+# touch. Before, they fell into the blind 3000-char fallback with
+# line = i // 80 and also generated one tech-debt entry per file: in a large
+# monorepo, 459 "DEBT: 0 public methods" made up 6% of the health pillar. A
+# migration has no public methods to measure.
 _SQL_EXTS = (".sql",)
 
 # Pillar 6 — Business Logic Extractor
-# Las reglas de negocio se buscan en la carpeta `docs/` de la raíz (solo esa: ni `doc/` ni otras).
-# No se indexa todo: solo los .md que parecen lógica de negocio por nombre o por contenido
-# (reglas, requisitos, políticas, criterios de aceptación...). Si no hay ninguno, se salta.
-# `B-LOGIC.md` en la raíz se sigue leyendo si existe. Cada sección (##, ###) es un chunk
-# type="business_rule". Ver business_logic_files() / index_business_rules().
+# Business rules are looked for in the `docs/` folder at the root (only that
+# one: neither `doc/` nor any other). Not everything is indexed: only the .md
+# files that look like business logic by name or content (rules, requirements,
+# policies, acceptance criteria...). If there are none, it is skipped.
+# `B-LOGIC.md` at the root is still read if it exists. Each section (##, ###)
+# is a chunk with type="business_rule". See business_logic_files() / index_business_rules().
 BUSINESS_LOGIC_FILENAME = "B-LOGIC.md"
 BUSINESS_DOCS_DIR = "docs"
 BUSINESS_DOCS_MAX_FILES = 40
 BUSINESS_DOCS_MAX_BYTES = 400_000
-_BUSINESS_NOMBRE = re.compile(
+_BUSINESS_NAME = re.compile(
     r"(business|rule|regla|requirement|requisito|prd|spec|domain|dominio|policy|politica|política|"
     r"logic|logica|lógica|negocio|workflow|flujo|acceptance|aceptacion|aceptación|user.?stor|historia)",
     re.IGNORECASE)
-_BUSINESS_NO = re.compile(
+_BUSINESS_NEGATION = re.compile(
     r"^(readme|changelog|contributing|license|licence|code_of_conduct|security|install|setup|"
     r"deploy|deployment|troubleshooting|faq)\b", re.IGNORECASE)
-_BUSINESS_SENALES = re.compile(
+_BUSINESS_SIGNALS = re.compile(
     r"(business rule|regla de negocio|reglas de negocio|business logic|lógica de negocio|logica de negocio|"
     r"acceptance criteria|criterios de aceptaci[oó]n|user stor(y|ies)|historias? de usuario|"
     r"requirement|requisito|\bpolicy\b|pol[ií]tica|\bmust\b|\bdebe\b|\bonly if\b|\bsolo si\b|"
@@ -202,93 +211,96 @@ _BUSINESS_SENALES = re.compile(
     r"decision|decisi[oó]n|por qu[eé]|\bwhy\b)", re.IGNORECASE)
 
 
-def business_logic_files(raiz: str = ".") -> list[str]:
-    """Los ficheros de reglas de negocio del proyecto: `B-LOGIC.md` (si existe) y los .md de
-    `docs/` que lo parecen. Un doc entra si su nombre lo dice (business, rules, requisitos, prd,
-    policy...) o si su texto acumula señales de reglas (6+ coincidencias de 3+ tipos distintos).
-    Las guías técnicas (README, CHANGELOG, INSTALL...) no entran. Orden estable y con tope."""
+def business_logic_files(root: str = ".") -> list[str]:
+    """The project's business-rule files: `B-LOGIC.md` (if it exists) and the .md
+    files in `docs/` that look like one. A doc gets in if its name says so
+    (business, rules, requirements, prd, policy...) or if its text accumulates
+    rule signals (6+ matches of 3+ different kinds). Technical guides (README,
+    CHANGELOG, INSTALL...) do not get in. Stable order and capped."""
     out = []
-    if os.path.isfile(os.path.join(raiz, BUSINESS_LOGIC_FILENAME)):
+    if os.path.isfile(os.path.join(root, BUSINESS_LOGIC_FILENAME)):
         out.append(BUSINESS_LOGIC_FILENAME)
-    base = os.path.join(raiz, BUSINESS_DOCS_DIR)
+    base = os.path.join(root, BUSINESS_DOCS_DIR)
     if not os.path.isdir(base):
         return out
-    candidatos = []
+    candidates = []
     for d, dirs, files in os.walk(base):
         dirs[:] = sorted(x for x in dirs if not x.startswith("."))
-        for nombre in sorted(files):
-            if not nombre.lower().endswith((".md", ".mdx")):
+        for name in sorted(files):
+            if not name.lower().endswith((".md", ".mdx")):
                 continue
-            ruta = os.path.join(d, nombre)
-            rel = os.path.relpath(ruta, raiz)
-            if _BUSINESS_NO.match(nombre) or should_ignore(rel):
+            route_path = os.path.join(d, name)
+            rel = os.path.relpath(route_path, root)
+            if _BUSINESS_NEGATION.match(name) or should_ignore(rel):
                 continue
             try:
-                if os.path.getsize(ruta) > BUSINESS_DOCS_MAX_BYTES:
+                if os.path.getsize(route_path) > BUSINESS_DOCS_MAX_BYTES:
                     continue
-                with open(ruta, encoding="utf-8", errors="ignore") as _f:
-                    texto = _f.read()
+                with open(route_path, encoding="utf-8", errors="ignore") as _f:
+                    text = _f.read()
             except OSError:
                 continue
-            hits = [m.group(0).lower() for m in _BUSINESS_SENALES.finditer(texto)]
-            if _BUSINESS_NOMBRE.search(os.path.splitext(rel)[0]) or (len(hits) >= 6 and len(set(hits)) >= 3):
-                candidatos.append(rel)
-    return out + candidatos[:BUSINESS_DOCS_MAX_FILES]
+            hits = [m.group(0).lower() for m in _BUSINESS_SIGNALS.finditer(text)]
+            if _BUSINESS_NAME.search(os.path.splitext(rel)[0]) or (len(hits) >= 6 and len(set(hits)) >= 3):
+                candidates.append(rel)
+    return out + candidates[:BUSINESS_DOCS_MAX_FILES]
 
-# Timeouts explícitos — sin esto, una conexión TCP que OpenRouter deja
-# abierta sin responder cuelga el indexado entero (el asyncio.gather nunca
-# resuelve). El SDK reintenta automáticamente al agotarse el timeout.
-API_TIMEOUT = 90.0      # chat.completions (resúmenes de comunidad / intent)
+# Explicit timeouts — without them, a TCP connection that OpenRouter leaves
+# open without answering hangs the whole indexing (the asyncio.gather never
+# resolves). The SDK retries automatically when the timeout expires.
+API_TIMEOUT = 90.0      # chat.completions (community / intent summaries)
 EMBED_TIMEOUT = 60.0    # embeddings batch
 API_MAX_RETRIES = 3
 
-# Clave propia (NOVUS_OPENROUTER_KEY) para no chocar con una OPENROUTER_API_KEY que el usuario
-# use para otra cosa; si no existe, se usa esa.
+# Dedicated key (NOVUS_OPENROUTER_KEY) so it does not collide with an
+# OPENROUTER_API_KEY the user uses for something else; if ours is absent, use theirs.
 NOVUS_OPENROUTER_KEY = os.getenv("NOVUS_OPENROUTER_KEY") or os.getenv("OPENROUTER_API_KEY")
-# Sin ninguna clave (instalación nueva) los clientes se crean igual: el MCP arranca, `status` y los
-# tests funcionan, y una llamada real falla con un 401 claro en vez de romper al importar.
-_SIN_CLAVE = "sin-configurar"
+# With no key at all (fresh install) the clients are still created: the MCP
+# starts, `status` and the tests work, and a real call fails with a clear 401
+# instead of breaking at import time.
+_NO_KEY = "sin-configurar"
 
 client = AsyncOpenAI(
     base_url="https://openrouter.ai/api/v1",
-    api_key=NOVUS_OPENROUTER_KEY or _SIN_CLAVE,
+    api_key=NOVUS_OPENROUTER_KEY or _NO_KEY,
     default_headers={"HTTP-Referer": "https://github.com/JSNavas/novus-rag", "X-Title": "NOVUS RAG"},
     timeout=API_TIMEOUT,
     max_retries=API_MAX_RETRIES,
 )
 
-# V11.9.123: cliente de embeddings env-gated (NOVUS_EMBED_BASE_URL /
-# NOVUS_EMBED_API_KEY). Default OpenRouter igual que siempre; apuntando a
-# Ollama queda local y $0. El `client` de chat NO se toca aqui.
+# V11.9.123: env-gated embeddings client (NOVUS_EMBED_BASE_URL /
+# NOVUS_EMBED_API_KEY). Default OpenRouter as always; pointing it at Ollama
+# keeps it local and at $0. The chat `client` is NOT touched here.
 embed_client = AsyncOpenAI(
     base_url=os.getenv("NOVUS_EMBED_BASE_URL", "http://localhost:11434/v1"),
-    api_key=os.getenv("NOVUS_EMBED_API_KEY") or NOVUS_OPENROUTER_KEY or _SIN_CLAVE,
+    api_key=os.getenv("NOVUS_EMBED_API_KEY") or NOVUS_OPENROUTER_KEY or _NO_KEY,
     default_headers={"HTTP-Referer": "https://github.com/JSNavas/novus-rag", "X-Title": "NOVUS RAG"},
     timeout=EMBED_TIMEOUT,
     max_retries=API_MAX_RETRIES,
 )
 
 semaphore = asyncio.Semaphore(llm.parallel_limit(MAX_CONCURRENT_API_CALLS))
-# El tope de intent se calcula UNA vez y el de ficheros no puede quedar por
-# debajo: asi, suba quien suba, el cuello nunca vuelve a ser el envoltorio.
+# The intent cap is computed ONCE and the file cap cannot be lower than it:
+# that way, whichever is raised, the bottleneck never becomes the wrapper.
 _INTENT_LIMIT = llm.parallel_limit(28)
 file_semaphore = asyncio.Semaphore(max(MAX_CONCURRENT_FILES, _INTENT_LIMIT))
-# EL PAR MODELO+SEMAFORO VA JUNTO. GLM genera ~2x tokens de salida por fichero
-# (su thinking no se puede apagar), asi que su cuello es el PARALELISMO, no la
-# latencia: medido sobre los 56 ficheros de un proyecto React de prueba, sem=8 -> 32,1s,
-# sem=16 -> 26,4s, sem=28 -> 20,7s, sin reintentos ni respuestas vacias.
-# Gemini no tiene ese problema (8,4s a sem=8) pero si limite de tasa, y con el
-# 28 pedia 429. Por eso esto bajo a 8 en V11.9.72 al volver a gemini y vuelve
-# a 28 ahora con GLM (V11.9.79): cambiar el modelo sin mover esto deja la
-# mitad del cambio sin hacer.
-# Con NOVUS_LLM_BASE_URL el tope pasa a llm.ENDPOINT_MAX_PARALLEL (24): el
-# endpoint es una suscripcion de Claude con su propio rate limit. Ese tope
-# estuvo en 8 por suposicion hasta V11.9.103 y era el 60% del tiempo de cada
-# indexado; la medida esta en llm.py. Aviso para el proximo que venga a
-# optimizar esto: la latencia la manda los TOKENS DE SALIDA. Apretar el prompt
-# del intent para que escriba menos parece la via obvia (820 -> 550 tokens,
-# 1,44x) pero trunca 30 de 32 respuestas, y lo que se corta es la linea
-# PATRON:, que es la que alimenta IDIOMA_VARIABLES. Medido y descartado.
+# THE MODEL+SEMAPHORE PAIR GOES TOGETHER. GLM produces ~2x the output tokens
+# per file (its thinking cannot be turned off), so its bottleneck is
+# PARALLELISM, not latency: measured over the 56 files of a test React
+# project, sem=8 -> 32.1s, sem=16 -> 26.4s, sem=28 -> 20.7s, with no retries
+# or empty responses. Gemini does not have that problem (8.4s at sem=8) but
+# does have a rate limit, and at 28 it asked for 429s. That is why this went
+# down to 8 in V11.9.72 when returning to gemini, and goes back to 28 now
+# with GLM (V11.9.79): changing the model without moving this leaves half
+# the change undone.
+# With NOVUS_LLM_BASE_URL the cap becomes llm.ENDPOINT_MAX_PARALLEL (24): the
+# endpoint is a Claude subscription with its own rate limit. That cap sat at
+# 8 by assumption until V11.9.103 and accounted for 60% of every indexing
+# run; the measurement is in llm.py. Heads-up for whoever optimizes this
+# next: latency is governed by OUTPUT TOKENS. Tightening the intent prompt so
+# it writes less looks like the obvious route (820 -> 550 tokens, 1.44x) but
+# it truncates 30 of 32 responses, and what gets cut is the PATRON: line,
+# which is what feeds IDIOMA_VARIABLES. Measured and rejected.
 intent_semaphore = asyncio.Semaphore(_INTENT_LIMIT)
 
 class CodeIndex(LanceModel):
@@ -298,37 +310,37 @@ class CodeIndex(LanceModel):
     project: str
     branch: str
     type: str
-    indexed_at: str  # ISO timestamp del momento de indexación
-    file_hash: str = ""  # md5 del archivo fuente — fuente de verdad para el re-index incremental (novus-rag update)
-    # SHA del commit de la rama en el momento de indexar. Es la referencia de
-    # frescura: el indice describe LA RAMA COMMITEADA, no tu arbol de trabajo.
-    # Editar 20 ficheros sin commitear no desfasa nada (un `git checkout` los
-    # deshace y nunca fueron la realidad de la rama); lo que desfasa el indice
-    # es que el tip de la rama se MUEVA — un merge, un pull, un commit. El MCP
-    # compara esto contra `git rev-parse <rama>`: una llamada a git en vez de
-    # leer y hashear hasta 200 ficheros del disco.
+    indexed_at: str  # ISO timestamp of the moment of indexing
+    file_hash: str = ""  # md5 of the source file — source of truth for incremental re-indexing (novus-rag update)
+    # SHA of the branch commit at indexing time. This is the freshness
+    # reference: the index describes THE COMMITTED BRANCH, not your working
+    # tree. Editing 20 files without committing desynchronizes nothing (a
+    # `git checkout` undoes them and they were never the branch's reality);
+    # what makes the index stale is the branch tip MOVING — a merge, a pull,
+    # a commit. The MCP compares this against `git rev-parse <branch>`: one
+    # git call instead of reading and hashing up to 200 files from disk.
     commit_sha: str = ""
 
-# --- GESTIÓN DE HASHES ---
+# --- HASH MANAGEMENT ---
 def get_file_hash(content):
     return hashlib.md5(content.encode('utf-8')).hexdigest()
 
-# ── Contrato con repomix ──────────────────────────────────────────────────────
-# El XML por defecto envuelve cada fichero en:
-#     <file path="...">\n<contenido>\n</file>
-# Ese \n de apertura lo pone repomix, no esta en el fichero. Si se cuela, TODO
-# `path:line` del indice sale +1 — y `path:line` es justo lo que el agente usa
-# para abrir el fichero antes de un Edit. Medido en un proyecto React de prueba: 124 de 124 chunks
-# de codigo desplazados.
+# ── Contract with repomix ─────────────────────────────────────────────────────
+# The default XML wraps each file as:
+#     <file path="...">\n<content>\n</file>
+# That opening \n is added by repomix; it is not in the file. If it slips
+# through, EVERY `path:line` in the index comes out +1 — and `path:line` is
+# exactly what the agent uses to open the file before an Edit. Measured on a
+# test React project: 124 of 124 code chunks shifted.
 #
-# Repomix no versiona este formato ni lo cubre con tests publicos, asi que es
-# un contrato IMPLICITO con una dependencia externa: un cambio de indentacion
-# o de escapado en un release menor nos rompe sin error visible. Por eso
-# test_repomix_contract.py lo verifica contra el repomix realmente instalado,
-# y hay que correrlo ANTES de cada subida de version de repomix.
+# Repomix does not version this format nor cover it with public tests, so it
+# is an IMPLICIT contract with an external dependency: an indentation or
+# escaping change in a minor release breaks us without a visible error. That
+# is why test_repomix_contract.py checks it against the actually installed
+# repomix, and why it must be run BEFORE every repomix version bump.
 REPOMIX_OUTPUT = "repomix-output.xml"
-# El \n va DENTRO del patron de apertura: no se captura, asi no hay que
-# quitarlo despues (que es como se colo el bug de un proyecto React de prueba).
+# The \n goes INSIDE the opening pattern: it is not captured, so there is no
+# need to strip it later (which is how the test React project bug slipped in).
 _REPOMIX_OPEN_RE = re.compile(r'<file path="([^"]+)">\n')
 _REPOMIX_CLOSE = "\n</file>"
 
@@ -342,40 +354,40 @@ if novus_pack is not None:
     pack_repo = novus_pack.pack_repo
 
 def parse_repomix_xml(path: str = REPOMIX_OUTPUT) -> list[tuple[str, str]]:
-    """[(ruta, contenido)] con el contenido alineado linea a linea con el disco.
+    """[(path, content)] with content aligned line by line with disk.
 
-    Repomix NO escapa el contenido: un fichero que contenga el texto
-    "</file>" emite ese literal tal cual. Por eso NO se puede cortar en el
-    primer cierre (una regex no-greedy truncaba el fichero en silencio, y con
-    el los chunks que vinieran despues). Se delimita cada bloque por el
-    siguiente tag de APERTURA —que si es inequivoco— y dentro de ese segmento
-    se corta por el ULTIMO "\n</file>", que es el cierre de verdad.
+    Repomix does NOT escape content: a file containing the text "</file>"
+    emits that literal as is. That is why we cannot cut at the first closing
+    tag (a non-greedy regex silently truncated the file, and with it the
+    chunks that came after). Each block is delimited by the next OPENING tag
+    — which is unambiguous— and within that segment we cut at the LAST
+    "\n</file>", which is the real closing tag.
     """
     if not os.path.exists(path):
         return []
     with open(path, "r", encoding="utf-8", errors="ignore") as f:
         raw = f.read()
 
-    abiertos = list(_REPOMIX_OPEN_RE.finditer(raw))
-    resultado: list[tuple[str, str]] = []
-    for i, m in enumerate(abiertos):
-        fin_segmento = abiertos[i + 1].start() if i + 1 < len(abiertos) else len(raw)
-        segmento = raw[m.end():fin_segmento]
-        corte = segmento.rfind(_REPOMIX_CLOSE)
-        if corte == -1:
-            # Sin cierre: XML truncado. Mejor el contenido parcial que nada,
-            # las lineas que haya siguen estando bien numeradas.
-            resultado.append((m.group(1), segmento))
+    open_items = list(_REPOMIX_OPEN_RE.finditer(raw))
+    result: list[tuple[str, str]] = []
+    for i, m in enumerate(open_items):
+        segment_end = open_items[i + 1].start() if i + 1 < len(open_items) else len(raw)
+        segment = raw[m.end():segment_end]
+        cutoff = segment.rfind(_REPOMIX_CLOSE)
+        if cutoff == -1:
+            # No closing tag: truncated XML. Partial content is better than
+            # nothing; whatever lines are there are still correctly numbered.
+            result.append((m.group(1), segment))
             continue
-        # El \n del cierre se reinyecta: repomix garantiza un salto antes de
-        # </file>, y casi todo fichero termina en salto. El unico desajuste
-        # posible es un \n de sobra al final de un fichero que no lo tenia,
-        # que no mueve ningun numero de linea.
-        resultado.append((m.group(1), segmento[:corte] + "\n"))
-    return resultado
+        # The closing \n is re-injected: repomix guarantees a newline before
+        # </file>, and almost every file ends with one. The only possible
+        # mismatch is an extra \n at the end of a file that did not have one,
+        # which does not move any line number.
+        result.append((m.group(1), segment[:cutoff] + "\n"))
+    return result
 
-# Clave reservada dentro de ~/.novus_rag_hashes.json. No es una ruta: guarda
-# la identidad del CODIGO que produjo esos hashes.
+# Reserved key inside ~/.novus_rag_hashes.json. It is not a path: it stores
+# the identity of the CODE that produced those hashes.
 _STAMP_KEY = "__indexer_stamp__"
 _STAMP_SOURCES = ("index_project.py", "_version.py")
 
@@ -388,16 +400,16 @@ _STAMP_MISMATCH = False
 
 
 def indexer_stamp():
-    """Hash del propio indexador. Cambia con cualquier edicion de su codigo.
+    """Hash of the indexer itself. It changes with any edit to its code.
 
-    Por que: los hashes por fichero dicen "este fichero no ha cambiado", no
-    "este fichero se indexo con ESTE extractor". Si tocamos una regex o el
-    stripper, cada fichero sigue teniendo los mismos bytes, asi que el
-    re-index incremental lo salta y el indice se queda con chunks del
-    extractor viejo — fresco segun los hashes y equivocado de hecho.
+    Why: per-file hashes say "this file has not changed", not "this file was
+    indexed with THIS extractor". If we touch a regex or the stripper, every
+    file still has the same bytes, so incremental re-indexing skips it and
+    the index keeps chunks from the old extractor — fresh by the hashes and
+    wrong in fact.
 
-    Era la regla manual "novus-rag sync solo si cambio el indexador". Ahora la
-    comprueba el codigo: nadie tiene que acordarse de nada.
+    It used to be the manual rule "novus-rag sync only if the indexer
+    changed". Now the code checks it: nobody has to remember anything.
     """
     here = os.path.dirname(os.path.abspath(__file__))
     h = hashlib.md5()
@@ -406,21 +418,22 @@ def indexer_stamp():
         p = os.path.join(here, name)
         try:
             with open(p, 'rb') as f:
-                h.update(name.encode())  # un rename tambien es un cambio
+                h.update(name.encode())  # a rename is a change too
                 h.update(f.read())
         except OSError:
-            # Sin poder leernos, la version sola es una identidad mas debil
-            # (no ve una edicion local) pero gira en cada bump.
+            # If we cannot read ourselves, the version alone is a weaker
+            # identity (it does not see a local edit) but it still rotates on
+            # every bump.
             pass
     return h.hexdigest()
 
 
 def load_hashes():
-    """Hashes por fichero del ultimo indexado, o {} si no se pueden reutilizar.
+    """Per-file hashes from the last indexing run, or {} if they cannot be reused.
 
-    Devuelve {} —forzando un re-index completo— cuando el stamp del indexador
-    no coincide: los hashes guardados describen el disco, pero fueron
-    producidos por otro extractor y los chunks que hay en LanceDB son suyos.
+    Returns {} —forcing a full re-index— when the indexer stamp does not
+    match: the stored hashes describe the disk, but they were produced by a
+    different extractor and the chunks in LanceDB are that extractor's.
     """
     if not os.path.exists(HASH_DB_PATH):
         return {}
@@ -436,12 +449,13 @@ def load_hashes():
     stored = data.pop(_STAMP_KEY, None)
     current = indexer_stamp()
     if stored != current:
-        # EL AVISO SOLO ES CIERTO DONDE MANDAN ESTOS HASHES. `--smart-all`
-        # (novus-rag update) no los usa: diffea contra get_indexed_hashes(), los
-        # hashes guardados en LanceDB. Anunciar ahi "se re-indexa todo" y
-        # re-indexar 15 ficheros de 291 es la clase de salida que manda a
-        # buscar un bug donde no hay ninguno. Medido en un proyecto de prueba
-        # (V11.9.103) al bumpear la version.
+        # THIS WARNING IS ONLY TRUE WHERE THESE HASHES GOVERN. `--smart-all`
+        # (novus-rag update) does not use them: it diffs against
+        # get_indexed_hashes(), the hashes stored in LanceDB. Announcing
+        # "re-indexing everything" there and re-indexing 15 files out of 291
+        # is the kind of output that sends someone looking for a bug where
+        # there is none. Measured on a test project (V11.9.103) while
+        # bumping the version.
         if _smart_all_mode() or (len(sys.argv) > 1 and sys.argv[1] == '--lang'):
             return {}
         _STAMP_MISMATCH = True
@@ -452,12 +466,12 @@ def load_hashes():
     return data
 
 
-# ── Estado de indexación por pilar (P7-A) ─────────────────────────────────────
-# Un fichero por proyecto+rama (~/.novus-rag/state/<proyecto>-<rama>.json) que
-# `novus-rag sync` progresivo escribe en cada frontera de fase y
-# `novus-rag status <proyecto>` lee para mostrar el nivel de indexación y si el
-# proceso de segundo plano sigue vivo. La BD (hashes por fichero) sigue siendo
-# la fuente de verdad de QUÉ falta; este fichero solo lo describe.
+# ── Indexing state per pillar (P7-A) ─────────────────────────────────────────
+# One file per project+branch (~/.novus-rag/state/<project>-<branch>.json) that
+# progressive `novus-rag sync` writes at each phase boundary and
+# `novus-rag status <project>` reads to show the indexing level and whether the
+# background process is still alive. The DB (per-file hashes) remains the
+# source of truth for WHAT is missing; this file only describes it.
 
 def index_state_path(project: str, branch: str) -> str:
     safe = f"{project}-{branch}".replace("/", "__").replace(os.sep, "__")
@@ -497,10 +511,10 @@ def write_index_state(project: str, branch: str, *, phase: str,
 
 
 def list_index_states() -> list[dict]:
-    """P7 — todos los estados de indexación registrados (proyectos y ramas).
+    """P7 — all recorded indexing states (projects and branches).
 
-    `novus-rag status` sin repo git los lista: consultar cómo va el índice
-    no debe obligar a estar dentro del proyecto."""
+    `novus-rag status` lists them when there is no git repo: asking how the
+    index is doing should not require being inside the project."""
     import glob
     out: list[dict] = []
     for p in sorted(glob.glob(os.path.join(_cfg.USER_DIR, "state", "*.json"))):
@@ -513,14 +527,14 @@ def list_index_states() -> list[dict]:
 
 
 def _smart_all_mode() -> bool:
-    """True en `index_project.py --smart-all`, el modo incremental."""
+    """True in `index_project.py --smart-all`, the incremental mode."""
     return len(sys.argv) > 1 and sys.argv[1] == '--smart-all'
 
 
 def _spawn_llm_continuation() -> None:
-    """P7 — lanza la continuación (resúmenes pendientes + grafo + conventions)
-    desvinculada de este proceso: sobrevive al cierre del sync, escribe su log
-    y su estado, y se reanuda sola si se interrumpe (la BD manda qué falta)."""
+    """P7 — launches the continuation (pending summaries + graph + conventions)
+    detached from this process: it survives the sync closing, writes its log
+    and state, and resumes on its own if interrupted (the DB says what is missing)."""
     import subprocess
     log_path = os.path.join(_cfg.USER_DIR, "state", "continuation.log")
     try:
@@ -544,32 +558,32 @@ def save_hashes(hashes):
         json.dump(data, f)
 
 def _refresh_fts_index(table):
-    """Actualiza el índice FTS de forma incremental cuando es posible.
+    """Updates the FTS index incrementally when possible.
 
-    `create_fts_index('text', replace=True)` RECONSTRUYE el índice de TODAS las
-    filas (45k+ en una tabla multi-proyecto) — caro y absurdo cuando solo
-    cambiaron 1-3 archivos. Si el índice FTS ya existe, `optimize()` solo
-    procesa las filas nuevas/sin indexar (num_unindexed_rows). Si no existe
-    (primera vez), lo creamos.
+    `create_fts_index('text', replace=True)` REBUILDS the index for ALL rows
+    (45k+ in a multi-project table) — expensive and absurd when only 1-3
+    files changed. If the FTS index already exists, `optimize()` only
+    processes new/unindexed rows (num_unindexed_rows). If it does not exist
+    (first run), we create it.
     """
     try:
         has_fts = any(getattr(idx, "name", "") == "text_idx" for idx in table.list_indices())
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
-        has_fts = False  # driver viejo sin list_indices/FTS: compat
+        has_fts = False  # old driver without list_indices/FTS: compatibility
     if has_fts:
-        table.optimize()  # incremental: solo filas sin indexar
+        table.optimize()  # incremental: only unindexed rows
     else:
         table.create_fts_index('text', replace=True)
 
 
 def _open_or_create_table(db):
-    """Abre la tabla code_index, migrando el schema si es de una versión vieja.
+    """Opens the code_index table, migrating the schema if from an old version.
 
-    Problema que resuelve: `create_table(schema=CodeIndex, exist_ok=True)` tira
-    'Schema Error' si la tabla existe con un schema DISTINTO al pedido (ej. tras
-    agregar la columna file_hash). Acá abrimos la tabla existente, le agregamos
-    la columna que falte con `add_columns`, y solo creamos desde cero si no
-    existe.
+    Problem it solves: `create_table(schema=CodeIndex, exist_ok=True)` throws
+    'Schema Error' if the table exists with a DIFFERENT schema than requested
+    (e.g. after adding the file_hash column). Here we open the existing table,
+    add any missing column with `add_columns`, and only create from scratch
+    when it does not exist.
     """
     if "code_index" not in db.table_names():
         return db.create_table("code_index", schema=CodeIndex, exist_ok=True)
@@ -578,9 +592,9 @@ def _open_or_create_table(db):
     if "file_hash" not in existing_cols:
         print("🔧 [Migration] Adding column 'file_hash' to the existing table...")
         try:
-            # add_columns: nuevos chunks tendrán file_hash; los viejos quedan con
-            # el default SQL (cadena vacía) → la lógica de diff los trata como
-            # 'cambió' y los re-indexa en el próximo sync.
+            # add_columns: new chunks will have file_hash; old ones keep the
+            # SQL default (empty string) -> the diff logic treats them as
+            # 'changed' and re-indexes them on the next sync.
             table.add_columns({"file_hash": "''"})
             print("    ✅ Column 'file_hash' added.")
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
@@ -589,9 +603,9 @@ def _open_or_create_table(db):
     if "commit_sha" not in existing_cols:
         print("🔧 [Migration] Adding column 'commit_sha' to the existing table...")
         try:
-            # Los chunks viejos quedan con '' → el MCP no puede comparar commits
-            # y cae al chequeo por hash de fichero (el comportamiento anterior).
-            # Al proximo sync completo se llenan.
+            # Old chunks keep '' -> the MCP cannot compare commits and falls
+            # back to the file-hash check (the previous behavior). The next
+            # full sync fills them in.
             table.add_columns({"commit_sha": "''"})
             print("    ✅ Column 'commit_sha' added.")
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
@@ -601,20 +615,19 @@ def _open_or_create_table(db):
 
 
 def get_indexed_hashes(table, project_name, branch):
-    """Lee de LanceDB el file_hash de cada path indexado para (project, branch).
+    """Reads from LanceDB the file_hash of every indexed path for (project, branch).
 
-    Fuente de verdad para el re-index incremental: en vez de confiar en el JSON
-    de hashes (que puede desincronizarse de la DB real), preguntamos a LanceDB
-    qué hash tiene cada archivo actualmente indexado. Un path aparece una vez
-    por cada chunk, pero todos los chunks de un mismo archivo comparten file_hash,
-    así que tomamos el primero que veamos.
+    Source of truth for incremental re-indexing: instead of trusting the JSON
+    of hashes (which can drift from the real DB), we ask LanceDB what hash
+    each currently indexed file has. A path appears once per chunk, but all
+    chunks of the same file share file_hash, so we take the first one seen.
 
-    Devuelve: dict {path: file_hash}. Paths con file_hash vacío (chunks viejos
-    pre-migración, o arch/conventions) se incluyen con '' — la lógica de diff
-    los tratará como 'cambió' y forzará re-index.
+    Returns: dict {path: file_hash}. Paths with an empty file_hash (old
+    pre-migration chunks, or arch/conventions) are included as '' — the diff
+    logic will treat them as 'changed' and force a re-index.
     """
-    # Si la columna file_hash no existe en el schema (índice pre-migración),
-    # avisamos: el proyecto necesita un novus-rag sync full para poblarla.
+    # If the file_hash column is missing from the schema (pre-migration
+    # index), warn: the project needs a full `novus-rag sync` to populate it.
     if "file_hash" not in [f.name for f in table.schema]:
         print("⚠️ This project's index predates incremental re-indexing.")
         print("   Run `novus-rag sync` (full) ONCE to fill the hashes in LanceDB.")
@@ -634,27 +647,27 @@ def get_indexed_hashes(table, project_name, branch):
             indexed[p] = r.get("file_hash", "")
     return indexed
 
-# SHA del commit indexado en esta corrida. Lo fija main() una vez y lo leen los
-# constructores de CodeIndex, igual que `stack`.
+# SHA of the commit indexed in this run. main() sets it once and the
+# CodeIndex constructors read it, just like `stack`.
 _COMMIT_SHA = ""
-# P7 — fase rápida: True durante la fase estructural de un sync progresivo
-# (sin una sola llamada LLM). La fija el orquestador; process_file solo la lee.
+# P7 — fast phase: True during the structural phase of a progressive sync
+# (not a single LLM call). The orchestrator sets it; process_file only reads it.
 _FAST_PHASE = False
-# P7 — `--progressive` sobre un proyecto YA indexado: el sync total se sustituye
-# por el incremental (smart-all), que salta lo no cambiado.
+# P7 — `--progressive` on an ALREADY indexed project: the full sync is
+# replaced by the incremental one (smart-all), which skips unchanged files.
 _PROGRESSIVE_SMART = False
-# P7 — el llamador pidió esperar: las fases LLM corren en este proceso.
+# P7 — the caller asked to wait: the LLM phases run in this process.
 _PROGRESSIVE_WAIT = False
-# Se rellena si Pillar 5 no pudo generar el chunk de conventions, para que el
-# resumen final del indexado lo diga en vez de terminar con un exito aparente.
-_CONVENTIONS_FALLO: list[str] = []
+# Filled in when Pillar 5 could not generate the conventions chunk, so the
+# final indexing summary says so instead of ending with an apparent success.
+_CONVENTIONS_FAILURE: list[str] = []
 
 
 def current_commit_sha(ref: str = "HEAD") -> str:
-    """SHA del commit al que apunta `ref`, o "" si no hay git/repo.
+    """SHA of the commit pointed to by `ref`, or "" if there is no git/repo.
 
-    Vacio NO es un error: un proyecto sin git se indexa igual, y el MCP cae al
-    chequeo por hash de fichero cuando no hay SHA que comparar.
+    Empty is NOT an error: a project without git is indexed the same way, and
+    the MCP falls back to the file-hash check when there is no SHA to compare.
     """
     import subprocess
     try:
@@ -671,41 +684,43 @@ def get_current_branch() -> str:
                              capture_output=True, text=True, timeout=5)
     branch = result.stdout.strip()
     if not branch:
-        raise RuntimeError("No se pudo detectar la rama actual. ¿Estás en un repo git?")
+        raise RuntimeError("Could not detect the current branch. Are you in a git repo?")
     return branch
 
 def resellar_rama(table, project_name: str, branch: str, sha: str) -> int:
-    """Pone `commit_sha = sha` en TODOS los chunks de esta rama. Devuelve filas.
+    """Sets `commit_sha = sha` on ALL chunks of this branch. Returns rows.
 
-    V11.9.101 — EL INCREMENTAL ROMPIA EL INVARIANTE QUE EL MCP ASUME.
-    `commit_sha` se sella por chunk al escribirlo, y el comentario de `main()`
-    declara la intencion: "todos los chunks de este indexado describen el mismo
-    commit". Eso es cierto en un indexado COMPLETO y falso en `--smart-all`,
-    que solo reescribe los ficheros cambiados: los demas chunks se quedaban con
-    el sha de cuando se indexaron, para siempre.
+    V11.9.101 — THE INCREMENTAL MODE BROKE THE INVARIANT THE MCP ASSUMES.
+    `commit_sha` is sealed per chunk when written, and the comment in `main()`
+    states the intent: "all chunks of this indexing describe the same commit".
+    That is true in a FULL index and false in `--smart-all`, which only
+    rewrites changed files: the other chunks kept the SHA from when they were
+    indexed, forever.
 
-    `_rama_se_movio()` en el MCP coge el primer row con sha y lo compara contra
-    `git rev-parse <rama>`. Si el mejor hit de la query era un fichero que no
-    tocaste —lo normal—, comparaba un sello historico contra HEAD y se negaba a
-    responder: "la rama se movio". Tras CUALQUIER commit, y reindexar no lo
-    curaba porque el reindexado incremental no re-sellaba esos chunks.
+    `_rama_se_movio()` in the MCP takes the first row with a SHA and compares
+    it against `git rev-parse <branch>`. If the best query hit was a file you
+    did not touch — the normal case — it compared a historical seal against
+    HEAD and refused to answer: "the branch moved". After ANY commit, and
+    re-indexing did not cure it because incremental re-indexing did not
+    re-seal those chunks.
 
-    La frescura es una propiedad del INDICE, no de un chunk. Re-sellar al
-    cerrar la corrida la devuelve a serlo, con un update de una columna.
+    Freshness is a property of the INDEX, not of a chunk. Re-sealing at the
+    end of the run restores that, with a one-column update.
     """
     if not sha:
         return 0
     where = f"project = '{project_name}' AND branch = '{branch}'"
     try:
-        res = table.update(where=where, values={"commit_sha": sha})
+        result = table.update(where=where, values={"commit_sha": sha})
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
-        # Un re-sellado fallido NO se calla: deja el indice con shas mezclados
-        # y el MCP volvera a negarse. Mejor decirlo que fingir que cerro bien.
+        # A failed re-seal is NOT silent: it leaves the index with mixed
+        # SHAs and the MCP will refuse again. Better to say so than to pretend
+        # it closed cleanly.
         print(f"⚠️  [Seal] Could not re-seal '{branch}' to {sha[:8]}: {e}\n"
               f"    The MCP may reject queries because the branch moved. "
               f"Run a full index (novus-rag sync).")
         return 0
-    n = getattr(res, "rows_updated", None)
+    n = getattr(result, "rows_updated", None)
     print(f"🔖 [Seal] Branch '{branch}' sealed at {sha[:8]}"
           + (f" ({n} chunks)" if n is not None else ""))
     return n or 0
@@ -715,211 +730,211 @@ def branch_hash_key(project_name: str, branch: str) -> str:
     return f"{project_name}::{branch}"
 
 # =============================================================================
-# EMBEDDING CACHE — disk-backed, key = md5(text). Sobrevive entre runs.
+# EMBEDDING CACHE — disk-backed, key = md5(text). Survives across runs.
 # =============================================================================
 class EmbeddingCache:
-    """Cache de embeddings en SQLite. Antes era UN JSON con todo dentro.
+    """SQLite embedding cache. It used to be a single JSON with everything in it.
 
-    V11.9.77 — EL JSON ERA EL CUELGUE. Medido sobre un proyecto React de prueba (54 ficheros, un
-    proyecto minusculo): 682s de indexado, de los que ~680 eran este fichero.
-    `~/.novus_indexer_embed_cache.json` habia llegado a **5,8 GB**, y:
-      · `_ensure_loaded()` hacia `json.load` de los 5,8 GB en el PRIMER get,
-        que ocurre dentro del primer `process_file` — de ahi el "arrancan 16
-        ficheros y no avanza en 5 minutos".
-      · `flush()` reescribia los 5,8 GB enteros aunque solo hubieran entrado
-        700 vectores nuevos. Eso era la fase "embeddings (drain)": 195s.
-    Las dos cosas, ademas, bloqueando el event loop: mientras tanto no corre
-    ni una callback de red.
+    V11.9.77 — THE JSON WAS THE BOTTLENECK. Measured on a test React project
+    (54 files, a tiny project): 682s of indexing, of which ~680 were this file.
+    `~/.novus_indexer_embed_cache.json` had grown to **5.8 GB**, and:
+      · `_ensure_loaded()` did `json.load` of all 5.8 GB on the FIRST get,
+        which happens inside the first `process_file` — hence "16 files start
+        and it does not advance in 5 minutes".
+      · `flush()` rewrote all 5.8 GB even when only 700 new vectors had
+        arrived. That was the "embeddings (drain)" phase: 195s.
+    Both also blocked the event loop: not a single network callback ran in
+    the meantime.
 
-    La carga perezosa de la version anterior no arreglaba nada, solo movia el
-    coste al primer uso. El problema era el formato: un unico blob que hay que
-    leer y reescribir ENTERO para consultar o anadir una fila. SQLite da
-    lectura por clave sin cargar nada y escritura incremental, y guardando los
-    vectores en float32 binario ocupa ~6 KB por entrada en vez de los ~30 KB
-    que costaba un array de floats en JSON.
+    The previous version's lazy loading fixed nothing; it only moved the cost
+    to first use. The problem was the format: a single blob that has to be
+    read and rewritten WHOLE to query or add a row. SQLite gives key lookups
+    without loading anything and incremental writes, and storing vectors as
+    binary float32 takes ~6 KB per entry instead of the ~30 KB a JSON array
+    of floats cost.
     """
 
     def __init__(self, path: str):
-        # Fichero propio: el .json viejo se queda donde esta, intacto, para
-        # que se pueda borrar a mano cuando se quiera (son 5,8 GB).
+        # Its own file: the old .json stays where it is, untouched, so it can
+        # be deleted by hand whenever wanted (it is 5.8 GB).
         self.path = path.removesuffix(".json") + ".sqlite3"
-        self._json_viejo = path
-        self._con: sqlite3.Connection | None = None
-        self._pend: dict[str, bytes] = {}
-        self._vistos: set[str] = set()      # claves tocadas en ESTA corrida
-        self.proyecto: str = ""             # lo fija index_project()
-        self.inicio: float = time.time()
+        self._old_json = path
+        self._connection: sqlite3.Connection | None = None
+        self._pending: dict[str, bytes] = {}
+        self._seen: set[str] = set()      # keys touched in THIS run
+        self.project: str = ""             # set by index_project()
+        self.start: float = time.time()
         self.disabled = False
 
     def _conectar(self):
-        if self._con is not None or self.disabled:
+        if self._connection is not None or self.disabled:
             return
         try:
-            self._con = sqlite3.connect(self.path)
-            self._con.execute("PRAGMA journal_mode=WAL")
-            self._con.execute("PRAGMA synchronous=NORMAL")
-            self._con.execute(
+            self._connection = sqlite3.connect(self.path)
+            self._connection.execute("PRAGMA journal_mode=WAL")
+            self._connection.execute("PRAGMA synchronous=NORMAL")
+            self._connection.execute(
                 "CREATE TABLE IF NOT EXISTS emb (k TEXT PRIMARY KEY, v BLOB, "
                 "proj TEXT, usado REAL)")
-            # Tablas de la primera version (solo k, v): se amplian en sitio.
-            _cols = {r[1] for r in self._con.execute("PRAGMA table_info(emb)")}
+            # First-version tables (only k, v): extended in place.
+            _cols = {r[1] for r in self._connection.execute("PRAGMA table_info(emb)")}
             for _c, _t in (("proj", "TEXT"), ("usado", "REAL")):
                 if _c not in _cols:
-                    self._con.execute(f"ALTER TABLE emb ADD COLUMN {_c} {_t}")
-            self._con.commit()
-            self._migrar_modelo(_cols)
-            if os.path.exists(self._json_viejo):
-                _mb = os.path.getsize(self._json_viejo) / 1e6
+                    self._connection.execute(f"ALTER TABLE emb ADD COLUMN {_c} {_t}")
+            self._connection.commit()
+            self._migrate_model(_cols)
+            if os.path.exists(self._old_json):
+                _mb = os.path.getsize(self._old_json) / 1e6
                 if _mb > 50:
                     print(f"💡 [Embed Cache] the old JSON cache takes "
                           f"{_mb/1000:.1f} GB and is no longer used. It can be deleted: "
-                          f"rm {self._json_viejo}")
+                          f"rm {self._old_json}")
         except sqlite3.Error as e:
             print(f"⚠️ [Embed Cache] no cache ({e})")
             self.disabled = True
 
-    def _migrar_modelo(self, cols: set):
-        """Mete el modelo en la clave primaria, conservando lo ya cacheado.
+    def _migrate_model(self, cols: set):
+        """Puts the model into the primary key, preserving what is cached.
 
-        LA MINA QUE CIERRA: la clave era `md5(text)` a secas, sin el modelo.
-        Un vector de text-embedding-3-small (1536 dims) y uno de
-        nomic-embed-text (768) del MISMO texto colisionaban en la misma fila,
-        asi que cambiar MODEL_EMBED devolvia vectores del modelo viejo
-        mezclados con los nuevos. Sin error, sin aviso: un indice corrupto que
-        solo se nota porque las busquedas dejan de acertar.
+        THE LANDMINE BEING CLOSED: the key was plain `md5(text)`, without the
+        model. A text-embedding-3-small vector (1536 dims) and a
+        nomic-embed-text one (768) for the SAME text collided in the same row,
+        so changing MODEL_EMBED returned vectors from the old model mixed
+        with the new ones. No error, no warning: a corrupt index whose only
+        symptom is that searches stop hitting.
 
-        No se puede recalcular la clave de lo ya guardado —la tabla guarda el
-        hash del texto, no el texto—, asi que las filas existentes se
-        adoptan como lo que son: producidas por el modelo actual. Eso preserva
-        los vectores ya pagados y a la vez impide la mezcla futura.
+        The key for already stored rows cannot be recomputed — the table
+        stores the text hash, not the text — so existing rows are adopted for
+        what they are: produced by the current model. That preserves the
+        vectors already paid for and at the same time prevents future mixing.
         """
         if "modelo" in cols:
             return
         try:
-            self._con.execute("ALTER TABLE emb ADD COLUMN modelo TEXT")
-            self._con.execute(
+            self._connection.execute("ALTER TABLE emb ADD COLUMN modelo TEXT")
+            self._connection.execute(
                 "UPDATE emb SET modelo = ? WHERE modelo IS NULL", (MODEL_EMBED,))
-            # La PRIMARY KEY era solo `k`: hay que rehacer la tabla para que
-            # sea (k, modelo). SQLite no permite cambiarla con ALTER.
-            self._con.execute(
+            # The PRIMARY KEY was only `k`: the table must be rebuilt so it
+            # becomes (k, model). SQLite does not allow changing it with ALTER.
+            self._connection.execute(
                 "CREATE TABLE emb_nueva (k TEXT, v BLOB, proj TEXT, "
                 "usado REAL, modelo TEXT, PRIMARY KEY (k, modelo))")
-            self._con.execute(
+            self._connection.execute(
                 "INSERT OR REPLACE INTO emb_nueva (k, v, proj, usado, modelo) "
                 "SELECT k, v, proj, usado, modelo FROM emb")
-            _n = self._con.execute("SELECT count(*) FROM emb_nueva").fetchone()[0]
-            self._con.execute("DROP TABLE emb")
-            self._con.execute("ALTER TABLE emb_nueva RENAME TO emb")
-            self._con.commit()
+            _n = self._connection.execute("SELECT count(*) FROM emb_nueva").fetchone()[0]
+            self._connection.execute("DROP TABLE emb")
+            self._connection.execute("ALTER TABLE emb_nueva RENAME TO emb")
+            self._connection.commit()
             print(f"🔧 [Embed Cache] migrated to key (hash, model): "
-                  f"{_n} vectores adoptados como {MODEL_EMBED}.")
+                  f"{_n} vectors adopted as {MODEL_EMBED}.")
         except sqlite3.Error as e:
             print(f"⚠️ [Embed Cache] could not migrate the key ({e})")
 
     @staticmethod
-    def _clave(text: str) -> str:
+    def _key(text: str) -> str:
         return hashlib.md5(text.encode("utf-8")).hexdigest()
 
     def get(self, text: str) -> list[float] | None:
         if self.disabled:
             return None
         self._conectar()
-        if self._con is None:
+        if self._connection is None:
             return None
-        k = self._clave(text)
-        _p = self._pend.get(k)
+        k = self._key(text)
+        _p = self._pending.get(k)
         if _p is not None:
             return array.array("f", _p).tolist()
         try:
-            row = self._con.execute(
+            row = self._connection.execute(
                 "SELECT v FROM emb WHERE k = ? AND modelo = ?",
                 (k, MODEL_EMBED)).fetchone()
         except sqlite3.Error:
             return None
         if row:
             vec = array.array("f", row[0]).tolist()
-            # Segunda linea de defensa: una fila con la dimension de otro
-            # modelo se ignora en vez de envenenar el indice.
+            # Second line of defense: a row with another model's dimension
+            # is ignored instead of poisoning the index.
             if len(vec) != EMBED_DIM:
                 return None
-            # Un acierto cuenta como uso: es lo que lo salva de la purga.
-            self._vistos.add(k)
+            # A hit counts as use: that is what saves it from the purge.
+            self._seen.add(k)
             return vec
         return None
 
     def set(self, text: str, vector: list[float]):
         if self.disabled:
             return
-        _k = self._clave(text)
-        self._pend[_k] = array.array("f", vector).tobytes()
-        self._vistos.add(_k)
-        # Se vuelca por tandas: ni una transaccion por vector ni un unico
-        # volcado gigante al final.
-        if len(self._pend) >= 500:
+        _k = self._key(text)
+        self._pending[_k] = array.array("f", vector).tobytes()
+        self._seen.add(_k)
+        # Flushed in batches: neither one transaction per vector nor a
+        # single giant flush at the end.
+        if len(self._pending) >= 500:
             self.flush()
 
     def flush(self):
-        if self.disabled or not self._pend:
+        if self.disabled or not self._pending:
             return
         self._conectar()
-        if self._con is None:
+        if self._connection is None:
             return
         try:
             _ahora = time.time()
-            self._con.executemany(
+            self._connection.executemany(
                 "INSERT OR REPLACE INTO emb (k, v, proj, usado, modelo) "
                 "VALUES (?, ?, ?, ?, ?)",
-                [(k, v, self.proyecto, _ahora, MODEL_EMBED)
-                 for k, v in self._pend.items()])
-            # Los aciertos tambien se marcan: si no, la purga se llevaria
-            # justo las entradas que mas valen (las que siguen vigentes).
-            if self._vistos:
-                self._con.executemany(
+                [(k, v, self.project, _ahora, MODEL_EMBED)
+                 for k, v in self._pending.items()])
+            # Hits are marked too: otherwise the purge would take exactly
+            # the most valuable entries (the ones still current).
+            if self._seen:
+                self._connection.executemany(
                     "UPDATE emb SET usado = ?, proj = COALESCE(proj, ?) "
                     "WHERE k = ? AND modelo = ?",
-                    [(_ahora, self.proyecto, k, MODEL_EMBED)
-                     for k in self._vistos])
-            self._con.commit()
-            self._pend.clear()
+                    [(_ahora, self.project, k, MODEL_EMBED)
+                     for k in self._seen])
+            self._connection.commit()
+            self._pending.clear()
         except sqlite3.Error as e:
             print(f"⚠️ [Embed Cache] could not save ({e})")
-            self._pend.clear()
+            self._pending.clear()
 
-    def empezar_corrida(self, proyecto: str):
-        """Marca el inicio de un indexado. Limpia lo tocado en la corrida
-        anterior: si no, en un mismo proceso las entradas viejas contarian
-        como usadas y la purga no borraria nada (lo cazo su propio test)."""
-        self.proyecto = proyecto
-        self.inicio = time.time()
-        self._vistos.clear()
+    def empezar_corrida(self, project: str):
+        """Marks the start of an indexing run. Clears what was touched in the
+        previous run: otherwise, in the same process, old entries would count
+        as used and the purge would delete nothing (its own test caught it)."""
+        self.project = project
+        self.start = time.time()
+        self._seen.clear()
 
     def purgar_project(self) -> int:
-        """Borra las entradas de ESTE proyecto que esta corrida no ha usado.
+        """Deletes THIS project's entries that this run did not use.
 
-        Es lo que pedia el usuario —"lo que quedo ahi de ese proyecto ya es
-        viejo"— pero sin tirar lo que sigue valiendo. Un sync total embebe
-        TODOS los textos vigentes del proyecto, asi que al terminar, lo suyo
-        que no se haya tocado es codigo que ya no existe: nadie volvera a
-        pedirlo. Borrar el cache entero en cambio costaria re-embeber todo en
-        cada sync (medido: 737 textos = 3,5s y $0,0023) y se llevaria por
-        delante el cache de los OTROS proyectos.
+        That is what the user asked for — "whatever is left from that
+        project is already stale" — but without throwing away what is still
+        valid. A full sync embeds ALL current texts of the project, so at the
+        end, its own untouched entries are code that no longer exists: nobody
+        will ask for them again. Deleting the whole cache, by contrast, would
+        cost re-embedding everything on every sync (measured: 737 texts =
+        3.5s and $0.0023) and would take the OTHER projects' cache with it.
         """
-        if self.disabled or not self.proyecto:
+        if self.disabled or not self.project:
             return 0
         self.flush()
         self._conectar()
-        if self._con is None:
+        if self._connection is None:
             return 0
         try:
-            cur = self._con.execute(
+            cur = self._connection.execute(
                 "DELETE FROM emb WHERE proj = ? AND (usado IS NULL OR usado < ?)",
-                (self.proyecto, self.inicio))
+                (self.project, self.start))
             n = cur.rowcount or 0
-            self._con.commit()
-            # SIN VACUUM a proposito: reescribe el fichero ENTERO, que es
-            # exactamente el pecado que se acaba de quitar al jubilar el JSON.
-            # SQLite reutiliza las paginas libres, asi que el fichero no crece
-            # aunque no se compacte — y lo que importaba era que no creciera.
+            self._connection.commit()
+            # Deliberately NO VACUUM: it rewrites the ENTIRE file, which is
+            # exactly the sin we just got rid of by retiring the JSON.
+            # SQLite reuses free pages, so the file does not grow even without
+            # compacting — and not growing was what mattered.
             return n
         except sqlite3.Error as e:
             print(f"⚠️ [Embed Cache] could not purge ({e})")
@@ -929,10 +944,10 @@ class EmbeddingCache:
         if self.disabled:
             return 0
         self._conectar()
-        if self._con is None:
+        if self._connection is None:
             return 0
         try:
-            return self._con.execute("SELECT COUNT(*) FROM emb").fetchone()[0]
+            return self._connection.execute("SELECT COUNT(*) FROM emb").fetchone()[0]
         except sqlite3.Error:
             return 0
 
@@ -940,10 +955,10 @@ class EmbeddingCache:
 _embed_cache = EmbeddingCache(EMBED_CACHE_PATH)
 
 # =============================================================================
-# BATCH EMBEDDER — cola async + worker que agrupa hasta EMBED_BATCH_SIZE textos
-# Cada llamada agrega un texto a la cola y devuelve un Future. Cuando el worker
-# alcanza BATCH_SIZE o el timeout, hace UNA llamada a OpenRouter con todos los
-# textos juntos y resuelve los Futures individualmente.
+# BATCH EMBEDDER — async queue + worker grouping up to EMBED_BATCH_SIZE texts
+# Each call adds a text to the queue and returns a Future. When the worker
+# reaches BATCH_SIZE or the timeout, it makes ONE OpenRouter call with all
+# the texts together and resolves the individual Futures.
 # =============================================================================
 class BatchEmbedder:
     def __init__(self):
@@ -985,40 +1000,40 @@ class BatchEmbedder:
         await self._dispatch(batch)
 
     async def _dispatch(self, batch: list[tuple[str, asyncio.Future]]):
-        """Embebe un lote. Si falla, lo parte y reintenta hasta aislar al culpable.
+        """Embeds a batch. If it fails, split it and retry until the culprit is isolated.
 
-        UN texto malo NO puede tumbar a los otros 49. El batcher agrupa hasta
-        50 textos de ficheros DISTINTOS en una peticion, asi que un solo chunk
-        que pase el limite del modelo devolvia 400 y la excepcion se propagaba
-        a todos: en un monorepo grande, una linea generada de 190.588 caracteres se
-        llevo por delante a cuatro ficheros ajenos que ni siquiera eran
-        grandes, y el error aparecia a nombre de ELLOS, no del culpable.
+        ONE bad text must NOT take down the other 49. The batcher groups up to
+        50 texts from DIFFERENT files into one request, so a single chunk over
+        the model limit returned 400 and the exception propagated to all: in
+        a large monorepo, one generated line of 190,588 characters took down
+        four unrelated files that were not even large, and the error was
+        reported under THEIR names, not the culprit's.
 
-        El reintento va FUERA del semaforo a proposito: recursar teniendolo
-        cogido, con EMBED_MAX_PARALLEL_BATCHES lotes fallando a la vez, es un
-        interbloqueo esperando un permiso que nadie suelta.
+        The retry deliberately runs OUTSIDE the semaphore: recursing while
+        holding it, with EMBED_MAX_PARALLEL_BATCHES batches failing at once,
+        is a deadlock waiting for a permit nobody releases.
         """
-        fallo = await self._intentar(batch)
-        if fallo is None:
+        failure = await self._try_batch(batch)
+        if failure is None:
             return
         if len(batch) > 1:
-            mitad = len(batch) // 2
-            await self._dispatch(batch[:mitad])
-            await self._dispatch(batch[mitad:])
+            half = len(batch) // 2
+            await self._dispatch(batch[:half])
+            await self._dispatch(batch[half:])
             return
-        # Lote de uno: el culpable esta aislado y solo se pierde el.
-        texto, fut = batch[0]
-        print(f"    ⚠️ [Embeddings] text of {len(texto)} chars dropped "
-              f"({type(fallo).__name__}): {str(fallo)[:120]}")
+        # Single-item batch: the culprit is isolated and only it is lost.
+        text, fut = batch[0]
+        print(f"    ⚠️ [Embeddings] text of {len(text)} chars dropped "
+              f"({type(failure).__name__}): {str(failure)[:120]}")
         if not fut.done():
-            fut.set_exception(fallo)
+            fut.set_exception(failure)
 
-    async def _intentar(self, batch: list[tuple[str, asyncio.Future]]):
-        """Un intento. Devuelve None si fue bien, o la excepcion si fallo."""
+    async def _try_batch(self, batch: list[tuple[str, asyncio.Future]]):
+        """One attempt. Returns None on success, or the exception on failure."""
         async with self._batch_sem:
             texts = [t for t, _ in batch]
             try:
-                res = await embed_client.embeddings.create(
+                result = await embed_client.embeddings.create(
                     model=MODEL_EMBED,
                     input=texts,
                     extra_body={"provider": {"order": EMBED_PROVIDERS}},
@@ -1027,7 +1042,7 @@ class BatchEmbedder:
                 return e
             self._stats_api_calls += 1
             self._stats_texts_embedded += len(texts)
-            for (text, fut), datum in zip(batch, res.data):
+            for (text, fut), datum in zip(batch, result.data):
                 vec = datum.embedding
                 _embed_cache.set(text, vec)
                 if not fut.done():
@@ -1035,7 +1050,7 @@ class BatchEmbedder:
             return None
 
     async def drain(self):
-        """Vacía cualquier cola pendiente. Llamar al final del indexado."""
+        """Drains any pending queue. Call at the end of indexing."""
         async with self._lock:
             if not self._queue:
                 return
@@ -1054,24 +1069,24 @@ class BatchEmbedder:
 embedder = BatchEmbedder()
 
 async def get_embedding_async(text: str) -> list[float]:
-    """Wrapper público — agrupa embeddings en batches via BatchEmbedder."""
+    """Public wrapper — batches embeddings via BatchEmbedder."""
     return await embedder.embed(text)
 
-# --- PROCESO DE GRAFO ---
-# V11.9.100 — EL GRAFO NUNCA LLEGABA AL RAG. `graphify extract` escribe en
-# `graphify-out/graph.json` (lo dice su propia salida: "wrote
-# .../graphify-out/graph.json: 534 nodes, 1229 edges, 27 communities") y aqui
-# se buscaba `graph.json` en la raiz, que no existe nunca. El `return []` era
-# mudo, asi que el resumen imprimia "0 comunidades" como si el proyecto no
-# tuviera estructura, y el desglose de tiempos marcaba 0.0s en el pilar del
-# grafo. Medido en un proyecto de prueba: 27 comunidades extraidas, 0 indexadas.
-_GRAPH_CANDIDATOS = ("graph.json", "graphify-out/graph.json")
+# --- GRAPH PROCESSING ---
+# V11.9.100 — THE GRAPH NEVER REACHED THE RAG. `graphify extract` writes to
+# `graphify-out/graph.json` (its own output says so: "wrote
+# .../graphify-out/graph.json: 534 nodes, 1229 edges, 27 communities") but here
+# we looked for `graph.json` at the root, which never exists. The `return []`
+# was silent, so the summary printed "0 communities" as if the project had no
+# structure, and the timing breakdown showed 0.0s for the graph pillar.
+# Measured on a test project: 27 communities extracted, 0 indexed.
+_GRAPH_CANDIDATES = ("graph.json", "graphify-out/graph.json")
 
 
 def _graph_json_path() -> str | None:
-    """El graph.json de este proyecto, lo haya dejado graphify donde lo haya
-    dejado. Devuelve None si de verdad no hay ninguno."""
-    for _c in _GRAPH_CANDIDATOS:
+    """This project's graph.json, wherever graphify left it.
+    Returns None if there really is none."""
+    for _c in _GRAPH_CANDIDATES:
         if os.path.exists(_c):
             return _c
     return None
@@ -1079,19 +1094,19 @@ def _graph_json_path() -> str | None:
 
 async def index_graph_semantically(project_name, table, branch, stack="generic",
                                     symbols_map: dict | None = None):
-    """Procesa graph.json y retorna lista de CodeIndex de comunidades.
-    Si no hay graph.json devuelve []. NO inserta en tabla — el caller decide.
+    """Processes graph.json and returns a list of CodeIndex community records.
+    Returns [] if there is no graph.json. Does NOT insert into the table — the caller decides.
 
-    symbols_map (P1.1): dict name → (path, line) llenado por process_file en
-    el mismo build. Si se pasa, MEMBERS se renderiza con paths reales
-    (ej. 'editPlayer [src/admin.controller.ts:29]') en vez de solo nombres.
+    symbols_map (P1.1): dict name -> (path, line) filled by process_file in
+    the same build. If passed, MEMBERS is rendered with real paths
+    (e.g. 'editPlayer [src/admin.controller.ts:29]') instead of names only.
     """
     _gpath = _graph_json_path()
     if not _gpath:
-        # Ruidoso a proposito: el silencio era el bug. Sin esto, "0
-        # comunidades" se lee como "este proyecto no tiene estructura".
+        # Deliberately noisy: silence was the bug. Without this, "0
+        # communities" reads as "this project has no structure".
         print("⚠️  [Graph-Intelligence] No graph.json "
-              f"(looked in: {', '.join(_GRAPH_CANDIDATOS)}). "
+              f"(looked in: {', '.join(_GRAPH_CANDIDATES)}). "
               "The project is indexed WITHOUT architecture communities. "
               "Build it with `novus-rag graph-build` before indexing.")
         return []
@@ -1124,17 +1139,17 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
                 ext_deps.append(f"{s['label']} -> {t['label']} (community {t.get('community')})")
 
         members_top = members[:15]
-        # Prompt al LLM: solo nombres limpios (paths confunden al summarizer).
+        # LLM prompt: clean names only (paths confuse the summarizer).
         members_str = ', '.join(members_top)
         deps_str = ', '.join(ext_deps[:10])
         prompt = f"Comunidad {comm_id}: {members_str}\nDeps externas: {deps_str}"
-        # P1.1 — render enriquecido SOLO para el chunk persistido. Cruza cada
-        # label con symbols_map (poblado por process_file en este mismo build).
-        # Si el label no tiene path → se emite tal cual (compatibilidad).
+        # P1.1 — enriched rendering ONLY for the persisted chunk. Cross each
+        # label with symbols_map (filled by process_file in this same build).
+        # If a label has no path -> emit it as is (compatibility).
         def _enrich_member(label: str) -> str:
             if not symbols_map:
                 return label
-            # Limpiar paréntesis típicos del label ("editPlayer()" → "editPlayer")
+            # Strip the label's typical parentheses ("editPlayer()" -> "editPlayer")
             key = label.rstrip("()").strip()
             entry = symbols_map.get(key)
             if entry:
@@ -1144,26 +1159,28 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
         members_enriched = ', '.join(_enrich_member(m) for m in members_top)
         async with semaphore:
             try:
-                res = await llm.complete(
+                result = await llm.complete(
                     prompt,
                     system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]) + _language_indexed("graph"),
                     timeout=API_TIMEOUT,
                     openrouter=client,
                     openrouter_model=SYNTH_MODEL_COMMUNITY,
-                    # El resumen de comunidad no necesita razonar. Con deepseek se
-                    # apagaba del todo; GLM no deja, asi que se baja al minimo que
-                    # admite (ver SYNTH_REASONING). Sin provider pinneado:
-                    # PROVIDERS=["Alibaba"] es para los modelos de Qwen y no sirve
-                    # a este.
+                    # The community summary does not need reasoning. With
+                    # deepseek it could be turned off entirely; GLM does not
+                    # allow that, so we lower it to the minimum it accepts
+                    # (see SYNTH_REASONING). No pinned provider:
+                    # PROVIDERS=["Alibaba"] is for Qwen models and does not
+                    # apply here.
                     openrouter_extra={"reasoning": SYNTH_REASONING},
                     openrouter_temperature=0.1,
                 )
             except llm.LLMUnavailableError as exc:
-                # Sin resumen no hay ARCH MAP que escribir. La comunidad se omite
-                # y el siguiente reindex la vuelve a generar: no hay caché de esto.
+                # Without a summary there is no ARCH MAP to write. The
+                # community is skipped and the next re-index regenerates it:
+                # there is no cache for this.
                 print(f"    ⚠️ Community {comm_id} skipped, no LLM: {exc}")
                 return
-            summary = res.text.strip()
+            summary = result.text.strip()
             modules_in_comm = comm_modules.get(comm_id, [])
             module_line = f"NESTJS_MODULE: {', '.join(modules_in_comm)}\n" if modules_in_comm else ""
             arch_text = (
@@ -1186,8 +1203,8 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
 
 # =============================================================================
 # SINGLE-WALK AST EXTRACTOR
-# Un solo recorrido del árbol que alimenta TODOS los pillars de un archivo.
-# Devuelve dict con: chunks, contracts, deps, health, db_impact, flows, error_paths
+# A single tree walk that feeds ALL pillars of a file.
+# Returns dict with: chunks, contracts, deps, health, db_impact, flows, error_paths
 # =============================================================================
 _NOISE_CALLS = {
     'require', 'super', 'parseInt', 'parseFloat', 'String', 'Number',
@@ -1195,8 +1212,8 @@ _NOISE_CALLS = {
     'console.log', 'console.error', 'console.warn', 'setTimeout', 'setInterval',
 }
 
-# Imports que activan análisis DB. Se hace match en una sola pasada de regex
-# sobre las primeras 4kb del archivo (donde viven los imports en TS/JS).
+# Imports that trigger DB analysis. Matched in a single regex pass over the
+# first 4kb of the file (where imports live in TS/JS).
 _DB_IMPORT_RE = re.compile(
     r"from\s+['\"]@?(?:typeorm|@nestjs/typeorm|prisma|@prisma/client|sequelize|"
     r"@sequelize|mongoose|@nestjs/mongoose|drizzle-orm|knex|kysely)['\"]",
@@ -1204,81 +1221,82 @@ _DB_IMPORT_RE = re.compile(
 )
 _ENTITY_DECORATOR_RE = re.compile(r"@(?:Entity|Schema|Table)\s*\(['\"]?(\w+)['\"]?\)?")
 
-# Drivers SQL sin ORM: el acceso es SQL en texto, no metodos de un repositorio.
+# SQL drivers without an ORM: access is text SQL, not repository methods.
 _SQL_DRIVER_RE = re.compile(
     r"from\s+['\"](?:better-sqlite3|sqlite3|node:sqlite|bun:sqlite|pg|pg-promise|"
     r"mysql|mysql2|postgres|oracledb|mssql|tedious|sql\.js)['\"]|"
     r"\b(?:new\s+PDO|psycopg2|sqlalchemy|mysqli)\b",
     re.IGNORECASE,
 )
-# Escrituras en SQL crudo. Captura la tabla, que es el dato que el pillar
-# promete ("que tabla escribe cada metodo") y lo unico que el agente no puede
-# deducir sin abrir el fichero.
+# Raw SQL writes. Captures the table, which is the data the pillar promises
+# ("which table each method writes") and the one thing the agent cannot infer
+# without opening the file.
 #
-# V11.9.114 — LA FORMA DEL SQL, NO LA PALABRA. Antes bastaba `update <palabra>`
-# en cualquier sitio del cuerpo, y el bloque de esquema —que se presenta como
-# "literal del indice"— se llenaba de SQL que no lo era. Medido:
-#   un proyecto Python      `update football_prediction: ${upErr.message}`  (mensaje de error)
+# V11.9.114 — THE SHAPE OF THE SQL, NOT THE WORD. Previously `update <word>`
+# anywhere in the body was enough, and the schema block —presented as an
+# "index literal"— filled up with SQL that was not SQL. Measured:
+#   a Python project      `update football_prediction: ${upErr.message}`  (error message)
 #              `update live football_games: ...` -> tables=[live]
 #              `on conflict ... do update set`   -> tables=[set]
-#   un monorepo grande  `"Update current auth profile"`   (ayuda de la CLI)
+#   a large monorepo  `"Update current auth profile"`   (CLI help)
 #              `select ... from the`             -> tables=[the]
-# Ahora cada verbo exige la continuacion que tiene en SQL: UPDATE t SET,
-# INSERT INTO t ( | VALUES | SELECT, DELETE FROM t seguido de WHERE / fin de
-# sentencia. Y una palabra comun nunca es una tabla.
-# Con esquema opcional: `public.tg_picks`. Sin el, la tabla se leia como
-# `public` y la comprobacion de forma (que exige `(`/VALUES/SET detras) fallaba:
-# en una migracion de Postgres ninguna escritura cualificada casaba.
-_SQL_TABLA = r"(?:[`\"\[]?\w+[`\"\]]?\.)?[`\"\[]?(\w+)\b[`\"\]]?"
+# Now each verb requires its SQL continuation: UPDATE t SET,
+# INSERT INTO t ( | VALUES | SELECT, DELETE FROM t followed by WHERE / end of
+# statement. And a common word is never a table.
+# With an optional schema: `public.tg_picks`. Without it, the table was read
+# as `public` and the shape check (which requires `(`/VALUES/SET after it)
+# failed: in a Postgres migration no qualified write matched.
+_SQL_TABLE = r"(?:[`\"\[]?\w+[`\"\]]?\.)?[`\"\[]?(\w+)\b[`\"\]]?"
 _SQL_WRITE_RE = re.compile(
-    r"\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+" + _SQL_TABLA
+    r"\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+" + _SQL_TABLE
     + r"(?=\s*(?:\(|VALUES\b|SELECT\b|DEFAULT\b|\$\{|\{))"
-    r"|\b(UPDATE)\s+" + _SQL_TABLA + r"(?=\s+(?:AS\s+\w+\s+|\w+\s+)?SET\b)"
-    r"|\b(DELETE\s+FROM)\s+" + _SQL_TABLA
+    r"|\b(UPDATE)\s+" + _SQL_TABLE + r"(?=\s+(?:AS\s+\w+\s+|\w+\s+)?SET\b)"
+    r"|\b(DELETE\s+FROM)\s+" + _SQL_TABLE
     + r"(?=\s*(?:WHERE\b|USING\b|RETURNING\b|;|`|'|\"|\)|$))",
     re.IGNORECASE | re.MULTILINE,
 )
-# Palabras que la prosa pone donde iria una tabla ("from the list", "update
-# set", "delete from this"). Ninguna es un nombre de tabla razonable.
-_NO_ES_TABLA = frozenset(["the", "a", "an", "and", "or", "this", "that", "these", "those", "it", "its", "your", "our", "their", "my", "his", "her", "which", "what", "all", "any", "each", "every", "some", "set", "where", "values", "select", "from", "into", "table", "list", "file", "files", "data", "here", "there", "them", "me", "you", "us", "lateral", "only"])
+# Words that prose puts where a table would go ("from the list", "update
+# set", "delete from this"). None is a reasonable table name.
+_NOT_TABLE = frozenset(["the", "a", "an", "and", "or", "this", "that", "these", "those", "it", "its", "your", "our", "their", "my", "his", "her", "which", "what", "all", "any", "each", "every", "some", "set", "where", "values", "select", "from", "into", "table", "list", "file", "files", "data", "here", "there", "them", "me", "you", "us", "lateral", "only"])
 
 
-def _sql_writes(texto: str) -> list[tuple[str, str]]:
-    """(verbo, tabla) de cada escritura con forma de SQL; sin falsos amigos."""
+def _sql_writes(text: str) -> list[tuple[str, str]]:
+    """(verb, table) for each SQL-shaped write; no false friends."""
     _out = []
-    for _m in _SQL_WRITE_RE.finditer(texto):
+    for _m in _SQL_WRITE_RE.finditer(text):
         _g = _m.groups()
-        _verbo, _tabla = next((_g[i], _g[i + 1]) for i in (0, 2, 4) if _g[i])
-        if _tabla.lower() not in _NO_ES_TABLA:
-            _out.append((_verbo, _tabla))
+        _http_verb, _table = next((_g[i], _g[i + 1]) for i in (0, 2, 4) if _g[i])
+        if _table.lower() not in _NOT_TABLE:
+            _out.append((_http_verb, _table))
     return _out
-# Lecturas: la tabla de un SELECT y el WHERE que la filtra. En un repositorio
-# ese WHERE es el contrato —si una lectura excluye archivadas o no decide si
-# un endpoint da 404 o 200— y es lo que no se puede deducir sin abrir el
-# fichero.
+# Reads: the table of a SELECT and the WHERE that filters it. In a
+# repository that WHERE is the contract —whether a read excludes archived
+# rows decides if an endpoint returns 404 or 200— and it cannot be inferred
+# without opening the file.
 _SQL_SELECT_RE = re.compile(
     r"\bSELECT\b[\s\S]{0,200}?\bFROM\s+(?:[`\"\[]?\w+[`\"\]]?\.)?[`\"\[]?(\w+)[`\"\]]?",
     re.IGNORECASE,
 )
 
 
-def _sql_selects(texto: str) -> list[str]:
-    """Tablas de los SELECT ... FROM t; sin "select ... from the"."""
-    return [_t for _t in _SQL_SELECT_RE.findall(texto) if _t.lower() not in _NO_ES_TABLA]
-# Condiciones que se arman en runtime: `where.push('n.favorite = 1')` y el
-# array inicial `const where: string[] = ['n.deleted_at IS NULL', ...]`. Sin
-# esto, un repositorio que construye el query por partes publica un chunk de
-# lectura SIN WHERE — y el WHERE es justo lo que hace falta.
+def _sql_selects(text: str) -> list[str]:
+    """Tables from SELECT ... FROM t; no "select ... from the". """
+    return [_t for _t in _SQL_SELECT_RE.findall(text) if _t.lower() not in _NOT_TABLE]
+# Conditions built at runtime: `where.push('n.favorite = 1')` and the
+# initial array `const where: string[] = ['n.deleted_at IS NULL', ...]`.
+# Without this, a repository that builds the query in pieces publishes a read
+# chunk WITHOUT a WHERE — and the WHERE is exactly what is needed.
 _SQL_COND_RE = re.compile(
     r"(?:where|conditions|filters|clauses)\s*\.push\s*\(\s*"
     r"(?:`([^`]{3,120})`|'([^']{3,120})')",
     re.IGNORECASE,
 )
-# El array inicial completo: `const where: string[] = ['a', 'b']`. Antes se
-# compartia regex con el `.push`, y esa solo captura UN literal — asi que de
-# `['n.deleted_at IS NULL', 'n.archived = 0']` entraba la primera y se perdia
-# la segunda. Media guarda es peor que ninguna: quien lee
-# `WHERE=[n.deleted_at IS NULL]` concluye que findAll SI devuelve archivadas.
+# The complete initial array: `const where: string[] = ['a', 'b']`. It used
+# to share a regex with `.push`, which only captures ONE literal — so from
+# `['n.deleted_at IS NULL', 'n.archived = 0']` the first came in and the
+# second was lost. Half a guard is worse than none: whoever reads
+# `WHERE=[n.deleted_at IS NULL]` concludes that findAll DOES return archived
+# rows.
 _SQL_COND_INIT_RE = re.compile(
     r"(?:where|conditions|filters|clauses)\s*(?::\s*\w+\[\])?\s*=\s*"
     r"\[([^\]]{0,400})\]",
@@ -1293,21 +1311,21 @@ _SQL_WHERE_RE = re.compile(
 )
 
 _SQL_READ_RE = re.compile(
-    # `\b` tras el nombre: sin el, `JOIN LATERAL (` reculaba a `latera` para
-    # esquivar el `(` del lookahead.
+    # `\b` after the name: without it, `JOIN LATERAL (` backtracked to
+    # `latera` to dodge the `(` in the lookahead.
     r"\b(?:FROM|JOIN)\s+(?:[`\"\[]?\w+[`\"\]]?\.)?[`\"\[]?(\w+)\b[`\"\]]?(?!\s*\()",
     re.IGNORECASE)
 
-# DDL. El esquema es lo que un agente NO puede deducir sin abrir el fichero:
-# columnas, tipos, PK compuesta, FKs. Sin esto el agente se va al grep de
-# db.ts — medido en una sesion real del CTO.
+# DDL. The schema is what an agent CANNOT infer without opening the file:
+# columns, types, composite PK, FKs. Without this the agent falls back to
+# grepping db.ts — measured in a real CTO session.
 _CREATE_TABLE_RE = re.compile(
     r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"\[]?(\w+)[`\"\]]?\s*\(",
     re.IGNORECASE,
 )
-# Rutas HTTP: Express/Fastify (`router.post('/x', h)`) y NestJS (`@Post('x')`).
-# El literal de la ruta y su ORDEN de declaracion no estaban indexados en
-# ningun chunk: el agente leia el fichero entero para verlos.
+# HTTP routes: Express/Fastify (`router.post('/x', h)`) and NestJS
+# (`@Post('x')`). The route literal and its DECLARATION ORDER were not indexed
+# in any chunk: the agent had to read the whole file to see them.
 _ROUTE_CALL_RE = re.compile(
     r"\b(?:router|app|server|fastify|api)\s*\.\s*"
     r"(get|post|put|patch|delete|options|head|all)\s*\(\s*"
@@ -1317,23 +1335,25 @@ _ROUTE_CALL_RE = re.compile(
 _ROUTE_DECORATOR_RE = re.compile(
     r"@(Get|Post|Put|Patch|Delete|Options|Head|All)\s*\(\s*[`'\"]?([^`'\")]*)[`'\"]?\s*\)",
 )
-# El prefijo de la CLASE: `@Controller('catalog')`, `@Controller({ path:
-# 'catalog' })` o `@Controller()`. V11.9.117 — no se leia, y en NestJS la ruta
-# real es prefijo + metodo: `@Controller('catalog')` + `@Post('search-players')`
-# se publicaba `POST /search-players`, cuando los otros servicios llaman a
-# `/catalog/search-players`. Con eso no habia forma de unir una llamada entre
-# microservicios con el endpoint que la atiende (medido en un grupo de servicios NestJS).
+# The CLASS prefix: `@Controller('catalog')`, `@Controller({ path:
+# 'catalog' })` or `@Controller()`. V11.9.117 — it was not read, and in NestJS
+# the real route is prefix + method: `@Controller('catalog')` +
+# `@Post('search-players')` was published as `POST /search-players` while
+# other services call `/catalog/search-players`. That made it impossible to
+# match a microservice call with the endpoint serving it (measured in a
+# NestJS service group).
 _CONTROLLER_PREFIX_RE = re.compile(
     r"@Controller\s*\(\s*(?:\[\s*)?(?:[`'\"]([^`'\"]*)[`'\"]"
     r"|\{[^}]*?\bpath\s*:\s*(?:\[\s*)?[`'\"]([^`'\"]*)[`'\"][^}]*\})?")
 
 # P1.3 — Cross-project HTTP calls.
-# Detecta llamadas outbound HTTP con path literal o template-literal:
+# Detects outbound HTTP calls with a literal or template-literal path:
 #   this.http.patch(`/admin/players/${id}`, ...)
-#   this.cacheApi.patchPlayer(...)  ← no aplica, no es path literal
+#   this.cacheApi.patchPlayer(...)  <- does not apply, not a literal path
 #   axios.post('/api/users', ...)
 #   httpService.get(`/v1/orders/${id}/items`)
-# Captura: verb + path. El path se normaliza reemplazando ${...} y :param por '*'.
+# Captures: verb + path. The path is normalized by replacing ${...} and
+# :param with '*'.
 _HTTP_CALL_RE = re.compile(
     r"""
     (?:this\.)?                                # optional this.
@@ -1347,42 +1367,42 @@ _HTTP_CALL_RE = re.compile(
     """,
     re.VERBOSE,
 )
-# V11.9.124 — la base de la URL en una constante del modulo:
+# V11.9.124 — the URL base in a module constant:
 #   const API_URL = `${envs.baseUrlApiFlow}/customer/api/v1/manage`;
 #   apiFetcher.get(`${API_URL}/${clientId}/config`)
-# El path no empezaba por `/` en la llamada, asi que un front Remix
-# entero tenia CERO cross_calls: ningun frontend se podia unir a su gateway.
+# The path did not start with `/` in the call, so a whole Remix frontend
+# had ZERO cross_calls: no frontend could be joined to its gateway.
 _CONST_URL_RE = re.compile(r"\bconst\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=\s*[`'\"]([^`'\"\n]{1,200})[`'\"]")
 
 
-def _bases_url_del_fichero(texto: str) -> dict[str, str]:
-    """CONST -> path con `/`, quitando el host (`${env.x}` o `http(s)://h`)."""
+def _bases_url_del_fichero(text: str) -> dict[str, str]:
+    """CONST -> path with `/`, dropping the host (`${env.x}` or `http(s)://h`)."""
     out = {}
-    for nombre, valor in _CONST_URL_RE.findall(texto or ""):
-        # Una base que usa otra ya conocida (`${API_URL}/info`) se resuelve;
-        # solo se quita lo que es HOST: `${envs.x}`, `${process.env.X}` o un
-        # nombre de host/base. Antes se quitaba cualquier `${...}` delantero y
-        # `const url = `${API_URL}/info`` salia como `/info`.
-        v = re.sub(r"^\$\{\s*([A-Za-z_$][\w$]*)\s*\}", lambda m: out.get(m.group(1), m.group(0)), valor)
+    for name, value in _CONST_URL_RE.findall(text or ""):
+        # A base using another known one (`${API_URL}/info`) is resolved;
+        # only HOST parts are dropped: `${envs.x}`, `${process.env.X}` or a
+        # host/base name. Previously any leading `${...}` was removed and
+        # `const url = `${API_URL}/info`` came out as `/info`.
+        v = re.sub(r"^\$\{\s*([A-Za-z_$][\w$]*)\s*\}", lambda m: out.get(m.group(1), m.group(0)), value)
         v = re.sub(r"^(?:\$\{(?:[^}]*\.[^}]*|[^}]*(?:host|base|origin|domain|server|url)[^}]*)\})+", "", v, flags=re.IGNORECASE)
         v = re.sub(r"^https?://[^/]+", "", v)
         if v.startswith("/") and len(v) > 1 and "${" not in v.split("/")[1]:
-            out[nombre] = v.rstrip("/")
+            out[name] = v.rstrip("/")
     return out
 
 
-def _sustituir_bases(cuerpo: str, bases: dict[str, str]) -> str:
+def _substitute_bases(body: str, bases: dict[str, str]) -> str:
     if not bases:
-        return cuerpo
+        return body
     return re.sub(r"\$\{\s*([A-Za-z_$][\w$]*)\s*\}(?=/|[`'\"])",
-                  lambda m: bases.get(m.group(1), m.group(0)), cuerpo)
+                  lambda m: bases.get(m.group(1), m.group(0)), body)
 
 
 _PATH_PARAM_RE = re.compile(r'\$\{[^}]+\}|:[a-zA-Z_$][\w$]*')
 
 
-# Lenguajes por extension, para decidir que abre un comentario. Un `#` en TS es
-# un campo privado (`#count`), no un comentario: equivocarse aqui borra codigo.
+# Languages by extension, to decide what opens a comment. A `#` in TS is a
+# private field (`#count`), not a comment: getting this wrong deletes code.
 _HASH_COMMENT_EXTS = (".py", ".rb", ".sh", ".bash", ".zsh", ".yml", ".yaml",
                       ".toml", ".tf", ".pl", ".r")
 _SLASH_COMMENT_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go",
@@ -1392,34 +1412,34 @@ _SLASH_COMMENT_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go",
 
 
 def strip_comments_for_scan(text: str, path: str = "") -> str:
-    """Blanquea comentarios y docstrings SIN mover ningun offset.
+    """Blanks comments and docstrings WITHOUT moving any offset.
 
-    Cada caracter eliminado se sustituye por un espacio (nunca se borra), asi
-    que `m.start()` sobre el resultado sigue cayendo en la misma linea del
-    fuente original y los `path:line` que publicamos siguen siendo correctos.
-    Los `\\n` se preservan tal cual por el mismo motivo.
+    Every removed character is replaced by a space (never deleted), so
+    `m.start()` on the result still lands on the same line of the original
+    source and the `path:line` values we publish stay correct. `\\n` are
+    preserved as is for the same reason.
 
-    Por que hacia falta: hasta V11.9.65 las regex de rutas y de SQL corrian
-    sobre el fuente crudo, asi que el RAG indexaba sus propios comentarios como
-    endpoints reales (`POST /x en index_project.py:500`, que era el comentario
-    que describe la regex) y los docstrings de `requests`/`httpx` como
-    escrituras a tablas inexistentes (`tables=[the]`, de "Update the Host
-    header"). Un pillar que inventa no esta a medias: el agente actua sobre el.
+    Why it was needed: until V11.9.65 the route and SQL regexes ran on raw
+    source, so the RAG indexed its own comments as real endpoints
+    (`POST /x en index_project.py:500`, which was the comment describing the
+    regex) and the docstrings of `requests`/`httpx` as writes to nonexistent
+    tables (`tables=[the]`, from "Update the Host header"). A pillar that
+    invents is not half-broken: the agent acts on it.
 
-    Los strings de UNA linea se dejan intactos a proposito: el literal de la
-    ruta vive dentro de uno (`router.post('/x')`), y un `#` dentro de un string
-    de Python no abre un comentario. Solo se blanquean los triple-quoted, que
-    son docstrings y la fuente principal de falsos positivos.
+    SINGLE-line strings are deliberately left intact: the route literal lives
+    inside one (`router.post('/x')`), and a `#` inside a Python string does
+    not open a comment. Only triple-quoted strings are blanked, since they
+    are docstrings and the main source of false positives.
 
-    No es un parser: no entiende f-strings anidadas ni heredocs. No hace falta
-    para las formas que buscamos (`router.post(...)`, `@Post(...)`,
-    `INSERT INTO ...`).
+    This is not a parser: it does not understand nested f-strings or
+    heredocs. It does not need to for the forms we look for
+    (`router.post(...)`, `@Post(...)`, `INSERT INTO ...`).
     """
     if not text:
         return text
     low = path.lower()
-    # Con extension desconocida se aceptan las dos familias: es mas seguro
-    # perder una ruta que inventarla.
+    # With an unknown extension, accept both families: it is safer to miss
+    # a route than to invent one.
     known = low.endswith(_SLASH_COMMENT_EXTS) or low.endswith(_HASH_COMMENT_EXTS)
     hash_comments = low.endswith(_HASH_COMMENT_EXTS) or not known
     slash_comments = low.endswith(_SLASH_COMMENT_EXTS) or not known
@@ -1436,7 +1456,7 @@ def strip_comments_for_scan(text: str, path: str = "") -> str:
     while i < n:
         c = text[i]
 
-        # Triple-quoted: docstring. Se blanquea completo, saltos incluidos.
+        # Triple-quoted: docstring. Blank it whole, newlines included.
         if c in ('"', "'") and text[i:i + 3] in ('"""', "'''"):
             quote = text[i:i + 3]
             end = text.find(quote, i + 3)
@@ -1445,7 +1465,7 @@ def strip_comments_for_scan(text: str, path: str = "") -> str:
             i = end
             continue
 
-        # String de una linea: se SALTA sin tocar su contenido.
+        # Single-line string: SKIP it without touching its content.
         if c in ('"', "'", "`"):
             i += 1
             while i < n:
@@ -1487,18 +1507,18 @@ def strip_comments_for_scan(text: str, path: str = "") -> str:
 
 
 def _split_by_lines(text: str, start_line: int) -> list[dict]:
-    """Parte un texto que supera CODE_CHUNK_MAX_CHARS en sub-chunks,
-    cortando SOLO en saltos de línea completos (nunca a mitad de instrucción).
-    Cada sub-chunk lleva un header [parte N/M] para que el lector sepa que
-    es continuación. Garantiza que ninguna línea queda partida."""
+    """Splits text over CODE_CHUNK_MAX_CHARS into sub-chunks, cutting ONLY at
+    complete line breaks (never mid-instruction). Each sub-chunk carries a
+    [parte N/M] header so the reader knows it is a continuation. Guarantees
+    no line is left split."""
     lines = text.split('\n')
-    chunks_raw: list[tuple[str, int]] = []  # (texto, línea_inicio)
+    chunks_raw: list[tuple[str, int]] = []  # (text, start_line)
     buf: list[str] = []
     buf_len = 0
     cur_line = start_line
     line_no = start_line
     for ln in lines:
-        # +1 por el \n que reañadiremos al unir
+        # +1 for the \n we will add back when joining
         add = len(ln) + 1
         if buf and buf_len + add > CODE_CHUNK_MAX_CHARS:
             chunks_raw.append(('\n'.join(buf), cur_line))
@@ -1519,40 +1539,40 @@ def _split_by_lines(text: str, start_line: int) -> list[dict]:
     return out
 
 
-def parse_markdown_sections(md_text: str, etiqueta: str) -> list[dict]:
-    """Corta un markdown en chunks por headings, conservando el breadcrumb.
+def parse_markdown_sections(md_text: str, label: str) -> list[dict]:
+    """Splits markdown into chunks by headings, preserving the breadcrumb.
 
-    Era el parser de B-LOGIC.md (Pillar 6) y solo lo usaba ese fichero. Se
-    generaliza porque TODO markdown lo necesita: sin el, un .md cae al fallback
-    de `extract_all_chunks` —slices ciegos de 3000 caracteres con `line`
-    calculado como `i // 80`, o sea inventado— y el RAG devuelve un path:line
-    que no apunta a nada.
+    It used to be the B-LOGIC.md parser (Pillar 6) and only that file used
+    it. It is generalized because ALL markdown needs it: without it, a .md
+    falls back to `extract_all_chunks` —blind 3000-character slices with
+    `line` computed as `i // 80`, i.e. invented— and the RAG returns a
+    path:line pointing nowhere.
 
-    `etiqueta` es el prefijo de cada chunk (BUSINESS_RULE, DOC...). Devuelve
-    [{"text", "line"}]; `line` es la linea real del heading que abre la
-    seccion, para que el path:line del RAG sea cierto.
+    `label` is each chunk's prefix (BUSINESS_RULE, DOC...). Returns
+    [{"text", "line"}]; `line` is the real line of the heading opening the
+    section, so the RAG's path:line is truthful.
     """
     current_h1 = current_h2 = current_h3 = current_h4 = ""
     buffer: list[str] = []
     raw_chunks: list[dict] = []
-    linea_apertura = 1
+    opening_line = 1
 
     def flush():
-        nonlocal linea_apertura
+        nonlocal opening_line
         if not buffer:
             return
         crumb = " > ".join(filter(None, [current_h1, current_h2, current_h3, current_h4]))
         body = "\n".join(buffer).strip()
         buffer.clear()
         if body and crumb:
-            raw_chunks.append({"text": f"{etiqueta}: [{crumb}]\n{body}",
-                               "line": linea_apertura})
+            raw_chunks.append({"text": f"{label}: [{crumb}]\n{body}",
+                               "line": opening_line})
 
-    for nlinea, line in enumerate(md_text.splitlines(), 1):
-        # Match headings — exigir espacio despues de # para no confundir con
-        # `#` dentro de bloques de codigo o comentarios markdown.
-        # Soportamos hasta h4 (####) — algunos docs convertidos de Word usan
-        # solo h1 + subtitulos en negrita; h4 da una capa extra de cortes.
+    for line_no, line in enumerate(md_text.splitlines(), 1):
+        # Match headings — require a space after # to avoid confusing them
+        # with `#` inside code blocks or markdown comments.
+        # We support up to h4 (####) — some docs converted from Word use only
+        # h1 + bold subtitles; h4 gives an extra level of cuts.
         es_heading = True
         if line.startswith("#### "):
             flush()
@@ -1573,16 +1593,16 @@ def parse_markdown_sections(md_text: str, etiqueta: str) -> list[dict]:
             es_heading = False
             buffer.append(line)
         if es_heading:
-            linea_apertura = nlinea
+            opening_line = line_no
 
     flush()
 
-    # Fallback de tamano: si un chunk excede CODE_CHUNK_MAX_CHARS, se subdivide
-    # primero por lineas (preserva instrucciones completas). Si una linea
-    # individual tambien excede el limite (caso real: docs convertidos de Word
-    # con parrafos gigantes sin saltos), se hace un hard-split por caracteres.
-    # Sin este hard-split, el embedding falla con "No embedding data received"
-    # porque text-embedding-3-small acepta hasta ~32k chars por input.
+    # Size fallback: if a chunk exceeds CODE_CHUNK_MAX_CHARS, it is first
+    # subdivided by lines (preserving complete instructions). If a single line
+    # also exceeds the limit (real case: Word-converted docs with giant
+    # paragraphs and no breaks), a character hard-split is used.
+    # Without it, embedding fails with "No embedding data received" because
+    # text-embedding-3-small accepts up to ~32k chars per input.
     def _hard_split(text: str, max_chars: int) -> list[str]:
         if len(text) <= max_chars:
             return [text]
@@ -1595,31 +1615,31 @@ def parse_markdown_sections(md_text: str, etiqueta: str) -> list[dict]:
             continue
         header, _, body = chunk["text"].partition("\n")
         sub = _split_by_lines(body, start_line=chunk["line"])
-        # El hard-split es solo para el caso patologico: UNA linea que por si
-        # sola pasa del tope (docs convertidos de Word, parrafos sin saltos).
-        # Aplicarlo a todo partia palabras por la mitad: `_split_by_lines` ya
-        # devuelve el texto con su cabecera `[parte N/M]` incorporada, asi que
-        # un trozo mide el tope MAS esa cabecera, y el hard-split recortaba ese
-        # sobrante en un fragmento de basura. Caso real en doc/DATABASE.md: un
-        # chunk de 61 caracteres que empezaba a mitad de la palabra "aborted".
-        # El tope es una decision de troceado, no un limite de la API
-        # (text-embedding-3-small acepta ~32k chars), asi que rebasarlo por la
-        # cabecera es inofensivo; cortar una palabra no.
+        # The hard-split is only for the pathological case: ONE line that by
+        # itself exceeds the cap (Word-converted docs, paragraphs with no
+        # breaks). Applying it to everything split words in half:
+        # `_split_by_lines` already returns the text with its `[parte N/M]`
+        # header included, so a piece measures the cap PLUS that header, and
+        # the hard-split trimmed the excess into a garbage fragment. Real case
+        # in doc/DATABASE.md: a 61-character chunk starting mid-word on
+        # "aborted". The cap is a chunking decision, not an API limit
+        # (text-embedding-3-small accepts ~32k chars), so going over it
+        # because of the header is harmless; cutting a word is not.
         for sg in sub:
             if max((len(l) for l in sg["text"].split("\n")), default=0) > CODE_CHUNK_MAX_CHARS:
-                piezas = _hard_split(sg["text"], CODE_CHUNK_MAX_CHARS)
+                pieces = _hard_split(sg["text"], CODE_CHUNK_MAX_CHARS)
             else:
-                piezas = [sg["text"]]
-            for piece in piezas:
+                pieces = [sg["text"]]
+            for piece in pieces:
                 out.append({"text": f"{header}\n{piece}", "line": sg["line"]})
     return out
 
 
 def parse_business_rules(md_text: str) -> list[str]:
-    """Pillar 6 — B-LOGIC.md. Envoltorio sobre `parse_markdown_sections`.
+    """Pillar 6 — B-LOGIC.md. Wrapper over `parse_markdown_sections`.
 
-    Devuelve solo los textos: el formato de sus chunks no cambia
-    (`BUSINESS_RULE: [breadcrumb]\n<cuerpo>`) y sus tests siguen valiendo.
+    Returns only the texts: its chunk format does not change
+    (`BUSINESS_RULE: [breadcrumb]\n<body>`) and its tests still hold.
     """
     return [c["text"] for c in parse_markdown_sections(md_text, "BUSINESS_RULE")]
 
@@ -1630,33 +1650,33 @@ async def index_business_rules(
     table,
     project_hashes: dict,
     records_sink: list,
-    solo: list[str] | None = None,
+    only: list[str] | None = None,
 ) -> int:
-    """Pillar 6 — indexa las reglas de negocio (ver `business_logic_files`) por secciones como
-    type='business_rule'. `solo` limita a esos ficheros (incremental). Devuelve las secciones
-    indexadas; 0 si no hay docs de negocio, que es un caso normal: se salta y listo."""
-    ficheros = [f for f in business_logic_files() if solo is None or f in solo]
+    """Pillar 6 — indexes business rules (see `business_logic_files`) by section as
+    type='business_rule'. `only` limits it to those files (incremental). Returns the
+    indexed sections; 0 if there are no business docs, which is a normal case: skip and move on."""
+    files = [f for f in business_logic_files() if only is None or f in only]
     print(f"\n🧠 [Pillar 6 — Business Logic] Looking for business rules in {BUSINESS_DOCS_DIR}/ "
           f"(and {BUSINESS_LOGIC_FILENAME})...")
-    if not ficheros:
+    if not files:
         print("    ℹ️  No business-rule documents: skipped.")
         return 0
     now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     total = 0
-    for ruta in ficheros:
+    for route_path in files:
         try:
-            with open(ruta, "r", encoding="utf-8", errors="ignore") as _f:
+            with open(route_path, "r", encoding="utf-8", errors="ignore") as _f:
                 md_text = _f.read()
         except OSError as e:
-            print(f"    ⚠️ Could not read {ruta}: {e}")
+            print(f"    ⚠️ Could not read {route_path}: {e}")
             continue
         file_hash = get_file_hash(md_text)
-        if project_hashes.get(f"business_rule::{ruta}") == file_hash:
-            print(f"    ⏩ {ruta} unchanged — skipped (hash cache hit).")
+        if project_hashes.get(f"business_rule::{route_path}") == file_hash:
+            print(f"    ⏩ {route_path} unchanged — skipped (hash cache hit).")
             continue
         sections = parse_business_rules(md_text)
         if not sections:
-            print(f"    ⚠️ {ruta} produced no sections (missing ##/### headings?)")
+            print(f"    ⚠️ {route_path} produced no sections (missing ##/### headings?)")
             continue
         results = await asyncio.gather(*[get_embedding_async(t) for t in sections], return_exceptions=True)
         ok = 0
@@ -1666,67 +1686,67 @@ async def index_business_rules(
                       f"{text.split(chr(10), 1)[0][:120]}")
                 continue
             records_sink.append(CodeIndex(
-                vector=vec, text=text, path=ruta,
+                vector=vec, text=text, path=route_path,
                 project=project_name, branch=branch, type="business_rule",
                 indexed_at=now_iso, file_hash=file_hash, commit_sha=_COMMIT_SHA,
             ))
             ok += 1
         if ok:
-            project_hashes[f"business_rule::{ruta}"] = file_hash
-        print(f"    📄 {ruta}: {ok}/{len(sections)} sections")
+            project_hashes[f"business_rule::{route_path}"] = file_hash
+        print(f"    📄 {route_path}: {ok}/{len(sections)} sections")
         total += ok
-    print(f"    ✅ {total} business rules indexed as type='business_rule' ({len(ficheros)} documents).")
+    print(f"    ✅ {total} business rules indexed as type='business_rule' ({len(files)} documents).")
     return total
 
 
 # =============================================================================
 # PHP / LARAVEL — db_impact y deps
 #
-# POR QUE EXISTE ESTO. Las regex de db_impact buscaban `.save(` CON PUNTO, o sea
-# TypeORM y Mongoose. PHP escribe `->save()` y `Model::create()`, asi que en los
-# cuatro proyectos Laravel los pilares db_impact y deps salian
-# a CERO — no por no haber nada, sino porque el extractor solo hablaba
-# JavaScript. En un proyecto Laravel eran 138 `::create(`, 120 `Schema::table(`, 61
-# `Schema::create(`, 60 `DB::table(` y 132 `__construct(` invisibles.
+# WHY THIS EXISTS. The db_impact regexes looked for `.save(` WITH A DOT, i.e.
+# TypeORM and Mongoose. PHP writes `->save()` and `Model::create()`, so in four
+# Laravel projects the db_impact and deps pillars came out at ZERO — not
+# because there was nothing, but because the extractor only spoke JavaScript.
+# In one Laravel project 138 `::create(`, 120 `Schema::table(`, 61
+# `Schema::create(`, 60 `DB::table(` and 132 `__construct(` were invisible.
 #
-# Y el cero MIENTE: se lee como "este codigo no toca la base de datos".
+# And the zero LIES: it reads as "this code does not touch the database".
 #
-# El codigo igualmente se recupera por el pilar de snippets (probado: una query
-# por StorePaymentAction devuelve el `Payment::create`, el `->attach` y el
-# `->save`). Lo que faltaba es la pregunta INVERSA, que es la que no se puede
-# contestar leyendo un fichero: "que de los 1.200 ficheros toca la tabla
-# invoices". Eso es un indice, y es justo lo que un RAG debe aportar.
+# The code can still be recovered through the snippets pillar (tested: a query
+# for StorePaymentAction returns `Payment::create`, `->attach` and `->save`).
+# What was missing is the INVERSE question, the one you cannot answer by
+# reading a file: "which of the 1,200 files touches the invoices table".
+# That is an index, and it is exactly what a RAG should provide.
 _PHP_SCALARS = frozenset({
     "int", "integer", "float", "double", "string", "bool", "boolean", "array",
     "callable", "iterable", "object", "mixed", "void", "null", "false", "true",
     "self", "static", "parent", "never",
-    # Closure y los tipos de coleccion no son dependencias inyectadas.
+    # Closure and collection types are not injected dependencies.
     "closure", "generator",
 })
 
-# Escrituras estaticas de Eloquent: `Payment::create([...])`.
+# Static Eloquent writes: `Payment::create([...])`.
 _PHP_MODEL_WRITE_RE = re.compile(
     r'\b([A-Z]\w*)::(create|make|updateOrCreate|firstOrCreate|firstOrNew|insert|'
     r'insertGetId|insertOrIgnore|upsert|updateOrInsert|destroy|truncate|forceDelete)\s*\(')
-# Lecturas estaticas: el WHERE de una lectura tambien es contrato (ver V11.9.84).
+# Static reads: a read's WHERE is also a contract (see V11.9.84).
 _PHP_MODEL_READ_RE = re.compile(
     r'\b([A-Z]\w*)::(where|whereIn|whereNull|whereHas|find|findOrFail|findMany|'
     r'query|all|get|first|firstWhere|with|count|sum|exists|pluck|select)\s*\(')
-# Query Builder: `DB::table('surgery_types')->insert([...])`. La tabla es
-# literal, asi que es mas preciso que el camino Eloquent.
+# Query Builder: `DB::table('surgery_types')->insert([...])`. The table is
+# a literal, so it is more precise than the Eloquent path.
 _PHP_DB_TABLE_RE = re.compile(
     r'DB::(?:connection\s*\([^)]*\)\s*->\s*)?table\s*\(\s*[\'"]([\w.]+)[\'"]')
 _PHP_DB_WRITE_OPS = re.compile(
     r'->\s*(insert|insertGetId|insertOrIgnore|update|updateOrInsert|upsert|delete|'
     r'truncate|increment|decrement)\s*\(')
-# DDL: `Schema::create('invoices', ...)`. Es el esquema, el dato mas duro que
-# hay sobre que tablas existen y quien las define.
+# DDL: `Schema::create('invoices', ...)`. This is the schema, the hardest
+# fact there is about which tables exist and who defines them.
 _PHP_SCHEMA_RE = re.compile(
     r'Schema::(?:connection\s*\([^)]*\)\s*->\s*)?'
     r'(create|table|drop|dropIfExists|rename|dropColumn)\s*\(\s*[\'"]([\w.]+)[\'"]')
-# Escrituras sobre una instancia o una relacion: `$invoice->save()`,
-# `$payment->invoices()->attach(...)`. El nombre de la relacion se emite tal
-# cual: la tabla pivote no se puede deducir sin leer el modelo.
+# Writes on an instance or a relation: `$invoice->save()`,
+# `$payment->invoices()->attach(...)`. The relation name is emitted as is:
+# the pivot table cannot be inferred without reading the model.
 _PHP_INSTANCE_WRITE_RE = re.compile(
     r'->\s*(save|saveMany|update|delete|forceDelete|restore|push|associate|'
     r'dissociate|attach|detach|sync|syncWithoutDetaching|toggle|'
@@ -1734,11 +1754,12 @@ _PHP_INSTANCE_WRITE_RE = re.compile(
 _PHP_RELATION_WRITE_RE = re.compile(
     r'->\s*(\w+)\s*\(\s*\)\s*->\s*(attach|detach|sync|syncWithoutDetaching|'
     r'create|createMany|save|saveMany|updateExistingPivot|delete|update)\s*\(')
-# Columnas de una migracion: `$table->string('number')`. V11.9.116 — la lista
-# era corta (sin char, mediumText, unsignedInteger, time, year, ulid...), y los
-# tipos que crean DOS columnas (`morphs('payable')` -> payable_id +
-# payable_type) se publicaban como una sola llamada `payable`, que no existe.
-_PHP_TIPOS_COLUMNA = (
+# Columns of a migration: `$table->string('number')`. V11.9.116 — the list
+# was short (no char, mediumText, unsignedInteger, time, year, ulid...), and
+# types creating TWO columns (`morphs('payable')` -> payable_id +
+# payable_type) were published as a single `payable` call, which does not
+# exist.
+_PHP_COLUMN_TYPES = (
     "bigIncrements|bigInteger|binary|boolean|char|dateTimeTz|dateTime|date|decimal|"
     "double|enum|float|foreignId|foreignUlid|foreignUuid|geography|geometry|id|"
     "increments|integer|ipAddress|json|jsonb|longText|macAddress|mediumIncrements|"
@@ -1747,30 +1768,30 @@ _PHP_TIPOS_COLUMNA = (
     "unsignedDecimal|unsignedInteger|unsignedMediumInteger|unsignedSmallInteger|"
     "unsignedTinyInteger|ulid|uuid|year")
 _PHP_COLUMN_RE = re.compile(
-    r'->\s*(?:' + _PHP_TIPOS_COLUMNA + r')\s*\(\s*[\'"](\w+)[\'"]')
-# `morphs('payable')` y familia: dos columnas, `<nombre>_id` y `<nombre>_type`.
+    r'->\s*(?:' + _PHP_COLUMN_TYPES + r')\s*\(\s*[\'"](\w+)[\'"]')
+# `morphs('payable')` and family: two columns, `<name>_id` and `<name>_type`.
 _PHP_MORPHS_RE = re.compile(
     r'->\s*(?:nullable)?(?:Ulid|Uuid)?(?:morphs|Morphs)\s*\(\s*[\'"](\w+)[\'"]')
-# Columnas implicitas, sin nombre en la llamada.
-_PHP_COLUMNAS_IMPLICITAS = (
+# Implicit columns, with no name in the call.
+_PHP_IMPLICIT_COLUMNS = (
     (re.compile(r'->\s*(?:nullableTimestamps|timestampsTz|timestamps)\s*\(\s*\)'),
      ["created_at", "updated_at"]),
     (re.compile(r'->\s*softDeletes(?:Tz)?\s*\(\s*\)'), ["deleted_at"]),
     (re.compile(r'->\s*rememberToken\s*\(\s*\)'), ["remember_token"]),
     (re.compile(r'->\s*id\s*\(\s*\)'), ["id"]),
 )
-# Lo que el up() QUITA o RENOMBRA. Sin esto, una migracion que borra
-# `payer_id` y crea `payable_*` se leia como si `payer_id` siguiera alli.
+# What up() REMOVES or RENAMES. Without this, a migration dropping
+# `payer_id` and creating `payable_*` was read as if `payer_id` were still there.
 _PHP_DROP_COLUMN_RE = re.compile(r'->\s*dropColumn\s*\(([^;]*?)\)\s*;')
 _PHP_DROP_MORPHS_RE = re.compile(r'->\s*dropMorphs\s*\(\s*[\'"](\w+)[\'"]')
 _PHP_RENAME_COLUMN_RE = re.compile(
     r'->\s*renameColumn\s*\(\s*[\'"](\w+)[\'"]\s*,\s*[\'"](\w+)[\'"]')
-# `protected $table = 'invoices';` dentro de un modelo.
+# `protected $table = 'invoices';` inside a model.
 _PHP_TABLE_PROP_RE = re.compile(
     r'(?:protected|public)\s+\$table\s*=\s*[\'"]([\w.]+)[\'"]')
 _PHP_CLASS_RE = re.compile(r'\bclass\s+([A-Z]\w*)')
-# Los nombres en mayuscula que NO son modelos y colarian como tablas.
-_PHP_NO_MODELO = frozenset({
+# Uppercase names that are NOT models and would slip through as tables.
+_PHP_NON_MODEL = frozenset({
     "DB", "Schema", "Validator", "Rule", "Str", "Arr", "Carbon", "Log", "Cache",
     "Config", "Auth", "Gate", "Hash", "Http", "Mail", "Notification", "Queue",
     "Redis", "Route", "Session", "Storage", "View", "Blade", "Artisan", "App",
@@ -1780,70 +1801,71 @@ _PHP_NO_MODELO = frozenset({
 })
 
 
-def _php_plural(palabra: str) -> str:
-    """Plural a la inglesa, que es la convencion de Laravel para las tablas."""
-    if palabra.endswith("y") and len(palabra) > 1 and palabra[-2] not in "aeiou":
-        return palabra[:-1] + "ies"
-    if palabra.endswith("s"):
-        # Ya esta en plural (`..._managers`): Laravel lo deja igual, y añadir
-        # "es" inventaba una tabla que no existe (`dcs_case_managerses`).
-        return palabra
-    if palabra.endswith(("x", "z", "ch", "sh")):
-        return palabra + "es"
-    return palabra + "s"
+def _php_plural(word: str) -> str:
+    """English plural, which is Laravel's convention for table names."""
+    if word.endswith("y") and len(word) > 1 and word[-2] not in "aeiou":
+        return word[:-1] + "ies"
+    if word.endswith("s"):
+        # Already plural (`..._managers`): Laravel leaves it as is, and
+        # adding "es" invented a table that does not exist
+        # (`dcs_case_managerses`).
+        return word
+    if word.endswith(("x", "z", "ch", "sh")):
+        return word + "es"
+    return word + "s"
 
 
-def _php_snake(nombre: str) -> str:
-    s1 = re.sub(r'(.)([A-Z][a-z]+)', r'\1_\2', nombre)
+def _php_snake(name: str) -> str:
+    s1 = re.sub(r'(.)([A-Z][a-z]+)', r'\1_\2', name)
     return re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', s1).lower()
 
 
-# V11.9.123 — TypeORM: la tabla de un repositorio INYECTADO. Un servicio NestJS
-# escribe por `this.epyManagementRepository.update(...)` y la tabla vive en
-# otro fichero (`@Entity('epy_management') class EpyManagement`), asi que su
-# DB_IMPACT salia sin tabla. En un microservicio NestJS eran todas las
-# escrituras de todos los servicios: "quien escribe en `epy_management`" no
-# tenia respuesta. Mismo esquema que el mapa de modelos de Laravel.
+# V11.9.123 — TypeORM: the table of an INJECTED repository. A NestJS service
+# writes through `this.epyManagementRepository.update(...)` and the table
+# lives in another file (declared on the entity class, not on the service), so
+# its DB_IMPACT had no table. In a NestJS microservice that was every write
+# by every service: "who writes to that table" had no answer. Same
+# scheme as the Laravel model map.
 _TS_ENTITY_RE = re.compile(
     r"@(Entity|Schema)\s*\(\s*(?:['\"`]([\w.]+)['\"`]"
     r"|\{[^}]*?\b(?:name|tableName|collection)\s*:\s*['\"`]([\w.]+)['\"`][^}]*\})?[^)]*\)"
     r"[\s\S]{0,600}?\bclass\s+(\w+)")
-_TS_REPO_INYECTADO_RE = re.compile(
+_TS_REPO_INJECTED_RE = re.compile(
     r"@Inject(?:Repository|Model)\(\s*(\w+)(?:\.name)?\s*(?:,[^)]*)?\)\s*"
     r"(?:(?:private|public|protected|readonly)\s+)*(\w+)\s*[?:]")
 _TS_REPO_TIPADO_RE = re.compile(r"\b(\w+)\s*\??\s*:\s*(?:Repository|MongoRepository|"
                                 r"TreeRepository)\s*<\s*(\w+)\s*>")
-_TS_REPO_HEREDADO_RE = re.compile(r"\bextends\s+\w*Repository\s*<\s*(\w+)\s*>")
-_TS_CLASE_RE = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(\w+)",
+_TS_REPO_INHERITED_RE = re.compile(r"\bextends\s+\w*Repository\s*<\s*(\w+)\s*>")
+_TS_CLASS_RE = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(\w+)",
                           re.MULTILINE)
-_TS_CLASE_REPO_RE = re.compile(r"\bclass\s+(\w+)\s+extends\s+\w*Repository\s*<\s*(\w+)\s*>")
-# Un campo o parametro de constructor tipado con una clase del mapa:
+_TS_CLASS_REPO_RE = re.compile(r"\bclass\s+(\w+)\s+extends\s+\w*Repository\s*<\s*(\w+)\s*>")
+# A field or constructor parameter typed with a class from the map:
 # `private readonly appUserRepository: AppUserRepository`.
-_TS_CAMPO_TIPADO_RE = re.compile(
+_TS_TYPED_FIELD_RE = re.compile(
     r"\b(?:private|public|protected|readonly)\s+(?:readonly\s+)?(\w+)\s*\??\s*:\s*([A-Z]\w*)\b(?!\s*<)")
 _TS_REPO_LOCAL_RE = re.compile(
     r"\b(?:const|let|var)\s+(\w+)\s*=[^;\n]*?getRepository\s*(?:<\s*\w+\s*>)?\(\s*(\w+)\s*\)")
-_TS_RECEPTOR_RE = re.compile(
+_TS_RECEIVER_RE = re.compile(
     r"(\bthis\s*\.\s*)?\b(\w+)\s*\.\s*(?:update|save|insert|upsert|create|delete|"
     r"remove|softDelete|softRemove|restore|increment|decrement|createQueryBuilder|"
     r"findOneAndUpdate|findByIdAndUpdate|updateOne|updateMany|insertMany|"
     r"deleteOne|deleteMany|bulkWrite|replaceOne)\s*\(")
-_TS_ENTIDAD_ARG_RE = re.compile(
+_TS_ENTITY_ARG_RE = re.compile(
     r"(?:getRepository\s*(?:<\s*\w+\s*>)?|\.(?:save|update|insert|upsert|delete|remove|"
     r"softDelete|increment|decrement|into|from))\s*\(\s*([A-Z]\w*)\s*[,)]")
 
 
 @functools.lru_cache(maxsize=4)
-def _ts_tablas_de_entidades(raiz: str = ".") -> dict[str, str]:
-    """Clase de entidad -> tabla, leyendo las `@Entity` del proyecto.
+def _ts_tablas_de_entidades(root: str = ".") -> dict[str, str]:
+    """Entity class -> table, reading the project's `@Entity` decorators.
 
-    Sin nombre (`@Entity()`), TypeORM usa el snake_case de la clase
-    (DefaultNamingStrategy). Una `@Schema()` de Mongoose sin `collection` se
-    deja fuera: su nombre por defecto pasa por un pluralizador que no vale la
-    pena imitar, y una tabla inventada es peor que ninguna."""
-    mapa: dict[str, str] = {}
+    Without a name (`@Entity()`), TypeORM uses the class's snake_case
+    (DefaultNamingStrategy). A Mongoose `@Schema()` without `collection` is
+    left out: its default name goes through a pluralizer not worth imitating,
+    and an invented table is worse than none."""
+    mapping: dict[str, str] = {}
     _repos_propios: list[tuple[str, str]] = []
-    for dirpath, dirnames, fnames in os.walk(raiz):
+    for dirpath, dirnames, fnames in os.walk(root):
         # A source module named `log` can contain TypeORM entities. This
         # metadata scan reads only TS/JS declarations, never runtime log files.
         allowed = set(prune_walk_dirs(dirnames)) | {'log'}
@@ -1858,60 +1880,61 @@ def _ts_tablas_de_entidades(raiz: str = ".") -> dict[str, str]:
                 continue
             if "@Entity" in txt or "@Schema" in txt:
                 for _m in _TS_ENTITY_RE.finditer(txt):
-                    _tipo, _n1, _n2, _clase = _m.groups()
-                    _tabla = _n1 or _n2 or (_php_snake(_clase) if _tipo == "Entity" else None)
-                    if _tabla:
-                        mapa.setdefault(_clase, _tabla.split(".")[-1])
+                    _kind, _n1, _n2, _class_name = _m.groups()
+                    _table = _n1 or _n2 or (_php_snake(_class_name) if _kind == "Entity" else None)
+                    if _table:
+                        mapping.setdefault(_class_name, _table.split(".")[-1])
             if "Repository" in txt:
-                _repos_propios += _TS_CLASE_REPO_RE.findall(txt)
-                # El envoltorio: una clase propia que no hereda pero inyecta UN
-                # repositorio (`class CollectRepository { constructor(
-                # @InjectRepository(Collect) ...) }`). Con dos o mas no se sabe
-                # cual devuelve, y se deja sin mapear.
-                _clases = _TS_CLASE_RE.findall(txt)
-                _inyectadas = set(re.findall(r"@InjectRepository\(\s*(\w+)", txt))
-                if len(_clases) == 1 and len(_inyectadas) == 1:
-                    _repos_propios.append((_clases[0], next(iter(_inyectadas))))
-    # Los repositorios propios (`class AppUserRepository extends
-    # Repository<AppUser>`), que se inyectan por tipo y sin decorador: asi esta
-    # hecho un grupo de servicios NestJS entero. Van al mismo mapa, con la tabla de su entidad.
+                _repos_propios += _TS_CLASS_REPO_RE.findall(txt)
+                # The wrapper: a local class that does not inherit but injects
+                # ONE repository (`class CollectRepository { constructor(
+                # @InjectRepository(Collect) ...) }`). With two or more we
+                # cannot tell which it returns, so it stays unmapped.
+                _classes = _TS_CLASS_RE.findall(txt)
+                _injected = set(re.findall(r"@InjectRepository\(\s*(\w+)", txt))
+                if len(_classes) == 1 and len(_injected) == 1:
+                    _repos_propios.append((_classes[0], next(iter(_injected))))
+    # Local repositories (`class AppUserRepository extends
+    # Repository<AppUser>`), injected by type and without a decorator: that is
+    # how a whole NestJS service group is built. They go into the same map,
+    # with their entity's table.
     for _repo, _ent in _repos_propios:
-        if _ent in mapa:
-            mapa.setdefault(_repo, mapa[_ent])
-    return mapa
+        if _ent in mapping:
+            mapping.setdefault(_repo, mapping[_ent])
+    return mapping
 
 
-def _ts_repos_del_fichero(texto: str, entidades: dict[str, str] | None = None) -> dict[str, str]:
-    """Variable (o `this`, si la clase hereda de un repositorio) -> entidad.
+def _ts_file_repos(text: str, entities: dict[str, str] | None = None) -> dict[str, str]:
+    """Variable (or `this`, if the class inherits from a repository) -> entity.
 
-    `this` cubre `extends Repository<X>` y tambien la base propia del
-    proyecto (`extends BaseRepository<X>`, que expone `this.repository`): en
-    un microservicio NestJS es como estan hechos todos los repositorios."""
+    `this` covers `extends Repository<X>` and also the project's own base
+    (`extends BaseRepository<X>`, which exposes `this.repository`): in a
+    NestJS microservice that is how all repositories are built."""
     _repos: dict[str, str] = {}
-    for _ent, _var in _TS_REPO_INYECTADO_RE.findall(texto):
+    for _ent, _var in _TS_REPO_INJECTED_RE.findall(text):
         _repos.setdefault(_var, _ent)
-    for _var, _ent in _TS_REPO_TIPADO_RE.findall(texto):
+    for _var, _ent in _TS_REPO_TIPADO_RE.findall(text):
         _repos.setdefault(_var, _ent)
-    _her = _TS_REPO_HEREDADO_RE.search(texto)
-    if _her:
-        _repos.setdefault("this", _her.group(1))
-    if entidades:
-        for _var, _tipo in _TS_CAMPO_TIPADO_RE.findall(texto):
-            if _tipo in entidades:
-                _repos.setdefault(_var, _tipo)
+    _heredoc = _TS_REPO_INHERITED_RE.search(text)
+    if _heredoc:
+        _repos.setdefault("this", _heredoc.group(1))
+    if entities:
+        for _var, _kind in _TS_TYPED_FIELD_RE.findall(text):
+            if _kind in entities:
+                _repos.setdefault(_var, _kind)
     return _repos
 
 
-def _ts_entidad_del_receptor(con_this: str | None, var: str,
-                             repos: dict[str, str], locales: dict[str, str]) -> str | None:
-    """La entidad de `var` en `var.save(` o `this.var.save(`. Un miembro sin
-    declarar en una clase que hereda de un repositorio (`this.repository`, que
-    viene de la base) es el repositorio de la propia clase."""
-    if var in locales:
-        return locales[var]
+def _ts_receiver_entity(with_this: str | None, var: str,
+                             repos: dict[str, str], locals: dict[str, str]) -> str | None:
+    """The entity of `var` in `var.save(` or `this.var.save(`. An undeclared
+    member in a class inheriting from a repository (`this.repository`, coming
+    from the base) is the class's own repository."""
+    if var in locals:
+        return locals[var]
     if var in repos:
         return repos[var]
-    if (con_this or var == "this") and "this" in repos:
+    if (with_this or var == "this") and "this" in repos:
         return repos["this"]
     return None
 
@@ -1922,122 +1945,123 @@ _OPS_ORM_RE = re.compile(
     r"updateOne|updateMany|insertOne|insertMany|deleteOne|deleteMany|"
     r"replaceOne|bulkWrite|remove|destroy|delete|softDelete|softRemove|restore|"
     r"increment|decrement)\s*\(")
-# Receptores que NO son la base de datos: `this.recognitionService.upsert(...)`
-# es delegar en otro servicio, cuya escritura ya tiene su propia linea.
-_NO_ES_REPO_RE = re.compile(
+# Receivers that are NOT the database: `this.recognitionService.upsert(...)`
+# delegates to another service whose write already has its own line.
+_NOT_REPO_RE = re.compile(
     r"(?i)(?:service|client|http|httpservice|api|gateway|provider|emitter|queue|"
     r"cache|publisher|logger|bus|controller|helper|utils?)$")
-# Nombres que tambien son de Map, Set o de un cliente HTTP: solo cuentan si los
-# recibe un repositorio conocido (o cierran una cadena de QueryBuilder).
-_OPS_SOLO_DE_REPO = {"delete", "softDelete", "softRemove", "restore",
+# Names that also belong to Map, Set or an HTTP client: they only count when
+# received by a known repository (or closing a QueryBuilder chain).
+_REPO_ONLY_OPS = {"delete", "softDelete", "softRemove", "restore",
                      "increment", "decrement"}
-_TS_INYECCION_MONGOOSE_RE = re.compile(
+_TS_MONGOOSE_INJECTION_RE = re.compile(
     r"@InjectModel\([^)]*\)\s*(?:(?:private|public|protected|readonly)\s+)*(\w+)\s*[?:]")
 
 
-def _ops_de_escritura(cuerpo: str, repos: dict[str, str],
+def _write_ops(body: str, repos: dict[str, str],
                       mongoose: frozenset[str] = frozenset()) -> list[str]:
-    """Las operaciones de escritura de un metodo ORM, por el receptor de cada
-    llamada. Antes era toda `.update(`/`.save(`/`.createQueryBuilder(` del
-    cuerpo, de quien fuera."""
-    _locales = dict(_TS_REPO_LOCAL_RE.findall(cuerpo))
+    """A method's ORM write operations, by each call's receiver. Previously
+    it took every `.update(`/`.save(`/`.createQueryBuilder(` in the body,
+    regardless of receiver."""
+    _locals = dict(_TS_REPO_LOCAL_RE.findall(body))
     _ops: list[str] = []
-    for _m in _OPS_ORM_RE.finditer(cuerpo):
+    for _m in _OPS_ORM_RE.finditer(body):
         _op = _m.group(1)
-        _antes = cuerpo[max(0, _m.start() - 120):_m.start()]
-        _rm = re.search(r"(\bthis\s*\.\s*)?\b(\w+)\s*$", _antes)
-        _con_this, _rec = (_rm.group(1), _rm.group(2)) if _rm else (None, "")
-        _ent = _ts_entidad_del_receptor(_con_this, _rec, repos, _locales) if _rec else None
-        if _rec and _ent is None and _NO_ES_REPO_RE.search(_rec):
+        _before = body[max(0, _m.start() - 120):_m.start()]
+        _rm = re.search(r"(\bthis\s*\.\s*)?\b(\w+)\s*$", _before)
+        _with_this, _rec = (_rm.group(1), _rm.group(2)) if _rm else (None, "")
+        _ent = _ts_receiver_entity(_with_this, _rec, repos, _locals) if _rec else None
+        if _rec and _ent is None and _NOT_REPO_RE.search(_rec):
             continue
         if _rec == "this" and _ent is None:
-            # `this.update(id, data)` en una clase que no hereda de un
-            # repositorio es un metodo propio, con su propia linea de BD.
+            # `this.update(id, data)` in a class that does not inherit from
+            # a repository is a local method, with its own DB line.
             continue
-        if _op in _OPS_SOLO_DE_REPO and _ent is None:
-            _ini = max(cuerpo.rfind(_c, 0, _m.start()) for _c in ";{}") + 1
-            if not ("createQueryBuilder" in cuerpo[_ini:_m.start()]
+        if _op in _REPO_ONLY_OPS and _ent is None:
+            _initial = max(body.rfind(_c, 0, _m.start()) for _c in ";{}") + 1
+            if not ("createQueryBuilder" in body[_initial:_m.start()]
                     and _op in ("delete", "softDelete")):
                 continue
         if _op == "create" and _ent is not None and _rec not in mongoose:
-            # TypeORM `repo.create(dto)` arma la entidad, no escribe: lo que
-            # escribe es el `save` que la sigue.
+            # TypeORM `repo.create(dto)` builds the entity, it does not
+            # write: the `save` that follows does the writing.
             continue
         if _op not in _ops:
             _ops.append(_op)
     return _ops
 
 
-# Variable local con entidad conocida: `const p = await manager.findOne(TeamPlayer,
+# Local variable with a known entity: `const p = await manager.findOne(TeamPlayer,
 # ...)`, `userCredits = manager.create(UserCredits, {...})`, `const t = new
-# CreditTransaction()`. Y la escritura que la recibe: `manager.save(p)`.
-_TS_VAR_ENTIDAD_RE = re.compile(
+# CreditTransaction()`. And the write receiving it: `manager.save(p)`.
+_TS_ENTITY_VAR_RE = re.compile(
     r"\b(\w+)\s*(?::\s*[\w<>\[\]| ]+)?=\s*(?:await\s+)?(?:new\s+([A-Z]\w*)\s*\(|"
     r"[\w.]+\.(?:findOne\w*|create|preload|merge)\s*\(\s*([A-Z]\w*)\s*[,)])")
-# `const team = await this.fetchTeamForUser(...)` (metodo propio, por su tipo de
-# retorno) y `const players = await this.teamPlayerRepository.findByTeamId(...)`
-# (un metodo del repositorio devuelve su entidad).
-_TS_VAR_DE_LLAMADA_RE = re.compile(
+# `const team = await this.fetchTeamForUser(...)` (a local method, by its
+# return type) and `const players = await this.teamPlayerRepository.findByTeamId(...)`
+# (a repository method returns its entity).
+_TS_CALL_VAR_RE = re.compile(
     r"\b(\w+)\s*(?::\s*[\w<>\[\]| ]+)?=\s*(?:await\s+)?this\s*\.\s*(\w+)"
     r"(?:\s*\.\s*(\w+))?\s*\(")
-_TS_RETORNO_RE = re.compile(
+_TS_RETURN_RE = re.compile(
     r"\b(\w+)\s*\([^()]*\)\s*:\s*Promise\s*<\s*([A-Z]\w*)\s*(?:\[\s*\])?\s*(?:\|\s*null\s*)?>")
-_TS_ESCRITURA_DE_VAR_RE = re.compile(
+_TS_VAR_WRITE_RE = re.compile(
     r"\.(?:save|remove|softRemove|insert|upsert|recover)\s*\(\s*(\w+)\s*[,)]")
 
 
-def _ts_tablas_escritas(cuerpo: str, repos: dict[str, str],
-                        entidades: dict[str, str],
-                        retornos: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
-    """(tablas, entidades sin tabla conocida) a las que escribe un metodo: por
-    el repositorio que recibe la llamada, por `getRepository(X)`, por la API de
-    EntityManager (`manager.save(X, ...)`) y del QueryBuilder (`.update(X)`,
-    `.into(X)`), y por la variable que se guarda (`manager.save(p)` con `p`
-    sacado de `manager.findOne(TeamPlayer, ...)`).
+def _ts_written_tables(body: str, repos: dict[str, str],
+                        entities: dict[str, str],
+                        returns: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """(tables, entities with no known table) written by a method: through
+    the repository receiving the call, `getRepository(X)`, the EntityManager
+    API (`manager.save(X, ...)`) and QueryBuilder (`.update(X)`, `.into(X)`),
+    and through the saved variable (`manager.save(p)` where `p` came from
+    `manager.findOne(TeamPlayer, ...)`).
 
-    Lo segundo es para Mongoose sin `collection`: su tabla no se inventa, pero
-    el modelo (`Country`) es un dato y se publica como tal."""
-    _locales = dict(_TS_REPO_LOCAL_RE.findall(cuerpo))
+    The second part is for Mongoose without `collection`: its table is not
+    invented, but the model (`Country`) is a fact and is published as such."""
+    _locals = dict(_TS_REPO_LOCAL_RE.findall(body))
     _ents: list[str] = []
-    for _m in _TS_RECEPTOR_RE.finditer(cuerpo):
-        _e = _ts_entidad_del_receptor(_m.group(1), _m.group(2), repos, _locales)
+    for _m in _TS_RECEIVER_RE.finditer(body):
+        _e = _ts_receiver_entity(_m.group(1), _m.group(2), repos, _locals)
         if _e:
             _ents.append(_e)
-    _ents += _TS_ENTIDAD_ARG_RE.findall(cuerpo)
+    _ents += _TS_ENTITY_ARG_RE.findall(body)
     _vars: dict[str, str] = {}
-    for _v, _e_new, _e_api in _TS_VAR_ENTIDAD_RE.findall(cuerpo):
-        _vars.setdefault(_v, _e_new or _e_api)
-    for _v, _miembro, _metodo in _TS_VAR_DE_LLAMADA_RE.findall(cuerpo):
-        _e = (repos.get(_miembro) if _metodo else (retornos or {}).get(_miembro))
+    for _v, _new_error, _api_error in _TS_ENTITY_VAR_RE.findall(body):
+        _vars.setdefault(_v, _new_error or _api_error)
+    for _v, _member, _method in _TS_CALL_VAR_RE.findall(body):
+        _e = (repos.get(_member) if _method else (returns or {}).get(_member))
         if _e:
             _vars.setdefault(_v, _e)
-    for _v in _TS_ESCRITURA_DE_VAR_RE.findall(cuerpo):
+    for _v in _TS_VAR_WRITE_RE.findall(body):
         if _v in _vars:
             _ents.append(_vars[_v])
     _out: list[str] = []
-    _sin: list[str] = []
+    _without: list[str] = []
     for _e in _ents:
-        _t = entidades.get(_e)
+        _t = entities.get(_e)
         if _t:
             if _t not in _out:
                 _out.append(_t)
-        elif _e not in _sin:
-            _sin.append(_e)
-    return _out, _sin
+        elif _e not in _without:
+            _without.append(_e)
+    return _out, _without
 
 
 @functools.lru_cache(maxsize=4)
-def _php_tablas_de_modelos(raiz: str = ".") -> dict[str, str]:
-    """Modelo -> tabla, leyendo los modelos del proyecto.
+def _php_model_tables(root: str = ".") -> dict[str, str]:
+    """Model -> table, reading the project's models.
 
-    Laravel deriva la tabla del nombre de la clase (snake_case en plural) salvo
-    que el modelo declare `protected $table`. Leer esa propiedad es lo unico que
-    distingue una suposicion de un dato, asi que se lee: sin esto, un modelo con
-    tabla propia se indexaria bajo un nombre que no existe en la base.
+    Laravel derives the table from the class name (plural snake_case) unless
+    the model declares `protected $table`. Reading that property is the only
+    thing that distinguishes a guess from a fact, so we read it: without
+    this, a model with its own table would be indexed under a name that does
+    not exist in the database.
     """
-    mapa: dict[str, str] = {}
+    mapping: dict[str, str] = {}
     for sub in ("app/Models", "app"):
-        base = os.path.join(raiz, sub)
+        base = os.path.join(root, sub)
         if not os.path.isdir(base):
             continue
         for dirpath, dirnames, fnames in os.walk(base):
@@ -2052,211 +2076,212 @@ def _php_tablas_de_modelos(raiz: str = ".") -> dict[str, str]:
                     continue
                 if "extends Model" not in txt and "extends Authenticatable" not in txt:
                     continue
-                clase = _PHP_CLASS_RE.search(txt)
-                if not clase:
+                class_name = _PHP_CLASS_RE.search(txt)
+                if not class_name:
                     continue
                 prop = _PHP_TABLE_PROP_RE.search(txt)
-                mapa[clase.group(1)] = (prop.group(1) if prop
-                                        else _php_plural(_php_snake(clase.group(1))))
-        if mapa:
+                mapping[class_name.group(1)] = (prop.group(1) if prop
+                                        else _php_plural(_php_snake(class_name.group(1))))
+        if mapping:
             break
-    return mapa
+    return mapping
 
 
-def _php_tabla(modelo: str, mapa: dict[str, str]) -> str:
-    return mapa.get(modelo) or _php_plural(_php_snake(modelo))
+def _php_table(model: str, mapping: dict[str, str]) -> str:
+    return mapping.get(model) or _php_plural(_php_snake(model))
 
 
-def _db_impact_php(method_name: str, body: str, path: str, mapa: dict[str, str]) -> str | None:
-    """Una entrada DB_IMPACT para un metodo PHP, en el MISMO formato que el
-    camino JS/TS para que el pilar se lea igual venga de donde venga."""
-    # V11.9.116 — el `down()` de una migracion es el ROLLBACK, no el esquema.
-    # Medido en un proyecto Laravel: `add_payable_fields_to_payments` borra payer_id en su
-    # up() y lo recrea en su down(), y el indice publicaba
-    # `down ... tables=[payments] columns=[payer_id]` como un dato mas: el
-    # agente concluia que payments tiene payer_id, justo lo contrario.
+def _db_impact_php(method_name: str, body: str, path: str, mapping: dict[str, str]) -> str | None:
+    """A DB_IMPACT entry for a PHP method, in the SAME format as the JS/TS
+    path so the pillar reads the same no matter where it comes from."""
+    # V11.9.116 — a migration's `down()` is the ROLLBACK, not the schema.
+    # Measured in a Laravel project: `add_payable_fields_to_payments` drops
+    # payer_id in its up() and recreates it in down(), and the index published
+    # `down ... tables=[payments] columns=[payer_id]` as one more fact: the
+    # agent concluded that payments has payer_id, exactly the opposite.
     if method_name == "down" and "/migrations/" in path.replace("\\", "/"):
         return None
     ops: set[str] = set()
-    tablas: list[str] = []
+    tables: list[str] = []
     via: list[str] = []
-    modelos: list[str] = []
+    models: list[str] = []
 
-    def _add_tabla(t: str):
-        if t and t.lower() not in [x.lower() for x in tablas]:
-            tablas.append(t)
+    def _add_table(t: str):
+        if t and t.lower() not in [x.lower() for x in tables]:
+            tables.append(t)
 
     for m in _PHP_MODEL_WRITE_RE.finditer(body):
-        modelo, op = m.group(1), m.group(2)
-        if modelo in _PHP_NO_MODELO:
+        model, op = m.group(1), m.group(2)
+        if model in _PHP_NON_MODEL:
             continue
-        if not mapa or modelo not in mapa:
-            # Sin modelos Eloquent (Symfony) o clase que no es un modelo:
-            # `JsonResponse::create()` no es una escritura en `json_responses`.
+        if not mapping or model not in mapping:
+            # No Eloquent models (Symfony), or a class that is not a model:
+            # `JsonResponse::create()` is not a write to `json_responses`.
             continue
         ops.add(op.upper())
-        _add_tabla(_php_tabla(modelo, mapa))
-        if modelo not in modelos:
-            modelos.append(modelo)
-        if (lit := f"{modelo}::{op}()") not in via:
-            via.append(lit)
+        _add_table(_php_table(model, mapping))
+        if model not in models:
+            models.append(model)
+        if (literal := f"{model}::{op}()") not in via:
+            via.append(literal)
 
     for m in _PHP_DB_TABLE_RE.finditer(body):
-        tabla = m.group(1)
+        table = m.group(1)
         cola = body[m.end():m.end() + 400]
-        escrituras = _PHP_DB_WRITE_OPS.findall(cola)
-        if escrituras:
-            ops.update(o.upper() for o in escrituras)
-            _add_tabla(tabla)
-            if (lit := f"DB::table('{tabla}')->{escrituras[0]}()") not in via:
-                via.append(lit)
+        writes = _PHP_DB_WRITE_OPS.findall(cola)
+        if writes:
+            ops.update(o.upper() for o in writes)
+            _add_table(table)
+            if (literal := f"DB::table('{table}')->{writes[0]}()") not in via:
+                via.append(literal)
 
     for m in _PHP_SCHEMA_RE.finditer(body):
-        op, tabla = m.group(1), m.group(2)
+        op, table = m.group(1), m.group(2)
         ops.add(f"SCHEMA_{op.upper()}")
-        _add_tabla(tabla)
-        if (lit := f"Schema::{op}('{tabla}')") not in via:
-            via.append(lit)
+        _add_table(table)
+        if (literal := f"Schema::{op}('{table}')") not in via:
+            via.append(literal)
 
     for m in _PHP_RELATION_WRITE_RE.finditer(body):
         rel, op = m.group(1), m.group(2)
         if rel in ("where", "query", "get", "first"):
             continue
         ops.add(op.upper())
-        _add_tabla(f"{rel} (relación)")
-        if (lit := f"->{rel}()->{op}()") not in via:
-            via.append(lit)
+        _add_table(f"{rel} (relación)")
+        if (literal := f"->{rel}()->{op}()") not in via:
+            via.append(literal)
 
     if not ops:
-        # Escritura sobre instancia sin relacion nombrada (`$invoice->save()`):
-        # la tabla no se puede deducir del cuerpo, pero la OPERACION si, y
-        # callarla deja el metodo fuera del indice. Se emite con la tabla del
-        # modelo del propio fichero si el nombre del fichero es un modelo.
-        sueltas = _PHP_INSTANCE_WRITE_RE.findall(body)
-        if not sueltas:
+        # Instance write without a named relation (`$invoice->save()`):
+        # the table cannot be inferred from the body, but the OPERATION can,
+        # and staying silent leaves the method out of the index. It is emitted
+        # with the table of the file's own model if the filename is a model.
+        loose = _PHP_INSTANCE_WRITE_RE.findall(body)
+        if not loose:
             return None
-        ops.update(o.upper() for o in sueltas)
+        ops.update(o.upper() for o in loose)
         propio = os.path.splitext(os.path.basename(path))[0]
-        if propio in mapa:
-            _add_tabla(mapa[propio])
-            modelos.append(propio)
-        via.append(f"->{sueltas[0]}()")
+        if propio in mapping:
+            _add_table(mapping[propio])
+            models.append(propio)
+        via.append(f"->{loose[0]}()")
 
-    lecturas: list[str] = []
+    reads: list[str] = []
     for m in _PHP_MODEL_READ_RE.finditer(body):
-        modelo = m.group(1)
-        if modelo in _PHP_NO_MODELO:
+        model = m.group(1)
+        if model in _PHP_NON_MODEL:
             continue
-        t = _php_tabla(modelo, mapa)
-        if t.lower() not in [x.lower() for x in tablas] and t not in lecturas:
-            lecturas.append(t)
+        t = _php_table(model, mapping)
+        if t.lower() not in [x.lower() for x in tables] and t not in reads:
+            reads.append(t)
 
-    columnas = []
+    columns = []
     for m in _PHP_COLUMN_RE.finditer(body):
-        if m.group(1) not in columnas:
-            columnas.append(m.group(1))
+        if m.group(1) not in columns:
+            columns.append(m.group(1))
     for m in _PHP_MORPHS_RE.finditer(body):
         for _c in (f"{m.group(1)}_id", f"{m.group(1)}_type"):
-            if _c not in columnas:
-                columnas.append(_c)
-    for _rx, _cs in _PHP_COLUMNAS_IMPLICITAS:
+            if _c not in columns:
+                columns.append(_c)
+    for _rx, _comment_start in _PHP_IMPLICIT_COLUMNS:
         if _rx.search(body):
-            columnas.extend(_c for _c in _cs if _c not in columnas)
-    quitadas, renombradas = [], []
+            columns.extend(_c for _c in _comment_start if _c not in columns)
+    removed, renamed = [], []
     for m in _PHP_DROP_COLUMN_RE.finditer(body):
-        quitadas.extend(_c for _c in re.findall(r"['\"](\w+)['\"]", m.group(1))
-                        if _c not in quitadas)
+        removed.extend(_c for _c in re.findall(r"['\"](\w+)['\"]", m.group(1))
+                        if _c not in removed)
     for m in _PHP_DROP_MORPHS_RE.finditer(body):
-        quitadas.extend(_c for _c in (f"{m.group(1)}_id", f"{m.group(1)}_type")
-                        if _c not in quitadas)
+        removed.extend(_c for _c in (f"{m.group(1)}_id", f"{m.group(1)}_type")
+                        if _c not in removed)
     for m in _PHP_RENAME_COLUMN_RE.finditer(body):
-        renombradas.append(f"{m.group(1)} -> {m.group(2)}")
+        renamed.append(f"{m.group(1)} -> {m.group(2)}")
 
-    partes = [f"DB_IMPACT: {method_name} ops=[{', '.join(sorted(ops))}]",
-              f"tables=[{', '.join(tablas) if tablas else 'no resuelta'}]"]
-    if modelos:
-        partes.append(f"models=[{', '.join(modelos)}]")
+    segments = [f"DB_IMPACT: {method_name} ops=[{', '.join(sorted(ops))}]",
+              f"tables=[{', '.join(tables) if tables else 'no resuelta'}]"]
+    if models:
+        segments.append(f"models=[{', '.join(models)}]")
     if via:
-        partes.append("via=[" + " | ".join(via[:4]) + "]")
-    if lecturas:
-        partes.append(f"reads=[{', '.join(lecturas[:5])}]")
-    if columnas:
-        partes.append(f"columns=[{', '.join(columnas[:16])}]")
-    if quitadas:
-        partes.append(f"dropped=[{', '.join(quitadas[:12])}]")
-    if renombradas:
-        partes.append(f"renamed=[{', '.join(renombradas[:8])}]")
-    return " ".join(partes) + f" [{path}]"
+        segments.append("via=[" + " | ".join(via[:4]) + "]")
+    if reads:
+        segments.append(f"reads=[{', '.join(reads[:5])}]")
+    if columns:
+        segments.append(f"columns=[{', '.join(columns[:16])}]")
+    if removed:
+        segments.append(f"dropped=[{', '.join(removed[:12])}]")
+    if renamed:
+        segments.append(f"renamed=[{', '.join(renamed[:8])}]")
+    return " ".join(segments) + f" [{path}]"
 
 
-# V11.9.114 — SUPABASE. Ni supabase-js (`.from('t').update(...)`) ni el cliente
-# Python (`sb.table('t').update(...)`) contaban como acceso a BD. un proyecto Python es
-# entero Supabase: sus escrituras salian por casualidad (la regex vieja casaba
-# palabras sueltas) y SIN tabla. La tabla esta en el `.from('t')`, y los
-# filtros encadenados (`.eq('status', x)`, `.is('deleted_at', null)`) son el
-# WHERE, que es justo lo que el pilar promete.
+# V11.9.114 — SUPABASE. Neither supabase-js (`.from('t').update(...)`) nor
+# the Python client (`sb.table('t').update(...)`) counted as DB access. A
+# Python project can be all Supabase: its writes came out by chance (the old
+# regex matched loose words) and WITHOUT a table. The table is in
+# `.from('t')`, and the chained filters (`.eq('status', x)`,
+# `.is('deleted_at', null)`) are the WHERE, which is exactly what the pillar
+# promises.
 _SUPA_CADENA_RE = re.compile(r"\.(?:from|table)\(\s*['\"`](\w+)['\"`]\s*\)")
 _SUPA_ESLABON_RE = re.compile(r"\s*\.\s*\w+\s*\(")
 
 
-def _supa_cadena(texto: str, ini: int) -> str:
-    """Los eslabones `.x(...)` que siguen a `.from('t')`, con parentesis
-    equilibrados a cualquier profundidad. Una regex no cuenta parentesis: con
-    un nivel de anidado se perdia `.update({ s: this.f(p, m.get(id)) })`."""
-    _fin = ini
+def _supa_chain(text: str, ini: int) -> str:
+    """The `.x(...)` links following `.from('t')`, with parentheses balanced
+    at any depth. A regex cannot count parentheses: with one nesting level it
+    lost `.update({ s: this.f(p, m.get(id)) })`."""
+    _stop = ini
     while True:
-        _m = _SUPA_ESLABON_RE.match(texto, _fin)
+        _m = _SUPA_ESLABON_RE.match(text, _stop)
         if not _m:
-            return texto[ini:_fin]
-        _i, _prof, _cad = _m.end(), 1, None
-        while _i < len(texto) and _prof:
-            _c = texto[_i]
-            if _cad:
+            return text[ini:_stop]
+        _i, _prof, _candidate = _m.end(), 1, None
+        while _i < len(text) and _prof:
+            _c = text[_i]
+            if _candidate:
                 if _c == "\\":
                     _i += 1
-                elif _c == _cad:
-                    _cad = None
+                elif _c == _candidate:
+                    _candidate = None
             elif _c in "'\"`":
-                _cad = _c
+                _candidate = _c
             elif _c == "(":
                 _prof += 1
             elif _c == ")":
                 _prof -= 1
             _i += 1
         if _prof:
-            return texto[ini:_fin]
-        _fin = _i
+            return text[ini:_stop]
+        _stop = _i
 _SUPA_OP_RE = re.compile(r"\.\s*(select|insert|update|upsert|delete)\s*\(")
-_SUPA_FILTRO_RE = re.compile(
+_SUPA_FILTER_RE = re.compile(
     r"\.\s*(eq|neq|gt|gte|lt|lte|is|in|like|ilike|not|contains|filter|match)\s*\(")
 
 
-def _args_equilibrados(texto: str, ini: int,
-                       comentarios: bool = False) -> tuple[list[str], int]:
-    """Argumentos de nivel superior desde `ini` (justo tras el `(`) hasta su
-    `)`, respetando parentesis, corchetes, llaves y cadenas.
+def _args_equilibrados(text: str, ini: int,
+                       comments: bool = False) -> tuple[list[str], int]:
+    """Top-level arguments from `ini` (just after the `(`) up to its `)`,
+    respecting parentheses, brackets, braces and strings.
 
-    `comentarios=True` salta `// ...` y `/* ... */` (lenguajes con sintaxis C).
-    No es el defecto porque en Python `//` es la division entera."""
-    _args, _buf, _prof, _cad, _i = [], [], 0, None, ini
-    while _i < len(texto):
-        _c = texto[_i]
-        if _cad:
+    `comments=True` skips `// ...` and `/* ... */` (C-syntax languages).
+    It is not the default because in Python `//` is integer division."""
+    _args, _buf, _prof, _candidate, _i = [], [], 0, None, ini
+    while _i < len(text):
+        _c = text[_i]
+        if _candidate:
             _buf.append(_c)
-            if _c == "\\" and _i + 1 < len(texto):
-                _buf.append(texto[_i + 1]); _i += 1
-            elif _c == _cad:
-                _cad = None
-        elif comentarios and _c == "/" and texto[_i + 1:_i + 2] in ("/", "*"):
-            # Un `// it's` dentro de un objeto abria una cadena que no se
-            # cerraba nunca, y una coma comentada partia una propiedad.
-            _fin_c = (texto.find("\n", _i) if texto[_i + 1] == "/"
-                      else texto.find("*/", _i + 2))
-            _i = len(texto) if _fin_c == -1 else (
-                _fin_c if texto[_i + 1] == "/" else _fin_c + 2)
+            if _c == "\\" and _i + 1 < len(text):
+                _buf.append(text[_i + 1]); _i += 1
+            elif _c == _candidate:
+                _candidate = None
+        elif comments and _c == "/" and text[_i + 1:_i + 2] in ("/", "*"):
+            # A `// it's` inside an object opened a string that never
+            # closed, and a commented-out comma split a property.
+            _end_c = (text.find("\n", _i) if text[_i + 1] == "/"
+                      else text.find("*/", _i + 2))
+            _i = len(text) if _end_c == -1 else (
+                _end_c if text[_i + 1] == "/" else _end_c + 2)
             continue
         elif _c in "'\"`":
-            _cad = _c; _buf.append(_c)
+            _candidate = _c; _buf.append(_c)
         elif _c in "([{":
             _prof += 1; _buf.append(_c)
         elif _c in ")]}":
@@ -2269,163 +2294,163 @@ def _args_equilibrados(texto: str, ini: int,
         else:
             _buf.append(_c)
         _i += 1
-    return [], len(texto)
+    return [], len(text)
 
 
-# V11.9.123 — las claves de un literal de objeto, leidas como objeto. Se
-# sacaban con `(\w+)\s*:` sobre el texto hasta la primera `}`, y en
-# un microservicio NestJS salian columnas que no existen:
-# `exemptIva: data.exemptIva ? 1 : 0` publicaba la columna `1` (el `1 :` del
-# ternario), el string `'a:0:{}'` cerraba el objeto antes de tiempo y daba las
-# columnas `a` y `0`, y una propiedad abreviada (`{ clientId, ... }`) no salia
-# nunca. Ahora se trocea por comas de nivel superior, fuera de cadenas.
-_CLAVE_OBJ_RE = re.compile(r"""^(?:(['"])([\w$]+)\1|([\w$]+))\s*:(?!:)""")
-_IDENT_SUELTO_RE = re.compile(r"[A-Za-z_$][\w$]*")
+# V11.9.123 — the keys of an object literal, read as an object. They were
+# extracted with `(\w+)\s*:` from the text up to the first `}`, and in a
+# NestJS microservice this produced columns that do not exist:
+# `exemptIva: data.exemptIva ? 1 : 0` published column `1` (the ternary's
+# `1 :`), the string `'a:0:{}'` closed the object early and yielded columns
+# `a` and `0`, and a shorthand property (`{ clientId, ... }`) never came out
+# at all. Now it is split on top-level commas outside strings.
+_OBJECT_KEY_RE = re.compile(r"""^(?:(['"])([\w$]+)\1|([\w$]+))\s*:(?!:)""")
+_BARE_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
 
 
-def _claves_de_objeto(arg: str, comentarios: bool = False, _prof: int = 0) -> list[str]:
-    """Claves de nivel superior de `{...}` (o del primer objeto de `[{...}]`).
-    Un argumento que no es un literal de objeto no tiene claves que leer."""
+def _object_keys(arg: str, comments: bool = False, _prof: int = 0) -> list[str]:
+    """Top-level keys of `{...}` (or of the first object in `[{...}]`).
+    An argument that is not an object literal has no keys to read."""
     _a = arg.strip()
-    if _a.startswith("["):  # insertMany([{...}, {...}]): las del primero
+    if _a.startswith("["):  # insertMany([{...}, {...}]): take the first one's
         _a = _a[1:].lstrip()
     if not _a.startswith("{") or _prof > 2:
         return []
-    _partes, _ = _args_equilibrados(_a, 1, comentarios)
+    _segments, _ = _args_equilibrados(_a, 1, comments)
     _out = []
-    for _p in _partes:
+    for _p in _segments:
         if _p.startswith("..."):
             continue
-        _m = _CLAVE_OBJ_RE.match(_p)
+        _m = _OBJECT_KEY_RE.match(_p)
         if _m:
             _k = _m.group(2) or _m.group(3)
             if _k.startswith("$"):
-                # Mongo: `{ $set: {...}, $inc: {...} }` -> las del operador.
-                _out.extend(_claves_de_objeto(_p[_m.end():], comentarios, _prof + 1))
+                # Mongo: `{ $set: {...}, $inc: {...} }` -> the operator's keys.
+                _out.extend(_object_keys(_p[_m.end():], comments, _prof + 1))
             elif not _k.isdigit():
                 _out.append(_k)
-        elif _IDENT_SUELTO_RE.fullmatch(_p):
-            _out.append(_p)  # abreviada: `{ clientId }`
+        elif _BARE_IDENT_RE.fullmatch(_p):
+            _out.append(_p)  # shorthand: `{ clientId }`
     return _out
 
 
-_ESCRITURA_ORM_RE = re.compile(
+_ORM_WRITE_RE = re.compile(
     r"\.(update|save|insert|upsert|bulkCreate|create|findOneAndUpdate|"
     r"findByIdAndUpdate|findOneAndReplace|updateOne|updateMany|insertOne|"
     r"insertMany|replaceOne|set|values)\s*\(")
-# Lenguajes donde `//` y `/* */` son comentario (en Python `//` divide).
+# Languages where `//` and `/* */` are comments (in Python `//` divides).
 _EXT_COMENTARIO_C = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
                      ".vue", ".php", ".java", ".go", ".rs", ".cs", ".kt", ".swift",
                      ".dart", ".scala"}
-# Los que llevan el filtro delante y los valores en el segundo argumento.
-_VALORES_EN_SEGUNDO = {"findOneAndUpdate", "findByIdAndUpdate", "findOneAndReplace",
+# The ones with the filter first and the values in the second argument.
+_VALUES_IN_SECOND = {"findOneAndUpdate", "findByIdAndUpdate", "findOneAndReplace",
                        "updateOne", "updateMany", "replaceOne"}
 
 
-def _columnas_escritas(texto: str, comentarios: bool = False,
+def _columnas_escritas(text: str, comentarios: bool = False,
                        ops: tuple[str, ...] | None = None) -> list[str]:
-    """Columnas que escriben las llamadas de ORM del texto, en orden y sin
-    repetir. `update(criterio, valores)` es TypeORM; `update(valores, { where })`
-    es Sequelize; `update(valores)` es Knex o el QueryBuilder."""
+    """Columns written by the text's ORM calls, in order and without repeats.
+    `update(criteria, values)` is TypeORM; `update(values, { where })` is
+    Sequelize; `update(values)` is Knex or the QueryBuilder."""
     _cols: list[str] = []
-    for _m in _ESCRITURA_ORM_RE.finditer(texto):
+    for _m in _ORM_WRITE_RE.finditer(text):
         _op = _m.group(1)
         if ops and _op not in ops:
             continue
-        _args, _ = _args_equilibrados(texto, _m.end(), comentarios)
+        _args, _ = _args_equilibrados(text, _m.end(), comentarios)
         if len(_args) >= 2 and re.fullmatch(r"[A-Z]\w*", _args[0]):
-            # EntityManager: `manager.update(User, criterio, valores)`, con la
-            # entidad delante de los mismos argumentos que el repositorio.
+            # EntityManager: `manager.update(User, criteria, values)`, with
+            # the entity in front of the same arguments as the repository.
             _args = _args[1:]
         if not _args:
             continue
         if _op == "update":
             _val = (_args[1] if len(_args) >= 2
-                    and "where" not in _claves_de_objeto(_args[1], comentarios)
+                    and "where" not in _object_keys(_args[1], comentarios)
                     else _args[0])
-        elif _op in _VALORES_EN_SEGUNDO:
+        elif _op in _VALUES_IN_SECOND:
             if len(_args) < 2:
                 continue
             _val = _args[1]
         else:
             _val = _args[0]
-        for _k in _claves_de_objeto(_val, comentarios):
+        for _k in _object_keys(_val, comentarios):
             if _k not in _cols:
                 _cols.append(_k)
     return _cols
 
 
-def _hasta_parentesis_sin_abrir(texto: str) -> str:
-    """Corta en el primer `)` que no abrio el propio texto. Un WHERE de una
-    subconsulta (`ca.id = (SELECT MIN(id) FROM t WHERE client_id = c.Id)`) se
-    publicaba como `client_id = c.Id)`, con el parentesis de fuera."""
+def _hasta_parentesis_sin_abrir(text: str) -> str:
+    """Cuts at the first `)` not opened by the text itself. A subquery WHERE
+    (`ca.id = (SELECT MIN(id) FROM t WHERE client_id = c.Id)`) was published
+    as `client_id = c.Id)`, with the closing parenthesis from outside."""
     _p = 0
-    for _i, _c in enumerate(texto):
+    for _i, _c in enumerate(text):
         if _c == "(":
             _p += 1
         elif _c == ")":
             if _p == 0:
-                return texto[:_i].rstrip()
+                return text[:_i].rstrip()
             _p -= 1
-    return texto
-# `.rpc('fn')`: la llamada a una funcion de Postgres. Es donde vive buena parte
-# de la logica de un proyecto Supabase (un proyecto Python: 142 llamadas a 499 funciones), y
-# sin esto `consensusFor` no dejaba rastro de BD: el summarizer se invento que
-# hacia un SELECT de una tabla.
+    return text
+# `.rpc('fn')`: a call to a Postgres function. Much of a Supabase project's
+# logic lives there (a Python project: 142 calls to 499 functions), and
+# without this `consensusFor` left no DB trace: the summarizer invented that
+# it did a SELECT on a table.
 _SUPA_RPC_RE = re.compile(r"\.rpc\(\s*['\"`](\w+)['\"`]")
 _SUPA_OPS_SQL = {"eq": "=", "neq": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=",
                  "is": "IS", "in": "IN", "like": "LIKE", "ilike": "ILIKE",
                  "contains": "@>", "not": "NOT", "filter": "", "match": "MATCH"}
 
 
-def _supabase_accesos(texto: str) -> list[tuple[str, str, list[str], list[str]]]:
-    """[(op, tabla, columnas, filtros)] de cada cadena `.from('t')...`."""
+def _supabase_accesos(text: str) -> list[tuple[str, str, list[str], list[str]]]:
+    """[(op, table, columns, filters)] for each `.from('t')...` chain."""
     _out = []
-    for _m in _SUPA_CADENA_RE.finditer(texto):
-        _tabla, _cadena = _m.group(1), _supa_cadena(texto, _m.end())
-        _ops = _SUPA_OP_RE.findall(_cadena)
+    for _m in _SUPA_CADENA_RE.finditer(text):
+        _table, _chain = _m.group(1), _supa_chain(text, _m.end())
+        _ops = _SUPA_OP_RE.findall(_chain)
         if not _ops:
             continue
         _op = next((o for o in ("delete", "upsert", "update", "insert") if o in _ops), "select")
-        # Claves con o sin comillas: `{ a: 1 }` (JS) y `{"a": 1}` (Python).
-        _cols = _columnas_escritas(_cadena, ops=("update", "insert", "upsert"))[:10]
+        # Keys with or without quotes: `{ a: 1 }` (JS) and `{"a": 1}` (Python).
+        _cols = _columnas_escritas(_chain, ops=("update", "insert", "upsert"))[:10]
         _filtros = []
-        for _f in _SUPA_FILTRO_RE.finditer(_cadena):
-            _a, _ = _args_equilibrados(_cadena, _f.end())
+        for _f in _SUPA_FILTER_RE.finditer(_chain):
+            _a, _ = _args_equilibrados(_chain, _f.end())
             if not _a or not re.fullmatch(r"['\"`][\w.]+['\"`]", _a[0]):
                 continue
             _col = _a[0].strip("'\"`")
             _op_f = _SUPA_OPS_SQL.get(_f.group(1), _f.group(1))
-            _resto = _a[1:]
-            if _f.group(1) in ("not", "filter") and len(_resto) >= 2:
-                _sub = _resto[0].strip("'\"`").lower()
+            _rest = _a[1:]
+            if _f.group(1) in ("not", "filter") and len(_rest) >= 2:
+                _sub = _rest[0].strip("'\"`").lower()
                 if _f.group(1) == "not":
                     # `.not('graded_at', 'is', null)` -> `graded_at IS NOT null`:
-                    # SQL que se lee como SQL. "NOT IS" no existe.
+                    # SQL that reads like SQL. "NOT IS" does not exist.
                     _op_f = {"is": "IS NOT", "in": "NOT IN", "eq": "<>",
                              "like": "NOT LIKE", "ilike": "NOT ILIKE"}.get(
                                  _sub, "NOT " + _SUPA_OPS_SQL.get(_sub, _sub.upper()))
                 else:
                     _op_f = _SUPA_OPS_SQL.get(_sub, _sub.upper())
-                _resto = _resto[1:]
-            _v = " ".join(", ".join(_resto).split())[:80]
+                _rest = _rest[1:]
+            _v = " ".join(", ".join(_rest).split())[:80]
             _filtros.append(f"{_col} {_op_f} {_v}".strip())
-        _out.append((_op, _tabla, _cols, _filtros))
+        _out.append((_op, _table, _cols, _filtros))
     return _out
 
 
 
-# Los tests no se indexan (should_ignore los
-# excluye a proposito: su cuerpo es ruido para entender el codigo), y por eso la
-# guia de implementacion decia siempre "no hay tests" aunque existieran. Cada
-# fichero fuente registra sus tests HERMANOS y los casos que declaran, leidos
-# del disco: suficiente para saber que actualizar, sin meter su cuerpo.
+# Tests are not indexed (should_ignore deliberately excludes them: their
+# bodies are noise for understanding the code), which is why the
+# implementation guide always said "no tests" even when they existed. Every
+# source file records its SIBLING tests and the cases they declare, read from
+# disk: enough to know what to update, without bringing in their bodies.
 _TEST_CASO_RE = re.compile(r"""\b(?:describe|it|test)\s*(?:\.\w+\s*)?\(\s*[`'"]([^`'"\n]{2,120})[`'"]""")
 _PY_TEST_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)", re.MULTILINE)
 
 
-def _tests_hermanos(path: str) -> list[str]:
-    """Rutas de test que acompañan a `path`, por convencion de nombre."""
+def _sibling_tests(path: str) -> list[str]:
+    """Test paths accompanying `path`, by naming convention."""
     d, f = os.path.split(path)
     base, ext = os.path.splitext(f)
     if re.search(r"\.(spec|test)$", base) or f.startswith("test_"):
@@ -2433,8 +2458,8 @@ def _tests_hermanos(path: str) -> list[str]:
     cands = []
     if ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".vue"):
         for e in (".ts", ".tsx", ".js", ".jsx") if ext != ".vue" else (".ts", ".js"):
-            for suf in (".spec", ".test"):
-                cands += [os.path.join(d, base + suf + e), os.path.join(d, "__tests__", base + suf + e),
+            for suffix in (".spec", ".test"):
+                cands += [os.path.join(d, base + suffix + e), os.path.join(d, "__tests__", base + suffix + e),
                           os.path.join(d, "__tests__", base + e)]
         _rel = path.split("src/", 1)
         if len(_rel) == 2:
@@ -2449,30 +2474,31 @@ def _tests_hermanos(path: str) -> list[str]:
 
 
 def _contrato_de_tests(path: str) -> str | None:
-    tests = _tests_hermanos(path)
+    tests = _sibling_tests(path)
     if not tests:
         return None
-    partes = []
+    segments = []
     for tp in tests[:3]:
         try:
             with open(tp, encoding="utf-8", errors="ignore") as fh:
                 txt = fh.read(200_000)
         except OSError:
             continue
-        casos = _PY_TEST_RE.findall(txt) if tp.endswith(".py") else _TEST_CASO_RE.findall(txt)
+        cases = _PY_TEST_RE.findall(txt) if tp.endswith(".py") else _TEST_CASO_RE.findall(txt)
         if tp.endswith(".php"):
-            casos = re.findall(r"function\s+(test\w+)", txt)
-        partes.append(f"{tp} ({len(casos)} casos): " + " | ".join(dict.fromkeys(casos[:25])))
-    return (f"TESTS: {path} cubierto por " + " ;; ".join(partes)) if partes else None
+            cases = re.findall(r"function\s+(test\w+)", txt)
+        segments.append(f"{tp} ({len(cases)} casos): " + " | ".join(dict.fromkeys(cases[:25])))
+    return (f"TESTS: {path} cubierto por " + " ;; ".join(segments)) if segments else None
 
 
 
-# ── COLAS Y EVENTOS (V11.9.125) ─────────────────────────────────────────────
-# Quién DESPACHA un mensaje/job/evento, por qué COLA va y quién lo PROCESA.
-# Sin esto el RAG no podía contestar "qué pasa cuando se crea una factura en
-# un monolito Symfony": el dispatch (100 ficheros), la cola SQS (messenger.yaml) y el
-# handler (65 ficheros) vivían en tres sitios y ninguno estaba unido.
-# Formato (contrato): `QUEUE: DISPATCH|HANDLE|JOB|ENQUEUE ...`, `EVENT: EMIT|LISTEN|BROADCAST ...`.
+# ── QUEUES AND EVENTS (V11.9.125) ───────────────────────────────────────────
+# Who DISPATCHES a message/job/event, which QUEUE it goes to and who PROCESSES
+# it. Without this the RAG could not answer "what happens when an invoice is
+# created in a Symfony monolith": dispatch (100 files), the SQS queue
+# (messenger.yaml) and the handler (65 files) lived in three places and none
+# was connected.
+# Format (contract): `QUEUE: DISPATCH|HANDLE|JOB|ENQUEUE ...`, `EVENT: EMIT|LISTEN|BROADCAST ...`.
 _PHP_DISPATCH_NEW_RE = re.compile(r"(?:->|\b)dispatch(?:Sync|Now)?\(\s*new\s+\\?([A-Z]\w*)")
 _PHP_STATIC_DISPATCH_RE = re.compile(r"\b([A-Z]\w*)::dispatch(?:Sync|Now|After\w*)?\(")
 _PHP_EVENT_NEW_RE = re.compile(r"\b(?:event|Event::dispatch)\(\s*new\s+\\?([A-Z]\w*)")
@@ -2485,14 +2511,14 @@ _TS_PROCESSOR_RE = re.compile(r"@Processor\(\s*['\"`]([\w.:\-]+)['\"`]")
 
 
 @functools.lru_cache(maxsize=4)
-def _rutas_messenger(raiz: str = ".") -> dict[str, str]:
-    """Symfony Messenger: clase corta del mensaje -> 'transporte (cola)'.
-    Lee config/packages/**/messenger.yaml sin depender de PyYAML."""
-    rutas: dict[str, str] = {}
-    transportes: dict[str, str] = {}
-    base = os.path.join(raiz, "config", "packages")
+def _messenger_routes(root: str = ".") -> dict[str, str]:
+    """Symfony Messenger: short message class -> 'transport (queue)'.
+    Reads config/packages/**/messenger.yaml without depending on PyYAML."""
+    routes: dict[str, str] = {}
+    transports: dict[str, str] = {}
+    base = os.path.join(root, "config", "packages")
     if not os.path.isdir(base):
-        return rutas
+        return routes
     for dirpath, _d, fnames in os.walk(base):
         for fn in fnames:
             if fn not in ("messenger.yaml", "messenger.yml"):
@@ -2502,86 +2528,87 @@ def _rutas_messenger(raiz: str = ".") -> dict[str, str]:
                     txt = _f.read()
             except OSError:
                 continue
-            for linea in txt.splitlines():
-                if linea.lstrip().startswith("#"):
+            for src_line in txt.splitlines():
+                if src_line.lstrip().startswith("#"):
                     continue
-                m = re.match(r"\s+([\w\-]+):\s*['\"]?([a-z]+://[^'\"\s]+)", linea)
+                m = re.match(r"\s+([\w\-]+):\s*['\"]?([a-z]+://[^'\"\s]+)", src_line)
                 if m:
                     cola = re.search(r"queue\[name\]=([^&\s]+)", m.group(2))
-                    transportes[m.group(1)] = (cola.group(1) if cola else m.group(2).split("?")[0])
-                m = re.match(r"\s+['\"]?\\?([A-Z][\w\\]+)['\"]?:\s*['\"]?([\w\-]+)['\"]?\s*$", linea)
+                    transports[m.group(1)] = (cola.group(1) if cola else m.group(2).split("?")[0])
+                m = re.match(r"\s+['\"]?\\?([A-Z][\w\\]+)['\"]?:\s*['\"]?([\w\-]+)['\"]?\s*$", src_line)
                 if m and "\\" in m.group(1):
-                    rutas[m.group(1).rsplit("\\", 1)[-1]] = m.group(2)
-    return {c: (f"{t} (cola {transportes[t]})" if t in transportes else t) for c, t in rutas.items()}
+                    routes[m.group(1).rsplit("\\", 1)[-1]] = m.group(2)
+    return {c: (f"{t} (cola {transports[t]})" if t in transports else t) for c, t in routes.items()}
 
 
-def _colas_de_metodo(metodo: str, cuerpo: str, lang: str | None, path: str) -> list[str]:
+def _colas_de_metodo(method: str, body: str, lang: str | None, path: str) -> list[str]:
     out: list[str] = []
     if lang == "php":
-        ruta = _rutas_messenger()
-        cola = _PHP_ONQUEUE_RE.search(cuerpo)
-        sufijo_cola = f" en cola '{cola.group(1)}'" if cola else ""
-        vistos = set()
-        for c in _PHP_EVENT_NEW_RE.findall(cuerpo):
-            out.append(f"EVENT: EMIT {c} FROM {metodo} [{path}]"); vistos.add(c)
-        for c in _PHP_BROADCAST_NEW_RE.findall(cuerpo):
-            out.append(f"EVENT: BROADCAST {c} FROM {metodo} [{path}]"); vistos.add(c)
-        for c in _PHP_DISPATCH_NEW_RE.findall(cuerpo) + _PHP_STATIC_DISPATCH_RE.findall(cuerpo):
-            if c in vistos or c in ("Event", "Bus", "Queue"):
+        route_path = _messenger_routes()
+        cola = _PHP_ONQUEUE_RE.search(body)
+        queue_suffix = f" en cola '{cola.group(1)}'" if cola else ""
+        seen = set()
+        for c in _PHP_EVENT_NEW_RE.findall(body):
+            out.append(f"EVENT: EMIT {c} FROM {method} [{path}]"); seen.add(c)
+        for c in _PHP_BROADCAST_NEW_RE.findall(body):
+            out.append(f"EVENT: BROADCAST {c} FROM {method} [{path}]"); seen.add(c)
+        for c in _PHP_DISPATCH_NEW_RE.findall(body) + _PHP_STATIC_DISPATCH_RE.findall(body):
+            if c in seen or c in ("Event", "Bus", "Queue"):
                 continue
-            vistos.add(c)
-            via = f" via {ruta[c]}" if c in ruta else sufijo_cola
-            out.append(f"QUEUE: DISPATCH {c} FROM {metodo}{via} [{path}]")
+            seen.add(c)
+            via = f" via {route_path[c]}" if c in route_path else queue_suffix
+            out.append(f"QUEUE: DISPATCH {c} FROM {method}{via} [{path}]")
     elif lang in ("typescript", "tsx", "javascript"):
-        for rec, verbo, topic in _TS_EMIT_RE.findall(cuerpo):
-            out.append(f"EVENT: EMIT '{topic}' FROM {metodo} via {rec}.{verbo} [{path}]")
-        for rec, job in _TS_QUEUE_ADD_RE.findall(cuerpo):
-            out.append(f"QUEUE: ENQUEUE '{job}' FROM {metodo} via {rec}.add [{path}]")
+        for rec, http_verb, topic in _TS_EMIT_RE.findall(body):
+            out.append(f"EVENT: EMIT '{topic}' FROM {method} via {rec}.{http_verb} [{path}]")
+        for rec, job in _TS_QUEUE_ADD_RE.findall(body):
+            out.append(f"QUEUE: ENQUEUE '{job}' FROM {method} via {rec}.add [{path}]")
     return list(dict.fromkeys(out))
 
 
-def _colas_de_fichero(texto: str, lang: str | None, path: str) -> list[str]:
-    """Consumidores declarados a nivel de clase/fichero."""
+def _colas_de_fichero(text: str, lang: str | None, path: str) -> list[str]:
+    """Consumers declared at class/file level."""
     out: list[str] = []
     if lang == "php":
-        ruta = _rutas_messenger()
-        clase = re.search(r"\bclass\s+(\w+)", texto)
-        nombre = clase.group(1) if clase else os.path.splitext(os.path.basename(path))[0]
-        if re.search(r"MessageHandlerInterface|#\[AsMessageHandler", texto):
-            for msg in re.findall(r"function\s+__invoke\(\s*\\?([A-Z]\w*)\s+\$", texto):
-                via = f" desde {ruta[msg]}" if msg in ruta else ""
-                out.append(f"QUEUE: HANDLE {msg} BY {nombre}.__invoke{via} [{path}]")
-        if clase and re.search(r"\bclass\s+\w+[^{]*\bimplements\b[^{]*\bShouldQueue\b", texto):
-            out.append(f"QUEUE: JOB {nombre} (ShouldQueue; se procesa en handle()) [{path}]")
-        if clase and re.search(r"\bclass\s+\w+[^{]*\bimplements\b[^{]*\bShouldBroadcast(?:Now)?\b", texto):
-            canales = re.findall(r"new\s+(?:Private|Presence)?Channel\(\s*['\"]([^'\"]+)", texto)
-            on = f" ON {', '.join(dict.fromkeys(canales))}" if canales else ""
-            out.append(f"EVENT: BROADCAST-EVENT {nombre}{on} [{path}]")
-        if "/Listeners/" in path.replace("\\", "/") or re.search(r"implements[^{]*ShouldHandleEvents", texto):
-            for ev in re.findall(r"function\s+handle\(\s*\\?([A-Z]\w*)\s+\$", texto):
-                out.append(f"EVENT: LISTEN {ev} BY {nombre}.handle [{path}]")
-        bloque = re.search(r"protected\s+\$listen\s*=\s*\[(.*?)\n\s*\];", texto, re.DOTALL)
-        if bloque:
-            limpio = "\n".join(l for l in bloque.group(1).splitlines() if not l.strip().startswith("//"))
-            for ev, lst in re.findall(r"\\?([A-Z]\w*)::class\s*=>\s*\[(.*?)\]", limpio, re.DOTALL):
+        route_path = _messenger_routes()
+        class_name = re.search(r"\bclass\s+(\w+)", text)
+        name = class_name.group(1) if class_name else os.path.splitext(os.path.basename(path))[0]
+        if re.search(r"MessageHandlerInterface|#\[AsMessageHandler", text):
+            for msg in re.findall(r"function\s+__invoke\(\s*\\?([A-Z]\w*)\s+\$", text):
+                via = f" desde {route_path[msg]}" if msg in route_path else ""
+                out.append(f"QUEUE: HANDLE {msg} BY {name}.__invoke{via} [{path}]")
+        if class_name and re.search(r"\bclass\s+\w+[^{]*\bimplements\b[^{]*\bShouldQueue\b", text):
+            out.append(f"QUEUE: JOB {name} (ShouldQueue; se procesa en handle()) [{path}]")
+        if class_name and re.search(r"\bclass\s+\w+[^{]*\bimplements\b[^{]*\bShouldBroadcast(?:Now)?\b", text):
+            channels = re.findall(r"new\s+(?:Private|Presence)?Channel\(\s*['\"]([^'\"]+)", text)
+            on = f" ON {', '.join(dict.fromkeys(channels))}" if channels else ""
+            out.append(f"EVENT: BROADCAST-EVENT {name}{on} [{path}]")
+        if "/Listeners/" in path.replace("\\", "/") or re.search(r"implements[^{]*ShouldHandleEvents", text):
+            for ev in re.findall(r"function\s+handle\(\s*\\?([A-Z]\w*)\s+\$", text):
+                out.append(f"EVENT: LISTEN {ev} BY {name}.handle [{path}]")
+        block = re.search(r"protected\s+\$listen\s*=\s*\[(.*?)\n\s*\];", text, re.DOTALL)
+        if block:
+            clean = "\n".join(l for l in block.group(1).splitlines() if not l.strip().startswith("//"))
+            for ev, lst in re.findall(r"\\?([A-Z]\w*)::class\s*=>\s*\[(.*?)\]", clean, re.DOTALL):
                 for listener in re.findall(r"\\?([A-Z]\w*)::class", lst):
                     out.append(f"EVENT: LISTEN {ev} BY {listener} (EventServiceProvider) [{path}]")
     elif lang in ("typescript", "tsx", "javascript"):
-        proc = _TS_PROCESSOR_RE.search(texto)
-        for dec, topic in _TS_CONSUMER_DEC_RE.findall(texto):
-            pos = texto.find(f"@{dec}(")
-            m = re.search(r"\n\s*(?:async\s+)?([A-Za-z_]\w*)\s*\(", texto[pos:]) if pos >= 0 else None
-            quien = m.group(1) if m else "?"
-            tipo = "QUEUE: PROCESS" if dec == "Process" else "EVENT: CONSUME"
+        proc = _TS_PROCESSOR_RE.search(text)
+        for dec, topic in _TS_CONSUMER_DEC_RE.findall(text):
+            pos = text.find(f"@{dec}(")
+            m = re.search(r"\n\s*(?:async\s+)?([A-Za-z_]\w*)\s*\(", text[pos:]) if pos >= 0 else None
+            who = m.group(1) if m else "?"
+            kind = "QUEUE: PROCESS" if dec == "Process" else "EVENT: CONSUME"
             cola = f" en cola '{proc.group(1)}'" if dec == "Process" and proc else ""
-            out.append(f"{tipo} '{topic}' BY {quien}{cola} [{path}]")
+            out.append(f"{kind} '{topic}' BY {who}{cola} [{path}]")
     return list(dict.fromkeys(out))
 
 
 
-# V11.9.125 — H7: el esquema de cada entidad TypeORM / Mongoose, aunque nadie la
-# escriba todavía. "Tabla ORACLE ranking" o "nueva columna Partidos suspendidos"
-# necesitan ver las columnas reales; antes solo salían tablas con DB_IMPACT.
+# V11.9.125 — H7: the schema of every TypeORM / Mongoose entity, even if
+# nobody writes to it yet. "ORACLE ranking table" or "new column Suspended
+# matches" need to see the real columns; before, only tables came out via
+# DB_IMPACT.
 _TS_PROP_DEC_RE = re.compile(
     r"@(PrimaryGeneratedColumn|PrimaryColumn|Column|CreateDateColumn|UpdateDateColumn|"
     r"DeleteDateColumn|VersionColumn|ManyToOne|OneToOne|OneToMany|ManyToMany|JoinColumn|Prop|Index)"
@@ -2589,86 +2616,86 @@ _TS_PROP_DEC_RE = re.compile(
     r"(?:(?:public|private|readonly|declare)\s+)*(\w+)\s*[!?]?\s*:\s*([^;=\n]+)")
 
 
-def _esquema_de_entidades(texto: str, path: str) -> list[str]:
+def _esquema_de_entidades(text: str, path: str) -> list[str]:
     out = []
-    for m in _TS_ENTITY_RE.finditer(texto):
-        tipo, n1, n2, clase = m.groups()
-        tabla = n1 or n2 or (_php_snake(clase) if tipo == "Entity" else clase)
-        ini = texto.find("{", m.end())
+    for m in _TS_ENTITY_RE.finditer(text):
+        kind, n1, n2, class_name = m.groups()
+        table = n1 or n2 or (_php_snake(class_name) if kind == "Entity" else class_name)
+        ini = text.find("{", m.end())
         if ini < 0:
             continue
-        prof, fin = 0, len(texto)
-        for i in range(ini, len(texto)):
-            if texto[i] == "{":
+        prof, stop = 0, len(text)
+        for i in range(ini, len(text)):
+            if text[i] == "{":
                 prof += 1
-            elif texto[i] == "}":
+            elif text[i] == "}":
                 prof -= 1
                 if prof == 0:
-                    fin = i
+                    stop = i
                     break
-        cuerpo = texto[ini:fin]
+        body = text[ini:stop]
         cols = []
-        for d in _TS_PROP_DEC_RE.finditer(cuerpo):
-            dec, args, prop, tipo_ts = d.group(1), " ".join(d.group(2).split()), d.group(3), d.group(4).strip()
+        for d in _TS_PROP_DEC_RE.finditer(body):
+            dec, args, prop, ts_type = d.group(1), " ".join(d.group(2).split()), d.group(3), d.group(4).strip()
             if dec in ("JoinColumn", "Index"):
                 continue
             extra = []
-            nombre_col = re.search(r"name\s*:\s*['\"](\w+)", args)
-            if nombre_col and nombre_col.group(1) != prop:
-                extra.append(f"col={nombre_col.group(1)}")
-            for clave in ("type", "nullable", "default", "unique", "length", "precision", "scale", "enum"):
-                mm = re.search(clave + r"\s*:\s*([^,}]+)", args)
+            name_col = re.search(r"name\s*:\s*['\"](\w+)", args)
+            if name_col and name_col.group(1) != prop:
+                extra.append(f"col={name_col.group(1)}")
+            for key in ("type", "nullable", "default", "unique", "length", "precision", "scale", "enum"):
+                mm = re.search(key + r"\s*:\s*([^,}]+)", args)
                 if mm:
-                    extra.append(f"{clave}={mm.group(1).strip()[:30]}")
+                    extra.append(f"{key}={mm.group(1).strip()[:30]}")
             if dec.startswith("Primary"):
                 extra.insert(0, "PK")
             if dec in ("ManyToOne", "OneToOne", "OneToMany", "ManyToMany"):
                 extra.insert(0, dec)
-            # Un tipo union ('pending' | 'paid' | ...) es el dominio de la columna: no se corta a media
-            # palabra; si de verdad es enorme, se recorta y se marca.
-            tipo = tipo_ts if len(tipo_ts) <= 120 else tipo_ts[:117] + "…"
-            cols.append(f"{prop}: {tipo}" + (f" ({', '.join(extra)})" if extra else ""))
+            # A union type ('pending' | 'paid' | ...) is the column's domain:
+            # do not cut it mid-word; if it really is huge, truncate and mark it.
+            kind = ts_type if len(ts_type) <= 120 else ts_type[:117] + "…"
+            cols.append(f"{prop}: {kind}" + (f" ({', '.join(extra)})" if extra else ""))
         if cols:
-            linea_ent = texto[:m.start()].count("\n") + 1
-            out.append(f"DB_SCHEMA: table '{tabla.split('.')[-1]}' | ENTITY {clase} ({path}:{linea_ent}) | "
+            entity_line = text[:m.start()].count("\n") + 1
+            out.append(f"DB_SCHEMA: table '{table.split('.')[-1]}' | ENTITY {class_name} ({path}:{entity_line}) | "
                        f"COLUMNS: {'; '.join(cols[:40])} [{path}]")
     return out
 
 
 
 # ── SYMFONY / DOCTRINE (V11.9.126) ─────────────────────────────────────────
-# un monolito Symfony declara rutas y esquema en DOCBLOCKS (`@Route`, `@ORM\Column`) y el
-# indexador buscaba sobre `scan`, que tiene los comentarios blanqueados: 0 de
-# 885 rutas y ninguna tabla. Aquí se lee el contenido original.
+# A Symfony monolith declares routes and schema in DOCBLOCKS (`@Route`,
+# `@ORM\Column`) and the indexer searched `scan`, which has comments blanked:
+# 0 out of 885 routes and no tables. Here the original content is read.
 _SF_ROUTE_RE = re.compile(
     r"(?:@Route\(|#\[Route\()[\s*]*(?:path\s*[:=]\s*)?[\"']([^\"']*)[\"']([\s\S]{0,800}?)\)\]?[ \t]*(?:\r?\n|$)")
 _SF_METHODS_RE = re.compile(r"methods\s*[:=]\s*[\[{]\s*([^\]}]*)[\]}]")
 
 
-_LARAVEL_RUTA_RE = re.compile(
+_LARAVEL_ROUTE_RE = re.compile(
     r"(?:\$router\s*->|Route::|\$route\s*->)\s*(get|post|put|patch|delete|options|any)\s*\(\s*"
     r"['\"]([^'\"]*)['\"]\s*,\s*(?:\[\s*([\w\\]+)::class\s*,\s*['\"](\w+)['\"]\s*\]|['\"]([\w\\]+)@(\w+)['\"]"
-    # Controlador invocable: `Route::get('invoices', InvoicesController::class)` -> __invoke
+    # Invokable controller: `Route::get('invoices', InvoicesController::class)` -> __invoke
     r"|([\w\\]+)::class)",
     re.IGNORECASE)
-# `Route::resource('/addresses', AddressController::class)`: las 7 rutas REST de Laravel.
+# `Route::resource('/addresses', AddressController::class)`: Laravel's 7 REST routes.
 _LARAVEL_RESOURCE_RE = re.compile(
     r"Route::(resource|apiResource)\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*([\w\\]+)::class", re.IGNORECASE)
 _LARAVEL_REST = (("GET", "", "index"), ("GET", "/create", "create"), ("POST", "", "store"),
                  ("GET", "/{id}", "show"), ("GET", "/{id}/edit", "edit"), ("PUT", "/{id}", "update"),
                  ("DELETE", "/{id}", "destroy"))
-_LARAVEL_GRUPO_RE = re.compile(
+_LARAVEL_GROUP_RE = re.compile(
     r"(?:prefix\(\s*['\"]([^'\"]*)['\"]\s*\)[^{;]*?->\s*group\s*\(|"
     r"group\s*\(\s*\[[^\]]*['\"]prefix['\"]\s*=>\s*['\"]([^'\"]*)['\"][^\]]*\]\s*,)", re.IGNORECASE)
 
 
 @functools.lru_cache(maxsize=8)
-def _prefijos_laravel_por_fichero(raiz: str) -> tuple:
-    """`Route::prefix('api/v1')->group(base_path('routes/api/v1/api.php'))` en
-    RouteServiceProvider: el prefijo que Laravel antepone a TODO un fichero de rutas."""
+def _laravel_prefixes_per_file(root: str) -> tuple:
+    """`Route::prefix('api/v1')->group(base_path('routes/api/v1/api.php'))` in
+    RouteServiceProvider: the prefix Laravel prepends to a WHOLE route file."""
     out = []
     try:
-        with open(os.path.join(raiz, "app/Providers/RouteServiceProvider.php"), encoding="utf-8", errors="ignore") as _f:
+        with open(os.path.join(root, "app/Providers/RouteServiceProvider.php"), encoding="utf-8", errors="ignore") as _f:
             txt = _f.read()
     except OSError:
         return ()
@@ -2678,82 +2705,83 @@ def _prefijos_laravel_por_fichero(raiz: str) -> tuple:
 
 
 def _rutas_laravel(content: str, path: str) -> list[tuple[int, str, str, str]]:
-    """Rutas de Laravel (`routes/*.php`): `$router->post('/x', [Ctrl::class, 'm'])`,
-    `Route::get('/x', 'Ctrl@m')`, dentro de grupos con `prefix`. Sin esto, un Laravel
-    salía "sin rutas indexadas" (un microservicio Laravel heredado, 27-nov) y no se podía unir con el
-    gateway ni comparar con su sucesor."""
+    """Laravel routes (`routes/*.php`): `$router->post('/x', [Ctrl::class, 'm'])`,
+    `Route::get('/x', 'Ctrl@m')`, inside groups with `prefix`. Without this, a
+    Laravel project came out "with no indexed routes" (an inherited Laravel
+    microservice, 27-nov) and could not be joined to its gateway or compared
+    with its successor."""
     if "Route::" not in content and "$router" not in content:
         return []
-    pref_fich = next((pf for f, pf in _prefijos_laravel_por_fichero(os.getcwd()) if path.endswith(f) or f.endswith(path)), "")
-    # Pila de prefijos por profundidad de llaves: cada `->group(function () {` abre uno.
-    eventos = []
-    for m in _LARAVEL_GRUPO_RE.finditer(content):
-        eventos.append((m.end(), "grupo", (m.group(1) if m.group(1) is not None else m.group(2) or "").strip("/")))
-    for m in _LARAVEL_RUTA_RE.finditer(content):
-        eventos.append((m.start(), "ruta", m))
+    file_prefix = next((pf for f, pf in _laravel_prefixes_per_file(os.getcwd()) if path.endswith(f) or f.endswith(path)), "")
+    # Prefix stack by brace depth: each `->group(function () {` opens one.
+    events = []
+    for m in _LARAVEL_GROUP_RE.finditer(content):
+        events.append((m.end(), "group", (m.group(1) if m.group(1) is not None else m.group(2) or "").strip("/")))
+    for m in _LARAVEL_ROUTE_RE.finditer(content):
+        events.append((m.start(), "route", m))
     for m in _LARAVEL_RESOURCE_RE.finditer(content):
-        eventos.append((m.start(), "recurso", m))
-    eventos.sort(key=lambda e: e[0])
-    out, pila, prof, cursor = [], [], 0, 0
-    pendientes = []
-    for pos, tipo, dato in eventos:
-        # avanzar profundidad de llaves hasta pos, cerrando grupos
+        events.append((m.start(), "resource", m))
+    events.sort(key=lambda e: e[0])
+    out, stack, prof, cursor = [], [], 0, 0
+    pending = []
+    for pos, kind, datum in events:
+        # advance brace depth up to pos, closing groups
         for ch in content[cursor:pos]:
             if ch == "{":
                 prof += 1
-                if pendientes:
-                    pila.append((pendientes.pop(0), prof))
+                if pending:
+                    stack.append((pending.pop(0), prof))
             elif ch == "}":
-                while pila and pila[-1][1] == prof:
-                    pila.pop()
+                while stack and stack[-1][1] == prof:
+                    stack.pop()
                 prof -= 1
         cursor = pos
-        if tipo == "grupo":
-            pendientes.append(dato)
+        if kind == "group":
+            pending.append(datum)
             continue
-        m = dato
-        if tipo == "recurso":
-            segs = [pref_fich] + [p for p, _ in pila] + [m.group(2).strip("/")]
-            base_r = "/" + "/".join(x for x in segs if x)
+        m = datum
+        if kind == "resource":
+            segments = [file_prefix] + [p for p, _ in stack] + [m.group(2).strip("/")]
+            base_r = "/" + "/".join(x for x in segments if x)
             ctrl = m.group(3).split("\\")[-1]
-            linea = content[:m.start()].count("\n") + 1
-            for verbo, suf, meth in _LARAVEL_REST:
+            src_line = content[:m.start()].count("\n") + 1
+            for http_verb, suffix, meth in _LARAVEL_REST:
                 if m.group(1).lower() == "apiresource" and meth in ("create", "edit"):
                     continue
-                out.append((linea, verbo, base_r + suf, f"{ctrl}.{meth}"))
+                out.append((src_line, http_verb, base_r + suffix, f"{ctrl}.{meth}"))
             continue
         ctrl = (m.group(3) or m.group(5) or m.group(7) or "").split("\\")[-1]
         meth = m.group(4) or m.group(6) or ("__invoke" if m.group(7) else "")
-        segs = [pref_fich] + [p for p, _ in pila] + [m.group(2).strip("/")]
-        ruta = "/" + "/".join(x for x in segs if x)
-        linea = content[:m.start()].count("\n") + 1
-        out.append((linea, m.group(1).upper(), ruta, f"{ctrl}.{meth}" if ctrl else meth))
+        segments = [file_prefix] + [p for p, _ in stack] + [m.group(2).strip("/")]
+        route_path = "/" + "/".join(x for x in segments if x)
+        src_line = content[:m.start()].count("\n") + 1
+        out.append((src_line, m.group(1).upper(), route_path, f"{ctrl}.{meth}" if ctrl else meth))
     return out
 
 
-def _rutas_symfony(content: str, path: str) -> list[tuple[int, str, str, str]]:
-    """[(línea, VERBO, ruta, handler)] de un controller Symfony (anotación o atributo)."""
+def _symfony_routes(content: str, path: str) -> list[tuple[int, str, str, str]]:
+    """[(line, VERB, route, handler)] from a Symfony controller (annotation or attribute)."""
     out = []
-    clase = re.search(r"^\s*(?:final\s+|abstract\s+)?class\s+\w+", content, re.MULTILINE)
-    prefijo = ""
-    if clase:
-        cab = content[:clase.start()]
+    class_name = re.search(r"^\s*(?:final\s+|abstract\s+)?class\s+\w+", content, re.MULTILINE)
+    prefix = ""
+    if class_name:
+        cab = content[:class_name.start()]
         mp = list(_SF_ROUTE_RE.finditer(cab))
         if mp:
-            prefijo = mp[-1].group(1).rstrip("/")
-    cuerpo_ini = clase.end() if clase else 0
-    for m in _SF_ROUTE_RE.finditer(content, cuerpo_ini):
-        resto = content[m.end():m.end() + 1500]
-        fn = re.search(r"function\s+(\w+)\s*\(", resto)
+            prefix = mp[-1].group(1).rstrip("/")
+    body_start = class_name.end() if class_name else 0
+    for m in _SF_ROUTE_RE.finditer(content, body_start):
+        rest = content[m.end():m.end() + 1500]
+        fn = re.search(r"function\s+(\w+)\s*\(", rest)
         if not fn:
             continue
         mm = _SF_METHODS_RE.search(m.group(2))
-        verbos = [v.strip(" \"'").upper() for v in mm.group(1).split(",")] if mm else ["ANY"]
-        ruta = "/" + "/".join(x for x in (prefijo.strip("/"), m.group(1).strip("/")) if x)
-        linea = content[:m.start()].count("\n") + 1
-        for v in verbos:
+        verbs = [v.strip(" \"'").upper() for v in mm.group(1).split(",")] if mm else ["ANY"]
+        route_path = "/" + "/".join(x for x in (prefix.strip("/"), m.group(1).strip("/")) if x)
+        src_line = content[:m.start()].count("\n") + 1
+        for v in verbs:
             if v:
-                out.append((linea, v, ruta, fn.group(1)))
+                out.append((src_line, v, route_path, fn.group(1)))
     return out
 
 
@@ -2763,22 +2791,22 @@ _DOC_PROP_RE = re.compile(
     r"[\s*/]*(?:(?:private|protected|public)\s+)(?:\??[\w\\]+\s+)?\$(\w+)", re.DOTALL)
 
 
-def _esquema_doctrine(content: str, path: str) -> str | None:
+def _doctrine_schema(content: str, path: str) -> str | None:
     mt = _DOC_TABLE_RE.search(content)
-    clase = re.search(r"^\s*(?:final\s+)?class\s+(\w+)", content, re.MULTILINE)
-    if not (mt and clase):
+    class_name = re.search(r"^\s*(?:final\s+)?class\s+(\w+)", content, re.MULTILINE)
+    if not (mt and class_name):
         return None
-    tabla = mt.group(1) or mt.group(2)
+    table = mt.group(1) or mt.group(2)
     cols = []
     for d in _DOC_PROP_RE.finditer(content):
         anot, prop = d.group(1), d.group(2)
         extra = []
-        nombre = re.search(r"Column\(\s*[^)]*?name\s*[=:]\s*[\"'](\w+)", anot)
-        if nombre and nombre.group(1) != prop:
-            extra.append(f"col={nombre.group(1)}")
-        tipo = re.search(r"type\s*[=:]\s*[\"'](\w+)", anot)
-        if tipo:
-            extra.append(f"type={tipo.group(1)}")
+        name = re.search(r"Column\(\s*[^)]*?name\s*[=:]\s*[\"'](\w+)", anot)
+        if name and name.group(1) != prop:
+            extra.append(f"col={name.group(1)}")
+        kind = re.search(r"type\s*[=:]\s*[\"'](\w+)", anot)
+        if kind:
+            extra.append(f"type={kind.group(1)}")
         if re.search(r"nullable\s*[=:]\s*true", anot):
             extra.append("nullable")
         if "\\Id" in anot:
@@ -2793,19 +2821,19 @@ def _esquema_doctrine(content: str, path: str) -> str | None:
             cols.append(f"{prop}" + (f" ({', '.join(extra)})" if extra else ""))
     if not cols:
         return None
-    linea = content[:clase.start()].count("\n") + 1
-    return (f"DB_SCHEMA: table '{tabla}' | ENTITY {clase.group(1)} ({path}:{linea}) | "
+    src_line = content[:class_name.start()].count("\n") + 1
+    return (f"DB_SCHEMA: table '{table}' | ENTITY {class_name.group(1)} ({path}:{src_line}) | "
             f"COLUMNS: {'; '.join(cols[:50])} [{path}]")
 
 
 @functools.lru_cache(maxsize=4)
-def _doctrine_entidades(raiz: str = ".") -> dict[str, str]:
-    """Clase de entidad (y su repositorio) -> tabla, leyendo src/Entity."""
-    mapa: dict[str, str] = {}
+def _doctrine_entities(root: str = ".") -> dict[str, str]:
+    """Entity class (and its repository) -> table, reading src/Entity."""
+    mapping: dict[str, str] = {}
     repos: list[tuple[str, str]] = []
-    base = os.path.join(raiz, "src", "Entity")
+    base = os.path.join(root, "src", "Entity")
     if not os.path.isdir(base):
-        return mapa
+        return mapping
     for dirpath, _d, fnames in os.walk(base):
         for fn in fnames:
             if not fn.endswith(".php"):
@@ -2817,76 +2845,77 @@ def _doctrine_entidades(raiz: str = ".") -> dict[str, str]:
                 continue
             mt, cl = _DOC_TABLE_RE.search(txt), re.search(r"class\s+(\w+)", txt)
             if mt and cl:
-                mapa[cl.group(1)] = mt.group(1) or mt.group(2)
+                mapping[cl.group(1)] = mt.group(1) or mt.group(2)
                 rc = re.search(r"repositoryClass\s*[=:]\s*[\"']?(?:App\\\\?Repository\\\\?)?([\w\\]+?)(?:::class)?[\"')]", txt)
                 if rc:
                     repos.append((rc.group(1).split("\\")[-1], cl.group(1)))
     for repo, ent in repos:
-        mapa.setdefault(repo, mapa[ent])
-    return mapa
+        mapping.setdefault(repo, mapping[ent])
+    return mapping
 
 
-def _repos_inyectados_php(content: str) -> dict[str, str]:
-    """`PaymentMethodClientsRepository $repo` (parámetro o propiedad) -> {repo: clase}."""
+def _injected_php_repos(content: str) -> dict[str, str]:
+    """`PaymentMethodClientsRepository $repo` (parameter or property) -> {repo: class}."""
     out = {}
-    for clase, var in re.findall(r"\b(\w+Repository)\s+\$(\w+)", content):
-        out[var] = clase
-    for var, clase in re.findall(r"\$this->(\w+)\s*=\s*\$(?:\w+)\s*;\s*//?\s*(\w+Repository)?", content):
-        if clase:
-            out[var] = clase
+    for class_name, var in re.findall(r"\b(\w+Repository)\s+\$(\w+)", content):
+        out[var] = class_name
+    for var, class_name in re.findall(r"\$this->(\w+)\s*=\s*\$(?:\w+)\s*;\s*//?\s*(\w+Repository)?", content):
+        if class_name:
+            out[var] = class_name
     return out
 
 
-def _db_impact_doctrine(metodo: str, cuerpo: str, path: str, mapa: dict[str, str],
-                        clase_repo: str | None, repos_php: dict[str, str] | None = None) -> list[str]:
-    """Escrituras/lecturas Doctrine de un método: `new X(); $em->persist($x)`,
-    `getRepository(X::class)->find…`, `$this->createQueryBuilder()` en un repositorio."""
-    if not mapa:
+def _db_impact_doctrine(method: str, body: str, path: str, mapping: dict[str, str],
+                        repo_class: str | None, repos_php: dict[str, str] | None = None) -> list[str]:
+    """Doctrine writes/reads of a method: `new X(); $em->persist($x)`,
+    `getRepository(X::class)->find…`, `$this->createQueryBuilder()` in a repository."""
+    if not mapping:
         return []
     out = []
-    escritas, leidas = [], []
-    vars_ent = dict(re.findall(r"\$(\w+)\s*=\s*new\s+\\?(?:App\\Entity\\)?(\w+)\s*\(", cuerpo))
-    for v in re.findall(r"->\s*(?:persist|remove)\s*\(\s*\$(\w+)", cuerpo):
+    written, read_count = [], []
+    vars_ent = dict(re.findall(r"\$(\w+)\s*=\s*new\s+\\?(?:App\\Entity\\)?(\w+)\s*\(", body))
+    for v in re.findall(r"->\s*(?:persist|remove)\s*\(\s*\$(\w+)", body):
         e = vars_ent.get(v)
-        if e and e in mapa:
-            escritas.append(mapa[e])
-    for e in re.findall(r"getRepository\(\s*\\?(?:App\\Entity\\)?(\w+)::class", cuerpo):
-        if e in mapa:
-            leidas.append(mapa[e])
-    _repos = {**(repos_php or {}), **_repos_inyectados_php(cuerpo)}  # la firma del método manda
-    for var in re.findall(r"\$(?:this->)?(\w+)\s*->\s*(?:find\w*|createQueryBuilder|count)\s*\(", cuerpo):
+        if e and e in mapping:
+            written.append(mapping[e])
+    for e in re.findall(r"getRepository\(\s*\\?(?:App\\Entity\\)?(\w+)::class", body):
+        if e in mapping:
+            read_count.append(mapping[e])
+    _repos = {**(repos_php or {}), **_injected_php_repos(body)}  # the method's signature governs
+    for var in re.findall(r"\$(?:this->)?(\w+)\s*->\s*(?:find\w*|createQueryBuilder|count)\s*\(", body):
         rc = _repos.get(var)
-        if rc and rc in mapa:
-            leidas.append(mapa[rc])
-    if clase_repo and clase_repo in mapa and re.search(r"createQueryBuilder|->find\w*\(", cuerpo):
-        (escritas if re.search(r"->(?:update|delete)\(\)|->execute\(\)", cuerpo) else leidas).append(mapa[clase_repo])
-    for e, t in mapa.items():
-        if re.search(r"(?:FROM|JOIN|UPDATE|INTO)\s+App\\Entity\\" + re.escape(e) + r"\b", cuerpo):
-            leidas.append(t)
-    ops = sorted({o.upper() for o in re.findall(r"->\s*(persist|remove|flush)\s*\(", cuerpo)})
-    # find() + setX() + flush(): la forma más común de actualizar en Doctrine.
-    if not escritas and leidas and "FLUSH" in ops and re.search(r"->set[A-Z]\w*\(", cuerpo):
-        escritas = list(leidas)
-    if escritas or (ops and leidas and "PERSIST" in ops):
-        out.append(f"DB_IMPACT: {metodo} ops=[{', '.join(ops) or 'WRITE'}] "
-                   f"tables=[{', '.join(dict.fromkeys(escritas or leidas))}] [{path}]")
-    elif leidas:
-        out.append(f"DB_READ: {metodo} ops=[SELECT] tables=[{', '.join(dict.fromkeys(leidas))}] [{path}]")
+        if rc and rc in mapping:
+            read_count.append(mapping[rc])
+    if repo_class and repo_class in mapping and re.search(r"createQueryBuilder|->find\w*\(", body):
+        (written if re.search(r"->(?:update|delete)\(\)|->execute\(\)", body) else read_count).append(mapping[repo_class])
+    for e, t in mapping.items():
+        if re.search(r"(?:FROM|JOIN|UPDATE|INTO)\s+App\\Entity\\" + re.escape(e) + r"\b", body):
+            read_count.append(t)
+    ops = sorted({o.upper() for o in re.findall(r"->\s*(persist|remove|flush)\s*\(", body)})
+    # find() + setX() + flush(): the most common way to update in Doctrine.
+    if not written and read_count and "FLUSH" in ops and re.search(r"->set[A-Z]\w*\(", body):
+        written = list(read_count)
+    if written or (ops and read_count and "PERSIST" in ops):
+        out.append(f"DB_IMPACT: {method} ops=[{', '.join(ops) or 'WRITE'}] "
+                   f"tables=[{', '.join(dict.fromkeys(written or read_count))}] [{path}]")
+    elif read_count:
+        out.append(f"DB_READ: {method} ops=[SELECT] tables=[{', '.join(dict.fromkeys(read_count))}] [{path}]")
     return out
 
 
 
 # PHP -> HTTP (V11.9.126): `$endpoint = sprintf(self::ENDPOINT, $id)` +
-# `$this->apiGatewayConnect->request($endpoint, $body, Requests::PATCH)`. Sin esto
-# un monolito Symfony no tenía ninguna arista hacia el gateway/microservicios por su cliente.
+# `$this->apiGatewayConnect->request($endpoint, $body, Requests::PATCH)`. Without
+# this, a Symfony monolith had no edge towards the gateway/microservices via
+# its client.
 _PHP_CONST_RE = re.compile(r"\bconst\s+(\w+)\s*=\s*['\"]([^'\"]{3,200})['\"]")
-_PHP_VERBO_RE = re.compile(r"\b(?:Requests::|Request::METHOD_|['\"])(GET|POST|PUT|PATCH|DELETE)\b['\"]?")
+_PHP_VERB_RE = re.compile(r"\b(?:Requests::|Request::METHOD_|['\"])(GET|POST|PUT|PATCH|DELETE)\b['\"]?")
 
 
-def _cross_calls_php(metodo: str, cuerpo: str, consts: dict[str, str], path: str) -> list[str]:
+def _cross_calls_php(method: str, body: str, consts: dict[str, str], path: str) -> list[str]:
     out = []
     vars_url: dict[str, str] = {}
-    for var, expr in re.findall(r"\$(\w+)\s*=\s*([^;]{3,300});", cuerpo):
+    for var, expr in re.findall(r"\$(\w+)\s*=\s*([^;]{3,300});", body):
         url = None
         mc = re.search(r"(?:self|static)::(\w+)", expr)
         if mc and mc.group(1) in consts:
@@ -2896,9 +2925,9 @@ def _cross_calls_php(metodo: str, cuerpo: str, consts: dict[str, str], path: str
             url = ml.group(1)
         if url:
             vars_url[var] = url
-    for m in re.finditer(r"->\s*(?:request|send|call|get|post|put|patch|delete)\s*\(\s*([^;]{1,400})\)\s*;", cuerpo):
+    for m in re.finditer(r"->\s*(?:request|send|call|get|post|put|patch|delete)\s*\(\s*([^;]{1,400})\)\s*;", body):
         args = m.group(1)
-        verbo = _PHP_VERBO_RE.search(args)
+        http_verb = _PHP_VERB_RE.search(args)
         url = None
         mv = re.search(r"\$(\w+)", args)
         if mv and mv.group(1) in vars_url:
@@ -2906,59 +2935,61 @@ def _cross_calls_php(metodo: str, cuerpo: str, consts: dict[str, str], path: str
         mc = re.search(r"(?:self|static)::(\w+)", args)
         if not url and mc and mc.group(1) in consts:
             url = consts[mc.group(1)]
-        if not url or not verbo:
+        if not url or not http_verb:
             continue
-        ruta = re.sub(r"^https?://[^/]+", "", url)
-        ruta = "/" + re.sub(r"%[sd]|\{\$?\w+\}|\$\w+", "{id}", ruta).lstrip("/")
-        out.append(f"CROSS_CALL: {verbo.group(1)} {ruta} FROM {metodo} [{path}]")
-    # Cliente propio con ruta y verbo como argumentos sueltos (un monolito Symfony -> un microservicio Laravel heredado):
+        route_path = re.sub(r"^https?://[^/]+", "", url)
+        route_path = "/" + re.sub(r"%[sd]|\{\$?\w+\}|\$\w+", "{id}", route_path).lstrip("/")
+        out.append(f"CROSS_CALL: {http_verb.group(1)} {route_path} FROM {method} [{path}]")
+    # Custom client with route and verb as separate arguments (a Symfony
+    # monolith -> an inherited Laravel microservice):
     #   $this->msService->consult($this->baseMsOrders . self::API_V1, "orders/list", 'POST', [...])
-    # La base es una variable de entorno; lo que se puede afirmar es el prefijo de las
-    # constantes (`self::API_V1` = 'api/v1/') y la ruta literal. Sin esto el RAG no veía
-    # que un monolito Symfony llama a esas rutas y el impacto de tocarlas no lo nombraba.
+    # The base is an env var; what can be asserted is the constants' prefix
+    # (`self::API_V1` = 'api/v1/') and the literal route. Without this the RAG
+    # did not see that a Symfony monolith calls those routes, and the impact
+    # of touching them had no name.
     for m in re.finditer(r"->\s*(\w+)\s*\(\s*([^,;()]{1,200}?)\s*,\s*[\"']([^\"']*/?[^\"']*)[\"']\s*,\s*"
-                         r"[\"'](GET|POST|PUT|PATCH|DELETE)[\"']", cuerpo, re.DOTALL | re.IGNORECASE):
-        base, ruta_l, verbo_l = m.group(2), m.group(3), m.group(4).upper()
-        if not ruta_l or " " in ruta_l or ruta_l.startswith(("http", "SELECT", "select")):
+                         r"[\"'](GET|POST|PUT|PATCH|DELETE)[\"']", body, re.DOTALL | re.IGNORECASE):
+        base, path_l, verb_l = m.group(2), m.group(3), m.group(4).upper()
+        if not path_l or " " in path_l or path_l.startswith(("http", "SELECT", "select")):
             continue
-        # `"{$media->id}/{$media->file_name}"` es una ruta de fichero (S3), no un endpoint:
-        # se exige al menos un segmento literal con letras.
-        if not any(re.fullmatch(r"[A-Za-z][\w\-]*", seg) for seg in ruta_l.strip("/").split("/")):
+        # `"{$media->id}/{$media->file_name}"` is a file path (S3), not an
+        # endpoint: require at least one literal segment with letters.
+        if not any(re.fullmatch(r"[A-Za-z][\w\-]*", segment) for segment in path_l.strip("/").split("/")):
             continue
-        pref = "".join(consts.get(c, "") for c in re.findall(r"(?:self|static)::(\w+)", base))
-        ruta = (pref.strip("/") + "/" + ruta_l.strip("/")).strip("/")
-        ruta = "/" + re.sub(r"%[sd]|\{\$?[\w\->]+\}|\$[\w\->]+", "{id}", ruta)
-        out.append(f"CROSS_CALL: {verbo_l} {ruta} FROM {metodo} [{path}]")
+        prefix = "".join(consts.get(c, "") for c in re.findall(r"(?:self|static)::(\w+)", base))
+        route_path = (prefix.strip("/") + "/" + path_l.strip("/")).strip("/")
+        route_path = "/" + re.sub(r"%[sd]|\{\$?[\w\->]+\}|\$[\w\->]+", "{id}", route_path)
+        out.append(f"CROSS_CALL: {verb_l} {route_path} FROM {method} [{path}]")
     return list(dict.fromkeys(out))
 
 
 def _file_uses_db(content: str) -> tuple[bool, str | None]:
-    """Detecta si el archivo realmente accede a DB y devuelve nombre de tabla si hay @Entity."""
+    """Detects whether the file really accesses the DB and returns a table name if there is @Entity."""
     header = content[:4096]
     uses_db = bool(_DB_IMPORT_RE.search(header))
     if not uses_db and re.search(r"\b(?:extends\s+(?:Repository|Model|EloquentBuilder)|use\s+Eloquent)", header):
-        # PHP/Python: detecta extends Repository, Model, etc. en cabecera
+        # PHP/Python: detect extends Repository, Model, etc. in the header
         uses_db = True
     if not uses_db:
-        # PHP/Laravel. Mirar solo la CABECERA no sirve: una Action no extiende
-        # Model ni importa un driver, hace `Payment::create(...)` en el cuerpo
-        # y punto. Por eso se busca en todo el contenido, igual que ya se hace
-        # con el SQL crudo mas abajo.
+        # PHP/Laravel. Looking only at the HEADER is not enough: an Action
+        # does not extend Model or import a driver, it just does
+        # `Payment::create(...)` in the body. That is why we search the whole
+        # content, as we already do for raw SQL below.
         uses_db = bool(_PHP_MODEL_WRITE_RE.search(content)
                        or _PHP_DB_TABLE_RE.search(content)
                        or _PHP_SCHEMA_RE.search(content)
                        or _PHP_RELATION_WRITE_RE.search(content)
                        or _PHP_MODEL_READ_RE.search(content))
     if not uses_db:
-        # Sin ORM: driver SQL en la cabecera, o SQL crudo en el cuerpo. Lo
-        # segundo es imprescindible porque el repositorio suele importar su
-        # propio modulo de conexion (`import db from './db.js'`) y no el
-        # driver: exigir el import dejaba el pillar a CERO en todo proyecto
-        # que use SQL a mano (better-sqlite3, pg, PDO...).
-        # V11.9.86 — tambien un SELECT. Exigir una ESCRITURA dejaba fuera el
-        # fichero entero cuando el repositorio solo lee, y con el las lecturas
-        # de los que si escriben pero cuyo SELECT vive en otro modulo. El
-        # pillar de lectura no puede depender de que ademas haya un INSERT.
+        # No ORM: SQL driver in the header, or raw SQL in the body. The
+        # latter is essential because a repository usually imports its own
+        # connection module (`import db from './db.js'`) and not the driver:
+        # requiring the import left the pillar at ZERO in every project
+        # using hand-written SQL (better-sqlite3, pg, PDO...).
+        # V11.9.86 — also a SELECT. Requiring a WRITE left out the whole file
+        # when a repository only reads, and with it the reads of those that
+        # do write but whose SELECT lives in another module. The read pillar
+        # cannot depend on there also being an INSERT.
         uses_db = bool(_SQL_DRIVER_RE.search(header)
                        or _sql_writes(content)
                        or _sql_selects(content)
@@ -2975,111 +3006,112 @@ _SQL_DDL_RE = re.compile(
 
 
 def _chunks_sql(content: str) -> list[dict]:
-    """Trocea un .sql por sentencias completas, con la linea real de cada una.
+    """Splits a .sql by complete statements, with each one's real line.
 
-    No es un parser de SQL: corta en `;` a final de linea, que es como estan
-    escritas las migraciones generadas. Agrupa sentencias hasta el tope para no
-    emitir un chunk por cada ALTER de una linea.
+    This is not a SQL parser: it cuts at `;` at end of line, which is how
+    generated migrations are written. Statements are grouped up to the cap
+    so we do not emit a chunk for every one-line ALTER.
     """
     chunks: list[dict] = []
     buf: list[str] = []
-    linea_inicio = 1
-    for n, linea in enumerate(content.splitlines(), 1):
+    start_line = 1
+    for n, src_line in enumerate(content.splitlines(), 1):
         if not buf:
-            linea_inicio = n
-        buf.append(linea)
-        fin_sentencia = linea.rstrip().endswith(";")
-        largo = sum(len(x) + 1 for x in buf)
-        if fin_sentencia and largo >= CODE_CHUNK_MAX_CHARS // 2:
-            texto = "\n".join(buf).strip()
-            if texto:
-                chunks.append({"text": texto, "line": linea_inicio})
+            start_line = n
+        buf.append(src_line)
+        sentence_end = src_line.rstrip().endswith(";")
+        length = sum(len(x) + 1 for x in buf)
+        if sentence_end and length >= CODE_CHUNK_MAX_CHARS // 2:
+            text = "\n".join(buf).strip()
+            if text:
+                chunks.append({"text": text, "line": start_line})
             buf = []
     if buf:
-        texto = "\n".join(buf).strip()
-        if texto:
-            chunks.append({"text": texto, "line": linea_inicio})
-    # Una sola sentencia gigante (un INSERT de datos semilla) se parte por lineas.
-    salida: list[dict] = []
+        text = "\n".join(buf).strip()
+        if text:
+            chunks.append({"text": text, "line": start_line})
+    # A single giant statement (a seed-data INSERT) is split by lines.
+    output: list[dict] = []
     for c in chunks:
         if len(c["text"]) <= CODE_CHUNK_MAX_CHARS:
-            salida.append(c)
+            output.append(c)
         else:
-            salida.extend(_split_by_lines(c["text"], c["line"]))
-    return salida
+            output.extend(_split_by_lines(c["text"], c["line"]))
+    return output
 
 
-_SQL_FUNCION_RE = re.compile(
+_SQL_FUNCTION_RE = re.compile(
     r"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?\"?(\w+)\"?\s*\(",
     re.IGNORECASE)
 
 
-def _funciones_sql(path: str, content: str) -> list[str]:
-    """`DB_FUNCTION:` por cada CREATE FUNCTION: firma, retorno y tablas.
+def _sql_functions(path: str, content: str) -> list[str]:
+    """`DB_FUNCTION:` for each CREATE FUNCTION: signature, return and tables.
 
-    V11.9.115 — en un proyecto Supabase la logica vive en funciones de
-    Postgres que el codigo llama por `.rpc('fn')`. un proyecto Python tiene 499 en sus
-    migraciones y el pilar de BD solo conocia CREATE/ALTER TABLE, asi que
-    `football_community_consensus` no tenia ni firma ni tablas en el indice:
-    el agente que veia `.rpc('football_community_consensus')` tenia que abrir
-    la migracion. Se publica la firma, el RETURNS y lo que el cuerpo escribe y
-    lee, con el path: la migracion mas reciente es la que vale.
+    V11.9.115 — in a Supabase project the logic lives in Postgres functions
+    that code calls via `.rpc('fn')`. A Python project has 499 of them in its
+    migrations and the DB pillar only knew CREATE/ALTER TABLE, so
+    `football_community_consensus` had neither signature nor tables in the
+    index: the agent seeing `.rpc('football_community_consensus')` had to open
+    the migration. We publish the signature, the RETURNS and what the body
+    writes and reads, with the path: the most recent migration is the one
+    that counts.
     """
     _out = []
-    for _m in _SQL_FUNCION_RE.finditer(content):
-        _nombre = _m.group(1)
-        # argumentos: parentesis equilibrados desde el `(`
+    for _m in _SQL_FUNCTION_RE.finditer(content):
+        _name = _m.group(1)
+        # arguments: balanced parentheses from the `(`
         _prof, _i = 1, _m.end()
         while _i < len(content) and _prof:
             _prof += {"(": 1, ")": -1}.get(content[_i], 0)
             _i += 1
         _args = " ".join(content[_m.end():_i - 1].split())
-        _resto = content[_i:_i + 600]
+        _rest = content[_i:_i + 600]
         _rm = re.search(r"\bRETURNS\s+(.+?)(?=\s+(?:LANGUAGE|AS|SECURITY|STABLE|IMMUTABLE|VOLATILE|SET)\b|\s*\$)",
-                        _resto, re.IGNORECASE | re.DOTALL)
+                        _rest, re.IGNORECASE | re.DOTALL)
         _ret = " ".join(_rm.group(1).split())[:160] if _rm else ""
-        # el cuerpo: entre el primer $tag$ y su cierre
+        # the body: between the first $tag$ and its close
         _bm = re.search(r"(\$\w*\$)", content[_i:_i + 2000])
-        _cuerpo = ""
+        _body = ""
         if _bm:
             _tag = _bm.group(1)
             _a = _i + _bm.end()
             _b = content.find(_tag, _a)
-            _cuerpo = content[_a:_b if _b != -1 else _a + 20000]
-        _esc = list(dict.fromkeys(t for _, t in _sql_writes(_cuerpo)))
-        # Las CTE (`WITH pick_rows AS (`, `, scored AS (`) no son tablas: son
-        # nombres que el propio cuerpo define. Medido en
+            _body = content[_a:_b if _b != -1 else _a + 20000]
+        _escape = list(dict.fromkeys(t for _, t in _sql_writes(_body)))
+        # CTEs (`WITH pick_rows AS (`, `, scored AS (`) are not tables: they
+        # are names defined by the body itself. Measured in
         # football_community_consensus: reads=[tg_picks, pick_rows, strings,
-        # scored, agg], y solo la primera existe.
-        _ctes = {c.lower() for c in re.findall(
+        # scored, agg], and only the first exists.
+        _constants = {c.lower() for c in re.findall(
             r"(?:\bWITH(?:\s+RECURSIVE)?|,)\s*(\w+)\s+AS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?\(",
-            _cuerpo, re.IGNORECASE)}
-        _lec = [t for t in dict.fromkeys(_SQL_READ_RE.findall(_cuerpo))
-                if t.lower() not in _NO_ES_TABLA and t.lower() not in _ctes
-                and t not in _esc]
-        _linea = f"DB_FUNCTION: {_nombre}({_args[:200]})"
+            _body, re.IGNORECASE)}
+        _reading = [t for t in dict.fromkeys(_SQL_READ_RE.findall(_body))
+                if t.lower() not in _NOT_TABLE and t.lower() not in _constants
+                and t not in _escape]
+        _src_line = f"DB_FUNCTION: {_name}({_args[:200]})"
         if _ret:
-            _linea += f" RETURNS {_ret}"
-        if _esc:
-            _linea += f" writes=[{', '.join(_esc[:8])}]"
-        if _lec:
-            _linea += f" reads=[{', '.join(_lec[:8])}]"
-        _out.append(_linea + f" [{path}]")
+            _src_line += f" RETURNS {_ret}"
+        if _escape:
+            _src_line += f" writes=[{', '.join(_escape[:8])}]"
+        if _reading:
+            _src_line += f" reads=[{', '.join(_reading[:8])}]"
+        _out.append(_src_line + f" [{path}]")
     return _out
 
 
-def _rutas_krakend(path: str, content: str) -> tuple[list[str], list[str]] | None:
-    """Las rutas de un fichero de settings de KrakenD (flexible config).
+def _krakend_routes(path: str, content: str) -> tuple[list[str], list[str]] | None:
+    """Routes from a KrakenD settings file (flexible config).
 
-    V11.9.117 — un gateway KrakenD no tiene codigo: su comportamiento ENTERO
-    son estos JSON, uno por microservicio de destino, con la ruta publica, el
-    metodo, la ruta interna (`backend_path`) y los permisos. Es el mapa de
-    comunicacion de todo el ecosistema (medido en un gateway KrakenD: 32
-    ficheros, ni uno indexado). Se publican como:
-      - ROUTES del gateway (lo que el gateway SIRVE), con su destino y permisos;
-      - CROSS_CALL al microservicio (lo que el gateway LLAMA), con `TO <servicio>`
-        para que el MCP lo una con la ruta del servicio.
-    Devuelve None si el JSON no tiene esa forma.
+    V11.9.117 — a KrakenD gateway has no code: its ENTIRE behavior is these
+    JSON files, one per target microservice, with the public route, method,
+    internal route (`backend_path`) and permissions. It is the communication
+    map of the whole ecosystem (measured in a KrakenD gateway: 32 files, not
+    one indexed). Published as:
+      - gateway ROUTES (what the gateway SERVES), with destination and permissions;
+      - CROSS_CALL to the microservice (what the gateway CALLS), with
+        `TO <service>` so the MCP can join it to the service's route.
+    Returns None if the JSON does not have that shape.
     """
     try:
         _d = json.loads(content)
@@ -3091,64 +3123,64 @@ def _rutas_krakend(path: str, content: str) -> tuple[list[str], list[str]] | Non
             if isinstance(e, dict) and e.get("path") and e.get("backend_path") is not None]
     if not _eps:
         return None
-    _servicio = str(_d.get("name") or os.path.splitext(os.path.basename(path))[0])
-    _lineas = content.split("\n")
+    _service = str(_d.get("name") or os.path.splitext(os.path.basename(path))[0])
+    _src_lines = content.split("\n")
 
-    def _linea_de(_ruta: str) -> int:
-        _clave = f'"path": "{_ruta}"'
-        for _i, _l in enumerate(_lineas, 1):
-            if _clave in _l.replace('"path":"', '"path": "'):
+    def _src_line_of(_route_path: str) -> int:
+        _key = f'"path": "{_route_path}"'
+        for _i, _l in enumerate(_src_lines, 1):
+            if _key in _l.replace('"path":"', '"path": "'):
                 return _i
         return 1
 
-    _rutas, _llamadas = [], []
+    _routes, _call_entries = [], []
     for _e in _eps:
-        _verbo = str(_e.get("method") or "GET").upper()
+        _http_verb = str(_e.get("method") or "GET").upper()
         _pub = "/" + str(_e["path"]).strip("/")
         _int = "/" + str(_e["backend_path"]).strip("/")
         _perm = ", ".join(map(str, _e.get("allowed_permissions") or []))
-        _item = (f"{_verbo} {_pub} en {path}:{_linea_de(str(_e['path']))}  ::  "
-                 f"-> {_servicio} {_verbo} {_int}")
+        _item = (f"{_http_verb} {_pub} en {path}:{_src_line_of(str(_e['path']))}  ::  "
+                 f"-> {_service} {_http_verb} {_int}")
         if _e.get("auth_required"):
             _item += f"  // auth{': ' + _perm if _perm else ''}"
-        _rutas.append(_item)
+        _routes.append(_item)
         _norm = _PATH_PARAM_RE.sub('{id}', re.sub(r"\{[^}]*\}", "{id}", _int))
-        _llamadas.append(f"CROSS_CALL: {_verbo} {_norm} FROM gateway:{_pub.lstrip('/')} "
-                         f"TO {_servicio} [{path}]")
-    _contrato = ("ROUTES: {n} endpoints DEL GATEWAY hacia {s} (KrakenD: ruta publica -> "
+        _call_entries.append(f"CROSS_CALL: {_http_verb} {_norm} FROM gateway:{_pub.lstrip('/')} "
+                         f"TO {_service} [{path}]")
+    _contract = ("ROUTES: {n} endpoints DEL GATEWAY hacia {s} (KrakenD: ruta publica -> "
                  "servicio y ruta interna) | {lista} [{p}]").format(
-                     n=len(_rutas), s=_servicio, lista="; ".join(_rutas[:120]), p=path)
-    return [_contrato], _llamadas
+                     n=len(_routes), s=_service, lista="; ".join(_routes[:120]), p=path)
+    return [_contract], _call_entries
 
 
 def _db_impact_sql(path: str, content: str) -> list[str]:
-    """Las tablas y objetos que toca una migracion, para el pilar db_impact."""
-    por_op: dict[str, set] = {}
-    for op, objeto, nombre in _SQL_DDL_RE.findall(content):
+    """The tables and objects a migration touches, for the db_impact pillar."""
+    per_op: dict[str, set] = {}
+    for op, objeto, name in _SQL_DDL_RE.findall(content):
         if objeto.upper() != "TABLE":
             continue
-        por_op.setdefault(op.upper(), set()).add(nombre.strip('"'))
+        per_op.setdefault(op.upper(), set()).add(name.strip('"'))
     fname = os.path.basename(path)
     return [
-        f"DB_IMPACT: {fname} ops=[{op} TABLE] tables=[{', '.join(sorted(tablas))}] [{path}]"
-        for op, tablas in sorted(por_op.items())
-    ] + _funciones_sql(path, content)
+        f"DB_IMPACT: {fname} ops=[{op} TABLE] tables=[{', '.join(sorted(tables))}] [{path}]"
+        for op, tables in sorted(per_op.items())
+    ] + _sql_functions(path, content)
 
 
 _RE_VUE_SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE)
 
 
 def _vue_a_script(content: str) -> tuple[str, str | None, int, int]:
-    """El SFC con todo lo que no es <script> blanqueado, mismos offsets y lineas.
+    """The SFC with everything that is not <script> blanked, same offsets and lines.
 
-    tree-sitter-languages no trae gramatica de Vue, y sin parser los 336 .vue
-    del indice (252 de un proyecto Laravel, 84 de un proyecto Python) caian al troceo ciego: ni un
-    contrato, path:line inventados. Blanquear en vez de recortar es lo que
-    mantiene ciertos los numeros de linea — la misma idea que
-    strip_comments_for_scan.
+    tree-sitter-languages ships no Vue grammar, and without a parser the 336
+    .vue files in the index (252 from a Laravel project, 84 from a Python
+    project) fell into blind chunking: no contract, invented path:line.
+    Blanking instead of cutting is what keeps line numbers truthful — the
+    same idea as strip_comments_for_scan.
 
-    Devuelve (contenido_blanqueado, lang_del_script, ini, fin) donde ini/fin
-    delimitan el <template> en `content` (o -1, -1).
+    Returns (blanked_content, script_lang, start, end) where start/end
+    delimit the <template> in `content` (or -1, -1).
     """
     _keep = [False] * len(content)
     _lang = None
@@ -3157,51 +3189,52 @@ def _vue_a_script(content: str) -> tuple[str, str | None, int, int]:
         _l = ('tsx' if re.search(r'lang\s*=\s*["\']tsx', _attrs) else
               'typescript' if re.search(r'lang\s*=\s*["\']ts', _attrs) else
               'javascript')
-        # Si hay dos bloques (<script> y <script setup>) y uno es TS, manda TS:
-        # el parser de TS lee JS, al reves no.
+        # If there are two blocks (<script> and <script setup>) and one is TS,
+        # TS wins: the TS parser reads JS, not the other way around.
         if _lang is None or _l != 'javascript':
             _lang = _l
         for _i in range(_m.start(2), _m.end(2)):
             _keep[_i] = True
     if _lang is None:
         return content, None, -1, -1
-    # Fuera del <script> se BORRA todo salvo los saltos de linea. Con espacios
-    # (como strip_comments_for_scan) un SFC de 300 lineas de plantilla quedaba
-    # en un bloque enorme de blancos que el fallback partia en [parte N/M], y
-    # los numeros de linea de las partes caian en la plantilla. Las filas, que
-    # es de donde sale la linea, no cambian: solo se quitan columnas.
-    _blanco = "".join(c for c, k in zip(content, _keep) if k or c == "\n")
-    _ini = content.find("<template")
-    _fin = content.rfind("</template>")
-    if _ini == -1 or _fin == -1 or _fin < _ini:
-        _ini = _fin = -1
+    # Outside <script>, EVERYTHING is erased except line breaks. With spaces
+    # (as in strip_comments_for_scan) a 300-line template SFC ended up as a
+    # huge blank block that the fallback split into [parte N/M], and the
+    # parts' line numbers landed inside the template. Rows, which is where
+    # the line comes from, do not change: only columns are removed.
+    _blank = "".join(c for c, k in zip(content, _keep) if k or c == "\n")
+    _initial = content.find("<template")
+    _stop = content.rfind("</template>")
+    if _initial == -1 or _stop == -1 or _stop < _initial:
+        _initial = _stop = -1
     else:
-        _fin += len("</template>")
-    return _blanco, _lang, _ini, _fin
+        _stop += len("</template>")
+    return _blank, _lang, _initial, _stop
 
 
-def _vue_api_publica(script: str, lang: str, componente: str, path: str) -> list[str]:
-    """Las props y los emits de un componente Vue, como contratos.
+def _vue_api_publica(script: str, lang: str, component: str, path: str) -> list[str]:
+    """A Vue component's props and emits, as contracts.
 
-    V11.9.113 — la superficie de un componente ES su API: que props recibe y
-    que eventos emite. Sin esto, `surface of InvoiceModal.vue` no traia nada
-    (Options API sin metodos = cero contratos) y el agente abria el fichero
-    para ver `props: { invoice: Object, loading: Boolean }`. Mismo agujero que
-    tuvieron las props desestructuradas de React (V11.9.74).
+    V11.9.113 — a component's surface IS its API: which props it receives
+    and which events it emits. Without this, `surface of InvoiceModal.vue`
+    brought nothing (Options API with no methods = zero contracts) and the
+    agent opened the file to see
+    `props: { invoice: Object, loading: Boolean }`. Same hole that React's
+    destructured props had (V11.9.74).
 
-    Tres formas: Options API (`props: {...}` / `props: [...]` en el
-    `export default`), `defineProps<{...}>()` y `defineProps({...})`.
+    Three forms: Options API (`props: {...}` / `props: [...]` in the
+    `export default`), `defineProps<{...}>()` and `defineProps({...})`.
     """
     try:
         _b = bytes(script, "utf8")
-        _arbol = get_parser(lang).parse(_b)
+        _tree = get_parser(lang).parse(_b)
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
         return []
 
     def _t(n) -> str:
         return " ".join(_b[n.start_byte:n.end_byte].decode("utf8", "replace").split())
 
-    def _miembros(n) -> list[str]:
+    def _members(n) -> list[str]:
         # objeto {a: X, b: {type: Y, required: true}} | array ['a','b'] |
         # tipo literal { a: number; b?: string }
         _out = []
@@ -3211,16 +3244,16 @@ def _vue_api_publica(script: str, lang: str, componente: str, path: str) -> list
                 _v = _c.child_by_field_name('value')
                 if _k is None:
                     continue
-                _kt = _t(_k).strip("'\"")
+                _kind_type = _t(_k).strip("'\"")
                 _vt = _t(_v) if _v is not None else ""
                 if _v is not None and _v.type == 'object':
-                    _tipo = next((_t(_p.child_by_field_name('value'))
+                    _kind = next((_t(_p.child_by_field_name('value'))
                                   for _p in _v.named_children
                                   if _p.type == 'pair' and _p.child_by_field_name('key') is not None
                                   and _t(_p.child_by_field_name('key')) == 'type'), None)
                     _req = 'required: true' in _vt
-                    _vt = (_tipo or "") + (" (required)" if _req else "")
-                _out.append(f"{_kt}: {_vt}" if _vt else _kt)
+                    _vt = (_kind or "") + (" (required)" if _req else "")
+                _out.append(f"{_kind_type}: {_vt}" if _vt else _kind_type)
             elif _c.type in ('string',):
                 _out.append(_t(_c).strip("'\""))
             elif _c.type in ('property_signature', 'shorthand_property_identifier'):
@@ -3234,80 +3267,135 @@ def _vue_api_publica(script: str, lang: str, componente: str, path: str) -> list
         if n.type == 'pair':
             _k = n.child_by_field_name('key')
             _v = n.child_by_field_name('value')
-            _kt = _t(_k) if _k is not None else ""
-            # Solo el objeto del `export default`: un `props:` anidado en
-            # otro sitio no es la API del componente.
-            _dueno = n.parent.parent if n.parent is not None else None
-            if _v is not None and _dueno is not None and _dueno.type == 'export_statement':
-                if _kt == 'props' and _v.type in ('object', 'array'):
-                    _props.extend(_miembros(_v))
-                elif _kt == 'emits' and _v.type in ('object', 'array'):
-                    _emits.extend(_miembros(_v))
+            _kind_type = _t(_k) if _k is not None else ""
+            # Only the `export default` object: a `props:` nested elsewhere
+            # is not the component's API.
+            _owner = n.parent.parent if n.parent is not None else None
+            if _v is not None and _owner is not None and _owner.type == 'export_statement':
+                if _kind_type == 'props' and _v.type in ('object', 'array'):
+                    _props.extend(_members(_v))
+                elif _kind_type == 'emits' and _v.type in ('object', 'array'):
+                    _emits.extend(_members(_v))
         if n.type == 'call_expression':
             _f = n.child_by_field_name('function')
             _fn = _t(_f) if _f is not None else ""
             if _fn in ('defineProps', 'defineEmits'):
                 _dest = _props if _fn == 'defineProps' else _emits
-                _ta = n.child_by_field_name('type_arguments')
+                _table_alias = n.child_by_field_name('type_arguments')
                 _args = n.child_by_field_name('arguments')
                 _src = None
-                if _ta is not None and _ta.named_children:
-                    _src = _ta.named_children[0]
+                if _table_alias is not None and _table_alias.named_children:
+                    _src = _table_alias.named_children[0]
                 elif _args is not None and _args.named_children:
                     _src = _args.named_children[0]
                 if _src is not None:
                     if _src.type in ('object', 'array', 'object_type'):
-                        _dest.extend(_miembros(_src))
+                        _dest.extend(_members(_src))
                     else:
-                        # `defineProps<Props>()`: la interfaz ya es contrato.
+                        # `defineProps<Props>()`: the interface is already a contract.
                         _dest.append(f"ver {_t(_src)}")
         for _c in n.children:
             _walk(_c)
 
-    _walk(_arbol.root_node)
+    _walk(_tree.root_node)
     _out = []
     if _props:
-        _out.append(f"CONTRACT: Interface {componente}Props {{ {'; '.join(_props[:24])} }} [{path}]")
+        _out.append(f"CONTRACT: Interface {component}Props {{ {'; '.join(_props[:24])} }} [{path}]")
     if _emits:
-        _out.append(f"CONTRACT: Interface {componente}Emits {{ {'; '.join(_emits[:24])} }} [{path}]")
+        _out.append(f"CONTRACT: Interface {component}Emits {{ {'; '.join(_emits[:24])} }} [{path}]")
     return _out
+
+
+_FUNCTION_VALUE_TYPES = frozenset({
+    'arrow_function', 'function_expression', 'function', 'generator_function',
+})
+_DECLARATION_WRAPPERS = frozenset({'lexical_declaration', 'variable_declaration'})
+# Bodies whose text is already indexed as one enclosing chunk. A declaration
+# inside one of them must not become a second chunk: the same code would be
+# indexed twice (once as part of the enclosing body, once on its own).
+_ENCLOSING_CODE_TYPES = frozenset({
+    'function_declaration', 'function_definition', 'method_definition',
+    'method_declaration', 'arrow_function', 'function_expression',
+    'function', 'generator_function', 'class_declaration', 'class_definition',
+    'public_field_definition', 'field_definition',
+})
+
+
+def function_value_declarator(node):
+    """Return ``(declaration, name, value)`` for a function-valued const.
+
+    Covers ``const x = (a) => {...}``, ``const x = function ...`` and
+    ``const x = function* ...``, whether wrapped in an ``export_statement``
+    or not. Returns ``None`` for any other variable declarator.
+    """
+    if node.type != 'variable_declarator' or node.parent is None:
+        return None
+    if node.parent.type not in _DECLARATION_WRAPPERS:
+        return None
+    name = node.child_by_field_name('name')
+    value = node.child_by_field_name('value')
+    if name is None or value is None or name.type != 'identifier':
+        return None
+    if value.type not in _FUNCTION_VALUE_TYPES:
+        return None
+    declaration = node.parent
+    if declaration.parent is not None and declaration.parent.type == 'export_statement':
+        declaration = declaration.parent
+    return declaration, name, value
+
+
+def is_module_scope_declarator(node) -> bool:
+    """Whether a declarator sits at module scope, outside any enclosing body.
+
+    Top-level declarations may be wrapped by blocks (``if``/``try``) and are
+    still indexed on their own. Declarations nested inside a function or a
+    class body are skipped: the enclosing chunk already contains them.
+    """
+    ancestor = node.parent.parent if node.parent is not None else None
+    while ancestor is not None:
+        if ancestor.type in _ENCLOSING_CODE_TYPES:
+            return False
+        if ancestor.type == 'program':
+            return True
+        ancestor = ancestor.parent
+    return False
 
 
 def extract_all_chunks(path: str, content: str, lang: str | None) -> dict:
     if lang != 'vue':
         return _extract_all_chunks_impl(path, content, lang)
-    _blanco, _lang_script, _ini, _fin = _vue_a_script(content)
+    _blank, _lang_script, _initial, _stop = _vue_a_script(content)
     if _lang_script is None:
-        # Un SFC sin <script> es solo plantilla: por lineas.
+        # An SFC without <script> is template only: chunk by lines.
         return _extract_all_chunks_impl(path, content, None)
-    result = _extract_all_chunks_impl(path, _blanco, _lang_script)
-    _comp = re.sub(r"\W", "", os.path.splitext(os.path.basename(path))[0]) or "Componente"
-    result["contracts"].extend(_vue_api_publica(_blanco, _lang_script, _comp, path))
-    # El blanqueo deja lineas de espacios donde estaban la etiqueta <script>,
-    # la plantilla y el estilo. Un chunk de "fichero entero" las arrastraria:
-    # se recortan, y la linea se corre lo que se haya quitado por arriba.
+    result = _extract_all_chunks_impl(path, _blank, _lang_script)
+    _comparison = re.sub(r"\W", "", os.path.splitext(os.path.basename(path))[0]) or "Componente"
+    result["contracts"].extend(_vue_api_publica(_blank, _lang_script, _comparison, path))
+    # Blanking leaves lines of spaces where the <script> tag, the template
+    # and the style used to be. A "whole file" chunk would drag them along:
+    # they are trimmed, and the line shifts by whatever was removed above.
     _limpios = []
-    for _ch in result["chunks"]:
-        _ls = _ch["text"].split("\n")
-        _corte = 0
-        while _corte < len(_ls) and not _ls[_corte].strip():
-            _corte += 1
-        _txt = "\n".join(_ls[_corte:]).rstrip()
+    for _chunk in result["chunks"]:
+        _ls = _chunk["text"].split("\n")
+        _cutoff = 0
+        while _cutoff < len(_ls) and not _ls[_cutoff].strip():
+            _cutoff += 1
+        _txt = "\n".join(_ls[_cutoff:]).rstrip()
         if _txt:
-            _limpios.append({**_ch, "text": _txt, "line": _ch["line"] + _corte})
+            _limpios.append({**_chunk, "text": _txt, "line": _chunk["line"] + _cutoff})
     result["chunks"] = _limpios
-    # Los chunks del script salen de `_blanco`; el texto es el mismo que el
-    # original dentro del <script>. La plantilla se anade por lineas, con su
-    # linea real: es donde se ve que componentes usa y que props les pasa.
-    if _ini != -1:
-        _linea = content.count("\n", 0, _ini) + 1
-        result["chunks"].extend(_split_by_lines(content[_ini:_fin], _linea))
+    # Script chunks come from `_blank`; the text is the same as the original
+    # inside <script>. The template is added by lines, with its real line:
+    # that is where you see which components it uses and what props it passes.
+    if _initial != -1:
+        _src_line = content.count("\n", 0, _initial) + 1
+        result["chunks"].extend(_split_by_lines(content[_initial:_stop], _src_line))
     return result
 
 
 def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
     """
-    Un solo walk del AST que rellena TODOS los pillars del archivo.
+    A single AST walk that fills ALL pillars of the file.
 
     Returns:
         {
@@ -3328,31 +3416,31 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         "db_impact": [],
         "flows": [],
         "error_paths": [],
-        "cross_calls": [],  # P1.3 — HTTP outbound con path literal
-        "symbols": {},      # P1.1 — name → line (clase/interface/función/método)
+        "cross_calls": [],  # P1.3 — outbound HTTP with a literal path
+        "symbols": {},      # P1.1 — name → line (class/interface/function/method)
     }
     fname = os.path.basename(path)
     total_lines = content.count('\n') + 1
 
-    # Markdown: por headings, no por el fallback ciego. Un .md no tiene lang
-    # (no esta en lang_map y tree-sitter no lo parsea aqui), asi que ANTES caia
-    # al slice de 3000 chars con `line` = i // 80 —o sea un path:line falso— y
-    # ademas se inventaba una entrada de deuda tecnica por cada documento
-    # ("DEBT: X has N lines and 0 public methods"), que es verdad y es
-    # irrelevante: un documento no tiene metodos publicos. Con 1241 docs eso
-    # eran 1241 falsos positivos ahogando el pilar de salud.
+    # Markdown: by headings, not the blind fallback. A .md has no lang
+    # (not in lang_map and tree-sitter does not parse it here), so BEFORE it
+    # fell into the 3000-char slice with `line` = i // 80 —a false path:line—
+    # and also invented one tech-debt entry per document
+    # ("DEBT: X has N lines and 0 public methods"), true and irrelevant: a
+    # document has no public methods. With 1241 docs that was 1241 false
+    # positives drowning the health pillar.
     if os.path.splitext(path)[1].lower() in _MARKDOWN_EXTS:
         result["chunks"] = parse_markdown_sections(content, "DOC")
         if not result["chunks"]:
-            # Sin headings no hay secciones: se parte por lineas, que al menos
-            # da un numero de linea cierto (el fallback ciego no lo daba).
+            # Without headings there are no sections: split by lines, which
+            # at least gives a truthful line number (the blind fallback did not).
             result["chunks"] = _split_by_lines(content, start_line=1)
         result["tipo_chunk"] = "documentation"
-        # Nada de health: el pilar de deuda es sobre codigo.
+        # No health: the debt pillar is about code.
         return result
 
     if os.path.splitext(path)[1].lower() == ".json":
-        _kd = _rutas_krakend(path, content)
+        _kd = _krakend_routes(path, content)
         if _kd:
             result["chunks"] = _split_by_lines(content, start_line=1)
             result["contracts"], result["cross_calls"] = _kd
@@ -3361,16 +3449,16 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
     if os.path.splitext(path)[1].lower() in _SQL_EXTS:
         result["chunks"] = _chunks_sql(content)
         result["db_impact"] = _db_impact_sql(path, content)
-        # Nada de health: una migracion no tiene metodos publicos que medir.
+        # No health: a migration has no public methods to measure.
         return result
 
     if not lang:
-        # Sin parser: por LINEAS. Antes era un slice de 3000 chars con
-        # `line = i // 80`, o sea un path:line INVENTADO que el agente seguia
-        # para editar (en un JSON de lineas largas, la "linea 38" podia ser la
-        # 4). Y sin health: "0 public methods" de un .json o un .css es verdad
-        # e irrelevante, y ahogaba el pilar de deuda — lo mismo que ya se
-        # arreglo para los .md.
+        # No parser: by LINES. Before it was a 3000-char slice with
+        # `line = i // 80`, i.e. an INVENTED path:line that the agent followed
+        # to edit (in a JSON with long lines, "line 38" could be line 4).
+        # And no health: "0 public methods" for a .json or .css is true and
+        # irrelevant, and drowned the debt pillar — same thing already fixed
+        # for .md files.
         result["chunks"] = _split_by_lines(content, start_line=1)
         return result
 
@@ -3383,50 +3471,49 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         result["health"] = f"DEBT: {fname} has {total_lines} lines and 0 public methods. [{path}]"
         return result
 
-    # `scan` es `content` con los comentarios y docstrings blanqueados a
-    # espacios, mismos offsets y mismas lineas. TODA regex que busque rutas o
-    # SQL corre sobre `scan`; `content` se sigue usando para el texto de los
-    # chunks, donde el comentario SI aporta. Ver strip_comments_for_scan.
+    # `scan` is `content` with comments and docstrings blanked to spaces,
+    # same offsets and same lines. EVERY regex looking for routes or SQL runs
+    # on `scan`; `content` is still used for chunk text, where comments DO
+    # contribute. See strip_comments_for_scan.
     scan = strip_comments_for_scan(content, path)
 
     uses_db, entity_table = _file_uses_db(scan)
-    # Mapa modelo->tabla del proyecto. lru_cache: se lee una vez por corrida,
-    # no una por fichero.
-    _php_modelos = _php_tablas_de_modelos() if lang == 'php' else {}
-    _doctrine_mapa = _doctrine_entidades() if lang == 'php' else {}
+    # Project model->table map. lru_cache: read once per run, not once per file.
+    _php_modelos = _php_model_tables() if lang == 'php' else {}
+    _doctrine_map = _doctrine_entities() if lang == 'php' else {}
     _m_repo = re.search(r"class\s+(\w+Repository)\b", content) if lang == 'php' else None
     _doctrine_repo = _m_repo.group(1) if _m_repo else None
-    _repos_php = _repos_inyectados_php(content) if lang == 'php' else {}
+    _repos_php = _injected_php_repos(content) if lang == 'php' else {}
     _php_consts = dict(_PHP_CONST_RE.findall(content)) if lang == 'php' else None
-    # Lo mismo para TypeORM/Mongoose: entidad -> tabla del proyecto, y que
-    # repositorio de este fichero apunta a que entidad.
-    _ts_entidades = (_ts_tablas_de_entidades()
+    # Same for TypeORM/Mongoose: project entity -> table, and which repository
+    # in this file points to which entity.
+    _ts_entities = (_ts_tablas_de_entidades()
                      if lang in ('typescript', 'tsx', 'javascript') else {})
-    _ts_repos = _ts_repos_del_fichero(scan, _ts_entidades) if _ts_entidades or uses_db else {}
+    _ts_repos = _ts_file_repos(scan, _ts_entities) if _ts_entities or uses_db else {}
     if _ts_repos and not uses_db:
-        # Un servicio que solo usa repositorios propios no importa nada de
-        # typeorm, y por el import se quedaba sin una sola linea de BD.
+        # A service using only local repositories imports nothing from
+        # typeorm, and because of the import check it got no DB line at all.
         uses_db = True
-    _bases_url = _bases_url_del_fichero(scan)
+    _base_urls_for_file = _bases_url_del_fichero(scan)
     try:
         result["contracts"].extend(_colas_de_fichero(scan, lang, path))
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
         print(f"    ⚠️ auxiliary queues extraction failed on {path}: {_e}", file=sys.stderr)
     if lang == "php":
         try:
-            _sf = _rutas_symfony(content, path)
+            _sf = _symfony_routes(content, path)
             if _sf:
-                _partes_sf = [f"{v} {r} en {path}:{ln}  ::  @Route -> {h}" for ln, v, r, h in _sf[:80]]
+                _parts_sf = [f"{v} {r} en {path}:{ln}  ::  @Route -> {h}" for ln, v, r, h in _sf[:80]]
                 if len(_sf) > 80:
-                    _partes_sf.append(f"… +{len(_sf) - 80} endpoints mas en {path}")
+                    _parts_sf.append(f"… +{len(_sf) - 80} more endpoints in {path}")
                 result["contracts"].append(
-                    f"ROUTES: {len(_sf)} endpoints EN ORDEN DE DECLARACION (Symfony) | " + "; ".join(_partes_sf))
+                    f"ROUTES: {len(_sf)} endpoints EN ORDEN DE DECLARACION (Symfony) | " + "; ".join(_parts_sf))
             _lv = _rutas_laravel(content, path)
             if _lv:
-                _partes_lv = [f"{v} {r} en {path}:{ln}  ::  Route -> {h}" for ln, v, r, h in _lv[:80]]
+                _parts_lv = [f"{v} {r} en {path}:{ln}  ::  Route -> {h}" for ln, v, r, h in _lv[:80]]
                 result["contracts"].append(
-                    f"ROUTES: {len(_lv)} endpoints EN ORDEN DE DECLARACION (Laravel) | " + "; ".join(_partes_lv))
-            _esq = _esquema_doctrine(content, path)
+                    f"ROUTES: {len(_lv)} endpoints EN ORDEN DE DECLARACION (Laravel) | " + "; ".join(_parts_lv))
+            _esq = _doctrine_schema(content, path)
             if _esq:
                 result["db_impact"].append(_esq)
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
@@ -3437,14 +3524,14 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
             print(f"    ⚠️ entity metadata extraction failed on {path}: {_e}", file=sys.stderr)
     try:
-        _ct = _contrato_de_tests(path)
+        _content_type = _contrato_de_tests(path)
     except (OSError, ValueError):
-        _ct = None
-    if _ct:
-        result["contracts"].append(_ct)
-    _ts_mongoose = frozenset(_TS_INYECCION_MONGOOSE_RE.findall(scan)) if _ts_repos else frozenset()
-    # Metodos de este fichero que devuelven una entidad conocida.
-    _ts_retornos = ({_m: _t for _m, _t in _TS_RETORNO_RE.findall(scan) if _t in _ts_entidades}
+        _content_type = None
+    if _content_type:
+        result["contracts"].append(_content_type)
+    _ts_mongoose = frozenset(_TS_MONGOOSE_INJECTION_RE.findall(scan)) if _ts_repos else frozenset()
+    # Methods in this file returning a known entity.
+    _ts_retornos = ({_m: _t for _m, _t in _TS_RETURN_RE.findall(scan) if _t in _ts_entities}
                     if _ts_repos else {})
 
     def _real_start_byte(node_start: int) -> int:
@@ -3462,25 +3549,24 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
     # State shared across walks
     seen_ranges: set[tuple[int, int]] = set()
     method_count = 0
-    arrow_field_count = 0  # B2 fix: cuenta arrow functions a nivel de clase (onClick = () => {})
+    arrow_field_count = 0  # B2 fix: counts class-level arrow functions (onClick = () => {})
 
-    # Stack de nombre de clase actual durante el walk
+    # Stack of the current class name during the walk
     class_stack: list[str] = []
 
-    # ----- Helpers para cada extractor -----
+    # ----- Helpers for each extractor -----
 
-    def _extract_contract(node, nombre: str | None = None) -> str | None:
-        method_name = nombre
+    def _extract_contract(node, name: str | None = None) -> str | None:
+        method_name = name
         return_type = None
         params: list[str] = []
-        # PHP no tiene 'type_annotation' ni 'required_parameter': el nombre va en
-        # 'name', los parametros en 'simple_parameter'/'property_promotion_parameter'
-        # con el tipo en 'union_type', y el retorno detras de los ':' como un
-        # 'union_type' hermano. Sin esta rama la SUPERFICIE DE LOS FICHEROS
-        # —que es lo que evita que el agente haga grep "^export"— estaba vacia
-        # para todo PHP.
+        # PHP has no 'type_annotation' or 'required_parameter': the name is in
+        # 'name', parameters in 'simple_parameter'/'property_promotion_parameter'
+        # with the type in 'union_type', and the return after ':' as a sibling
+        # 'union_type'. Without this branch the FILE SURFACE —what keeps the
+        # agent from grepping "^export"— was empty for all of PHP.
         if lang == 'php':
-            vistos_tipos: list[str] = []
+            seen_types: list[str] = []
             for child in node.children:
                 if child.type == 'name' and method_name is None:
                     method_name = get_text(child)
@@ -3490,42 +3576,44 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                                               'property_promotion_parameter',
                                               'variadic_parameter'):
                             continue
-                        # V11.9.116 — el parametro con su PROPIO texto, que es la
-                        # firma nativa: `array $input`, `int $id = null`,
-                        # `...$args`, `private readonly Foo $foo`. Antes se
-                        # publicaba `$input: array` (notacion de TypeScript) y
-                        # SIN el valor por defecto: `rules($id: int)` cuando la
-                        # real es `rules(int $id = null)`, o sea un parametro
-                        # opcional publicado como obligatorio. Y la notacion
-                        # hibrida hacia que la reconciliacion marcase
-                        # "FIRMA INCOMPLETA" en cada metodo PHP con tipos.
+                        # V11.9.116 — the parameter with its OWN text, which
+                        # is the native signature: `array $input`,
+                        # `int $id = null`, `...$args`, `private readonly Foo $foo`.
+                        # Before, it published `$input: array` (TypeScript
+                        # notation) and WITHOUT the default value:
+                        # `rules($id: int)` when the real one is
+                        # `rules(int $id = null)`, i.e. an optional parameter
+                        # published as required. And the hybrid notation made
+                        # reconciliation flag "FIRMA INCOMPLETA" on every typed
+                        # PHP method.
                         _pt = " ".join(get_text(param).split())
                         if _pt:
                             params.append(_pt)
                 elif child.type in ('union_type', 'named_type', 'optional_type',
                                     'intersection_type', 'primitive_type'):
-                    # Tras 'formal_parameters' solo puede ser el tipo de retorno.
-                    vistos_tipos.append(get_text(child))
-            if vistos_tipos:
-                return_type = vistos_tipos[-1]
+                    # After 'formal_parameters' it can only be the return type.
+                    seen_types.append(get_text(child))
+            if seen_types:
+                return_type = seen_types[-1]
             if not method_name:
                 return None
-            firma = f"{method_name}({', '.join(params)})"
+            signature = f"{method_name}({', '.join(params)})"
             if return_type:
-                firma += f": {return_type}"
-            return f"CONTRACT: {firma} [{path}]"
-        # Python tampoco tiene 'formal_parameters' ni 'type_annotation': los
-        # parametros van en 'parameters' y cada uno es 'identifier',
-        # 'typed_parameter', 'default_parameter', 'typed_default_parameter' o
-        # un splat. El retorno va detras de '->' como hermano suelto.
-        # Sin esta rama los 306 contratos de este propio repo salian
+                signature += f": {return_type}"
+            return f"CONTRACT: {signature} [{path}]"
+        # Python also has no 'formal_parameters' or 'type_annotation':
+        # parameters are in 'parameters' and each is an 'identifier',
+        # 'typed_parameter', 'default_parameter', 'typed_default_parameter' or
+        # a splat. The return comes after '->' as a loose sibling.
+        # Without this branch the 306 contracts of this very repo came out
         # PARAMLESS: `CONTRACT: Method _resolve_intent() in novus_mcp.py`,
-        # medido 0 de 306 con parametros. La superficie publicaba una lista de
-        # nombres, que es justo lo que NO sirve: el agente que va a llamar a
-        # algo necesita la firma, y sin ella vuelve al fichero. Mismo fallo que
-        # el de PHP, en otro lenguaje — ver `_db_impact_php` y el nodo 'name'.
+        # measured 0 of 306 with parameters. The surface published a list of
+        # names, which is exactly what is NOT useful: an agent about to call
+        # something needs the signature, and without it goes back to the
+        # file. Same failure as PHP, in another language — see
+        # `_db_impact_php` and the 'name' node.
         if lang == 'python':
-            _tras_flecha = False
+            _after_arrow = False
             for child in node.children:
                 if child.type == 'identifier' and method_name is None:
                     method_name = get_text(child)
@@ -3559,30 +3647,30 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                             if not pname:
                                 continue
                             _p = f"{pname}: {ptype}" if ptype else pname
-                            # El valor por defecto es parte del contrato: dice
-                            # que el parametro es opcional. Sin el, el agente
-                            # cree que debe pasarlo siempre.
+                            # The default value is part of the contract: it
+                            # says the parameter is optional. Without it, the
+                            # agent thinks it must always be passed.
                             if pdef:
                                 _p += f" = {pdef}"
                             params.append(_p)
                             continue
-                        # Cualquier otra forma del parser: el texto literal
-                        # antes que perderlo en silencio.
+                        # Any other parser shape: use the literal text
+                        # rather than losing it silently.
                         _t = get_text(param).strip()
                         if _t:
                             params.append(_t)
                 elif child.type == '->':
-                    _tras_flecha = True
-                elif _tras_flecha and return_type is None and child.type != ':':
+                    _after_arrow = True
+                elif _after_arrow and return_type is None and child.type != ':':
                     return_type = get_text(child)
         elif lang == 'rust':
-            # Rust: `fn nombre<T>(&self, x: u32) -> Result<T>`. El nombre es
-            # `identifier`, los parametros van en `parameters` como
-            # `self_parameter` / `parameter` (cuyo texto ya es "x: u32") y el
-            # retorno es el hermano detras de `->`. Sin rama, los 59 ficheros
-            # Rust de un monorepo grande no tenian NI UN contrato: ni siquiera se
-            # parseaban (no estaban en lang_map).
-            _tras_flecha = False
+            # Rust: `fn name<T>(&self, x: u32) -> Result<T>`. The name is an
+            # `identifier`, parameters are in `parameters` as
+            # `self_parameter` / `parameter` (whose text is already "x: u32")
+            # and the return is the sibling after `->`. Without this branch,
+            # the 59 Rust files of a large monorepo had NOT ONE contract: they
+            # were not even parsed (not in lang_map).
+            _after_arrow = False
             for child in node.children:
                 if child.type == 'identifier' and method_name is None:
                     method_name = get_text(child)
@@ -3594,8 +3682,8 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                         if _t:
                             params.append(_t)
                 elif child.type == '->':
-                    _tras_flecha = True
-                elif _tras_flecha and return_type is None \
+                    _after_arrow = True
+                elif _after_arrow and return_type is None \
                         and child.type not in ('block', 'where_clause'):
                     return_type = get_text(child)
         else:
@@ -3609,14 +3697,15 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                             break
                 elif child.type == 'formal_parameters':
                     for param in child.children:
-                        # V11.9.116 — JAVASCRIPT. La gramatica de JS no tiene
-                        # `required_parameter`: el parametro es un `identifier`
-                        # a secas, `assignment_pattern` si lleva defecto,
-                        # `rest_pattern` si es `...args`. Esta rama solo conocia
-                        # los nodos de TypeScript, y medido en un proyecto Laravel, un proyecto de prueba
-                        # y un proyecto JS: 893 de 894 contratos de metodos JS salian
-                        # SIN parametros (`totalPayment()` siendo
-                        # `totalPayment(state)`), incluidos los .vue en JS.
+                        # V11.9.116 — JAVASCRIPT. The JS grammar has no
+                        # `required_parameter`: a parameter is a plain
+                        # `identifier`, `assignment_pattern` with a default,
+                        # `rest_pattern` for `...args`. This branch only knew
+                        # TypeScript nodes, and measured in a Laravel project,
+                        # a test project and a JS project: 893 of 894 JS method
+                        # contracts came out WITHOUT parameters
+                        # (`totalPayment()` instead of `totalPayment(state)`),
+                        # including JS .vue files.
                         if param.type in ('identifier', 'rest_pattern',
                                           'assignment_pattern'):
                             _pt = " ".join(get_text(param).split())
@@ -3624,18 +3713,18 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                                 params.append(_pt)
                             continue
                         if param.type in ('object_pattern', 'array_pattern'):
-                            # `{ id: userId }` (pair_pattern): lo que el llamante
-                            # pasa es la CLAVE, `id`, no el alias local.
-                            _nombres = [get_text(_c.child_by_field_name('key'))
+                            # `{ id: userId }` (pair_pattern): what the caller
+                            # passes is the KEY, `id`, not the local alias.
+                            _names = [get_text(_c.child_by_field_name('key'))
                                         if _c.type == 'pair_pattern' and _c.child_by_field_name('key') is not None
                                         else get_text(_c)
                                         for _c in param.children
                                         if _c.type in ('shorthand_property_identifier_pattern',
                                                        'property_identifier', 'identifier',
                                                        'pair_pattern')]
-                            if _nombres:
-                                _ab, _ce = ("[ ", " ]") if param.type == 'array_pattern' else ("{ ", " }")
-                                params.append(_ab + ", ".join(_nombres) + _ce)
+                            if _names:
+                                _abbrev, _class_entity = ("[ ", " ]") if param.type == 'array_pattern' else ("{ ", " }")
+                                params.append(_abbrev + ", ".join(_names) + _class_entity)
                             continue
                         if param.type in ('required_parameter', 'optional_parameter'):
                             pname, ptype = None, None
@@ -3644,54 +3733,56 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                                     pname = get_text(pc)
                                 elif pc.type in ('object_pattern', 'array_pattern') \
                                         and pname is None:
-                                    # Props desestructuradas. Solo se miraba
-                                    # `identifier`, asi que TODO componente React
+                                    # Destructured props. Only `identifier`
+                                    # was looked at, so EVERY React component
                                     # —`function NoteList({ notes, onUpdate, … })`—
-                                    # se publicaba como `NoteList()`, sin props. La
-                                    # superficie decia que no recibe nada y el
-                                    # cuerpo recibia siete cosas.
-                                    _nombres = [get_text(_c) for _c in pc.children
+                                    # was published as `NoteList()`, with no
+                                    # props. The surface said it received
+                                    # nothing while the body received seven things.
+                                    _names = [get_text(_c) for _c in pc.children
                                                 if _c.type in ('shorthand_property_identifier_pattern',
                                                                'property_identifier',
                                                                'identifier')]
-                                    if _nombres:
-                                        pname = "{ " + ", ".join(_nombres) + " }"
+                                    if _names:
+                                        pname = "{ " + ", ".join(_names) + " }"
                                 elif pc.type == 'type_annotation':
                                     for tc in pc.children:
                                         if tc.type not in (':', ','):
                                             ptype = get_text(tc)
                                             break
                             if pname:
-                                # `b?: string`: el `?` es lo que dice que es opcional.
+                                # `b?: string`: the `?` is what marks it optional.
                                 if param.type == 'optional_parameter' and not pname.endswith("?"):
                                     pname += "?"
                                 _p = f"{pname}: {ptype}" if ptype else pname
-                                # El defecto dice que es opcional (`opts = {}`).
-                                _hijos = list(param.children)
-                                _ig = next((i for i, _c in enumerate(_hijos) if _c.type == '='), None)
-                                if _ig is not None and _ig + 1 < len(_hijos):
-                                    _p += " = " + " ".join(get_text(_hijos[_ig + 1]).split())[:60]
+                                # The default says it is optional (`opts = {}`).
+                                _children = list(param.children)
+                                _ignore = next((i for i, _c in enumerate(_children) if _c.type == '='), None)
+                                if _ignore is not None and _ignore + 1 < len(_children):
+                                    _p += " = " + " ".join(get_text(_children[_ignore + 1]).split())[:60]
                                 params.append(_p)
         if not method_name:
             return None
         class_name = class_stack[-1] if class_stack else None
-        # V11.9.74 — era `params[:5]`, y recortaba la firma SIN MARCA: findAll
-        # tiene 6 parametros y el CONTRACT publicaba 5, perdiendo justo el
-        # ultimo (`hasReminder`). Una firma a medias que parece entera es peor
-        # que no publicarla: el agente planifica una llamada que no compila, y
-        # nada en la respuesta lo desmiente — el cuerpo literal, que si trae el
-        # parametro, vive en otra seccion. El tope sube y, si se alcanza, se
-        # DICE, que es la diferencia entre un dato incompleto y uno falso.
-        _TOPE_PARAMS = 12
-        param_str = ', '.join(params[:_TOPE_PARAMS])
-        if len(params) > _TOPE_PARAMS:
-            param_str += f", …(+{len(params) - _TOPE_PARAMS} params)"
+        # V11.9.74 — it used to be `params[:5]`, truncating the signature
+        # WITHOUT A MARK: findAll has 6 parameters and the CONTRACT published
+        # 5, losing exactly the last one (`hasReminder`). A half signature
+        # that looks complete is worse than not publishing it: the agent
+        # plans a call that does not compile, and nothing in the answer
+        # contradicts it — the literal body, which does include the
+        # parameter, lives in another section. The cap is raised and, if hit,
+        # it is STATED, which is the difference between incomplete data and
+        # false data.
+        _MAX_PARAMS = 12
+        param_str = ', '.join(params[:_MAX_PARAMS])
+        if len(params) > _MAX_PARAMS:
+            param_str += f", …(+{len(params) - _MAX_PARAMS} params)"
         ret_str = f" -> {return_type}" if return_type else ""
         scope = f"in {class_name}" if class_name else f"in {fname}"
         return f"CONTRACT: Method {method_name}({param_str}){ret_str} {scope} [{path}]"
 
     def _extract_constructor_deps(node) -> str | None:
-        """B3 FIX: ahora captura predefined_type, union_type y @Inject('TOKEN') params."""
+        """B3 FIX: now captures predefined_type, union_type and @Inject('TOKEN') params."""
         if not class_stack:
             return None
         is_ctor = any(
@@ -3701,11 +3792,12 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         )
         if not is_ctor:
             return None
-        # PHP: el parser da `simple_parameter` / `property_promotion_parameter`
-        # con el tipo en un `union_type`, no `required_parameter` con
-        # `type_annotation`. Sin esta rama, los 132 `__construct(` de un proyecto Laravel
-        # daban DEPS = 0. Se descartan los escalares: `int $n` no es una
-        # dependencia inyectada, y colarlos convierte el pilar en ruido.
+        # PHP: the parser gives `simple_parameter` /
+        # `property_promotion_parameter` with the type in a `union_type`,
+        # not `required_parameter` with `type_annotation`. Without this
+        # branch, the 132 `__construct(` of a Laravel project gave DEPS = 0.
+        # Scalars are discarded: `int $n` is not an injected dependency, and
+        # letting them through turns the pillar into noise.
         if lang == 'php':
             php_inj: list[str] = []
             for child in node.children:
@@ -3720,9 +3812,9 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                         if pc.type not in ('union_type', 'named_type',
                                            'optional_type', 'intersection_type'):
                             continue
-                        tipo = get_text(pc).lstrip('?').lstrip('\\').split('\\')[-1]
-                        if tipo and tipo.lower() not in _PHP_SCALARS:
-                            php_inj.append(tipo)
+                        kind = get_text(pc).lstrip('?').lstrip('\\').split('\\')[-1]
+                        if kind and kind.lower() not in _PHP_SCALARS:
+                            php_inj.append(kind)
                         break
             if not php_inj:
                 return None
@@ -3753,12 +3845,13 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         return f"DEPS: {class_stack[-1]} depends on [{', '.join(injected)}] [{path}]"
 
     def _extract_db_impact_for_method(method_name: str, body_text: str):
-        """Cubre TypeORM (.save/.update/.insert/.createQueryBuilder/.upsert) Y
+        """Covers TypeORM (.save/.update/.insert/.createQueryBuilder/.upsert) AND
         Mongoose (.findOneAndUpdate/.updateOne/.updateMany/.bulkWrite/.deleteOne/...)."""
-        # V11.9.118 — el ROLLBACK de una migracion no es esquema, en ningun
-        # ORM. Se arreglo para Laravel en .116 y seguia en TypeORM: un grupo de servicios NestJS
-        # publicaba `down ops=[DELETE] tables=[fantasy_scoring_rule]` como un
-        # dato mas del bloque literal. Knex, Sequelize y Alembic, igual.
+        # V11.9.118 — a migration's ROLLBACK is not schema, in any ORM.
+        # Fixed for Laravel in .116 but still broken in TypeORM: a NestJS
+        # service group published `down ops=[DELETE]
+        # tables=[fantasy_scoring_rule]` as one more literal-block fact.
+        # Knex, Sequelize and Alembic, same story.
         if method_name.lower() in ("down", "downgrade", "rollback") and \
                 re.search(r"(?i)/migrations?/|/versions/", "/" + path.replace("\\", "/")):
             return
@@ -3768,13 +3861,13 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 f"DB_IMPACT: {method_name} ops=[RPC] rpc=[{', '.join(_rpcs[:8])}] [{path}]")
         _supa = _supabase_accesos(body_text)
         if _supa:
-            _esc = [a for a in _supa if a[0] != "select"]
-            _lec = [a for a in _supa if a[0] == "select"]
-            if _esc:
-                _ops = sorted({a[0].upper() for a in _esc})
-                _tabs = list(dict.fromkeys(a[1] for a in _esc))
-                _cols = list(dict.fromkeys(c for a in _esc for c in a[2]))[:10]
-                _wh = list(dict.fromkeys(f for a in _esc for f in a[3]))[:8]
+            _escape = [a for a in _supa if a[0] != "select"]
+            _reading = [a for a in _supa if a[0] == "select"]
+            if _escape:
+                _ops = sorted({a[0].upper() for a in _escape})
+                _tabs = list(dict.fromkeys(a[1] for a in _escape))
+                _cols = list(dict.fromkeys(c for a in _escape for c in a[2]))[:10]
+                _wh = list(dict.fromkeys(f for a in _escape for f in a[3]))[:8]
                 _p = [f"DB_IMPACT: {method_name} ops=[{', '.join(_ops)}]",
                       f"tables=[{', '.join(_tabs)}]"]
                 if _cols:
@@ -3782,9 +3875,9 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 if _wh:
                     _p.append("WHERE=[" + " | ".join(_wh) + "]")
                 result["db_impact"].append(" ".join(_p) + f" [{path}]")
-            if _lec:
-                _tabs = list(dict.fromkeys(a[1] for a in _lec))[:5]
-                _wh = list(dict.fromkeys(f for a in _lec for f in a[3]))[:12]
+            if _reading:
+                _tabs = list(dict.fromkeys(a[1] for a in _reading))[:5]
+                _wh = list(dict.fromkeys(f for a in _reading for f in a[3]))[:12]
                 _p = [f"DB_READ: {method_name} ops=[SELECT]", f"tables=[{', '.join(_tabs)}]"]
                 if _wh:
                     _p.append("WHERE=[" + " | ".join(_wh) + "]")
@@ -3797,9 +3890,10 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             r'replaceOne|bulkWrite|remove|destroy)\s*\(',
             body_text,
         )
-        # SQL crudo: `db.prepare("INSERT INTO notes (...)")`. Aqui la tabla
-        # esta en el propio texto, asi que es mas preciso que el camino ORM
-        # (que solo sabe de @Entity). Se emite por separado y se corta aqui.
+        # Raw SQL: `db.prepare("INSERT INTO notes (...)")`. Here the table
+        # is in the text itself, so it is more precise than the ORM path
+        # (which only knows about @Entity). It is emitted separately and
+        # stops here.
         sql_writes = _sql_writes(body_text)
         if sql_writes:
             ops, tables = set(), []
@@ -3809,57 +3903,59 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                     tables.append(table)
             reads = [t for t in _SQL_READ_RE.findall(body_text)
                      if t.lower() not in [w.lower() for w in tables]
-                     and t.lower() not in _NO_ES_TABLA]
+                     and t.lower() not in _NOT_TABLE]
             seen_reads = []
             for t in reads:
                 if t.lower() not in [x.lower() for x in seen_reads]:
                     seen_reads.append(t)
             cols_sql = re.findall(r'INSERT\s+(?:OR\s+\w+\s+)?INTO\s+\w+\s*\(([^)]{0,400})\)',
                                   body_text, re.IGNORECASE)
-            # Lista armada en runtime (`({', '.join(cols)})`, `(${cols})`): sus
-            # "columnas" serian `join` y `cols`. Mejor ninguna que inventadas.
+            # A list built at runtime (`({', '.join(cols)})`, `(${cols})`):
+            # its "columns" would be `join` and `cols`. Better none than
+            # invented ones.
             cols_sql = [c for c in cols_sql if not re.search(r"[{}$'\"`]", c)]
             if not cols_sql:
-                # Del SET solo lo que va antes de un `=`: antes se tomaba toda
-                # palabra del tramo, y en un f-string de Python entraba el
-                # `print` de la linea siguiente (`= now()") print(" where`).
+                # From SET only what comes before a `=`: previously every
+                # word in the span was taken, and in a Python f-string it
+                # picked up the `print` from the next line
+                # (`= now()") print(" where`).
                 _sets = re.findall(r'UPDATE\s+\w+\s+SET\s+([^;]{0,400}?)(?:\bWHERE\b|;|$)',
                                    body_text, re.IGNORECASE | re.DOTALL)
                 cols_sql = [", ".join(re.findall(r'(\w+)\s*=(?!=)', _sets[0]))] if _sets else []
-            # Filtra lo que no es una columna: palabras clave y literales que
-            # aparecen en el SET (`deleted_at = NULL`, `updated_at = datetime('now')`).
+            # Filters out what is not a column: keywords and literals
+            # appearing in SET (`deleted_at = NULL`,
+            # `updated_at = datetime('now')`).
             _NOT_A_COLUMN = {"null", "current_timestamp", "datetime", "now", "true",
                              "false", "default", "and", "or", "set", "values", "where"}
             col_names_sql = [c for c in re.findall(r'(\w+)', cols_sql[0])
                              if c.lower() not in _NOT_A_COLUMN and not c.isdigit()][:10] if cols_sql else []
-            # Sentencias literales: el agente las copia para escribir la
-            # suya. Sin ellas volvia a abrir el repositorio.
+            # Literal statements: the agent copies them to write its own.
+            # Without them it went back to opening the repository.
             _stmts = []
             for _m in re.finditer(
-                    # El verbo debe ir seguido de un identificador: sin el
-                    # \s+\w, `UPDATE` casaba con el nombre del metodo
-                    # `update(` y la sentencia salia con la firma pegada.
+                    # The verb must be followed by an identifier: without
+                    # \s+\w, `UPDATE` matched the method name `update(` and
+                    # the statement came out with the signature stuck to it.
                     r"(?:INSERT\s+(?:OR\s+\w+\s+)?INTO\s+\w|REPLACE\s+INTO\s+\w|"
                     r"UPDATE\s+\w|DELETE\s+FROM\s+\w)",
                     body_text, re.IGNORECASE):
-                # V11.9.115 — se corta en el delimitador REAL de la cadena que
-                # contiene la sentencia, el primero que se abre por la izquierda
-                # en la misma linea. Antes se cortaba en ` o ' o ;, y en un
-                # f-string de Python (comillas dobles) la sentencia se salia de
-                # la cadena: `values") rows = [ f" (`. En una plantilla JS el
-                # delimitador es el backtick, asi que un `"col"` de Postgres
-                # dentro no corta nada.
-                _ini_l = body_text.rfind("\n", 0, _m.start()) + 1
-                _delim = next((_c for _c in reversed(body_text[_ini_l:_m.start()])
+                # V11.9.115 — cut at the REAL delimiter of the string holding
+                # the statement, the first one opened on the left on the same
+                # line. Before, it cut at ` or ' or ;, and in a Python f-string
+                # (double quotes) the statement escaped the string:
+                # `values") rows = [ f" (`. In a JS template the delimiter is
+                # the backtick, so a Postgres `"col"` inside cuts nothing.
+                _initial_line = body_text.rfind("\n", 0, _m.start()) + 1
+                _delim = next((_c for _c in reversed(body_text[_initial_line:_m.start()])
                                if _c in "`'\""), None)
-                _fin_rx = re.escape(_delim) if _delim else r";|$"
-                _mf = re.search(_fin_rx + r"|;", body_text[_m.start():_m.start() + 400],
+                _end_rx = re.escape(_delim) if _delim else r";|$"
+                _method_fields = re.search(_end_rx + r"|;", body_text[_m.start():_m.start() + 400],
                                 re.MULTILINE)
-                _cuerpo_st = body_text[_m.start():_m.start() + (_mf.start() if _mf else 160)]
-                # Solo las que tienen forma de SQL: las mismas que dieron tabla.
-                if not _sql_writes(_cuerpo_st + " ;"):
+                _body_st = body_text[_m.start():_m.start() + (_method_fields.start() if _method_fields else 160)]
+                # Only those shaped like SQL: the same ones that yielded a table.
+                if not _sql_writes(_body_st + " ;"):
                     continue
-                _st = " ".join(_cuerpo_st.split())[:200]
+                _st = " ".join(_body_st.split())[:200]
                 if _st not in _stmts:
                     _stmts.append(_st)
             parts = [f"DB_IMPACT: {method_name} ops=[{', '.join(sorted(ops))}]",
@@ -3873,35 +3969,37 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             result["db_impact"].append(" ".join(parts) + f" [{path}]")
             return
 
-        # V11.9.84 — LECTURAS. Hasta aqui el pillar solo emitia chunks cuando
-        # habia una ESCRITURA: un metodo que solo hace SELECT no dejaba rastro
-        # en el indice. Medido en un proyecto React de prueba — la lista entera de DB_IMPACT eran
-        # create/update/remove/moveToTrash/restore/setPinned/duplicate, ni un
-        # SELECT, y la respuesta repetia cinco veces "sin chunk DB_IMPACT, no
-        # hay SELECT que filtre por remind_at a la vista".
+        # V11.9.84 — READS. Until now the pillar only emitted chunks when
+        # there was a WRITE: a method doing only SELECT left no trace in the
+        # index. Measured in a test React project — the whole DB_IMPACT list
+        # was create/update/remove/moveToTrash/restore/setPinned/duplicate,
+        # not one SELECT, and the answer repeated five times "no DB_IMPACT
+        # chunk, there is no SELECT filtering by remind_at for the view".
         #
-        # En un repositorio el WHERE de una lectura ES el contrato: `findAll`
-        # excluye `deleted_at IS NULL AND archived = 0`, `findById` tambien,
-        # `findByIdIncludingTrash` no. Eso decide si un endpoint devuelve 404
-        # o 200, que suele ser justo la pregunta. Se emite simetrico al de
-        # escritura, con el WHERE, que es el dato que no se puede deducir.
+        # In a repository a read's WHERE IS the contract: `findAll` excludes
+        # `deleted_at IS NULL AND archived = 0`, `findById` too,
+        # `findByIdIncludingTrash` does not. That decides whether an endpoint
+        # returns 404 or 200, which is usually the actual question. It is
+        # emitted symmetrically to the write case, with the WHERE, which is
+        # the fact that cannot be inferred.
         _selects = _sql_selects(body_text)
         if _selects:
-            _tablas_r, _wheres = [], []
-            for _tb in _selects:
-                if _tb.lower() not in [x.lower() for x in _tablas_r]:
-                    _tablas_r.append(_tb)
+            _r_tables, _wheres = [], []
+            for _table_body in _selects:
+                if _table_body.lower() not in [x.lower() for x in _r_tables]:
+                    _r_tables.append(_table_body)
             for _m in _SQL_WHERE_RE.finditer(body_text):
                 _w = _hasta_parentesis_sin_abrir(" ".join(_m.group(1).split())[:160])
                 if _w and _w not in _wheres:
                     _wheres.append(_w)
-            # V11.9.86 — WHERE ARMADO EN RUNTIME. Medio repo real no escribe
-            # el WHERE en el literal: lo monta por partes
-            # (`const where = ['n.deleted_at IS NULL']` + `where.push(...)`) y
-            # lo une al final. Ahi el chunk salia SIN WHERE, que es justo
-            # donde mas falta hace: `findAll` de un proyecto React de prueba filtra
-            # `n.remind_at IS NOT NULL` por esa via, y el chunk no decia nada.
-            # Se recogen los literales que entran al array de condiciones.
+            # V11.9.86 — RUNTIME-BUILT WHERE. Half of a real repo does not
+            # write the WHERE in a literal: it builds it in pieces
+            # (`const where = ['n.deleted_at IS NULL']` + `where.push(...)`)
+            # and joins it at the end. There the chunk came out WITHOUT a
+            # WHERE, exactly where it is most needed: `findAll` in a test
+            # React project filters `n.remind_at IS NOT NULL` that way, and
+            # the chunk said nothing. Literals entering the conditions array
+            # are collected here.
             for _m in _SQL_COND_INIT_RE.finditer(body_text):
                 for _lm in _SQL_LITERAL_RE.finditer(_m.group(1)):
                     _w = " ".join((_lm.group(1) or _lm.group(2) or "").split())[:120]
@@ -3912,89 +4010,89 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 if _w and _w not in _wheres:
                     _wheres.append(_w)
             _p = [f"DB_READ: {method_name} ops=[SELECT]",
-                  f"tables=[{', '.join(_tablas_r[:5])}]"]
+                  f"tables=[{', '.join(_r_tables[:5])}]"]
             if _wheres:
-                # El tope era 3 y `findAll` tiene seis condiciones: salian
-                # `deleted_at IS NULL` y `tag_id = ?` y se caia
-                # `archived = 0`, con lo que la linea afirmaba que findAll SI
-                # devuelve archivadas. En un contrato de lectura —cuyo valor
-                # entero es que filas NO devuelve— recortar en silencio es
-                # peor que no emitirlo. Sube el tope, y si aun asi sobra, se
-                # DICE cuantas faltan.
-                _TOPE_W = 12
-                _txt_w = " | ".join(_wheres[:_TOPE_W])
-                if len(_wheres) > _TOPE_W:
-                    _txt_w += f" | …(+{len(_wheres) - _TOPE_W} condiciones)"
-                _p.append("WHERE=[" + _txt_w + "]")
+                # The cap was 3 and `findAll` has six conditions: `deleted_at
+                # IS NULL` and `tag_id = ?` came out and `archived = 0` was
+                # dropped, so the line claimed findAll DOES return archived
+                # rows. In a read contract —whose whole value is which rows
+                # it does NOT return— silent truncation is worse than not
+                # emitting it. Raise the cap, and if there is still excess,
+                # SAY how many are missing.
+                _MAX_W = 12
+                _text_w = " | ".join(_wheres[:_MAX_W])
+                if len(_wheres) > _MAX_W:
+                    _text_w += f" | …(+{len(_wheres) - _MAX_W} condiciones)"
+                _p.append("WHERE=[" + _text_w + "]")
             result["db_impact"].append(" ".join(_p) + f" [{path}]")
             return
 
         if not writes and not re.search(r"\.\s*(?:delete|softDelete)\s*\(", body_text):
             return
-        # V11.9.123 — las operaciones, por quien las recibe. Antes era toda
-        # `.update(`/`.save(` del cuerpo: `this.recognitionService.upsert()`
-        # (delegar en otro servicio) salia como escritura sin tabla, y
-        # `createQueryBuilder` contaba como operacion, asi que un SELECT
-        # (`listClients`) se publicaba como escritura.
-        writes = _ops_de_escritura(body_text, _ts_repos, _ts_mongoose)
+        # V11.9.123 — operations by receiver. Previously it took every
+        # `.update(`/`.save(` in the body: `this.recognitionService.upsert()`
+        # (delegating to another service) came out as a write with no table,
+        # and `createQueryBuilder` counted as an operation, so a SELECT
+        # (`listClients`) was published as a write.
+        writes = _write_ops(body_text, _ts_repos, _ts_mongoose)
         if not writes:
             return
-        # Todas las escrituras del metodo, no solo la primera, y leidas como
-        # objeto (ver `_claves_de_objeto`).
+        # All of the method's writes, not just the first, read as objects
+        # (see `_object_keys`).
         col_names = _columnas_escritas(
             body_text, comentarios=os.path.splitext(path)[1].lower() in _EXT_COMENTARIO_C)
         ops_str = ', '.join(sorted(set(writes)))
-        _TOPE_COLS = 16
-        col_str = (f" columns=[{', '.join(col_names[:_TOPE_COLS])}"
-                   + (f", …(+{len(col_names) - _TOPE_COLS} columnas)"
-                      if len(col_names) > _TOPE_COLS else "")
+        _MAX_COLS = 16
+        col_str = (f" columns=[{', '.join(col_names[:_MAX_COLS])}"
+                   + (f", …(+{len(col_names) - _MAX_COLS} columnas)"
+                      if len(col_names) > _MAX_COLS else "")
                    + "]") if col_names else ""
-        # `tables=[...]` como el camino SQL: es lo que lee el servidor para
-        # poner primero las lineas de las tablas de la respuesta. Con
-        # `table='x'` (el formato de antes) esa prioridad no las veia.
-        _tablas_orm, _modelos_orm = _ts_tablas_escritas(body_text, _ts_repos, _ts_entidades,
+        # `tables=[...]` like the SQL path: that is what the server reads
+        # to put table lines first in the answer. With `table='x'` (the old
+        # format) that priority did not see them.
+        _orm_tables, _orm_models = _ts_written_tables(body_text, _ts_repos, _ts_entities,
                                                         _ts_retornos)
-        if not _tablas_orm and entity_table:
-            _tablas_orm = [entity_table]
-        table_str = (f" tables=[{', '.join(_tablas_orm)}]" if _tablas_orm
-                     else f" models=[{', '.join(_modelos_orm[:6])}]" if _modelos_orm else "")
+        if not _orm_tables and entity_table:
+            _orm_tables = [entity_table]
+        table_str = (f" tables=[{', '.join(_orm_tables)}]" if _orm_tables
+                     else f" models=[{', '.join(_orm_models[:6])}]" if _orm_models else "")
         result["db_impact"].append(
             f"DB_IMPACT: {method_name} ops=[{ops_str}]{table_str}{col_str} [{path}]"
         )
 
     def _extract_cross_calls(method_name: str, node):
-        """P1.3 — Detecta HTTP outbound con path literal/template y emite
-        chunks `cross_call` para que el multi-proyecto cruce los proyectos.
+        """P1.3 — Detects outbound HTTP with a literal/template path and emits
+        `cross_call` chunks so multi-project search can cross projects.
 
-        Captura DOS patrones reales:
-          1. this.http.patch(`/admin/players/${id}`, dto)   — directo
+        Captures TWO real patterns:
+          1. this.http.patch(`/admin/players/${id}`, dto)   — direct
           2. this.patch(`/admin/players/${id}`, dto)         — wrapper
-             (CacheApiService.patch/get/post/delete que internamente
-              hacen this.http.<verb>(url) con url ya construida)
+             (CacheApiService.patch/get/post/delete that internally
+               call this.http.<verb>(url) with an already built url)
 
-        El guard barato es 'hay un literal que empieza con / en el cuerpo'.
-        La regex _HTTP_CALL_RE ya exige verbo http (get|post|patch|put|
-        delete|head) + primer arg path-literal que empieza con '/', así
-        que descarta array.map(), repo.get(id), etc. (no empiezan con /).
-        El path se normaliza (${...} y :param → '*') para matching laxo
-        contra endpoints `@Patch('players/:playerId')` del receptor.
+        The cheap guard is "there is a literal starting with / in the body".
+        The _HTTP_CALL_RE regex already requires an HTTP verb
+        (get|post|patch|put|delete|head) + a first path-literal argument
+        starting with '/', so it discards array.map(), repo.get(id), etc.
+        The path is normalized (${...} and :param -> '*') for loose matching
+        against the receiver's `@Patch('players/:playerId')` endpoints.
         """
-        # Sin comentarios: un `// axios.post('/old/path')` comentado no es
-        # una llamada cross-project. Offsets preservados.
+        # Without comments: a commented-out `// axios.post('/old/path')`
+        # is not a cross-project call. Offsets preserved.
         body = strip_comments_for_scan(get_text(node), path)
         if not body or '/' not in body:
             return
-        # Las bases se leen del fichero ENTERO (la constante vive fuera del metodo).
-        body = _sustituir_bases(body, _bases_url)
+        # Bases are read from the WHOLE file (the constant lives outside the method).
+        body = _substitute_bases(body, _base_urls_for_file)
         seen_calls: set[str] = set()
         for m in _HTTP_CALL_RE.finditer(body):
             verb = m.group('verb').upper()
             raw_path = m.group('path')
-            # Normalizar params al estilo Swagger: ${id}/:param → {id}.
-            # Antes usábamos '*', pero el LLM summarizer (Haiku) tomaba la
-            # secuencia /*/ como bloque de comentario JS y la comía,
-            # dejando '//' al renderizar. {id} es estándar OpenAPI/Swagger
-            # y ningún parser lo malinterpreta.
+            # Normalize params Swagger-style: ${id}/:param -> {id}.
+            # We used '*' before, but the LLM summarizer (Haiku) read the
+            # /*/ sequence as a JS comment block and ate it, leaving '//'
+            # when rendering. {id} is standard OpenAPI/Swagger and no
+            # parser misreads it.
             norm_path = _PATH_PARAM_RE.sub('{id}', raw_path)
             key = f"{verb} {norm_path}"
             if key in seen_calls:
@@ -4005,33 +4103,34 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             )
 
     def _extract_flow(method_name: str, node):
-        """Llamadas internas del método: A → B → C."""
+        """Internal calls of the method: A -> B -> C."""
         calls: list[str] = []
         def collect(n):
-            # PHP: tres tipos de nodo distintos y NINGUNO tiene campo
-            # 'function' salvo function_call_expression. `$this->foo()` es
-            # member_call_expression con campos object/name, y `Model::find()`
-            # es scoped_call_expression con scope/name. Mirando solo
-            # 'call_expression' el pilar de flujos estaba a cero en PHP.
+            # PHP: three different node types and NONE has a 'function'
+            # field except function_call_expression. `$this->foo()` is a
+            # member_call_expression with object/name fields, and
+            # `Model::find()` is a scoped_call_expression with scope/name.
+            # Looking only at 'call_expression' left the flow pillar at
+            # zero in PHP.
             if n.type in ('member_call_expression', 'nullsafe_member_call_expression',
                           'scoped_call_expression'):
                 obj = n.child_by_field_name('object') or n.child_by_field_name('scope')
                 nom = n.child_by_field_name('name')
                 if nom:
                     sep = '::' if n.type == 'scoped_call_expression' else '->'
-                    # Solo la punta, y solo el identificador: el `object` de
-                    # `Validator::make($input, [...])->validate()` es la
-                    # llamada entera, y sin recortarla salia
+                    # Only the tip, and only the identifier: the `object`
+                    # of `Validator::make($input, [...])->validate()` is the
+                    # whole call, and without trimming it came out as
                     # `make($input, [->validate`.
-                    izq = get_text(obj).split('\n')[0].strip() if obj else ''
-                    izq = izq.split('->')[-1].split('::')[-1].lstrip('$')
-                    _m_id = re.match(r'(\w+)', izq)
-                    izq = _m_id.group(1) if _m_id else ''
-                    if izq and '(' in get_text(obj or node):
-                        # Era una llamada, no un objeto: `make(...)->validate`
-                        # no aporta el `make`.
-                        izq = izq if izq.isidentifier() else '' 
-                    cleaned = f"{izq}{sep}{get_text(nom)}" if izq else get_text(nom)
+                    left = get_text(obj).split('\n')[0].strip() if obj else ''
+                    left = left.split('->')[-1].split('::')[-1].lstrip('$')
+                    _m_id = re.match(r'(\w+)', left)
+                    left = _m_id.group(1) if _m_id else ''
+                    if left and '(' in get_text(obj or node):
+                        # It was a call, not an object: `make(...)->validate`
+                        # does not contribute the `make`.
+                        left = left if left.isidentifier() else ''
+                    cleaned = f"{left}{sep}{get_text(nom)}" if left else get_text(nom)
                     if len(cleaned) > 2 and get_text(nom) not in _NOISE_CALLS:
                         calls.append(cleaned)
                 for c in n.children:
@@ -4065,14 +4164,15 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             result["flows"].append(f"FLOW: {method_name} [{path}]\nCALLS: {seq}")
 
     def _extract_error_paths(method_name: str, node):
-        """Recorre el subárbol del método buscando try_statement."""
+        """Walks the method subtree looking for try_statement."""
         def collect(n):
             if n.type == 'try_statement':
                 try_body = ""
                 catch_text = ""
                 for child in n.children:
-                    # 'compound_statement' es el cuerpo del try en PHP: sin
-                    # el, el chunk salia con "TRY:" vacio y solo el catch.
+                    # 'compound_statement' is the try body in PHP: without
+                    # it, the chunk came out with an empty "TRY:" and only
+                    # the catch.
                     if child.type in ('statement_block', 'block', 'compound_statement'):
                         if not try_body:
                             try_body = get_text(child)[:400]
@@ -4088,24 +4188,24 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 collect(c)
         collect(node)
 
-    # ----- Walk principal -----
+    # ----- Main walk -----
 
     def walk(node):
         nonlocal method_count, arrow_field_count
 
-        # Class boundary: push/pop nombre
+        # Class boundary: push/pop name
         if node.type in ('class_declaration', 'class_definition',
                          'impl_item', 'trait_item'):
             cname = None
-            # Rust `impl Trait for Foo`: el primer type_identifier es el
-            # TRAIT; el tipo que se implementa va en el campo `type`.
+            # Rust `impl Trait for Foo`: the first type_identifier is the
+            # TRAIT; the implemented type is in the `type` field.
             if node.type == 'impl_item':
                 _tn = node.child_by_field_name('type')
                 if _tn is not None:
                     cname = get_text(_tn).split('<', 1)[0].strip() or None
             for child in ([] if cname else node.children):
-                # 'name' es PHP. Sin el, class_stack quedaba en "<anon>" y el
-                # pilar DEPS no podia nombrar la clase.
+                # 'name' is PHP. Without it, class_stack stayed at "<anon>"
+                # and the DEPS pillar could not name the class.
                 if child.type in ('type_identifier', 'identifier', 'name'):
                     cname = get_text(child)
                     break
@@ -4117,9 +4217,9 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 real_start = _real_start_byte(node.start_byte)
                 text = content_bytes[real_start:node.end_byte].decode("utf8", errors="replace").strip()
                 key = (node.start_byte, node.end_byte)
-                # Solo indexar la CLASE COMPLETA si entra entera en un chunk.
-                # Si no entra, NO se trunca: se omite el chunk de clase y se
-                # indexan los métodos individuales completos (al recursar abajo).
+                # Only index the WHOLE CLASS if it fits in one chunk.
+                # If not, do NOT truncate: skip the class chunk and index the
+                # complete individual methods (when recursing below).
                 if 50 < len(text) <= CODE_CHUNK_MAX_CHARS and key not in seen_ranges:
                     seen_ranges.add(key)
                     result["chunks"].append({"text": text, "line": start_line})
@@ -4129,7 +4229,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 class_stack.pop()
             return
 
-        # Interface: solo si entra completa (igual criterio que clase)
+        # Interface: only if it fits whole (same criterion as class)
         if node.type in ('interface_declaration', 'struct_item', 'enum_item'):
             start_line = node.start_point[0] + 1
             iname = None
@@ -4140,7 +4240,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             if iname and iname not in result["symbols"]:
                 result["symbols"][iname] = start_line
             real_start = _real_start_byte(node.start_byte)
-            # Rust: los campos salen del AST, no del regex de interfaces TS.
+            # Rust: fields come from the AST, not the TS interface regex.
             if node.type in ('struct_item', 'enum_item') and iname:
                 _fields_rs = []
                 for _lst in node.children:
@@ -4153,17 +4253,17 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 _kind = "Struct" if node.type == 'struct_item' else "Enum"
                 result["contracts"].append(
                     f"CONTRACT: {_kind} {iname} {{ {'; '.join(_fields_rs[:18])} }} [{path}]")
-                iname_contrato_hecho = True
+                iname_contract_done = True
             else:
-                iname_contrato_hecho = False
-            # CONTRACT para la interfaz. El cuerpo ya se indexa como chunk de
-            # codigo, pero el bloque de superficie del MCP se construye con
-            # contratos: sin esto, un componente salia como `NoteList()` sin
-            # sus props, y para meter un checkbox lo que hace falta es la
-            # firma. Medido: el agente abria el .tsx justo para verla.
-            if iname and not iname_contrato_hecho:
-                _itxt = content_bytes[real_start:node.end_byte].decode("utf8", errors="replace")
-                _fields = _fields_de_interfaz(_itxt)
+                iname_contract_done = False
+            # CONTRACT for the interface. The body is already indexed as a
+            # code chunk, but the MCP's surface block is built from
+            # contracts: without this, a component came out as `NoteList()`
+            # without its props, and adding a checkbox needs the signature.
+            # Measured: the agent opened the .tsx just to see it.
+            if iname and not iname_contract_done:
+                _interface_text = content_bytes[real_start:node.end_byte].decode("utf8", errors="replace")
+                _fields = _fields_de_interfaz(_interface_text)
                 if _fields:
                     result["contracts"].append(
                         f"CONTRACT: Interface {iname} {{ {'; '.join(_fields[:18])} }} [{path}]"
@@ -4174,7 +4274,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 seen_ranges.add(key)
                 result["chunks"].append({"text": text, "line": start_line})
             elif len(text) > CODE_CHUNK_MAX_CHARS and key not in seen_ranges:
-                # Interface gigante: partir por líneas completas, nunca a mitad
+                # Giant interface: split at complete lines, never mid-line
                 seen_ranges.add(key)
                 for part in _split_by_lines(text, start_line):
                     result["chunks"].append(part)
@@ -4182,49 +4282,50 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 walk(child)
             return
 
-        def _procesar_funcion(node, _nombre_forzado=None, _fn=None):
+        def run_function(node, _forced_name=None, _fn=None):
             nonlocal method_count
             method_count += 1
             start_line = node.start_point[0] + 1
             real_start = _real_start_byte(node.start_byte)
             text = content_bytes[real_start:node.end_byte].decode("utf8", errors="replace").strip()
-            # PHP: las anotaciones del docblock (@Route, @Security, @IsGranted)
-            # dicen QUIÉN puede usar el método y por qué ruta. En un monolito Symfony lo único
-            # que ata ClientPaymentController a "Venta Presente" es
-            # ROLE_..._EDIT_SALE_PRESENT en @Security (una tarea real). Se anteponen solo
-            # esas líneas, no la prosa del comentario.
+            # PHP: docblock annotations (@Route, @Security, @IsGranted)
+            # say WHO may use the method and via which route. In a Symfony
+            # monolith the only thing tying ClientPaymentController to
+            # "Venta Presente" is ROLE_..._EDIT_SALE_PRESENT in @Security (a
+            # real task). Only those lines are prepended, not the comment's
+            # prose.
             if path.endswith(".php"):
                 _prev = node.prev_named_sibling
                 if _prev is not None and _prev.type == "comment":
                     _doc = get_text(_prev)
-                    _anot, _cur, _prof = [], None, 0
+                    _annotation, _cursor, _prof = [], None, 0
                     for l in _doc.splitlines():
                         l = l.strip(" *\t/")
-                        if _cur is None and re.match(r"@(Route|Security|IsGranted|Method|ParamConverter)\b", l):
-                            _cur, _prof = l, l.count("(") - l.count(")")
-                        elif _cur is not None:
-                            _cur += " " + l
+                        if _cursor is None and re.match(r"@(Route|Security|IsGranted|Method|ParamConverter)\b", l):
+                            _cursor, _prof = l, l.count("(") - l.count(")")
+                        elif _cursor is not None:
+                            _cursor += " " + l
                             _prof += l.count("(") - l.count(")")
-                        if _cur is not None and _prof <= 0:
-                            _anot.append(re.sub(r"\s+", " ", _cur))
-                            _cur = None
-                    if _anot:
-                        text = "/** " + " | ".join(_anot)[:600] + " */\n" + text
+                        if _cursor is not None and _prof <= 0:
+                            _annotation.append(re.sub(r"\s+", " ", _cursor))
+                            _cursor = None
+                    if _annotation:
+                        text = "/** " + " | ".join(_annotation)[:600] + " */\n" + text
             key = (node.start_byte, node.end_byte)
-            # Umbral 15 (no 50): un método con nombre aunque corto es código
-            # útil. Si la clase contenedora se omitió por tamaño, perder
-            # métodos cortos significaría perderlos del índice del todo.
+            # Threshold 15 (not 50): a named method, even short, is useful
+            # code. If the containing class was skipped for size, losing
+            # short methods would mean losing them from the index entirely.
             if len(text) > 15 and key not in seen_ranges:
                 seen_ranges.add(key)
                 if len(text) <= CODE_CHUNK_MAX_CHARS:
                     result["chunks"].append({"text": text, "line": start_line})
                 else:
-                    # Método más grande que el límite: partir por LÍNEAS completas,
-                    # nunca a mitad de instrucción. Header marca [parte N/M].
+                    # Method larger than the cap: split at complete LINES,
+                    # never mid-instruction. The header marks [parte N/M].
                     for part in _split_by_lines(text, start_line):
                         result["chunks"].append(part)
 
-            contract = (_extract_contract(_fn, _nombre_forzado) if _fn is not None
+            contract = (_extract_contract(_fn, _forced_name) if _fn is not None
                         else _extract_contract(node))
             if contract:
                 result["contracts"].append(contract)
@@ -4233,20 +4334,20 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             if dep:
                 result["deps"].append(dep)
 
-            mname = _nombre_forzado
+            mname = _forced_name
             for child in (node.children if not mname else ()):
-                # EL NODO DEL NOMBRE EN PHP SE LLAMA 'name'.
+                # THE NAME NODE IN PHP IS CALLED 'name'.
                 #
-                # Esta tupla conocia TypeScript ('property_identifier') y
-                # Python ('identifier'), y nada mas. En PHP `mname` se quedaba
-                # en None y con ella se caia TODO lo que cuelga de este
-                # bloque: contracts, deps, db_impact, flows, error_paths y
-                # symbols. SEIS pilares de doce a cero en los cuatro proyectos
-                # Laravel, y en silencio: chunks y health si se llenaban, asi
-                # que el fichero aparecia indexado.
+                # This tuple knew TypeScript ('property_identifier') and
+                # Python ('identifier'), and nothing else. In PHP `mname`
+                # stayed None and with it everything hanging off this block
+                # fell: contracts, deps, db_impact, flows, error_paths and
+                # symbols. SIX pillars out of twelve at zero in the four
+                # Laravel projects, and silently: chunks and health did fill,
+                # so the file appeared indexed.
                 #
-                # Medido en app/Models/Invoice.php antes del arreglo: 18
-                # chunks, 79 de health y 0 de todo lo demas.
+                # Measured in app/Models/Invoice.php before the fix: 18
+                # chunks, 79 for health and 0 for everything else.
                 if child.type in ('property_identifier', 'identifier', 'name'):
                     mname = get_text(child)
                     break
@@ -4266,37 +4367,32 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                         _php = _db_impact_php(
                             mname, strip_comments_for_scan(body_text, path),
                             path, _php_modelos)
-                        if _php and not (_doctrine_mapa and "tables=[no resuelta]" in _php):
+                        if _php and not (_doctrine_map and "tables=[no resuelta]" in _php):
                             result["db_impact"].append(_php)
                         result["db_impact"].extend(_db_impact_doctrine(
-                            mname, body_text, path, _doctrine_mapa, _doctrine_repo, _repos_php))
+                            mname, body_text, path, _doctrine_map, _doctrine_repo, _repos_php))
                     else:
                         _extract_db_impact_for_method(
                             mname, strip_comments_for_scan(body_text, path))
 
-        # Method / function: extrae chunk + contract + deps + flow + error_paths + db_impact
+        # Method / function: extract chunk + contract + deps + flow + error_paths + db_impact
         if node.type in ('method_definition', 'function_declaration', 'method_declaration',
                          'function_definition', 'function_item'):
-            _procesar_funcion(node)
+            run_function(node)
             return
 
-        # V11.9.124 — `export const listClients = async (...) => {...}` a nivel
-        # de modulo: el estilo entero de un frontend Remix/Node. No era un
-        # metodo para el walk, asi que ni chunk, ni contrato, ni llamadas HTTP:
-        # de customers.api.server.ts (403 lineas) solo quedaba `API_URL`.
-        if node.type == 'variable_declarator' and node.parent is not None and \
-                node.parent.type in ('lexical_declaration', 'variable_declaration') and \
-                node.parent.parent is not None and \
-                node.parent.parent.type in ('program', 'export_statement'):
-            _val = node.child_by_field_name('value')
-            _nom = node.child_by_field_name('name')
-            if _val is not None and _nom is not None and _nom.type == 'identifier' and \
-                    _val.type in ('arrow_function', 'function_expression', 'function'):
-                _decl = node.parent.parent if node.parent.parent.type == 'export_statement' else node.parent
-                _procesar_funcion(_decl, get_text(_nom), _val)
-                return
+        # `const f = (a) => {...}` / `const f = function ...`: a function in
+        # everything but the keyword. Index it as a body chunk named after the
+        # identifier (the `export` wrapper is kept in the chunk when present).
+        # Declarations inside a function/class body are skipped: the enclosing
+        # chunk already carries them (see is_module_scope_declarator).
+        _declarator = function_value_declarator(node)
+        if _declarator is not None and is_module_scope_declarator(node):
+            _decl, _name_node, _value_node = _declarator
+            run_function(_decl, get_text(_name_node), _value_node)
+            return
 
-        # B2 FIX: public_field_definition con arrow function (onClick = () => {})
+        # B2 FIX: public_field_definition with an arrow function (onClick = () => {})
         if node.type == 'public_field_definition':
             for child in node.children:
                 if child.type == 'arrow_function':
@@ -4354,33 +4450,33 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             else:
                 result['chunks'].extend(_split_by_lines(text, top.start_point[0] + 1))
 
-    # Health: total_lines + method_count (incluyendo arrow fields)
+    # Health: total_lines + method_count (including arrow fields)
     public_methods = method_count + arrow_field_count
     verdict = " Violates Regla 500 (God Service)." if total_lines > 500 else ""
     result["health"] = f"DEBT: {fname} has {total_lines} lines and {public_methods} public methods.{verdict} [{path}]"
 
-    # Fallback: si el walk no produjo chunks (archivo sin clases/métodos
-    # reconocibles), indexar el contenido completo partido por líneas.
+    # Fallback: if the walk produced no chunks (no recognizable classes or
+    # methods), index the full content split by lines.
     if not result["chunks"]:
         if len(content) <= CODE_CHUNK_MAX_CHARS:
             result["chunks"] = [{"text": content, "line": 1}]
         else:
             result["chunks"] = _split_by_lines(content, 1)
 
-    # P1.4 — DTOs forzados como chunk completo.
-    # Los DTOs son clases sin métodos (solo props + decoradores class-validator
-    # /class-transformer). El walk los emite como chunk de clase solo si la
-    # clase entera está dentro de CODE_CHUNK_MAX_CHARS y supera 50 chars.
-    # Para DTOs pequeños con decoradores únicamente (sin cuerpo de métodos),
-    # el agente recurría a Read local porque el RAG no los traía.
-    # Forzamos: para *.dto.ts (y .request.ts/.response.ts en algunos stacks),
-    # si el archivo cabe entero y aún no hay un chunk de archivo completo,
-    # se añade uno. Sin alterar el resto del pipeline.
+    # P1.4 — DTOs forced as a whole-file chunk.
+    # DTOs are classes without methods (only props + class-validator /
+    # class-transformer decorators). The walk emits them as a class chunk
+    # only if the whole class fits in CODE_CHUNK_MAX_CHARS and exceeds 50
+    # chars. For small decorator-only DTOs (no method bodies), the agent
+    # fell back to a local Read because the RAG did not bring them.
+    # We force one: for *.dto.ts (and .request.ts/.response.ts in some
+    # stacks), if the file fits whole and there is no whole-file chunk yet,
+    # add one. Without changing the rest of the pipeline.
     _is_dto_file = (
         fname.endswith(('.dto.ts', '.request.ts', '.response.ts'))
     )
     if _is_dto_file and len(content) <= CODE_CHUNK_MAX_CHARS:
-        # ¿Ya tenemos un chunk que cubra TODO el archivo (línea 1)?
+        # Do we already have a chunk covering the WHOLE file (line 1)?
         already_full = any(
             c.get("line", 0) == 1 and len(c.get("text", "")) >= int(len(content) * 0.9)
             for c in result["chunks"]
@@ -4388,30 +4484,30 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         if not already_full:
             result["chunks"].append({"text": content.strip(), "line": 1})
 
-    # --- PASE A NIVEL DE FICHERO -------------------------------------------
-    # Lo que no vive dentro de un metodo y el walk del AST por tanto no ve:
-    # el DDL del esquema y la tabla de rutas. Son los dos motivos por los que
-    # un agente con RAG seguia abriendo ficheros (medido: grep de db.ts y
-    # sed de notes.routes.ts en una sesion real).
+    # --- FILE-LEVEL PASS ---------------------------------------------------
+    # What does not live inside a method and the AST walk therefore cannot
+    # see: schema DDL and the route table. These are the two reasons an agent
+    # with RAG kept opening files (measured: grep of db.ts and sed of
+    # notes.routes.ts in a real session).
 
-    # 1) Esquema: CREATE TABLE con columnas, PK y FKs.
-    #    Las migraciones van aparte: el DDL original de 'notes' declara 6
-    #    columnas y la tabla real tiene 10 — las 4 que faltan entraron por
-    #    ALTER TABLE ... ADD COLUMN, y una de ellas (deleted_at) es la
-    #    columna de la que iba la feature. Un esquema a medias presentado
-    #    como literal es peor que no darlo: el agente va a comprobarlo.
+    # 1) Schema: the table DDL, its columns, PK and FKs.
+    #    Migrations go separately: the original DDL for 'notes' declares 6
+    #    columns and the real table has 10 — the missing 4 came in via
+    #    ALTER TABLE ... ADD COLUMN, and one of them (deleted_at) is the
+    #    column the feature was about. A half schema presented as a literal
+    #    is worse than none: the agent will check it.
     _alters: dict[str, list[str]] = {}
-    for _am in re.finditer(
+    for _amount in re.finditer(
         r"ALTER\s+TABLE\s+[`\"\[]?(\w+)[`\"\]]?\s+ADD\s+(?:COLUMN\s+)?"
         r"[`\"\[]?(\w+)[`\"\]]?\s+([\w()]+)",
         scan, re.IGNORECASE,
     ):
-        _alters.setdefault(_am.group(1), []).append(
-            f"{_am.group(2)} {_am.group(3)} [migración]")
+        _alters.setdefault(_amount.group(1), []).append(
+            f"{_amount.group(2)} {_amount.group(3)} [migración]")
 
     for m in _CREATE_TABLE_RE.finditer(scan):
         table = m.group(1)
-        # Cuerpo entre parentesis, contando anidamiento (hay ")" en los tipos).
+        # Body between parentheses, counting nesting (there are ")" in types).
         i, depth, start = m.end() - 1, 0, m.end()
         while i < len(content):
             if content[i] == '(':
@@ -4452,9 +4548,9 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 cols.append(f"{col} {parts[1]}" + (f" [{', '.join(flags)}]" if flags else ""))
         if not cols:
             continue
-        for _ac in _alters.pop(table, []):
-            if _ac.split()[0] not in [c.split()[0] for c in cols]:
-                cols.append(_ac)
+        for _action in _alters.pop(table, []):
+            if _action.split()[0] not in [c.split()[0] for c in cols]:
+                cols.append(_action)
         parts_out = [f"DB_SCHEMA: table '{table}'", f"COLUMNS: {'; '.join(cols[:25])}"]
         if pk:
             parts_out.append(f"PRIMARY KEY: {pk}")
@@ -4462,184 +4558,186 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             parts_out.append(f"FK: {fk}")
         result["db_impact"].append(" | ".join(parts_out) + f" [{path}]")
 
-    # Migraciones de tablas cuyo CREATE TABLE vive en otro fichero: se
-    # emiten sueltas y el MCP las fusiona en la linea DB_SCHEMA de la tabla.
-    for _tb, _acs in _alters.items():
+    # Migrations for tables whose CREATE TABLE lives in another file: emitted
+    # separately and merged by the MCP into the table's DB_SCHEMA line.
+    for _table_body, _actions in _alters.items():
         result["db_impact"].append(
-            f"DB_SCHEMA_ALTER: table '{_tb}' | ADD COLUMNS: {'; '.join(_acs[:25])}"
+            f"DB_SCHEMA_ALTER: table '{_table_body}' | ADD COLUMNS: {'; '.join(_actions[:25])}"
             f" [{path}]")
 
-    # 2) Rutas HTTP, EN ORDEN DE DECLARACION — el orden importa en Express
-    #    (una ruta literal declarada despues de una parametrica no se alcanza).
-    lineas_src = content.split("\n")
+    # 2) HTTP routes, IN DECLARATION ORDER — order matters in Express
+    #    (a literal route declared after a parameterized one is unreachable).
+    source_lines = content.split("\n")
 
-    def _anotar(ini: int) -> tuple[str, str]:
-        """Comentario inmediatamente anterior a la ruta y a que llama su handler.
+    def _annotate(ini: int) -> tuple[str, str]:
+        """Comment immediately before the route and what its handler calls.
 
-        El comentario importa: ahi es donde se documentan restricciones que no
-        se deducen del codigo, como "estas rutas deben ir ANTES de /:id para
-        que no las capture como parametro". Y la llamada dice que hace el
-        endpoint sin tener que leerlo. Sin las dos cosas el agente abria el
-        fichero igual, aunque tuviera la lista de rutas.
+        The comment matters: that is where constraints not inferable from
+        code are documented, like "these routes must come BEFORE /:id so
+        they are not captured as a parameter". And the call says what the
+        endpoint does without reading it. Without both, the agent opened
+        the file anyway, even with the route list in hand.
         """
-        literal = lineas_src[ini - 1].strip() if 0 <= ini - 1 < len(lineas_src) else ""
-        comentario = ""
+        literal = source_lines[ini - 1].strip() if 0 <= ini - 1 < len(source_lines) else ""
+        comment = ""
         j = ini - 2
-        while j >= 0 and not lineas_src[j].strip():
+        while j >= 0 and not source_lines[j].strip():
             j -= 1
         if j >= 0:
-            prev = lineas_src[j].strip()
+            prev = source_lines[j].strip()
             if prev.startswith(("//", "*", "/*", "#")):
-                comentario = prev.lstrip("/*# ").strip()
-        llamadas = []
-        _desde = ini
+                comment = prev.lstrip("/*# ").strip()
+        call_entries = []
+        _since = ini
         if literal.startswith("@"):
-            # V11.9.124 — NestJS: entre `@Get('teams')` y el metodo puede haber
-            # 30 lineas de `@ApiResponse({...})`. La ventana de 14 no llegaba
-            # al handler y la ruta salia sin el: `GET /catalog/teams ::
-            # @Get('teams')`, imposible de unir con `getTeams`. Se salta hasta
-            # la firma (primera linea fuera de los parentesis de decoradores).
+            # V11.9.124 — NestJS: between `@Get('teams')` and the method there
+            # can be 30 lines of `@ApiResponse({...})`. The 14-line window did
+            # not reach the handler and the route came out without it:
+            # `GET /catalog/teams :: @Get('teams')`, impossible to join with
+            # `getTeams`. Skip ahead to the signature (first line outside the
+            # decorators' parentheses).
             _prof = 0
-            _ls = scan.split("\n")  # sin comentarios: un `/** @param */` no es la firma
+            _ls = scan.split("\n")  # no comments: a `/** @param */` is not the signature
             for k in range(ini - 1, min(ini + 120, len(_ls))):
                 _l = _ls[k]
                 _st = _l.strip()
                 if _prof == 0 and k > ini - 1 and not _st.startswith("@") and _st:
-                    _mf = re.match(r"(?:(?:public|private|protected|async|static)\s+)*([A-Za-z_$][\w$]*)\s*[(<]", _st)
-                    if _mf:
-                        llamadas.append(_mf.group(1))
-                        _desde = k + 1
+                    _method_fields = re.match(r"(?:(?:public|private|protected|async|static)\s+)*([A-Za-z_$][\w$]*)\s*[(<]", _st)
+                    if _method_fields:
+                        call_entries.append(_method_fields.group(1))
+                        _since = k + 1
                     break
                 _prof += _l.count("(") + _l.count("{") + _l.count("[") \
                     - _l.count(")") - _l.count("}") - _l.count("]")
-        for k in range(_desde, min(_desde + 14, len(lineas_src))):
+        for k in range(_since, min(_since + 14, len(source_lines))):
             for c in re.findall(r"\b((?:repo|tagsRepo|service|svc|\w+Repo|\w+Service)\.\w+)\s*\(",
-                                lineas_src[k]):
-                if c not in llamadas:
-                    llamadas.append(c)
-            if lineas_src[k].startswith("});") or lineas_src[k].startswith("}"):
+                                source_lines[k]):
+                if c not in call_entries:
+                    call_entries.append(c)
+            if source_lines[k].startswith("});") or source_lines[k].startswith("}"):
                 break
-        return comentario, ", ".join(llamadas[:4]), literal
+        return comment, ", ".join(call_entries[:4]), literal
 
-    rutas = []
+    routes = []
     for m in _ROUTE_CALL_RE.finditer(scan):
-        linea = scan[:m.start()].count("\n") + 1
-        rutas.append((linea, m.group(1).upper(), m.group(2)) + _anotar(linea))
-    _prefijos = [(m.start(), (m.group(1) or m.group(2) or "").strip("/"))
+        src_line = scan[:m.start()].count("\n") + 1
+        routes.append((src_line, m.group(1).upper(), m.group(2)) + _annotate(src_line))
+    _prefixes = [(m.start(), (m.group(1) or m.group(2) or "").strip("/"))
                  for m in _CONTROLLER_PREFIX_RE.finditer(scan)]
     for m in _ROUTE_DECORATOR_RE.finditer(scan):
-        linea = scan[:m.start()].count("\n") + 1
-        # El @Controller que la contiene es el ultimo declarado antes que ella.
-        _pref = next((p for pos, p in reversed(_prefijos) if pos < m.start()), "")
-        _ruta = "/" + "/".join(x for x in (_pref, m.group(2).strip("/")) if x)
-        rutas.append((linea, m.group(1).upper(), _ruta) + _anotar(linea))
-    if rutas:
-        rutas.sort()
-        # Dedup por (linea, verbo, ruta): las dos regex (llamada y decorador)
-        # pueden casar sobre el mismo punto del fichero, y el agente veia el
-        # mismo endpoint repetido gastando contexto. Se queda el primero, que
-        # tras el sort es el de anotacion mas completa.
-        vistas, unicas = set(), []
-        for r in rutas:
+        src_line = scan[:m.start()].count("\n") + 1
+        # The enclosing @Controller is the last one declared before it.
+        _pref = next((p for pos, p in reversed(_prefixes) if pos < m.start()), "")
+        _route_path = "/" + "/".join(x for x in (_pref, m.group(2).strip("/")) if x)
+        routes.append((src_line, m.group(1).upper(), _route_path) + _annotate(src_line))
+    if routes:
+        routes.sort()
+        # Dedup by (line, verb, route): the two regexes (call and decorator)
+        # can match the same spot in the file, and the agent saw the same
+        # endpoint repeated, burning context. Keep the first, which after
+        # sorting has the most complete annotation.
+        views, unique_routes = set(), []
+        for r in routes:
             k = (r[0], r[1], r[2])
-            if k in vistas:
+            if k in views:
                 continue
-            vistas.add(k)
-            unicas.append(r)
-        rutas = unicas
-        partes = []
-        # El tope de 30 cortaba EN SILENCIO: la cabecera decia "45 endpoints" y
-        # listaba 30, y la ausencia de una ruta se lee como que no existe.
-        _TOPE_RUTAS = 60
-        for ln, verbo, ruta, comentario, llamadas, literal in rutas[:_TOPE_RUTAS]:
-            # `line=N` y no `(LN)`: con el formato corto el summarizer
-            # devolvia sistematicamente N+1 (probablemente alineando con la
-            # primera linea del handler). Un numero de linea desplazado manda
-            # el Edit del agente a un sitio equivocado.
-            item = f"{verbo} {ruta} en {path}:{ln}"
-            # La linea LITERAL (`router.post('/:id/tags', (req, res) => {`):
-            # quien va a insertar un endpoint necesita la forma exacta, no
-            # solo verbo y path. Medido — cuando esa cadena desaparecio de la
-            # respuesta, el agente volvio a abrir el fichero de rutas.
+            views.add(k)
+            unique_routes.append(r)
+        routes = unique_routes
+        segments = []
+        # The cap of 30 truncated SILENTLY: the header said "45 endpoints"
+        # and listed 30, and a missing route reads as if it does not exist.
+        _MAX_ROUTES = 60
+        for ln, http_verb, route_path, comment, call_entries, literal in routes[:_MAX_ROUTES]:
+            # `line=N` and not `(LN)`: with the short format the summarizer
+            # systematically returned N+1 (probably aligning with the
+            # handler's first line). A shifted line number sends the agent's
+            # Edit to the wrong place.
+            item = f"{http_verb} {route_path} en {path}:{ln}"
+            # The LITERAL line (`router.post('/:id/tags', (req, res) => {`):
+            # whoever inserts an endpoint needs the exact form, not just
+            # verb and path. Measured — when that string disappeared from
+            # the answer, the agent went back to opening the routes file.
             if literal:
                 item += f"  ::  {literal[:150]}"
-            if llamadas:
-                item += f" -> {llamadas}"
-            if comentario:
-                item += f"  // {comentario[:120]}"
-            partes.append(item)
-        if len(rutas) > _TOPE_RUTAS:
-            partes.append(f"… +{len(rutas) - _TOPE_RUTAS} endpoints mas en {path} "
+            if call_entries:
+                item += f" -> {call_entries}"
+            if comment:
+                item += f"  // {comment[:120]}"
+            segments.append(item)
+        if len(routes) > _MAX_ROUTES:
+            segments.append(f"… +{len(routes) - _MAX_ROUTES} endpoints mas en {path} "
                           f"(Lanzar: search_novus_knowledge(\"paths of "
                           f"{os.path.basename(path)}\", type_filter=\"routes\"))")
         result["contracts"].append(
             "ROUTES: {n} endpoints EN ORDEN DE DECLARACION (el orden es "
             "significativo: una ruta literal declarada despues de una "
             "parametrica no se alcanza) | {lista} [{p}]".format(
-                n=len(rutas), lista="; ".join(partes), p=path)
+                n=len(routes), lista="; ".join(segments), p=path)
         )
 
     return result
 
 
-# V11.9.117 — EL LLM CAIDO NO PUEDE SUSTITUIR UN INDICE BUENO POR UNO PEOR.
-# Medido en un monorepo grande: con el proxy de suscripción devolviendo 401 (token revocado)
-# el sync siguio adelante, 7.471 intents omitidos de 7.467 ficheros, una hora de
-# corrida; de haber terminado, el indice bueno se habria sustituido por uno SIN
-# un solo resumen de fichero (los `summary` que usa la recuperacion), en
-# silencio. El sync atomico (.115) protege de un corte a mitad, no de terminar
-# "bien" con datos peores. Ahora: cortacircuitos temprano, y umbral final.
+# V11.9.117 — A DOWN LLM MUST NOT REPLACE A GOOD INDEX WITH A WORSE ONE.
+# Measured in a large monorepo: with the subscription proxy returning 401
+# (revoked token) the sync kept going, 7,471 intents skipped out of 7,467
+# files, an hour of running; had it finished, the good index would have been
+# replaced by one WITHOUT a single file summary (the `summary` retrieval
+# uses), silently. The atomic sync (.115) protects against a mid-run cut,
+# not against finishing "well" with worse data. Now: early circuit breaker
+# and a final threshold.
 _INTENTS_PEDIDOS = 0
 _INTENTS_SIN_LLM = 0
-_CORTE_TEMPRANO_MIN = 25      # intentos antes de juzgar
-_CORTE_TEMPRANO_FRAC = 0.9    # si casi todo falla desde el principio, se para
-_UMBRAL_FINAL_FRAC = 0.2      # mas de esto sin resumen: no se sustituye el indice
+_CORTE_TEMPRANO_MIN = 25      # attempts before judging
+_CORTE_TEMPRANO_FRAC = 0.9    # if nearly everything fails from the start, stop
+_FINAL_THRESHOLD_FRAC = 0.2      # more than this without a summary: do not replace the index
 
 
 class LLMCaidoError(RuntimeError):
-    """El proveedor del LLM no responde a casi nada: indexar ahora degrada el indice."""
+    """The LLM provider barely answers: indexing now would degrade the index."""
 
 
 def _llm_caido_ahora() -> bool:
-    # En el demo no hay LLM: no se aborta por "LLM caido", se indexa solo AST.
+    # In the demo there is no LLM: do not abort for "LLM down", index AST only.
     if os.environ.get("NOVUS_DEMO") == "1":
         return False
     return (_INTENTS_PEDIDOS >= _CORTE_TEMPRANO_MIN
             and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _CORTE_TEMPRANO_FRAC)
 
 
-# --- PROCESO DE ARCHIVO ---
-class _Progreso:
-    """Porcentaje y ETA de la fase de ficheros, que es el 80% del indexado.
+# --- FILE PROCESSING ---
+class _Progress:
+    """Percentage and ETA of the file phase, which is 80% of indexing.
 
-    Sin esto un sync de un monorepo son 90 minutos de nombres de fichero
-    pasando sin que nadie sepa si va por el 10% o por el 90%, ni si merece la
-    pena esperar o cortar. El total lo sabe el caller (`len(file_tasks)`), asi
-    que solo hay que contar. asyncio es monohilo: no hace falta lock.
+    Without this, a monorepo sync is 90 minutes of filenames scrolling by
+    with nobody knowing whether it is at 10% or 90%, or whether it is worth
+    waiting or cutting. The caller knows the total (`len(file_tasks)`), so
+    we only have to count. asyncio is single-threaded: no lock needed.
     """
     total = 0
-    hechos = 0
-    inicio = 0.0
+    facts = 0
+    started_at = 0.0
 
     @classmethod
-    def empezar(cls, total: int):
-        cls.total, cls.hechos, cls.inicio = total, 0, time.time()
+    def start(cls, total: int):
+        cls.total, cls.facts, cls.started_at = total, 0, time.time()
 
     @classmethod
-    def marcar(cls) -> str:
-        """Devuelve el prefijo '[1234/7980 15% · faltan 12m]'. Vacio si no hay
-        total fijado (modos que no pasan por `empezar`)."""
+    def mark(cls) -> str:
+        """Returns the prefix '[1234/7980 15% · faltan 12m]'. Empty if no
+        total is set (modes that do not go through `start`)."""
         if not cls.total:
             return ""
-        cls.hechos += 1
-        pct = 100 * cls.hechos // cls.total
-        transcurrido = time.time() - cls.inicio
-        if cls.hechos >= 8 and transcurrido > 5 and cls.hechos < cls.total:
-            resto = transcurrido / cls.hechos * (cls.total - cls.hechos)
-            eta = f" · faltan {int(resto // 60)}m" if resto >= 60 else f" · faltan {int(resto)}s"
+        cls.facts += 1
+        pct = 100 * cls.facts // cls.total
+        elapsed = time.time() - cls.started_at
+        if cls.facts >= 8 and elapsed > 5 and cls.facts < cls.total:
+            rest = elapsed / cls.facts * (cls.total - cls.facts)
+            eta = f" · faltan {int(rest // 60)}m" if rest >= 60 else f" · faltan {int(rest)}s"
         else:
             eta = ""
-        return f"[{cls.hechos}/{cls.total} {pct}%{eta}] "
+        return f"[{cls.facts}/{cls.total} {pct}%{eta}] "
 
 
 def _frontend_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
@@ -4711,7 +4809,7 @@ def _php_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
     )
     calls: list[dict[str, str | int]] = []
     for match in call_pattern.finditer(content):
-        args, _ = _args_equilibrados(content, match.end(), comentarios=True)
+        args, _ = _args_equilibrados(content, match.end(), comments=True)
         client = match.group("client")
         match.group("receiver")
         if client == "consultV2":
@@ -4788,22 +4886,23 @@ def _php_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
 async def process_file(path, content, project_name, branch, table, hashes, stack="generic",
                        file_hash: str | None = None, records_sink: list | None = None,
                        symbols_sink: dict | None = None):
-    """Procesa un archivo: 1 sola pasada AST + embeddings batcheados.
+    """Processes one file: a single AST pass + batched embeddings.
 
-    Parámetros opcionales para sync total optimizado:
-      file_hash: hash precalculado (evita re-leer disco si el caller ya lo tiene).
-      records_sink: si se pasa, agrega los CodeIndex aquí en vez de hacer table.add().
-                    El caller hace UN solo table.add(all_records) al final (bulk insert).
-      symbols_sink: P1.1 — si se pasa, popula con name → (path, line) de cada
-                    clase/interface/función/método de este archivo. Usado por
-                    index_graph_semantically para enriquecer MEMBERS con paths.
+    Optional parameters for an optimized full sync:
+      file_hash: precomputed hash (avoids re-reading disk if the caller has it).
+      records_sink: if passed, append CodeIndex records here instead of
+                    calling table.add(). The caller does ONE table.add(all_records)
+                    at the end (bulk insert).
+      symbols_sink: P1.1 — if passed, filled with name -> (path, line) for each
+                    class/interface/function/method in this file. Used by
+                    index_graph_semantically to enrich MEMBERS with paths.
     """
     async with file_semaphore:
         # Hash from disk so novus-rag update can compare consistently
         if file_hash is None:
             if os.path.exists(path):
-                with open(path, 'r', encoding='utf-8', errors='ignore') as _pf:
-                    disk_content = _pf.read()
+                with open(path, 'r', encoding='utf-8', errors='ignore') as _phase_fields:
+                    disk_content = _phase_fields.read()
             else:
                 disk_content = content
             file_hash = get_file_hash(disk_content)
@@ -4817,13 +4916,13 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             ext = os.path.splitext(path)[1].lower()
             lang = LANG_MAP.get(ext)
 
-            # === ÚNICO PARSE AST — alimenta TODOS los pillars ===
-            # Fase rápida (P7): sin una sola llamada LLM. El fichero queda
-            # indexado AST-only y SIN hash (línea 4761: sin INTENT no hay
-            # hash), así que la continuación (--llm-continuation, o cualquier
-            # novus-rag update) lo ve como cambiado y le pide su resumen.
-            # Si el proceso muere a mitad, lo ya insertado tiene su chunk y
-            # lo pendiente se reanuda — nunca se re-empieza de cero.
+            # === SINGLE AST PARSE — feeds ALL pillars ===
+            # Fast phase (P7): not a single LLM call. The file is left
+            # indexed AST-only and WITHOUT a hash (line 4761: no INTENT means
+            # no hash), so the continuation (--llm-continuation, or any
+            # novus-rag update) sees it as changed and asks for its summary.
+            # If the process dies midway, what was inserted has its chunk and
+            # the pending work resumes — it never starts over from zero.
             extracted = extract_all_chunks(path, content, lang)
             outbound_calls = _frontend_http_calls(path, content) + _php_http_calls(path, content)
             for call in outbound_calls:
@@ -4836,22 +4935,22 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                 if cross_call not in extracted.get("cross_calls", []):
                     extracted.setdefault("cross_calls", []).append(cross_call)
 
-            # P1.1 — alimentar mapa global de symbols para que index_graph_semantically
-            # enriquezca MEMBERS con paths reales. Primero gana (no sobreescribir si
-            # otro archivo ya tiene un símbolo del mismo nombre — colisiones reales
-            # son raras tras la deduplicación por path completo).
+            # P1.1 — feed the global symbols map so index_graph_semantically
+            # can enrich MEMBERS with real paths. First wins (do not overwrite
+            # if another file already has a symbol of the same name — real
+            # collisions are rare after deduplication by full path).
             if symbols_sink is not None:
                 for sname, sline in extracted.get("symbols", {}).items():
                     if sname not in symbols_sink:
                         symbols_sink[sname] = (path, sline)
 
-            # 1. Intent summary (LLM) — omitido para swagger/decorators y en
-            # fase rápida (P7: sin una sola llamada LLM; el fichero queda
-            # indexado AST-only y sin hash, y la continuación le pide el resumen).
+            # 1. Intent summary (LLM) — skipped for swagger/decorators and
+            # in the fast phase (P7: no LLM call at all; the file is left
+            # AST-only without a hash and the continuation asks for the summary).
             summary = None
-            intent_sin_llm = False
+            intent_without_llm = False
             if _FAST_PHASE:
-                intent_sin_llm = True
+                intent_without_llm = True
             elif not is_swagger_decorator(path):
                 global _INTENTS_PEDIDOS, _INTENTS_SIN_LLM
                 if _llm_caido_ahora():
@@ -4861,9 +4960,10 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                 async with intent_semaphore:
                     for attempt_context in [content[:8000], content[:2000], content[:500]]:
                         try:
-                            # El timeout del SDK es por intento: sus reintentos
-                            # pueden multiplicarlo y dejar la fase muda minutos.
-                            # Este limite cubre la llamada completa, reintentos incluidos.
+                            # The SDK timeout is per attempt: its retries can
+                            # multiply it and leave the phase silent for
+                            # minutes. This limit covers the whole call,
+                            # retries included.
                             try:
                                 response = await asyncio.wait_for(llm.complete(
                                     f"Archivo: {path}\nContexto:\n{attempt_context}",
@@ -4875,43 +4975,43 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                                 ), timeout=API_TIMEOUT * (2 if os.getenv("NOVUS_LLM_FALLBACK_MODEL") else 1) + 1)
                             except TimeoutError as exc:
                                 raise llm.LLMUnavailableError(
-                                    f"tiempo total de espera agotado ({API_TIMEOUT:g}s)") from exc
+                                    f"total wait time exhausted ({API_TIMEOUT:g}s)") from exc
                             summary = response.text.strip() or None
                             if summary:
                                 break
                         except llm.LLMUnavailableError as exc:
-                            # Reintentar con contextos mas cortos no arregla un proveedor caido.
-                            intent_sin_llm = True
+                            # Retrying with shorter contexts does not fix a down provider.
+                            intent_without_llm = True
                             _INTENTS_SIN_LLM += 1
                             print(f"    ⚠️ Summary of {path} skipped, no LLM: {exc}")
                             break
                         except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
                             continue
 
-            # Sin INTENT el fichero se indexa igual, pero sin hash: el siguiente
-            # reindex lo ve como cambiado y vuelve a pedir el resumen.
-            stored_hash = "" if intent_sin_llm else file_hash
+            # Without INTENT the file is still indexed, but without a hash:
+            # the next re-index sees it as changed and asks for the summary again.
+            stored_hash = "" if intent_without_llm else file_hash
 
-            # Construir lista de textos a embedear y embeber EN PARALELO via BatchEmbedder.
-            # asyncio.gather agrupa todos los awaits y el BatchEmbedder los empaca
-            # en requests grandes hacia OpenRouter (50 textos por request).
+            # Build the list of texts to embed and embed IN PARALLEL via
+            # BatchEmbedder. asyncio.gather groups all awaits and BatchEmbedder
+            # packs them into large OpenRouter requests (50 texts per request).
             embed_tasks: list[tuple[str, str]] = []  # (text, type)
             if summary:
                 embed_tasks.append((f"INTENT: {summary}", "summary"))
-            _tipo_chunk = extracted.get("tipo_chunk", "code")
+            _chunk_type = extracted.get("tipo_chunk", "code")
             for chunk_obj in extracted["chunks"]:
                 enriched = f"FILE: {path} (Line {chunk_obj['line']})\n{chunk_obj['text']}"
-                # `_split_by_lines` corta por lineas completas a proposito, asi
-                # que una sola linea gigante (codigo generado o minificado) sale
-                # entera y revienta el limite de 8192 tokens del modelo. Se
-                # descarta ESE chunk, con aviso: cortarlo a mitad de instruccion
-                # romperia la garantia de integridad que el indice promete, y
-                # 190k caracteres minificados no valen nada para recuperar.
+                # `_split_by_lines` deliberately cuts at complete lines, so
+                # one giant line (generated or minified code) comes out whole
+                # and blows past the model's 8192-token limit. That chunk is
+                # dropped, with a warning: cutting mid-instruction would break
+                # the index's integrity guarantee, and 190k minified characters
+                # are worth nothing for retrieval.
                 if len(enriched) > _MAX_EMBED_CHARS:
                     print(f"    ⚠️ Chunk of {len(enriched)} chars skipped in {path} "
                           f"(line {chunk_obj['line']}): over the model limit.")
                     continue
-                embed_tasks.append((enriched, _tipo_chunk))
+                embed_tasks.append((enriched, _chunk_type))
             for c in extracted["contracts"]:
                 embed_tasks.append((c, "contract"))
             for d in extracted["deps"]:
@@ -4927,9 +5027,9 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             for cc in extracted.get("cross_calls", []):
                 embed_tasks.append((cc, "cross_call"))  # P1.3
 
-            # Los pilares (contract, deps, db_impact, flows, error_paths,
-            # cross_call) se construyen sin tope de tamano. Un ultimo filtro
-            # aqui cubre a todos de una vez, sin tener que acordarse en cada uno.
+            # The pillars (contract, deps, db_impact, flows, error_paths,
+            # cross_call) are built with no size cap. One final filter here
+            # covers them all at once, without having to remember each one.
             _excedidos = [(t, k) for t, k in embed_tasks if len(t) > _MAX_EMBED_CHARS]
             if _excedidos:
                 for _t, _k in _excedidos:
@@ -4948,59 +5048,60 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
 
             if data_batch:
                 if records_sink is not None:
-                    # Modo bulk insert: el caller hace UN solo table.add() al final
+                    # Bulk insert mode: the caller does ONE table.add() at the end
                     records_sink.extend(data_batch)
                 else:
-                    # Modo smart-patch: delete + insert por archivo
+                    # Smart-patch mode: delete + insert per file
                     table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{path}'")
                     table.add(data_batch)
                 hashes[path] = stored_hash
-            print(f"    ✅ {_Progreso.marcar()}Done: {path} ({len(data_batch)} chunks)")
+            print(f"    ✅ {_Progress.mark()}Done: {path} ({len(data_batch)} chunks)")
         except LLMCaidoError:
-            # No es un error de ESTE fichero: es la corrida entera la que tiene
-            # que pararse. Tragarlo aqui (como cualquier otro error por fichero)
-            # dejaba el cortacircuitos sin efecto.
+            # This is not an error of THIS file: the whole run has to stop.
+            # Swallowing it here (like any other per-file error) left the
+            # circuit breaker with no effect.
             raise
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError, KeyError, IndexError, re.error) as e:
             import traceback
             print(f"    ⚠️ Error in {path}: {e}")
             print(f"    🔍 Traceback: {traceback.format_exc()[-300:]}")
 
-# --- UTILIDADES ---
-# Directorios de dependencias de terceros y de artefactos de build. NUNCA
-# contienen código del proyecto, y hasta V11.9.65 el 99.8% del índice de
-# NOVUS-STACK (194.435 de 194.794 chunks) era `venv/` y `venv_v9/`: el RAG se
-# respondía a sí mismo con docstrings de PIL, httpx y lancedb.
+# --- UTILITIES ---
+# Third-party dependency and build-artifact directories. They NEVER contain
+# project code, and until V11.9.65 99.8% of the NOVUS-STACK index (194,435 of
+# 194,794 chunks) was `venv/` and `venv_v9/`: the RAG answered itself with
+# PIL, httpx and lancedb docstrings.
 #
-# Regla de curado: solo nombres que jamás son fuente propia. Deliberadamente
-# FUERA — `lib`, `env`, `packages`, `bin`, `src`, `app`, `deps`: son nombres que
-# en algún proyecto real SÍ son código, y ocultarlos es peor que indexar ruido.
+# Curation rule: only names that are never first-party source. Deliberately
+# OUT — `lib`, `env`, `packages`, `bin`, `src`, `app`, `deps`: those names ARE
+# code in some real projects, and hiding them is worse than indexing noise.
 
-# DEPENDENCIAS VENDIDAS DENTRO DEL REPO
+# VENDORED DEPENDENCIES INSIDE THE REPO
 #
-# Un proyecto puede llevar una dependencia versionada en su propio arbol, y por
-# contenido es INDISTINGUIBLE de codigo propio: un proyecto Laravel tiene `nova/`, que es
-# laravel/nova, 562 ficheros de PHP real con sus clases y sus metodos.
+# A project may carry a versioned dependency in its own tree, and by content
+# it is INDISTINGUISHABLE from first-party code: a Laravel project has
+# `nova/`, which is laravel/nova, 562 real PHP files with classes and methods.
 #
-# `mix` ya lo excluye del pack leyendo el manifiesto (_novus_es_dependencia_vendida
-# en el .zshrc), pero eso no basta: los dos recorridos de disco —el AUTO-PATCH
-# del sync y TODO `--smart-all`— no tienen pack contra el que acotar, y en
-# `novus-rag update` no hay pack siquiera. Excluirlo solo en `mix` lo devolvia en la
-# pasada siguiente: 362 ficheros en el sync y 367 en el update.
+# `mix` already excludes it from the pack by reading the manifest
+# (_novus_es_dependencia_vendida in .zshrc), but that is not enough: the two
+# disk walks —the sync AUTO-PATCH and every `--smart-all`— have no pack to
+# bound against, and `novus-rag update` has no pack at all. Excluding it only
+# in `mix` brought it back on the next pass: 362 files in sync and 367 in
+# update.
 #
-# Asi que el criterio se calcula en LOS DOS LADOS a partir de la misma fuente,
-# el manifiesto del proyecto, y ninguno necesita saber del otro:
+# So the criterion is computed on BOTH SIDES from the same source, the
+# project manifest, and neither needs to know about the other:
 #   composer.json -> repositories[{"type": "path", "url": "./nova"}]
-#   package.json  -> dependencies con "file:./algo"
-# Si el propio proyecto declara que algo es una dependencia, es una dependencia.
+#   package.json  -> dependencies with "file:./something"
+# If the project itself declares something a dependency, it is a dependency.
 #
-# Solo cuenta el PRIMER segmento de la ruta: en un monorepo los `packages/*`
-# propios pueden declararse como repos path, pero viven bajo `packages/`, que no
-# es lo que el manifiesto nombra.
+# Only the FIRST path segment counts: in a monorepo first-party `packages/*`
+# may be declared as path repos, but they live under `packages/`, which is
+# not what the manifest names.
 @functools.lru_cache(maxsize=8)
-def _dependencias_vendidas(raiz: str = ".") -> frozenset[str]:
-    """Directorios de primer nivel que el manifiesto declara dependencias."""
-    encontrados: set[str] = set()
+def _vendored_dependencies(root: str = ".") -> frozenset[str]:
+    """Top-level directories that the manifest declares as dependencies."""
+    found: set[str] = set()
 
     def _norm(u: object) -> str:
         if not isinstance(u, str):
@@ -5008,7 +5109,7 @@ def _dependencias_vendidas(raiz: str = ".") -> frozenset[str]:
         return u.removeprefix("file:").removeprefix("./").strip("/")
 
     try:
-        with open(os.path.join(raiz, "composer.json"), encoding="utf-8") as fh:
+        with open(os.path.join(root, "composer.json"), encoding="utf-8") as fh:
             comp = json.load(fh)
         repos = comp.get("repositories") or []
         if isinstance(repos, dict):
@@ -5017,55 +5118,55 @@ def _dependencias_vendidas(raiz: str = ".") -> frozenset[str]:
             if (isinstance(r, dict) and r.get("type") == "path"
                     and (u := _norm(r.get("url"))) and "/" not in u
                     and u not in (".", "..")):
-                encontrados.add(u)
+                found.add(u)
     except FileNotFoundError:
-        pass  # sin composer.json: caso normal de cada stack que no es PHP
+        pass  # no composer.json: normal for every non-PHP stack
     except (OSError, ValueError, AttributeError, TypeError) as exc:
-        print(f"⚠️ [index] composer.json ilegible: {exc}", file=sys.stderr)
+        print(f"⚠️ [index] composer.json unreadable: {exc}", file=sys.stderr)
 
     try:
-        with open(os.path.join(raiz, "package.json"), encoding="utf-8") as fh:
+        with open(os.path.join(root, "package.json"), encoding="utf-8") as fh:
             pkg = json.load(fh)
-        for clave in ("dependencies", "devDependencies", "optionalDependencies"):
-            for v in (pkg.get(clave) or {}).values():
+        for key in ("dependencies", "devDependencies", "optionalDependencies"):
+            for v in (pkg.get(key) or {}).values():
                 if (isinstance(v, str) and v.startswith("file:")
                         and (u := _norm(v)) and "/" not in u
                         and u not in (".", "..")):
-                    encontrados.add(u)
+                    found.add(u)
     except FileNotFoundError:
-        pass  # sin package.json: caso normal de cada stack que no es Node
+        pass  # no package.json: normal for every non-Node stack
     except (OSError, ValueError, AttributeError, TypeError) as exc:
-        print(f"⚠️ [index] package.json ilegible: {exc}", file=sys.stderr)
+        print(f"⚠️ [index] package.json unreadable: {exc}", file=sys.stderr)
 
-    return frozenset(encontrados)
+    return frozenset(found)
 
 
 VENDORED_DIRS = {
-    # El backstop de verdad: todo virtualenv tiene uno, se llame como se llame
-    # el directorio que lo contiene.
+    # The real backstop: every virtualenv has one, whatever the containing
+    # directory is called.
     "site-packages", "dist-packages",
     "venv", "virtualenv",
     "node_modules", "bower_components", "jspm_packages",
     "vendored", "third_party", "third-party", "thirdparty", "godeps",
     "__pycache__", ".eggs", ".tox", ".nox",
     "Pods", "Carthage", "DerivedData",
-    # Build output que `ignored_dirs` no cubría: Rust/Maven/Gradle y .NET.
+    # Build output that `ignored_dirs` did not cover: Rust/Maven/Gradle and .NET.
     "target", "obj",
-    # Copias de seguridad (p.ej. pg_basebackup: ficheros binarios numericos sin
-    # extension) que el indexador trataba como codigo y chunkeaba a miles.
+    # Backups (e.g. pg_basebackup: numeric binary files with no extension)
+    # that the indexer treated as code and chunked into the thousands.
     "backups", "backup",
 }
 
-# `venv_v9`, `venv311`, `.venv-old`: el mismo venv con sufijo. Se compara contra
-# el segmento completo, así que un `venv_helpers.py` nuestro no cae aquí.
+# `venv_v9`, `venv311`, `.venv-old`: the same venv with a suffix. Compared
+# against the whole segment, so our own `venv_helpers.py` does not fall here.
 _VENV_DIR_RE = re.compile(r"^\.?(?:venv|virtualenv)[\w.+-]*$", re.IGNORECASE)
 
 
-# Espejo de NOVUS_DOC_SUBDIR_SKIP en .zshrc (la politica de que documentacion
-# entra al RAG). Si no se replicase aqui, `novus-rag update` volveria a meter por
-# la puerta de atras lo que `mix` descarta a proposito: en un monorepo grande eso son
-# los documentos de planificación, planes fechados que se contradicen entre
-# si y que el RAG devolveria con la misma confianza que el spec vigente.
+# Mirror of NOVUS_DOC_SUBDIR_SKIP in .zshrc (the policy on which documentation
+# enters the RAG). If it were not replicated here, `novus-rag update` would
+# bring back through the back door what `mix` deliberately drops: in a large
+# monorepo those are planning documents, dated plans that contradict each
+# other, which the RAG would return as confidently as the current spec.
 _DOC_SUBDIR_SKIP = set(
     (os.environ.get("NOVUS_DOC_SUBDIR_SKIP") or
      "plans plan logs log releases release-notes changelog archive archivo "
@@ -5076,45 +5177,45 @@ _DOC_EXTS_UPDATE = (".md", ".mdx")
 
 
 def _doc_indexable(path: str) -> bool:
-    """False si es documentacion que la politica descarta. Solo aplica a docs:
-    un fichero de codigo dentro de `plans/` se indexa igual."""
+    """False if it is documentation the policy discards. Docs only:
+    a code file inside `plans/` is indexed normally."""
     if not path.lower().endswith(_DOC_EXTS_UPDATE):
         return True
     return not any(part in _DOC_SUBDIR_SKIP for part in path.split(os.sep))
 
 
 def prune_walk_dirs(dirs: list[str]) -> list[str]:
-    """Poda in-place la lista `dirs` de un `os.walk` para no DESCENDER en
-    terceros ni en artefactos. Se usa como `dirs[:] = prune_walk_dirs(dirs)`.
+    """Prunes an `os.walk` `dirs` list in place so we do not DESCEND into
+    third-party code or artifacts. Used as `dirs[:] = prune_walk_dirs(dirs)`.
 
-    No es redundante con `should_ignore`: ese filtra rutas ya encontradas,
-    esto evita recorrerlas. Y es la razon de que el venv entrara al indice —
-    los dos `os.walk` del AUTO-PATCH llevaban su PROPIA lista corta
-    (`node_modules, dist, vendor, var, storage, .git`), distinta entre si y
-    sin venv, asi que el detector bajaba a `site-packages`, encontraba 133.000
-    ficheros .py, los declaraba "sin indexar" y los indexaba. Una sola fuente
-    de verdad para las dos, para que no vuelvan a divergir.
+    Not redundant with `should_ignore`: that filters paths already found,
+    this avoids walking them. It is also why the venv got into the index —
+    the two AUTO-PATCH `os.walk` calls carried their OWN short lists
+    (`node_modules, dist, vendor, var, storage, .git`), different from each
+    other and without venv, so the detector descended into `site-packages`,
+    found 133,000 .py files, declared them "unindexed" and indexed them.
+    One source of truth for both, so they cannot diverge again.
     """
     extra = ('var', 'storage', '.git')
-    vendidas = _dependencias_vendidas()
+    vendored = _vendored_dependencies()
     return [d for d in dirs
             if d not in VENDORED_DIRS
-            and d not in vendidas
+            and d not in vendored
             and d not in extra
             and not _VENV_DIR_RE.match(d)
             and not should_ignore(f"{d}/x.ts")]
 
 
-# NOVUS_MASTER_IA_IGNORE es la lista con la que `mix` construye el pack: la
-# fuente de verdad de que NO entra al RAG. `should_ignore` tenia su propia
-# lista corta, asi que el AUTO-PATCH —que recorre el disco, no el pack— veia
-# esos ficheros "sin indexar" y los metia de vuelta, tratando una exclusion
-# deliberada como si fuera un hueco que reparar. En un monorepo grande eso resucitaba
-# ui/storybook (544 ficheros), los *.stories.* (346), los __tests__ (165) y
-# los generados, que son justo los que reventaron el limite de embeddings.
-# La misma lista que usa el pack (novus_pack.ignore_list: defaults del repo + capas de
-# usuario, workspace y proyecto). Antes solo se leía de NOVUS_MASTER_IA_IGNORE y, sin esa variable,
-# el incremental y el auto-parche indexaban lo que el sync completo excluía.
+# NOVUS_MASTER_IA_IGNORE is the list `mix` uses to build the pack: the source
+# of truth for what does NOT enter the RAG. `should_ignore` had its own short
+# list, so AUTO-PATCH —which walks disk, not the pack— saw those files as
+# "unindexed" and put them back, treating a deliberate exclusion as a gap to
+# repair. In a large monorepo that resurrected ui/storybook (544 files),
+# *.stories.* (346), __tests__ (165) and generated files, exactly the ones
+# that blew the embedding limit. The same list the pack uses
+# (novus_pack.ignore_list: repo defaults + user, workspace and project
+# layers). Previously only NOVUS_MASTER_IA_IGNORE was read, and without that
+# variable the incremental and auto-patch indexed what a full sync excluded.
 import novus_pack as _pack
 
 _MASTER_IGNORE = tuple(_pack.ignore_list(os.getcwd()))
@@ -5124,7 +5225,7 @@ def should_ignore(path):
     for _pat in _MASTER_IGNORE:
         if fnmatch.fnmatch(path, _pat) or fnmatch.fnmatch(path, _pat.lstrip("*/")):
             return True
-        # `**/x/**` tambien debe casar con `x/...` en la raiz del proyecto.
+        # `**/x/**` must also match `x/...` at the project root.
         if _pat.startswith("**/") and fnmatch.fnmatch(path, _pat[3:]):
             return True
     patterns = ["**/vendor/**", "**/node_modules/**", "**/dist/**", "**/var/**", "**/storage/**",
@@ -5136,11 +5237,11 @@ def should_ignore(path):
              ".eslintignore", ".editorconfig", ".clinerules", ".roocoderules",
              "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "LICENSE.md",
              "setupTests.ts", "setupTests.js"]
-    # Extensiones de archivos de test (cubrimos .ts/.tsx/.js/.jsx)
+    # Test-file extensions (covering .ts/.tsx/.js/.jsx)
     ignored_exts = [".spec.ts", ".test.ts", ".spec.tsx", ".test.tsx",
                     ".spec.js", ".test.js", ".spec.jsx", ".test.jsx",
                     ".snap",  # Jest snapshots
-                    ".d.ts",  # TypeScript declaration files (auto-generadas, no aportan)
+                    ".d.ts",  # TypeScript declaration files (auto-generated, no value)
                     ".log", ".lock", ".tsbuildinfo"]
     ignored_filenames = ["jest.config.ts", "jest.config.js", "jest-e2e.json",
                          "jest.setup.ts", "jest.setup.js",
@@ -5153,155 +5254,160 @@ def should_ignore(path):
                          "react-router.config.ts", "remix.config.js",
                          "Dockerfile", "docker-compose.yml", "docker-compose.yaml",
                          "Makefile"]
-    # Directorios cuyo contenido NUNCA aporta al RAG: tests, snapshots, build artifacts,
-    # config dirs del IDE/CI, assets estáticos, output del propio indexador.
+    # Directories whose content NEVER helps the RAG: tests, snapshots, build
+    # artifacts, IDE/CI config dirs, static assets, indexer output.
     ignored_dirs = {
-        # Tests (variantes vistas en proyectos reales)
+        # Tests (variants seen in real projects)
         "test", "tests", "__test__", "__tests__", "__snapshots__",
         "e2e", "spec", "specs", "cypress", "playwright",
         # Build/dist
         "dist", "build", ".next", ".nuxt", "out", "coverage", ".turbo",
         # IDE/CI/config dirs
         ".vscode", ".idea", ".github", ".gitlab", ".husky", ".circleci",
-        # Assets estáticos sin lógica
-        # `assets` NO: en Symfony Encore (un monolito Symfony) `assets/js` es el front entero
-        # (781 componentes Vue). Las imágenes y fuentes no son código y no se indexan igual.
+        # Static assets without logic
+        # NOT `assets`: in Symfony Encore (a Symfony monolith) `assets/js` is
+        # the whole frontend (781 Vue components). Images and fonts are not
+        # code and do not get indexed anyway.
         "public", "static", "images", "img", "fonts",
-        # Generados por herramientas
+        # Tool-generated
         ".flowbite-react", "graphify-out", ".storybook-out", ".cache",
-        # Runtime artifacts (no son código)
+        # Runtime artifacts (not code)
         "logs", "log", "tmp", "temp",
-        # Fixtures (no lógica de negocio)
+        # Fixtures (no business logic)
         "fixtures", "mocks", "__mocks__",
     }
-    # El pack manda (doctrina del detector de huecos): si una capa QUITO un patron
-    # del ignore (`[pack] ignore_remove` en .novus-rag.toml), el indexador no puede
-    # re-ignorar ese dir por su cuenta — el `static/` de una SPA hecha a mano es
-    # codigo fuente, no assets empaquetados.
+    # The pack governs (gap-detector doctrine): if a layer REMOVED a pattern
+    # from the ignore list (`[pack] ignore_remove` in .novus-rag.toml), the
+    # indexer cannot re-ignore that dir on its own — the `static/` of a
+    # hand-built SPA is source code, not packaged assets.
     ignored_dirs -= _pack.get_removed_ignores(os.getcwd())
     if any(fnmatch.fnmatch(path, p) for p in patterns): return True
     parts = path.replace("\\", "/").split("/")
     if any(part in ignored_dirs for part in parts): return True
-    # Terceros/artefactos: por segmento de DIRECTORIO completo (`parts[:-1]`, el
-    # último es el fichero), para que `src/vendored_parser.py` o
-    # `src/venv_helpers.py` —código nuestro— no queden fuera del índice.
+    # Third-party/artifacts: by WHOLE DIRECTORY segment (`parts[:-1]`, the
+    # last one is the file), so `src/vendored_parser.py` or
+    # `src/venv_helpers.py` —our own code— do not fall out of the index.
     if any(part in VENDORED_DIRS or _VENV_DIR_RE.match(part) for part in parts[:-1]): return True
-    # Solo el primer segmento: lo que el manifiesto nombra esta en la raiz.
-    if parts and parts[0] in _dependencias_vendidas(): return True
-    # Cualquier dotdir excepto el cwd actual: .husky, .github, .vscode, .flowbite-react,
-    # .storybook, etc. — son siempre ruido para RAG de código de negocio.
+    # Only the first segment: what the manifest names is at the root.
+    if parts and parts[0] in _vendored_dependencies(): return True
+    # Any dotdir except the current cwd: .husky, .github, .vscode,
+    # .flowbite-react, .storybook, etc. — always noise for business-code RAG.
     if any(part.startswith('.') and part not in ('.', '..') for part in parts): return True
     if os.path.basename(path) in files: return True
     if os.path.basename(path) in ignored_filenames: return True
     return bool(any(path.endswith(ext) for ext in ignored_exts))
 
 def is_swagger_decorator(path):
-    """Archivos swagger/decorator: indexar chunks pero saltar Intent LLM."""
+    """Swagger/decorator files: index chunks but skip the LLM intent."""
     return (
         '/swagger/' in path or path.endswith(('.decorator.ts', '.decorator.js'))
     )
 
-# NOTA: get_structural_chunks fue reemplazado por extract_all_chunks (single-walk AST).
+# NOTE: get_structural_chunks was replaced by extract_all_chunks (single-walk AST).
 
 # =============================================================================
-# PILLAR 5: CONVENTIONS CHUNK — patrones del proyecto consolidados
+# PILLAR 5: CONVENTIONS CHUNK — consolidated project patterns
 # =============================================================================
-# V11.9.77 — reloj por fase. "Tarda 5 minutos" no es accionable: hay seis
-# fases y cada una se arregla distinto. Sin el reparto, cualquier optimizacion
-# es una apuesta — y ya se gasto una ronda cambiando el modelo de sintesis,
-# que resulto ser el 5% del total.
-_FASES: list[tuple[str, float]] = []
+# V11.9.77 — per-phase clock. "It takes 5 minutes" is not actionable: there
+# are six phases and each is fixed differently. Without the breakdown, any
+# optimization is a gamble — and we already spent a round changing the
+# synthesis model, which turned out to be 5% of the total.
+_PHASES: list[tuple[str, float]] = []
 
 
-class _Fase:
-    """Cronometra un tramo del indexado y lo apunta para el resumen final."""
+class _Phase:
+    """Times a segment of indexing and records it for the final summary."""
 
-    def __init__(self, nombre: str):
-        self.nombre = nombre
+    def __init__(self, name: str):
+        self.name = name
 
     def __enter__(self):
         self.t0 = time.perf_counter()
         return self
 
     def __exit__(self, *_):
-        _FASES.append((self.nombre, time.perf_counter() - self.t0))
+        _PHASES.append((self.name, time.perf_counter() - self.t0))
         return False
 
 
-# Fases cuyo fallo NO puede costar la corrida, y por que: los registros se
-# insertan en LanceDB al FINAL, asi que una excepcion en un pilar opcional
-# tira los 58 ficheros ya procesados, el grafo ya resumido y todo el gasto
-# en LLM que eso costo. Medido: un `429 google/gemini-2.5-flash-lite is
-# temporarily rate-limited upstream` en conventions aborto una `novus-rag sync`
-# entera de un proyecto React de prueba con el trabajo hecho. El codigo y el grafo son el nucleo;
-# conventions y reglas de negocio son extras, y el RAG ya sabe decir que no
-# estan (`analyze_feature` avisa cuando falta el chunk `conventions`).
-_PILARES_FALLIDOS: list[tuple[str, str]] = []
+# Phases whose failure MUST NOT cost the whole run, and why: records are
+# inserted into LanceDB at the END, so an exception in an optional pillar
+# throws away the 58 already processed files, the summarized graph and all
+# the LLM spend. Measured: a `429 google/gemini-2.5-flash-lite is temporarily
+# rate-limited upstream` in conventions aborted an entire `novus-rag sync`
+# of a test React project with the work done. Code and graph are the core;
+# conventions and business rules are extras, and the RAG already knows how
+# to say they are missing (`analyze_feature` warns when the `conventions`
+# chunk is absent).
+_FAILED_PILLARS: list[tuple[str, str]] = []
 
 
-class _FaseOpcional(_Fase):
-    """Como `_Fase`, pero se traga la excepcion y la DECLARA.
+class _OptionalPhase(_Phase):
+    """Like `_Phase`, but swallows the exception and DECLARES it.
 
-    Tragarse un error en silencio es el pecado contrario y seria peor: el
-    resumen final dice que pilares no entraron y por que, para que nadie
-    confunda "este proyecto no tiene conventions" con "el proveedor dio 429".
+    Swallowing an error silently is the opposite sin and would be worse:
+    the final summary says which pillars did not make it in and why, so
+    nobody confuses "this project has no conventions" with "the provider
+    returned 429".
     """
 
-    def __exit__(self, _tipo, _exc, _tb):
+    def __exit__(self, _kind, _exc, _table_body):
         super().__exit__()
         if _exc is None:
             return False
-        _motivo = f"{type(_exc).__name__}: {str(_exc)[:160]}"
-        _PILARES_FALLIDOS.append((self.nombre, _motivo))
-        print(f"⚠️  [{self.nombre}] NOT indexed — {_motivo}")
+        _reason = f"{type(_exc).__name__}: {str(_exc)[:160]}"
+        _FAILED_PILLARS.append((self.name, _reason))
+        print(f"⚠️  [{self.name}] NOT indexed — {_reason}")
         print("    The rest of the indexing continues: the code and the graph "
               "are already processed and are inserted anyway.")
         return True
 
 
-def _fields_de_interfaz(texto: str) -> list[str]:
-    """Campos de nivel superior de una interfaz, con el tipo ENTERO.
+def _fields_de_interfaz(text: str) -> list[str]:
+    """Top-level fields of an interface, with the WHOLE type.
 
-    V11.9.85 — antes era una regex por linea
-    (`^\\s{2,}([\\w?]+)\\s*:\\s*([^;\\n]+)`), y un tipo que ocupa varias lineas
-    la desmonta: en
+    V11.9.85 — it used to be a per-line regex
+    (`^\\s{2,}([\\w?]+)\\s*:\\s*([^;\\n]+)`), and a type spanning several
+    lines breaks it: in
 
         tags: Array<{
           name: string;
           updatedAt: string;
         }>;
 
-    capturaba `tags: Array<{` y luego metia `name`, `createdAt` y `updatedAt`
-    como campos sueltos de la interfaz, perdiendo el `}>` y el resto. La firma
-    publicada quedaba mal formada y mentia sobre la forma del tipo.
+    it captured `tags: Array<{` and then added `name`, `createdAt` and
+    `updatedAt` as loose interface fields, losing `}>` and the rest. The
+    published signature was malformed and lied about the type's shape.
 
-    Se lee el cuerpo contando profundidad de `{}`, `<>`, `()` y `[]`, y se
-    corta solo en los separadores de NIVEL 0.
+    The body is read counting depth of `{}`, `<>`, `()` and `[]`, cutting
+    only at LEVEL 0 separators.
     """
-    # V11.9.114 — LOS COMENTARIOS NO SON CAMPOS. Un `/** ... */` de varias
-    # lineas se partia en cada `\n`, y cada trozo con `:` entraba como campo:
+    # V11.9.114 — COMMENTS ARE NOT FIELDS. A multi-line `/** ... */` was
+    # split at every `\n`, and every chunk with `:` came in as a field:
     # `Deporte { tabla: string; select: string; * vive aquí: la manda el
-    # store ...; ligaCol?: string }` (un proyecto Python, api/jornada.ts). Fuera antes de
-    # contar nada; el `//` solo si no va tras `:` o comilla (`http://`).
-    texto = re.sub(r"/\*[\s\S]*?\*/", " ", texto)
-    texto = re.sub(r"(?<![:'\"`])//[^\n]*", " ", texto)
-    _i = texto.find("{")
+    # store ...; ligaCol?: string }` (a Python project, api/jornada.ts).
+    # Strip it before counting; `//` only when not after `:` or a quote
+    # (`http://`).
+    text = re.sub(r"/\*[\s\S]*?\*/", " ", text)
+    text = re.sub(r"(?<![:'\"`])//[^\n]*", " ", text)
+    _i = text.find("{")
     if _i == -1:
         return []
-    # V11.9.90 — EL `>` NO SIEMPRE CIERRA UN GENERICO. Contarlo como cierre
-    # sin mirar si hay un `<` abierto rompia en el `=>` de una función:
+    # V11.9.90 — `>` DOES NOT ALWAYS CLOSE A GENERIC. Counting it as a
+    # close without checking for an open `<` broke on a function's `=>`:
     #
     #     onCreated: (note: Note) => void;
     #
-    # el `(` sube a 1, el `)` baja a 0, y el `>` del `=>` —con profundidad
-    # 0— se tomaba por la llave que cierra la interfaz. El cuerpo se cortaba
-    # ahí y la firma se publicaba como `onCreated: (note: Note) = }`: no es
-    # una firma incompleta, es TypeScript que no compila, y el agente que la
-    # copia escribe un componente roto. Mismo patrón que el `[` de `Tag[]`
-    # (V11.9.84), otro carácter: los genéricos se cuentan aparte, un `>`
-    # cierra solo si hay un `<` esperándolo, y el de una flecha nunca.
-    def _recorrer(_txt: str):
-        """(caracter, profundidad_total) respetando flechas y comparaciones."""
+    # `(` raises to 1, `)` lowers to 0, and the `>` of `=>` —at depth 0—
+    # was taken as the brace closing the interface. The body was cut there
+    # and the signature published as `onCreated: (note: Note) = }`: not an
+    # incomplete signature, but TypeScript that does not compile, and the
+    # agent copying it writes a broken component. Same pattern as the `[`
+    # of `Tag[]` (V11.9.84), another character: generics are counted
+    # separately, a `>` closes only if a `<` is waiting, and an arrow's
+    # never does.
+    def _traverse(_txt: str):
+        """(character, total_depth) respecting arrows and comparisons."""
         _prof, _gen, _prev = 0, 0, ""
         for _c in _txt:
             if _c in "{([":
@@ -5310,58 +5416,58 @@ def _fields_de_interfaz(texto: str) -> list[str]:
                 _gen += 1
             elif _c in ")]}":
                 _prof -= 1
-            # `=>` es una flecha; `>` sin `<` pendiente es comparación.
+            # `=>` is an arrow; `>` without a pending `<` is a comparison.
             elif _c == ">" and _prev != "=" and _gen > 0:
                 _gen -= 1
             yield _c, _prof + _gen, _prof
             _prev = _c
 
-    cuerpo = []
-    for _c, _total, _prof_llaves in _recorrer(texto[_i + 1:]):
-        if _c == "}" and _prof_llaves < 0:   # la llave que cierra la interfaz
+    body = []
+    for _c, _total, _depth_keys in _traverse(text[_i + 1:]):
+        if _c == "}" and _depth_keys < 0:   # the brace closing the interface
             break
-        cuerpo.append(_c)
-    campos, actual = [], []
-    for _c, prof, _ in _recorrer("".join(cuerpo)):
+        body.append(_c)
+    fields, current = [], []
+    for _c, prof, _ in _traverse("".join(body)):
         if prof == 0 and _c in ";\n":
-            _t = " ".join("".join(actual).split())
+            _t = " ".join("".join(current).split())
             if _t and ":" in _t:
-                campos.append(_t)
-            actual = []
+                fields.append(_t)
+            current = []
             continue
-        actual.append(_c)
-    _t = " ".join("".join(actual).split())
+        current.append(_c)
+    _t = " ".join("".join(current).split())
     if _t and ":" in _t:
-        campos.append(_t)
-    return campos
+        fields.append(_t)
+    return fields
 
 
-def _ficheros_del_disco(limite: int = 400) -> list[tuple[str, str]]:
-    """[(ruta, contenido)] del codigo del cwd, como respaldo del pack."""
-    salida: list[tuple[str, str]] = []
+def _files_from_disk(limit: int = 400) -> list[tuple[str, str]]:
+    """[(path, content)] of the cwd's code, as a fallback for the pack."""
+    output: list[tuple[str, str]] = []
     _EXTS = (".ts", ".tsx", ".js", ".jsx", ".py", ".php")
-    for _dp, _dn, _fn in os.walk("."):
-        _dn[:] = prune_walk_dirs(_dn)
+    for _depth, _domain_name, _fn in os.walk("."):
+        _domain_name[:] = prune_walk_dirs(_domain_name)
         for _f in _fn:
             if not _f.endswith(_EXTS):
                 continue
-            _p = os.path.relpath(os.path.join(_dp, _f), ".")
+            _p = os.path.relpath(os.path.join(_depth, _f), ".")
             if should_ignore(_p):
                 continue
             try:
                 with open(_p, "r", encoding="utf-8", errors="ignore") as _fh:
-                    salida.append((_p, _fh.read()))
+                    output.append((_p, _fh.read()))
             except OSError:
                 continue
-            if len(salida) >= limite:
-                return salida
-    return salida
+            if len(output) >= limit:
+                return output
+    return output
 
 
-# P10-C — los tests se excluyen del pack (`should_ignore`), así que el catálogo
-# decía "sin tests" aunque el proyecto tuviera Jest y e2e specs. La evidencia se
-# toma de los tests HERMANOS de los ficheros indexados y se escribe en el chunk,
-# sin depender de que un modelo de síntesis recuerde el campo.
+# P10-C — tests are excluded from the pack (`should_ignore`), so the catalogue
+# said "no tests" even when the project had Jest and e2e specs. Evidence is
+# taken from the SIBLING tests of indexed files and written into the chunk,
+# without relying on a synthesis model remembering the field.
 _TEST_FRAMEWORKS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Jest", re.compile(r"\bjest\b|@jest/globals|jest-e2e", re.IGNORECASE)),
     ("Vitest", re.compile(r"\bvitest\b", re.IGNORECASE)),
@@ -5375,60 +5481,60 @@ _TEST_SCAN_LIMIT = 80
 _TEST_READ_LIMIT = 20_000
 
 
-def _convenciones_de_tests(file_matches, limite: int = _TEST_EVIDENCE_LIMIT):
-    """Devuelve (línea TESTS, muestras) de tests hermanos de ficheros indexados.
+def _convenciones_de_tests(file_matches, limit: int = _TEST_EVIDENCE_LIMIT):
+    """Returns (TESTS line, samples) from sibling tests of indexed files.
 
-    `muestras` tiene la forma (ruta, contenido) para entrar en el sampler del
-    prompt. Todo acotado: a lo sumo `limite` evidencias y lecturas parciales.
+    `samples` has the form (path, content) to feed the prompt sampler. All
+    bounded: at most `limit` pieces of evidence and partial reads.
     """
-    evidencia: list[tuple[str, str]] = []
-    vistos: set[str] = set()
+    evidence: list[tuple[str, str]] = []
+    seen: set[str] = set()
     frameworks: set[str] = set()
-    integracion = False
-    for src, _contenido in file_matches[:_TEST_SCAN_LIMIT]:
-        for tp in _tests_hermanos(src):
-            if len(evidencia) >= limite:
+    integration = False
+    for src, _file_content in file_matches[:_TEST_SCAN_LIMIT]:
+        for tp in _sibling_tests(src):
+            if len(evidence) >= limit:
                 break
-            if tp in vistos:
+            if tp in seen:
                 continue
             try:
                 with open(tp, encoding="utf-8", errors="ignore") as fh:
                     txt = fh.read(_TEST_READ_LIMIT)
             except OSError:
                 continue
-            vistos.add(tp)
-            evidencia.append((tp, txt))
-            for nombre, patron in _TEST_FRAMEWORKS:
-                if patron.search(txt):
-                    frameworks.add(nombre)
+            seen.add(tp)
+            evidence.append((tp, txt))
+            for name, pattern in _TEST_FRAMEWORKS:
+                if pattern.search(txt):
+                    frameworks.add(name)
             if _TEST_INTEGRATION_RE.search(tp + " " + txt):
-                integracion = True
-        if len(evidencia) >= limite:
+                integration = True
+        if len(evidence) >= limit:
             break
-    if not evidencia:
+    if not evidence:
         return "", []
-    partes = sorted(frameworks) or ["tests sin framework declarado"]
-    if integracion:
-        partes.append("pruebas de integración")
-    rutas = ", ".join(p for p, _ in evidencia)
-    linea = ("TESTS: " + ", ".join(partes)
-             + " — evidencia en ficheros indexados: " + rutas)
-    return linea, evidencia
+    segments = sorted(frameworks) or ["tests sin framework declarado"]
+    if integration:
+        segments.append("pruebas de integración")
+    routes = ", ".join(p for p, _ in evidence)
+    src_line = ("TESTS: " + ", ".join(segments)
+             + " — evidencia en ficheros indexados: " + routes)
+    return src_line, evidence
 
 
-def _poner_linea_tests(texto: str, linea: str) -> str:
-    """Sustituye el campo TESTS del modelo por la evidencia verificada."""
-    fuera, reemplazada = [], False
-    for _linea in texto.split("\n"):
-        if re.match(r"^TESTS:", _linea):
-            if not reemplazada:
-                fuera.append(linea)
-                reemplazada = True
+def _poner_linea_tests(text: str, src_line: str) -> str:
+    """Replaces the model's TESTS field with the verified evidence."""
+    outside, replaced = [], False
+    for _src_line in text.split("\n"):
+        if re.match(r"^TESTS:", _src_line):
+            if not replaced:
+                outside.append(src_line)
+                replaced = True
             continue
-        fuera.append(_linea)
-    if not reemplazada:
-        fuera.append(linea)
-    return "\n".join(fuera)
+        outside.append(_src_line)
+    if not replaced:
+        outside.append(src_line)
+    return "\n".join(outside)
 
 
 _ES_PALABRAS = {
@@ -5442,13 +5548,13 @@ _ES_PALABRAS = {
     "enviar", "listar", "actualizar", "calcular", "validar", "mostrar",
     "ocultar", "limpiar", "cargar", "abrir", "cerrar", "agregar",
     "quitar", "contar", "ordenar", "filtrar", "traer", "devolver",
-    # V11.9.102 — LAS 60 DE ARRIBA ERAN VOCABULARIO DE NEGOCIO, Y EL CODIGO
-    # DE INFRAESTRUCTURA NO HABLA DE FACTURAS. Medido en NOVUS-STACK: el
-    # chunk decia `IDIOMA_FUNCIONES: inglés — _huella_build, _mcp_log` —
-    # corregido POR ESTE codigo desde `español`, citando `huella`, que es
-    # castellano. El corrector que existe para que un campo no contradiga a
-    # sus ejemplos acabo firmando uno que los contradice.
-    # Criterio para entrar aqui: palabra castellana sin homografo ingles.
+    # V11.9.102 — THE 60 ABOVE WERE BUSINESS VOCABULARY, AND INFRASTRUCTURE
+    # CODE DOES NOT TALK ABOUT INVOICES. Measured in NOVUS-STACK: the chunk
+    # said `IDIOMA_FUNCIONES: inglés — _huella_build, _mcp_log` — corrected BY
+    # THIS CODE from `español`, citing `huella`, which is Spanish. The
+    # corrector that exists so a field does not contradict its examples
+    # ended up signing one that does.
+    # Criterion to be in here: a Spanish word with no English homograph.
     "huella", "rama", "sello", "sellar", "resellar", "purgar", "corrida",
     "firma", "diferencia", "reindexar",
     "empezar", "salida", "entrada", "prueba", "intento", "motivo",
@@ -5457,44 +5563,44 @@ _ES_PALABRAS = {
     "tope", "recorte", "ronda", "fallo", "ficheros", "fichero",
     "vacio", "lleno", "ancho", "largo", "corto", "nivel", "paso",
     "rutas", "ruta", "tabla", "linea", "palabra", "numero", "cadena",
-    # V11.9.199 — vocabulario de audio/música que cita SonarAutomation y no
-    # estaba: `fuentes`/`propias` no se reconocían y el veredicto castellano
-    # se pisaba a inglés sin ninguna prueba.
+    # V11.9.199 — audio/music vocabulary cited by SonarAutomation and
+    # missing: `fuentes`/`propias` were not recognized and the Spanish
+    # verdict was overwritten to English without any evidence.
     "fuente", "propio", "propia", "lista", "pista", "cancion", "genero",
     "artista", "tema", "sonido", "mezcla", "portada", "historial",
     "rendimiento", "nicho", "banda", "nota", "tono", "volumen",
 }
-# Sufijos que no existen en ingles. `-ado`/`-ido` quedan fuera a proposito:
-# chocan con `upload`, `valid`, `grid`.
+# Suffixes that do not exist in English. `-ado`/`-ido` are deliberately
+# left out: they collide with `upload`, `valid`, `grid`.
 _ES_SUFIJOS = ("cion", "sion", "dad", "tad", "eza", "miento", "aje",
                "anza", "ncia")
 
-def _tiene_marca_castellana(ident: str) -> bool:
-    """¿Este identificador tiene alguna marca real de castellano?"""
+def _has_spanish_marker(ident: str) -> bool:
+    """Does this identifier have any real Spanish marker?"""
     if any(c in ident for c in "ñÑáéíóúÁÉÍÓÚ"):
         return True
-    # camelCase / snake_case / kebab-case → piezas sueltas, sin tildes.
-    piezas = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2",
+    # camelCase / snake_case / kebab-case -> loose pieces, no accents.
+    pieces = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2",
                                           ident).lower())
-    for t in piezas:
+    for t in pieces:
         if t in _ES_PALABRAS:
             return True
-        # Plural: la lista guarda singulares. `_fields_rellenos` se
-        # escapaba por eso, teniendo `campo` y `relleno` dentro. Vale para
-        # castellano y para ingles por igual, asi que no abre la puerta a
-        # falsos positivos que el singular no abriera ya.
+        # Plural: the list stores singulars. `_fields_rellenos` escaped
+        # for that reason, with `campo` and `relleno` inside. It works for
+        # Spanish and English alike, so it does not open the door to false
+        # positives that the singular did not already open.
         if t.endswith("s") and t[:-1] in _ES_PALABRAS:
             return True
         if len(t) >= 6 and t.endswith(_ES_SUFIJOS):
             return True
     return False
 
-# Palabras que sí son inglesas por sí solas. El corrector de abajo solo pisa
-# un veredicto "español" cuando TODOS los ejemplos son ingleses: que no se
-# reconozca una palabra castellana no prueba que sea inglesa. Medido en
+# Words that ARE English on their own. The corrector below only overrides
+# a "Spanish" verdict when ALL examples are English: a Spanish word not
+# being recognized does not prove it is English. Measured in
 # SonarAutomation: `IDIOMA_VARIABLES: español — fuentes, propias,
-# estimatedDurationMs` se corregía a "inglés", y el código es castellano.
-_EN_PALABRAS = {
+# estimatedDurationMs` was corrected to "English", and the code is Spanish.
+_EN_WORDS = {
     "the", "and", "with", "from", "for", "get", "set", "load", "save",
     "update", "create", "delete", "find", "list", "user", "users", "file",
     "files", "data", "value", "values", "name", "names", "id", "ids",
@@ -5513,68 +5619,68 @@ _EN_PALABRAS = {
 }
 
 
-def _tiene_marca_inglesa(ident: str) -> bool:
-    """¿Este identificador tiene alguna palabra que solo sea inglesa?"""
-    piezas = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2",
+def _has_english_marker(ident: str) -> bool:
+    """Does this identifier have any word that is English-only?"""
+    pieces = re.findall(r"[a-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2",
                                           ident or "").lower())
-    return any(t in _EN_PALABRAS for t in piezas)
+    return any(t in _EN_WORDS for t in pieces)
 
 
 def _coherencia_idioma(txt: str) -> str:
-    """Un campo IDIOMA_* no puede decir castellano y citar solo inglés."""
-    fuera, corregidos = [], []
+    """An IDIOMA_* field cannot say Spanish and cite only English."""
+    outside, corrected = [], []
     for _l in txt.split("\n"):
         _m = re.match(r"^(IDIOMA_[A-Z_]*):(.*)$", _l)
         if not _m:
-            fuera.append(_l)
+            outside.append(_l)
             continue
-        cabeza, cuerpo = _m.group(1), _m.group(2)
-        if not re.search(r"\b(español|castellano|mixto)\b", cuerpo, re.IGNORECASE):
-            fuera.append(_l)
+        head, body = _m.group(1), _m.group(2)
+        if not re.search(r"\b(español|castellano|mixto)\b", body, re.IGNORECASE):
+            outside.append(_l)
             continue
-        ejemplos = [e.strip("`") for e in re.findall(r"`[^`]+`", cuerpo)]
-        # Sin ejemplos no hay nada que cotejar: se respeta el veredicto.
-        # Solo se pisa el veredicto con evidencia positiva de inglés en
-        # TODOS los ejemplos; que falte una palabra castellana de la
-        # lista no convierte el identificador en inglés.
-        if (ejemplos and not any(_tiene_marca_castellana(e) for e in ejemplos)
-                and all(_tiene_marca_inglesa(e) for e in ejemplos)):
-            cuerpo = re.sub(r"\b(español|castellano|mixto)\b", "inglés",
-                            cuerpo, count=1, flags=re.IGNORECASE)
-            # V11.9.102 — EL AVISO IBA SOLO A CONSOLA, Y EL CHUNK SE LEE
-            # MESES DESPUES. Quien lo lea tiene derecho a saber que este
-            # veredicto no lo dijo el modelo: lo impuso el codigo, y con
-            # que base. Si la base es pobre —el detector no conoce la
-            # palabra— el lector lo ve en vez de creerse un `inglés` seco.
-            cuerpo += (" [veredicto impuesto en código: ningún ejemplo "
+        examples = [e.strip("`") for e in re.findall(r"`[^`]+`", body)]
+        # Without examples there is nothing to cross-check: the verdict stands.
+        # It is only overridden with positive English evidence in ALL examples;
+        # a Spanish word missing from the list does not make the identifier English.
+        # list does not make the identifier English.
+        if (examples and not any(_has_spanish_marker(e) for e in examples)
+                and all(_has_english_marker(e) for e in examples)):
+            body = re.sub(r"\b(español|castellano|mixto)\b", "inglés",
+                            body, count=1, flags=re.IGNORECASE)
+            # V11.9.102 — THE WARNING WENT ONLY TO THE CONSOLE, AND THE CHUNK IS READ
+            # MONTHS LATER. Whoever reads it deserves to know that this verdict was not
+            # said by the model: code imposed it, and on what basis. If the basis is
+            # weak —the detector does not know the word— the reader sees that instead
+            # of believing a bare `inglés`.
+            body += (" [veredicto impuesto en código: ningún ejemplo "
                        "citado tiene marca de castellano]")
-            corregidos.append(cabeza)
-        fuera.append(cabeza + ":" + cuerpo)
-    if corregidos:
+            corrected.append(head)
+        outside.append(head + ":" + body)
+    if corrected:
         print(f"    🔧 [Conventions] language verdict corrected to "
               f"'English' (examples without a single Spanish marker): "
-              f"{', '.join(corregidos)}")
-    return "\n".join(fuera)
+              f"{', '.join(corrected)}")
+    return "\n".join(outside)
 
 
 async def index_conventions(project_name, branch, table, file_matches, stack="generic",
                             records_sink: list | None = None):
-    """Genera un único vector CONVENTIONS por proyecto con los patrones observados.
+    """Generates a single CONVENTIONS vector per project with observed patterns.
 
-    Si records_sink es no-None, agrega el record allí en vez de hacer table.add().
+    If records_sink is not None, append the record there instead of table.add().
     """
-    # Respaldo de disco. `file_matches` viene del pack de repomix, y si el pack
-    # no esta o salio vacio esto se rendia en silencio — una de las dos formas
-    # en que un proyecto se quedaba sin conventions para siempre. El fichero
-    # esta en el disco de todas formas: no hay motivo para no mirarlo. Ademas
-    # hace que `--conventions-only` repare sin depender de un `mix` previo.
+    # Disk fallback. `file_matches` comes from the repomix pack, and if the pack
+    # was missing or empty this silently gave up — one of the two ways a
+    # project ended up without conventions forever. The file is on disk anyway:
+    # no reason not to look. It also lets `--conventions-only` repair without
+    # depending on a previous `mix`.
     if not file_matches:
         print("    ⚠️ [Conventions] the repomix pack was empty — "
               "reading from disk.")
-        file_matches = _ficheros_del_disco()
+        file_matches = _files_from_disk()
         print(f"    📂 [Conventions] {len(file_matches)} files from disk.")
 
-    # Extensiones representativas según el stack
+    # Representative extensions per stack
     stack_exts = STACK_CONVENTIONS_FILES.get(stack, STACK_CONVENTIONS_FILES["generic"])
     candidates = [
         (p, c) for p, c in file_matches
@@ -5582,23 +5688,23 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         and not should_ignore(p)
     ]
 
-    # Sampler estratificado: garantiza diversidad de capas para que el LLM
+    # Stratified sampler: guarantees layer diversity so the LLM can judge
     # pueda juzgar ARQUITECTURA_CAPAS, MANEJO_ERRORES, INYECCION, INTERFACES,
-    # SHARED. Si solo entran controllers y DTOs, el prompt devuelve "No se
-    # puede determinar" en 5 de los 13 campos.
-    # Buckets por sufijo (priorizando los que tienen lógica real).
-    # V11.9.77 — EL MUESTREADOR CONOCE EL STACK. Los buckets eran los de
-    # NestJS (`.service.`, `.repository.`, `.controller.`), asi que en un
-    # proyecto React TODO caia en `other`, cuya cuota es 0, y el relleno
-    # greedy se llevaba lo primero del recorrido. Medido en un proyecto React de prueba (stack
-    # react, 54 ficheros): la muestra salio entera del servidor y las
-    # conventions generadas decian "No hay componentes de UI en los archivos
-    # proporcionados", "No se observa manejo de estado", "No se observa
-    # fetching" — en un proyecto React. Cuatro de trece campos vacios por
-    # muestrear mal, no por falta de codigo. Y es justo lo que el agente
-    # necesita para no inventarse el naming de un componente nuevo.
-    _ES_FRONT = stack in ("react", "nextjs", "angular")
-    if _ES_FRONT:
+    # SHARED. If only controllers and DTOs come in, the prompt returns "No se
+    # puede determinar" in 5 of the 13 fields.
+    # Buckets by suffix (prioritizing those with real logic).
+    # V11.9.77 — THE SAMPLER KNOWS THE STACK. The buckets were NestJS's
+    # (`.service.`, `.repository.`, `.controller.`), so in a React project
+    # EVERYTHING fell into `other`, whose quota is 0, and the greedy filler
+    # took whatever came first. Measured in a test React project (stack react,
+    # 54 files): the sample came entirely from the server and the generated
+    # conventions said "No hay componentes de UI en los archivos proporcionados",
+    # "No se observa manejo de estado", "No se observa fetching" — in a React
+    # project. Four of thirteen fields empty due to bad sampling, not missing
+    # code. And it is exactly what the agent needs to avoid inventing the
+    # naming of a new component.
+    _IS_FRONTEND = stack in ("react", "nextjs", "angular")
+    if _IS_FRONTEND:
         buckets = {"component": [], "hook": [], "api": [], "page": [],
                    "util": [], "type": [], "server": [], "other": []}
         for p, c in candidates:
@@ -5622,8 +5728,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 buckets["server"].append((p, c))
             else:
                 buckets["other"].append((p, c))
-        # Un fullstack como un proyecto React de prueba necesita las DOS caras: sin `server` las
-        # conventions del repo y de las rutas se pierden.
+        # A fullstack like a test React project needs BOTH sides: without `server`
+        # the repo's and routes' conventions are lost.
         quota = {"component": 3, "hook": 1, "api": 1, "page": 1,
                  "util": 1, "type": 1, "server": 2, "other": 0}
     else:
@@ -5647,15 +5753,15 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 buckets["interface"].append((p, c))
             else:
                 buckets["other"].append((p, c))
-        # Cuota objetivo (suma = 10). Si un bucket está vacío, su cuota se
-        # redistribuye via segundo pase greedy al final.
+        # Target quota (sum = 10). If a bucket is empty, its quota is redistributed
+        # via a second greedy pass at the end.
         quota = {"service": 3, "repository": 2, "controller": 2,
                  "module": 1, "dto": 1, "interface": 1, "other": 0}
     sample_files: list = []
     for name, q in quota.items():
         sample_files.extend(buckets[name][:q])
 
-    # Rellenar hasta 10 con lo que sobre (greedy en orden de prioridad)
+    # Fill up to 10 with the leftovers (greedy in priority order)
     if len(sample_files) < 10:
         seen = {p for p, _ in sample_files}
         for name in list(quota) + ["other"]:
@@ -5668,67 +5774,67 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             if len(sample_files) >= 10:
                 break
 
-    # Fallback: si no hay archivos con las extensiones del stack, tomar cualquier archivo
+    # Fallback: if no files have the stack's extensions, take any file
     if not sample_files:
         sample_files = [(p, c) for p, c in file_matches if not should_ignore(p)][:10]
 
     if not sample_files:
-        # V11.9.77 — esto era un `return` MUDO. El indexado terminaba con
-        # exito aparente y el proyecto se quedaba sin conventions para
-        # siempre, sin una sola linea que lo dijera: `un proyecto React de prueba` tenia 0 chunks
-        # `conventions` cuando el resto de proyectos tienen 1-4, y solo se
-        # descubrio preguntandole al indice a mano. Un hueco que no se anuncia
-        # no se arregla nunca.
+        # V11.9.77 — this used to be a SILENT `return`. Indexing ended with apparent
+        # success and the project stayed without conventions forever, without a
+        # single line saying so: a test React project had 0 `conventions` chunks
+        # while other projects have 1-4, and it was only discovered by querying the
+        # index by hand. A gap that is not announced never gets fixed.
+        # never gets fixed.
         print(f"    ❌ [Conventions] NOT GENERATED: not a single file "
               f"to sample (stack={stack}, extensions="
               f"{STACK_CONVENTIONS_FILES.get(stack, [])}, "
               f"files in the pack={len(file_matches)}).")
         print("       The project has NO indexed conventions and the RAG "
               "will say so in every answer. Check the repomix pack.")
-        _CONVENTIONS_FALLO.append("sin ficheros muestreables")
+        _CONVENTIONS_FAILURE.append("sin ficheros muestreables")
         return
 
-    # P10-C — los specs no están en el pack, así que se buscan entre los tests
-    # hermanos de los ficheros indexados. Reservan hueco dentro del tope de 10.
-    _tests_linea, _tests_muestras = _convenciones_de_tests(file_matches)
-    _n_tests = min(len(_tests_muestras), 2)
-    _muestra = sample_files[:10 - _n_tests] + _tests_muestras[:_n_tests]
+    # P10-C — specs are not in the pack, so they are looked for among the sibling
+    # tests of indexed files. They reserve a slot within the cap of 10.
+    _test_line, _test_samples = _convenciones_de_tests(file_matches)
+    _n_tests = min(len(_test_samples), 2)
+    _sample = sample_files[:10 - _n_tests] + _test_samples[:_n_tests]
 
-    # 3500 chars/archivo (no 2000): el cuerpo de los métodos donde se arman las
-    # queries suele estar más abajo del constructor/imports. Sin ese cuerpo el
-    # LLM no puede juzgar ARQUITECTURA_CAPAS (¿queries en service o repository?).
+    # 3500 chars/file (not 2000): method bodies where queries are built are usually
+    # further down than the constructor/imports. Without that body the LLM cannot
+    # judge ARQUITECTURA_CAPAS (queries in service or repository?).
     sample_text = "\n\n---\n\n".join(
-        f"// {p}\n{c[:3500]}" for p, c in _muestra
+        f"// {p}\n{c[:3500]}" for p, c in _sample
     )
 
-    # V11.9.77 — REGLA DE BREVEDAD. El prompt pide "con ejemplo" en singular
-    # pero no limita cuantos, y con codigo de UI el modelo ENUMERA: medido
-    # sobre un proyecto React de prueba (react, 54 ficheros) devolvio 8.779 chars de los que todo
-    # era `IDIOMA_VARIABLES` con ~100 identificadores, cortado a mitad de
-    # nombre, y los otros DOCE campos no llegaron a escribirse. Un chunk de
-    # conventions con un solo campo no sirve para nada, y ademas parece
-    # valido: tiene su cabecera y su formato.
-    _BREVEDAD = (
+    # V11.9.77 — BREVITY RULE. The prompt asks for "con ejemplo" in the singular
+    # but does not limit how many, and with UI code the model ENUMERATES: measured
+    # on a test React project (react, 54 files) it returned 8,779 chars, all of
+    # which was `IDIOMA_VARIABLES` with ~100 identifiers, cut mid-name, and the
+    # other TWELVE fields never got written. A conventions chunk with a single
+    # field is useless, and it even looks valid: it has its header and format.
+    # valid: it has its header and format.
+    _BREVITY = (
         "\n\nREGLAS DE SALIDA (obligatorias):\n"
         "- UNA sola linea por campo.\n"
         "- MAXIMO 3 ejemplos por campo. Nunca enumeres mas de 3 identificadores.\n"
-        # V11.9.97 — EL RECUENTO ES UN DATO, no un adorno. El tope de 3 lo
-        # imponia `_recortar`, que al cortar dejaba "… (+58 más)" — y eso le
-        # dice al lector si el patron es general o anecdotico. Cuando el
-        # modelo empezo a obedecer el tope por si mismo, dejo de haber nada
-        # que cortar y el recuento desaparecio sin que nadie lo declarase:
-        # un recorte silencioso, justo lo que el invariante prohibe en los
-        # demas bloques. Si hay mas, que lo diga el.
+        # V11.9.97 — THE COUNT IS A FACT, not decoration. The cap of 3 was enforced
+        # by `_trim`, which left "… (+58 más)" when cutting — and that tells the reader
+        # whether the pattern is general or anecdotal. When the model started obeying
+        # the cap on its own, there was nothing left to cut and the count disappeared
+        # without anybody declaring it: a silent truncation, exactly what the
+        # invariant forbids in the other blocks. If there is more, let it say so.
+        # other blocks. If there is more, let it say so.
         "- Si hay MAS de 3, lista 3 y cierra el campo con ' … (+N más)', "
         "donde N es cuantos mas hay (aproximado si no puedes contarlos). "
         "Sin ese recuento no se sabe si el patron es general o una anecdota.\n"
-        # V11.9.90 — un 'No se puede determinar' a secas junta dos cosas que
-        # no son la misma: "el proyecto no usa esto" y "no esta en los
-        # ficheros que te he dado". El agente que lee `RUTAS: No se puede
-        # determinar` en un proyecto que SI tiene router (un proyecto React de prueba tiene
-        # notes.routes.ts) concluye lo primero. La version de dos builds
-        # atras decia 'sin router — No se observa configuracion de rutas', y
-        # eso si es utilizable: dice que se busco y que no aparecio.
+        # V11.9.90 — a bare "No se puede determinar" lumps together two different
+        # things: "the project does not use this" and "it is not in the files I gave
+        # you". An agent reading `RUTAS: No se puede determinar` in a project that
+        # DOES have a router (a test React project has notes.routes.ts) concludes the
+        # first. The version two builds back said 'sin router — No se observa
+        # configuracion de rutas', and that IS usable: it says we looked and did not
+        # find it.
         "- Responde TODOS los campos del formato. Si un campo no se puede "
         "determinar, escribe 'No se puede determinar — <por qué>' con el "
         "motivo en 6 palabras ('no hay router en los ficheros muestreados', "
@@ -5738,23 +5844,23 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         "- Si te quedas sin espacio, prioriza COMPLETAR todos los campos por "
         "encima de dar mas ejemplos."
     )
-    # V11.9.99 — EL CAMPO IDIOMA_* CONTABA LOS TEXTOS DE INTERFAZ. Medido a
-    # mano sobre un proyecto react: 13.110 identificadores analizados, CERO en
-    # castellano, comentarios en ingles — y el chunk decia
+    # V11.9.99 — THE IDIOMA_* FIELD COUNTED UI TEXT. Measured by hand on a React
+    # project: 13,110 identifiers analyzed, ZERO Spanish, comments in English —
+    # and the chunk said `IDIOMA_VARIABLES: mixto`. Worse: its three examples
     # `IDIOMA_VARIABLES: mixto`. Peor: sus tres ejemplos (`colorClasses`,
-    # `selectedColor`, `onChange`) son los tres ingleses, o sea que el campo
-    # contradecia su propio veredicto y el agente se lo creia igual.
-    # Dos causas, las dos aqui:
-    #   1. el modelo leia el texto de usuario (JSX, toasts, title/message)
-    #      como si fuese nombre de identificador. Solo DOS de los catorce
-    #      prompts de stack (nestjs y laravel) avisaban de eso; los de react,
-    #      next, remix y los demas decian "con ejemplo" a secas.
-    #   2. los cognados. Un primer detector propio marco 696 casos; eran
-    #      `error`, `color`, `modal`, `total` — se escriben igual en los dos
-    #      idiomas. Sin ellos quedaban 82, todos JSX.
-    # Va en el prompt COMUN, no en cada stack, porque el fallo era justamente
-    # que la mitad de los stacks no lo llevaba.
-    _IDIOMA = (
+    # `selectedColor`, `onChange`) are all English, so the field contradicted its
+    # own verdict and the agent believed it anyway.
+    # Two causes, both here:
+    #   1. the model read user-facing text (JSX, toasts, title/message) as if it
+    #      were an identifier name. Only TWO of the fourteen stack prompts
+    #      (nestjs and laravel) warned about that; react, next, remix and the
+    #      rest just said "con ejemplo".
+    #   2. cognates. An early detector of ours flagged 696 cases; they were
+    #      `error`, `color`, `modal`, `total` — spelled the same in both languages.
+    #      Without them 82 remained, all JSX.
+    # It goes in the COMMON prompt, not per stack, because the failure was
+    # precisely that half the stacks did not carry it.
+    _LANGUAGE_PROMPT = (
         "\n\nQUÉ CUENTA COMO IDIOMA (campos IDIOMA_*), obligatorio:\n"
         "- CUENTA el NOMBRE de los identificadores (variables, funciones, "
         "métodos, clases, props, hooks), los nombres de fichero y los "
@@ -5781,27 +5887,27 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     )
     _plantilla = STACK_CONVENTIONS_PROMPTS.get(
         stack, STACK_CONVENTIONS_PROMPTS["generic"])
-    conventions_prompt = _plantilla + _IDIOMA + _BREVEDAD + _language_indexed("conventions")
+    conventions_prompt = _plantilla + _LANGUAGE_PROMPT + _BREVITY + _language_indexed("conventions")
     print(f"📐 [Conventions] Extracting the project's patterns ({stack.upper()})...")
 
-    async def _pedir(tope: int, extra: str = "") -> tuple[str, str]:
-        # V11.9.94 — REINTENTO ANTE UN 429 DEL POOL COMPARTIDO. Medido en una
-        # `novus-rag sync` de un proyecto React de prueba: `google/gemini-2.5-flash-lite is temporarily
-        # rate-limited upstream` reventó la indexación ENTERA con los 58
-        # ficheros y las 9 comunidades ya procesados —y pagados—, porque los
-        # registros se insertan al final. Un limite temporal de un proveedor
-        # no puede costar la corrida completa.
-        _ult = None
-        for _intento, _espera in enumerate((0, 5, 15, 30)):
-            if _espera:
+    async def _request(cap: int, extra: str = "") -> tuple[str, str]:
+        # V11.9.94 — RETRY ON A 429 FROM THE SHARED POOL. Measured in a `novus-rag
+        # sync` of a test React project: `google/gemini-2.5-flash-lite is temporarily
+        # rate-limited upstream` blew up the ENTIRE indexing with the 58 files and
+        # 9 communities already processed —and paid for— because records are inserted
+        # at the end. A provider's temporary limit must not cost the whole run.
+        # must not cost the whole run.
+        _last = None
+        for _attempt, _wait in enumerate((0, 5, 15, 30)):
+            if _wait:
                 print(f"    ⏳ [Conventions] provider 429; retry "
-                      f"{_intento}/3 in {_espera}s…")
-                await asyncio.sleep(_espera)
+                      f"{_attempt}/3 in {_wait}s…")
+                await asyncio.sleep(_wait)
             try:
                 _r = await llm.complete(
                     sample_text,
                     system=conventions_prompt + extra,
-                    max_tokens=tope,
+                    max_tokens=cap,
                     timeout=API_TIMEOUT,
                     openrouter=client,
                     openrouter_model="google/gemini-2.5-flash-lite",
@@ -5809,57 +5915,57 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 )
                 return (_r.text.strip(), _r.finish_reason)
             except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
-                _ult = _e
+                _last = _e
                 if "429" not in str(_e) and "rate" not in str(_e).lower():
                     raise
-        raise _ult
+        raise _last
 
-    # ── V11.9.102 — UN CAMPO CON LA PLANTILLA DENTRO NO ES UN CAMPO ─────────
-    # El portón de calidad contaba CABECERAS, no contenido, asi que un modelo
-    # que devuelve el formato sin rellenarlo pasaba limpio. Medido en el chunk
-    # vivo de NOVUS-STACK, servido por el RAG como catalogo del proyecto:
+    # ── V11.9.102 — A FIELD WITH THE TEMPLATE INSIDE IS NOT A FIELD ─────────
+    # The quality gate counted HEADERS, not content, so a model that returned
+    # the format without filling it in passed clean. Measured on the live chunk
+    # of NOVUS-STACK, served by the RAG as the project catalogue:
     #
     #   ESTRUCTURA: [cómo se organizan los archivos — ruta patrón]
     #   MANEJO_ERRORES: [throw / return null / Result pattern — con ejemplo]
     #   NAMING_CLASES: [PascalCase / snake_case — con ejemplo]
     #   NAMING_ARCHIVOS: [convención observada — con ejemplo]
     #
-    # Son las cuatro lineas del prompt, copiadas. Con los dos campos de idioma
-    # que si venian rellenos, `_fields()` contaba 6 >= _MIN_CAMPOS: ni
-    # reintento, ni cartel de INCOMPLETAS, ni fallo. El agente leia una
-    # plantilla creyendo leer el proyecto.
+    # These are the four prompt lines, copied. With the two language fields that
+    # did come filled, `_fields()` counted 6 >= _MIN_FIELDS: no retry, no
+    # INCOMPLETAS notice, no failure. The agent read a template believing it was
+    # the project.
     #
-    # Es el mismo invariante otra vez —un campo que
-    # contradice a sus propios datos— en su forma mas pura: el valor del campo
-    # es la PREGUNTA que se le hizo. Y se detecta sin heuristica, porque la
-    # plantilla la tenemos delante: se compara contra ella.
-    def _norm_campo(cuerpo: str) -> str:
-        return re.sub(r"\s+", " ", cuerpo.strip().strip("[]").strip()).lower()
+    # It is the same invariant again —a field contradicting its own data— in its
+    # purest form: the field's value is the QUESTION it was asked. And it is
+    # detected without heuristics, because we have the template in front of us:
+    # we compare against it.
+    def _norm_campo(body: str) -> str:
+        return re.sub(r"\s+", " ", body.strip().strip("[]").strip()).lower()
 
     _PLANTILLA = {m.group(1): _norm_campo(m.group(2))
                   for m in re.finditer(r"^([A-Z_]{4,}):(.*)$", _plantilla,
                                        re.MULTILINE)}
 
-    def _es_plantilla(cabeza: str, cuerpo: str) -> bool:
-        """¿Este campo es el placeholder del prompt en vez de una respuesta?"""
-        c = _norm_campo(cuerpo)
+    def _es_plantilla(head: str, body: str) -> bool:
+        """Is this field the prompt placeholder instead of an answer?"""
+        c = _norm_campo(body)
         if not c:
             return True
-        # Un campo ya marcado NO_DATA tampoco es un campo relleno: si contara,
-        # el recuento final diria 6 campos otra vez y el cartel de INCOMPLETAS
-        # no saldria nunca. Marcarlo no lo arregla, lo declara.
+        # A field already marked NO_DATA is not a filled field either: if it counted,
+        # the final count would say 6 fields again and the INCOMPLETAS notice would
+        # never appear. Marking it does not fix it, it declares it.
         if c.startswith("no_data"):
             return True
-        if c == _PLANTILLA.get(cabeza):
+        if c == _PLANTILLA.get(head):
             return True
-        # Red de seguridad para cuando el modelo reordena o abrevia la
-        # plantilla: un cuerpo que sigue ofreciendo alternativas y pidiendo
-        # un ejemplo no ha elegido nada.
+        # Safety net for when the model reorders or abbreviates the template: a body
+        # that keeps offering alternatives and asking for an example has chosen
+        # nothing.
         return bool(re.search(r"(con ejemplo|ejemplo:)\s*$", c)
                     and ("/" in c or "—" not in c))
 
-    def _fields_rellenos(txt: str) -> list[str]:
-        """Las cabeceras que de verdad traen un patron observado."""
+    def _filled_fields(txt: str) -> list[str]:
+        """Headers that actually carry an observed pattern."""
         out = []
         for _l in txt.split("\n"):
             _m = re.match(r"^([A-Z_]{4,}):(.*)$", _l)
@@ -5868,154 +5974,154 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         return out
 
     def _fields(txt: str) -> int:
-        # El porton mide campos UTILES. Contar cabeceras es lo que dejo pasar
-        # una plantilla entera como si fuera el catalogo del proyecto.
-        return len(_fields_rellenos(txt))
+        # The gate measures USEFUL fields. Counting headers is what let a whole
+        # template through as if it were the project catalogue.
+        return len(_filled_fields(txt))
 
     def _marcar_sin_rellenar(txt: str) -> str:
-        """Los campos que quedaron en plantilla se declaran NO_DATA.
+        """Fields left in template form are declared NO_DATA.
 
-        No se borran: que el campo exista y diga que no se pudo extraer es
-        informacion; que exista y recite la pregunta es una mentira.
+        They are not deleted: a field existing and saying it could not be
+        extracted is information; existing and reciting the question is a lie.
         """
-        fuera, mudos = [], []
+        outside, muted = [], []
         for _l in txt.split("\n"):
             _m = re.match(r"^([A-Z_]{4,}):(.*)$", _l)
             if _m and _es_plantilla(_m.group(1), _m.group(2)):
-                fuera.append(f"{_m.group(1)}: NO_DATA — el extractor no "
+                outside.append(f"{_m.group(1)}: NO_DATA — el extractor no "
                              f"rellenó este campo (no es el patrón del "
                              f"proyecto: era la plantilla de la pregunta)")
-                mudos.append(_m.group(1))
+                muted.append(_m.group(1))
                 continue
-            # El `[` de apertura de la plantilla se cuela en los campos que SI
-            # vienen rellenos (`IDIOMA_VARIABLES: [inglés — ...`), sin cerrar.
+            # The opening `[` of the template sneaks into fields that DID come filled
+            # (`IDIOMA_VARIABLES: [inglés — ...`), unclosed.
             if _m and _m.group(2).lstrip().startswith("[") \
                     and "]" not in _m.group(2):
                 _l = _m.group(1) + ": " + _m.group(2).lstrip()[1:].lstrip()
-            fuera.append(_l)
-        if mudos:
-            print(f"    ⚠️ [Conventions] {len(mudos)} fields came back with the "
+            outside.append(_l)
+        if muted:
+            print(f"    ⚠️ [Conventions] {len(muted)} fields came back with the "
                   f"template unfilled, marked NO_DATA: "
-                  f"{', '.join(mudos)}")
-        return "\n".join(fuera)
+                  f"{', '.join(muted)}")
+        return "\n".join(outside)
 
-    def _recortar(txt: str, tope: int = 3) -> str:
-        """Deja como mucho `tope` ejemplos por campo.
+    def _trim(txt: str, cap: int = 3) -> str:
+        """Keeps at most `cap` examples per field.
 
-        La regla de brevedad va en el prompt, pero el modelo se la salta: con
-        54 ficheros de UI devolvia ~100 identificadores en IDIOMA_VARIABLES.
-        Pedirlo no basta — se impone. Ademas de ruido, esa enumeracion se come
-        el presupuesto y deja los demas campos sin escribir.
+        The brevity rule is in the prompt, but the model skips it: with 54
+        UI files it returned ~100 identifiers in IDIOMA_VARIABLES. Asking is
+        not enough — it must be enforced. Besides noise, that enumeration
+        eats the budget and leaves the other fields unwritten.
         """
-        fuera = []
+        outside = []
         for _l in txt.split("\n"):
             _m = re.match(r"^([A-Z_]{4,}):(.*)$", _l)
             if not _m:
-                fuera.append(_l)
+                outside.append(_l)
                 continue
             _items = list(re.finditer(r"`[^`]+`", _m.group(2)))
-            if len(_items) > tope:
-                _corte = _items[tope - 1].end()
-                _l = (_m.group(1) + ":" + _m.group(2)[:_corte]
-                      + f" … (+{len(_items) - tope} más)")
-            fuera.append(_l)
-        return "\n".join(fuera)
+            if len(_items) > cap:
+                _cutoff = _items[cap - 1].end()
+                _l = (_m.group(1) + ":" + _m.group(2)[:_cutoff]
+                      + f" … (+{len(_items) - cap} más)")
+            outside.append(_l)
+        return "\n".join(outside)
 
-    # ── V11.9.100 — EL VEREDICTO DE IDIOMA, IMPUESTO ────────────────────────
-    # V11.9.99 metio la regla de coherencia en el prompt y arreglo el `mixto`
-    # falso, pero solo prohibia `mixto`: nada impedia `español`. Medido sobre
-    # un proyecto de prueba ya con V11.9.99 dentro, el chunk decia
-    # `IDIOMA_VARIABLES: español — NewJob, JobQuery, JobStats` — los tres
-    # ingleses. O sea el MISMO fallo (el campo contradice a sus ejemplos)
-    # saliendo por el otro lado. Pedirlo en el prompt ya fallo una vez aqui,
-    # asi que esta vez ademas se comprueba: si el veredicto dice castellano y
-    # NINGUN ejemplo citado lo sostiene, se corrige a 'inglés'.
+    # ── V11.9.100 — THE LANGUAGE VERDICT, IMPOSED ────────────────────────────
+    # V11.9.99 put the coherence rule in the prompt and fixed the false `mixto`,
+    # but it only forbade `mixto`: nothing prevented `español`. Measured on a
+    # test project already using V11.9.99, the chunk said
+    # `IDIOMA_VARIABLES: español — NewJob, JobQuery, JobStats` — all three
+    # English. So the SAME failure (the field contradicts its examples) came
+    # out the other side. Asking for it in the prompt had already failed once
+    # here, so this time it is also checked: if the verdict says Spanish and
+    # NO cited example supports it, it is corrected to 'inglés'.
     #
-    # Conservador a proposito: solo actua contra 'español'/'mixto' (nunca
-    # convierte a castellano), y basta UN ejemplo castellano para respetar lo
-    # que dijo el modelo. Un proyecto escrito de verdad en castellano cita
-    # `monto` o `cantidadVisible` y no lo toca nadie.
+    # Deliberately conservative: it only acts against 'español'/'mixto' (it
+    # never converts to Spanish), and ONE Spanish example is enough to respect
+    # what the model said. A genuinely Spanish project cites `monto` or
+    # `cantidadVisible` and nobody touches it.
 
-    _MIN_CAMPOS = 5
-    _texto_c, _motivo = "", ""
+    _MIN_FIELDS = 5
+    _text_c, _reason = "", ""
     try:
-        # V11.9.100 — EL PRIMER INTENTO ARRANCABA CON 2000 Y SE CORTABA.
-        # V11.9.98 ya habia medido que la enumeracion no se contiene pidiendola
-        # y que el tope no es el recurso escaso (8000 de completion en
-        # flash-lite son ~$0.003), pero dejo el primer intento en 2000: en la
-        # practica fallaba casi siempre (`finish=length, campos=1`), gastaba
-        # una llamada tirada y, cuando el reintento tampoco llegaba, el
-        # proyecto se quedaba con 4 campos y el cartel de INCOMPLETAS. Medido
-        # en un proyecto de prueba: Pilar 5 se llevaba 33s de los 69 por esa doble
-        # llamada. Se arranca con el tope grande; `_recortar` deja 3 ejemplos
-        # por campo despues, asi que el indice no engorda.
-        _texto_c, _fin_c = await _pedir(8000)
-        # Un chunk con un campo no es un chunk corto: es un chunk roto.
-        if not _texto_c or _fin_c == "length" or _fields(_texto_c) < _MIN_CAMPOS:
-            _motivo = (f"finish={_fin_c}, campos={_fields(_texto_c)}"
-                       if _texto_c else "respuesta vacía")
-            print(f"    ⚠️ [Conventions] unusable output ({_motivo}) — retrying")
-            # V11.9.98 — EL REINTENTO SUBIA EL TOPE UN 50% ANTE UN FALLO DEL
-            # 95%. Medido contra gemini-2.5-flash-lite sobre un proyecto de prueba: la
-            # REGLA DE BREVEDAD no se obedece — devolvio 10, 35, 17 y 10
-            # identificadores en los cuatro primeros campos, con
-            # reasoning_tokens=0 (no era el thinking comiendose el espacio:
-            # era enumeracion pura). Pedir "se telegrafico" ya fallo una vez;
-            # repetirlo con 3000 en vez de 2000 vuelve a quedarse corto si la
-            # enumeracion es un poco mas larga, y entonces NO hay tercer
-            # intento: el proyecto se queda sin conventions. El tope no es el
-            # recurso escaso aqui — 8000 tokens de completion en flash-lite
-            # cuestan ~$0.003 — y `_recortar` deja el chunk en 3 ejemplos por
-            # campo DESPUES, asi que el presupuesto grande no engorda el
-            # indice: solo garantiza que la respuesta llegue hasta el ULTIMO
-            # campo antes de cortarse.
-            _t2, _fin2 = await _pedir(
+        # V11.9.100 — THE FIRST ATTEMPT STARTED AT 2000 AND GOT CUT OFF.
+        # V11.9.98 had already measured that enumeration is not contained by asking
+        # and that the cap is not the scarce resource (8000 completion tokens in
+        # flash-lite are ~$0.003), but left the first attempt at 2000: in practice
+        # it almost always failed (`finish=length, campos=1`), wasted a call and,
+        # when the retry also fell short, left the project with 4 fields and the
+        # INCOMPLETAS notice. Measured in a test project: Pillar 5 took 33s of 69
+        # for that double call. Start with the large cap; `_trim` leaves 3 examples
+        # per field afterwards, so the index does not grow.
+        # per field afterwards, so the index does not grow.
+        _text_c, _end_c = await _request(8000)
+        # A chunk with one field is not a short chunk: it is a broken chunk.
+        if not _text_c or _end_c == "length" or _fields(_text_c) < _MIN_FIELDS:
+            _reason = (f"finish={_end_c}, campos={_fields(_text_c)}"
+                       if _text_c else "respuesta vacía")
+            print(f"    ⚠️ [Conventions] unusable output ({_reason}) — retrying")
+            # V11.9.98 — THE RETRY RAISED THE CAP BY 50% ON A 95% FAILURE. Measured
+            # against gemini-2.5-flash-lite on a test project: the BREVITY RULE is not
+            # obeyed — it returned 10, 35, 17 and 10 identifiers in the first four
+            # fields, with reasoning_tokens=0 (it was not thinking eating the space:
+            # it was pure enumeration). Asking it to "be telegraphic" had already
+            # failed once; repeating it with 3000 instead of 2000 still falls short if
+            # the enumeration is a bit longer, and then there is NO third attempt: the
+            # project ends up without conventions. The cap is not the scarce resource
+            # here — 8000 completion tokens in flash-lite cost ~$0.003 — and `_trim`
+            # leaves the chunk at 3 examples per field AFTERWARDS, so the big budget
+            # does not fatten the index: it only guarantees the answer reaches the LAST
+            # field before cutting off.
+            # index: it only guarantees the answer reaches the LAST
+            # field before cutting off.
+            _text2, _end2 = await _request(
                 8000,
                 "\n\nIMPORTANTE: el intento anterior se quedó sin espacio "
                 "enumerando ejemplos. Sé TELEGRÁFICO: 1 ejemplo por campo.")
-            if _t2 and _fields(_t2) >= _fields(_texto_c):
-                _texto_c, _fin_c = _t2, _fin2
-            # V11.9.98 — el motivo del fallo era SIEMPRE el del primer
-            # intento: si el reintento devolvia otra cosa (o nada), el
-            # ValueError seguia diciendo "finish=length, campos=1" de una
-            # llamada que ya no es la que se guardo. Un diagnostico que
-            # senala al intento equivocado manda a reparar lo que no esta
-            # roto. El motivo describe el texto que SE QUEDO.
-            _motivo = (f"finish={_fin_c}, campos={_fields(_texto_c)}"
+            if _text2 and _fields(_text2) >= _fields(_text_c):
+                _text_c, _end_c = _text2, _end2
+            # V11.9.98 — the reason for failure was ALWAYS the first attempt's: if the
+            # retry returned something else (or nothing), the ValueError still said
+            # "finish=length, campos=1" from a call that was no longer the saved one. A
+            # diagnosis pointing at the wrong attempt sends you to fix what is not
+            # broken. The reason describes the text that STAYED.
+            # broken. The reason describes the text that STAYED.
+            _reason = (f"finish={_end_c}, campos={_fields(_text_c)}"
                        f" (tras reintento)"
-                       if _texto_c else "respuesta vacía tras reintento")
-        if not _texto_c or _fields(_texto_c) < 2:
-            raise ValueError(f"sin campos utilizables ({_motivo or 'vacío'})")
+                       if _text_c else "respuesta vacía tras reintento")
+        if not _text_c or _fields(_text_c) < 2:
+            raise ValueError(f"no usable fields ({_reason or 'empty'})")
     except (OSError, AttributeError, ValueError, RuntimeError, KeyError,
             IndexError, TypeError) as e:
         print(f"    ❌ [Conventions] FAILED ({type(e).__name__}: {e}).")
         print("       The project has NO indexed conventions. "
               "Repair only that with: index_project.py --conventions-only")
-        _CONVENTIONS_FALLO.append(f"{type(e).__name__}: {e}")
+        _CONVENTIONS_FAILURE.append(f"{type(e).__name__}: {e}")
         return
 
-    # Antes de `_recortar`: la coherencia se juzga con TODOS los ejemplos
-    # que cito el modelo, no con los tres que sobreviven al recorte.
-    _texto_c = _coherencia_idioma(_texto_c)
-    # Despues de la coherencia (que lee ejemplos) y antes de contar: un campo
-    # en plantilla no puede sumar al recuento ni viajar al indice tal cual.
-    _texto_c = _marcar_sin_rellenar(_texto_c)
-    _texto_c = _recortar(_texto_c)
-    if _tests_linea:
-        _texto_c = _poner_linea_tests(_texto_c, _tests_linea)
-    _n_fields = _fields(_texto_c)
-    if _n_fields < _MIN_CAMPOS:
-        # Se guarda igual —algo es mejor que nada— pero DICIENDO que esta
-        # incompleto, para que la respuesta del RAG no lo presente como el
-        # catalogo entero.
-        _texto_c += (f"\n\n[CONVENCIONES INCOMPLETAS: solo {_n_fields} campos. "
+    # Before `_trim`: coherence is judged with ALL the examples the model cited,
+    # not the three that survive truncation.
+    _text_c = _coherencia_idioma(_text_c)
+    # After coherence (which reads examples) and before counting: a field still
+    # in template form cannot add to the count or travel to the index as is.
+    _text_c = _marcar_sin_rellenar(_text_c)
+    _text_c = _trim(_text_c)
+    if _test_line:
+        _text_c = _poner_linea_tests(_text_c, _test_line)
+    _n_fields = _fields(_text_c)
+    if _n_fields < _MIN_FIELDS:
+        # It is saved anyway —something is better than nothing— but SAYING that it
+        # is incomplete, so the RAG answer does not present it as the whole
+        # catalogue.
+        _text_c += (f"\n\n[CONVENCIONES INCOMPLETAS: solo {_n_fields} campos. "
                      f"El extractor se quedó sin espacio. "
                      f"Rehacer con: index_project.py --conventions-only]")
         print(f"    ⚠️ [Conventions] saved INCOMPLETE ({_n_fields} fields).")
 
     try:
         conventions_text = (
-            f"CONVENTIONS: Patrones del proyecto {project_name}\n{_texto_c}")
+            f"CONVENTIONS: Patrones del proyecto {project_name}\n{_text_c}")
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         vector = await get_embedding_async(conventions_text)
         record = CodeIndex(
@@ -6033,11 +6139,11 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     except (OSError, AttributeError, ValueError, RuntimeError, KeyError,
             IndexError, TypeError) as e:
         print(f"    ❌ [Conventions] failed to save ({type(e).__name__}: {e}).")
-        _CONVENTIONS_FALLO.append(f"guardado: {type(e).__name__}: {e}")
+        _CONVENTIONS_FAILURE.append(f"guardado: {type(e).__name__}: {e}")
 
-# --- DETECCIÓN DE STACK ---
+# --- STACK DETECTION ---
 def detect_stack() -> str:
-    """Detecta el stack tecnológico del proyecto en el cwd."""
+    """Detects the project's technology stack in the cwd."""
     if os.path.exists("artisan") or os.path.exists("composer.json"):
         return "laravel"
     if os.path.exists("nest-cli.json") or os.path.exists("nestjs.json"):
@@ -6057,37 +6163,37 @@ def detect_stack() -> str:
                 return "nextjs"
             if "@angular/core" in deps:
                 return "angular"
-            # P2.20 — Remix y React Router 7 antes del react genérico.
-            # Sus conventions son distintas (file-based routing en app/routes/,
-            # loader/action server-side, route.server.ts). Sin estas ramas,
-            # un proyecto RR7/Remix se indexaba como `react` genérico y las
-            # CONVENTIONS no capturaban el routing ni los loaders.
+            # P2.20 — Remix and React Router 7 before generic react.
+            # Their conventions differ (file-based routing in app/routes/,
+            # server-side loader/action, route.server.ts). Without these branches,
+            # an RR7/Remix project was indexed as generic `react` and the
+            # CONVENTIONS did not capture routing or loaders.
             if any(k.startswith("@remix-run/") for k in deps):
                 return "remix"
             if any(k.startswith("@react-router/") for k in deps):
                 return "react-router"
-            # React puro (CRA/Vite/etc) — DESPUÉS de next/angular/nest/remix/RR7
-            # para que esos stacks específicos ganen prioridad. React
-            # detecta por dep 'react' sin frameworks superiores.
+            # Pure React (CRA/Vite/etc) — AFTER next/angular/nest/remix/RR7 so those
+            # specific stacks win priority. React is detected by the `react` dep
+            # with no higher framework.
             if "react" in deps or "react-dom" in deps:
                 return "react"
             if "express" in deps or "fastify" in deps:
                 return "node"
         except FileNotFoundError:
-            pass  # sin package.json: no es stack Node, seguimos probando
+            pass  # no package.json: not a Node stack, keep trying
         except (OSError, ValueError, AttributeError, TypeError) as exc:
             print(f"⚠️ [stack] package.json ilegible: {exc}", file=sys.stderr)
     if os.path.exists("requirements.txt") or os.path.exists("pyproject.toml"):
         try:
             _manifest = "requirements.txt" if os.path.exists("requirements.txt") else "pyproject.toml"
-            with open(_manifest) as _mf:
-                content = _mf.read()
+            with open(_manifest) as _method_fields:
+                content = _method_fields.read()
             if "django" in content.lower():
                 return "django"
             if "fastapi" in content.lower() or "flask" in content.lower():
                 return "python"
         except (OSError, ValueError) as exc:
-            # el exists() de arriba ya filtro el caso normal: llegar aqui es raro
+            # the exists() above already filters the normal case: reaching here is rare
             print(f"⚠️ [stack] {_manifest} ilegible: {exc}", file=sys.stderr)
         return "python"
     return "generic"
@@ -6112,35 +6218,35 @@ STACK_INTENT_PROMPT = (
 )
 
 
-def _language_indexed(tipo: str) -> str:
-    """Instrucción de idioma para lo que el LLM escribe al indexar (se guarda en el índice).
-    Los nombres de campo y las palabras de veredicto se mantienen: el código las interpreta."""
+def _language_indexed(kind: str) -> str:
+    """Language instruction for what the LLM writes when indexing (stored in the index).
+    Field names and verdict words stay Spanish: the code interprets them."""
     try:
         import novus_config
         if novus_config.output_language() == "es":
             return ""
     except (ImportError, AttributeError, OSError, ValueError):
         return ""
-    if tipo == "conventions":
+    if kind == "conventions":
         return ("\nWrite the descriptions in English. Keep the field names (IDIOMA_VARIABLES, "
                 "ARQUITECTURA_CAPAS, ...) and these exact verdict words untranslated: "
                 "inglés / español / mixto, CUMPLE, VIOLA, NO_DATA.\n")
-    if tipo == "intent":
+    if kind == "intent":
         return " Write it in English; keep the 'PATRON:' prefix."
     return " Write it in English."
 
-# --- FUNCIÓN PRINCIPAL ---
+# --- MAIN FUNCTION ---
 async def _run_llm_continuation(project_name: str, branch: str, table,
                                 stack: str, all_hashes: dict, hash_key: str,
                                 project_hashes: dict) -> int:
-    """P7 — fase LLM del sync progresivo, REANUDABLE.
+    """P7 — resumable LLM phase of a progressive sync.
 
-    1) Los ficheros indexados sin resumen (hash vacío EN LANCEDB — la BD es la
-       fuente de verdad: si el proceso murió a mitad, esto RETOMA donde se
-       quedó, no empieza de cero). 2) El grafo (symbols_map sale del AST local,
-       gratis; las comunidades del LLM). 3) Las conventions. Cierre: resellado
-       de sha, purga de artefactos locales y estado final. `novus-rag update`
-       reanuda lo que quede pendiente de una corrida interrumpida."""
+    1) Indexed files without a summary (empty hash IN LANCEDB — the DB is the
+       source of truth: if the process died midway, this RESUMES where it
+       stopped, it does not start over). 2) The graph (symbols_map comes from
+       the local AST, free; communities come from the LLM). 3) Conventions.
+       Close: SHA re-seal, local artifact purge and final state.
+       `novus-rag update` resumes what is left from an interrupted run."""
     write_index_state(project_name, branch, phase="llm-continuation", pid=os.getpid())
     indexed_now = get_indexed_hashes(table, project_name, branch)
     pending = sorted(p for p, h in indexed_now.items()
@@ -6148,63 +6254,63 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     total = len(pending)
     if pending:
         print(f"\n🧠 [Continuation] {total} files pending summary — resuming, not restarting.")
-        _Progreso.empezar(total)
+        _Progress.start(total)
         sem = asyncio.Semaphore(24)
 
-        async def _uno(f):
+        async def _one(f):
             async with sem:
                 with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
-                    _contenido = _rf.read()
-                await process_file(f, _contenido,
+                    _file_content = _rf.read()
+                await process_file(f, _file_content,
                                    project_name, branch, table, project_hashes, stack)
 
         try:
-            await asyncio.gather(*[_uno(f) for f in pending])
+            await asyncio.gather(*[_one(f) for f in pending])
         except LLMCaidoError as exc:
             await embedder.drain()
             _embed_cache.flush()
-            quedan = len([p for p, h in get_indexed_hashes(table, project_name, branch).items()
+            remaining = len([p for p, h in get_indexed_hashes(table, project_name, branch).items()
                           if h == "" and os.path.isfile(p)])
             write_index_state(project_name, branch, phase="llm-continuation",
-                              pillars={"summaries": {"done": max(total - quedan, 0),
+                              pillars={"summaries": {"done": max(total - remaining, 0),
                                                      "total": total, "status": "partial"},
                                        "graph": {"status": "pending"},
                                        "conventions": {"status": "pending"}})
-            print(f"⚠️ [Continuation] LLM down ({exc}): {quedan} files stay pending. "
+            print(f"⚠️ [Continuation] LLM down ({exc}): {remaining} files stay pending. "
                   "Everything already indexed stays in the index — run `novus-rag update` "
                   "(or this again) to RESUME, not restart.")
             return 2
     else:
         print("\n🧠 [Continuation] No files pending summary.")
 
-    # Grafo — symbols_map desde el AST (local, sin LLM), mismo camino que --graph-only.
+    # Graph — symbols_map from the AST (local, no LLM), same path as --graph-only.
     symbols_map: dict[str, tuple[str, int]] = {}
     indexed_now = get_indexed_hashes(table, project_name, branch)
-    with _Fase("AST para symbols_map (continuation, sin LLM)"):
-        for ruta in indexed_now:
-            lang = LANG_MAP.get(os.path.splitext(ruta)[1].lower())
-            if not lang or not os.path.isfile(ruta) or should_ignore(ruta):
+    with _Phase("AST para symbols_map (continuation, sin LLM)"):
+        for route_path in indexed_now:
+            lang = LANG_MAP.get(os.path.splitext(route_path)[1].lower())
+            if not lang or not os.path.isfile(route_path) or should_ignore(route_path):
                 continue
             try:
-                with open(ruta, 'r', encoding='utf-8', errors='ignore') as _rf:
-                    contenido = _rf.read()
-                extraido = extract_all_chunks(ruta, contenido, lang)
+                with open(route_path, 'r', encoding='utf-8', errors='ignore') as _rf:
+                    file_content = _rf.read()
+                extracted = extract_all_chunks(route_path, file_content, lang)
             except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
                 continue
-            for nombre, linea in extraido.get("symbols", {}).items():
-                symbols_map.setdefault(nombre, (ruta, linea))
+            for name, src_line in extracted.get("symbols", {}).items():
+                symbols_map.setdefault(name, (route_path, src_line))
     arch_records = await index_graph_semantically(
         project_name, table, branch, stack, symbols_map=symbols_map
     )
     if arch_records:
-        # Igual que --graph-only: lo viejo se borra SOLO despues de insertar lo nuevo.
+        # Same as --graph-only: old data is deleted ONLY after inserting the new.
         table.delete(f"project = '{project_name}' AND branch = '{branch}' "
                      f"AND type = 'architecture'")
         table.add(arch_records)
     await embedder.drain()
     _embed_cache.flush()
 
-    # Convenciones — el mismo camino que --conventions-only.
+    # Conventions — same path as --conventions-only.
     file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
     await index_conventions(project_name, branch, table, file_matches, stack)
     await embedder.drain()
@@ -6213,8 +6319,8 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     save_hashes(all_hashes)
     _refresh_fts_index(table)
     resellar_rama(table, project_name, branch, _COMMIT_SHA)
-    # Purga local: estos artefactos ya no hacen falta (el sync progresivo los
-    # conservaba justo para esta fase).
+    # Local purge: these artifacts are no longer needed (the progressive sync
+    # kept them precisely for this phase).
     for f in ("graph.json", "repomix-output.xml", ".graphify_analysis.json"):
         if os.path.exists(f):
             os.remove(f)
@@ -6227,25 +6333,25 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     return 0
 
 
-# P7 — lock de escritura de la BD: solo UN indexador (sync fast, smart-all,
-# continuación) escribe LanceDB a la vez. Sin esto, un sync de dos proyectos
-# lanzados seguidos chocaba con la continuación del primero a mitad de insert.
+# P7 — DB write lock: only ONE indexer (fast sync, smart-all,
+# continuation) writes LanceDB at a time. Without this, two projects synced
+# back to back collided with the first one's continuation mid-insert.
 _DB_LOCK_FD = None
 
 
 def _lock_db() -> None:
     global _DB_LOCK_FD
     import fcntl
-    ruta = os.path.join(_cfg.USER_DIR, "state", "db.lock")
-    os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    fd = open(ruta, "w")
+    route_path = os.path.join(_cfg.USER_DIR, "state", "db.lock")
+    os.makedirs(os.path.dirname(route_path), exist_ok=True)
+    fd = open(route_path, "w")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print("⏳ Another indexing is running — waiting for the DB (this sync "
               "continues right after, it does not restart)...")
         fcntl.flock(fd, fcntl.LOCK_EX)
-    _DB_LOCK_FD = fd   # se libera al salir el proceso
+    _DB_LOCK_FD = fd   # released when the process exits
 
 
 async def index_project():
@@ -6253,15 +6359,15 @@ async def index_project():
     _lock_db()
     project_name = os.path.basename(os.getcwd())
     branch = get_current_branch()
-    # Se fija UNA vez por corrida, no por fichero: todos los chunks de este
-    # indexado describen el mismo commit, y es lo que hace comparable el indice
-    # con `git rev-parse <rama>` en el MCP.
+    # Set ONCE per run, not per file: all chunks of this indexing describe the
+    # same commit, which is what makes the index comparable with
+    # `git rev-parse <branch>` in the MCP.
     _COMMIT_SHA = current_commit_sha()
     stack = detect_stack()
-    # Banner. Va aqui y no en el .zshrc para que salga tambien cuando el
-    # indexador se invoca directo (--smart-all, --conventions-only, un driver
-    # de medicion), no solo desde los alias. Proyecto, rama y version los
-    # imprimen las lineas de abajo: aqui va solo el nombre.
+    # Banner. It goes here and not in .zshrc so it also shows when the indexer
+    # is invoked directly (--smart-all, --conventions-only, a measurement driver),
+    # not only from the aliases. Project, branch and version are printed by the
+    # lines below: only the name goes here.
     _banner()
     print(f"🔍 [Stack Detector] Detected stack: {stack.upper()}")
     print(f"🌿 [Branch] Current branch: {branch}"
@@ -6274,12 +6380,12 @@ async def index_project():
     project_hashes = all_hashes.get(hash_key, {})
 
     # ── P7 — sync progresivo ──
-    # `--progressive`: si el proyecto YA está indexado, el sync total se
-    # sustituye por el incremental (salta lo no cambiado: segundos); si no, la
-    # fase estructural (sin una sola llamada LLM) se hace aquí, se vuelve
-    # consultable de inmediato, y las fases LLM siguen en segundo plano.
-    # `--wait` ejecuta TODO en este proceso (comportamiento bloqueante clásico).
-    # `--llm-continuation` es la fase LLM desvinculada (ver su bloque abajo).
+    # `--progressive`: if the project is ALREADY indexed, the full sync is
+    # replaced by the incremental one (skips unchanged: seconds); otherwise the
+    # structural phase (not a single LLM call) runs here, becomes queryable
+    # immediately, and the LLM phases continue in the background.
+    # `--wait` runs EVERYTHING in this process (classic blocking behavior).
+    # `--llm-continuation` is the detached LLM phase (see its block below).
     global _FAST_PHASE, _PROGRESSIVE_SMART, _PROGRESSIVE_WAIT
     _progressive = '--progressive' in sys.argv
     _llm_cont = '--llm-continuation' in sys.argv
@@ -6290,12 +6396,12 @@ async def index_project():
         else:
             _FAST_PHASE = True
     elif _progressive and _PROGRESSIVE_WAIT and not get_indexed_hashes(table, project_name, branch):
-        _FAST_PHASE = True  # primer índice esperando: rápido primero, LLM luego, en proceso
+        _FAST_PHASE = True  # first index waiting: fast first, LLM later, in-process
 
-    # Bloqueo upfront: si no hay LLM available (sin keys configuradas) y no
-    # es fase rapida/demo, abortar para no generar un indice degradado (sin
-    # resumenes). El corte temprano posterior (_llm_caido_ahora) cubre el caso
-    # en que las keys existen pero el proveedor no responde.
+    # Upfront guard: if no LLM is available (no configured keys) and this is not
+    # a fast/demo phase, abort rather than generate a degraded index (no
+    # summaries). The later early cut (_llm_caido_ahora) covers the case where
+    # keys exist but the provider does not answer.
     if (not _FAST_PHASE and not _llm_cont
             and os.environ.get("NOVUS_DEMO") != "1"
             and not os.getenv("NOVUS_LLM_BASE_URL")):
@@ -6310,12 +6416,12 @@ async def index_project():
             print("   Añade una key en ~/.novus-rag/.env (OPENCODE_API_KEY=...) o usa --progressive para fase AST-only.")
             return
 
-    # P7 — la fase LLM desvinculada: reanuda lo pendiente desde la BD y cierra.
+    # P7 — the detached LLM phase: resumes pending work from the DB and closes.
     if _llm_cont:
         return await _run_llm_continuation(project_name, branch, table, stack,
                                            all_hashes, hash_key, project_hashes)
 
-    # MODO CONVENTIONS-ONLY — re-indexa solo el chunk de conventions
+    # CONVENTIONS-ONLY MODE — re-index just the conventions chunk
     if len(sys.argv) > 1 and sys.argv[1] == '--conventions-only':
         file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
         await index_conventions(project_name, branch, table, file_matches, stack)
@@ -6325,19 +6431,19 @@ async def index_project():
         print("✅ Conventions re-indexed.")
         return
 
-    # MODO GRAPH-ONLY — rehace SOLO comunidades, sin tocar los ficheros.
-    # Tras un merge lo que cambia es el grafo, no necesariamente el codigo ya
-    # indexado, pero el hook post-merge disparaba `novus-rag sync` entero porque
-    # `--smart-all` deja las comunidades viejas. En un monorepo eso son 90
-    # minutos, y 92% de ese tiempo es la llamada de intent por fichero, que
-    # aqui no hace falta para nada.
+    # GRAPH-ONLY MODE — rebuild ONLY communities, without touching files.
+    # After a merge what changes is the graph, not necessarily the already
+    # indexed code, but the post-merge hook triggered a full `novus-rag sync`
+    # because `--smart-all` leaves stale communities. In a monorepo that is 90
+    # minutes, and 92% of that time is the per-file intent call, which is
+    # completely unnecessary here.
     #
-    # El unico motivo por el que la fase del grafo vivia pegada a la de
-    # ficheros es `symbols_map`: lo llenan los process_file para que los
-    # MEMBERS de cada comunidad lleven path:line reales. Pero construirlo NO
-    # necesita el LLM — sale del AST, que es local y gratis. Asi que aqui se
-    # rehace a solas, releyendo los ficheros que LanceDB dice que estan
-    # indexados, y el grafo conserva la misma calidad.
+    # The only reason the graph phase lived attached to the file phase is
+    # `symbols_map`: process_file fills it so each community's MEMBERS carry
+    # real path:line. But building it does NOT need the LLM — it comes from
+    # the AST, which is local and free. So here it is rebuilt on its own,
+    # re-reading the files LanceDB says are indexed, and the graph keeps the
+    # same quality.
     if len(sys.argv) > 1 and sys.argv[1] == '--graph-only':
         if _graph_json_path() is None:
             print("⚠️ No graph.json. Run `novus-rag graph-build` before --graph-only.")
@@ -6348,22 +6454,22 @@ async def index_project():
             return
 
         symbols_map: dict[str, tuple[str, int]] = {}
-        leidos = 0
-        with _Fase(f"AST para symbols_map ({len(indexed)} ficheros, sin LLM)"):
-            for ruta in indexed:
-                lang = LANG_MAP.get(os.path.splitext(ruta)[1].lower())
-                if not lang or not os.path.isfile(ruta):
+        read_items = 0
+        with _Phase(f"AST para symbols_map ({len(indexed)} ficheros, sin LLM)"):
+            for route_path in indexed:
+                lang = LANG_MAP.get(os.path.splitext(route_path)[1].lower())
+                if not lang or not os.path.isfile(route_path):
                     continue
                 try:
-                    with open(ruta, 'r', encoding='utf-8', errors='ignore') as _rf:
-                        contenido = _rf.read()
-                    extraido = extract_all_chunks(ruta, contenido, lang)
+                    with open(route_path, 'r', encoding='utf-8', errors='ignore') as _rf:
+                        file_content = _rf.read()
+                    extracted = extract_all_chunks(route_path, file_content, lang)
                 except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
                     continue
-                leidos += 1
-                for nombre, linea in extraido.get("symbols", {}).items():
-                    symbols_map.setdefault(nombre, (ruta, linea))
-        print(f"    🔣 {len(symbols_map)} symbols from {leidos} files (without a single LLM call).")
+                read_items += 1
+                for name, src_line in extracted.get("symbols", {}).items():
+                    symbols_map.setdefault(name, (route_path, src_line))
+        print(f"    🔣 {len(symbols_map)} symbols from {read_items} files (without a single LLM call).")
 
         arch_records = await index_graph_semantically(
             project_name, table, branch, stack, symbols_map=symbols_map
@@ -6373,8 +6479,8 @@ async def index_project():
             return
         await embedder.drain()
         _embed_cache.flush()
-        # Solo ahora se borra lo viejo: si algo fallara arriba, el indice se
-        # queda con las comunidades anteriores en vez de sin ninguna.
+        # Only now is the old data deleted: if anything failed above, the index
+        # keeps the previous communities instead of none.
         table.delete(f"project = '{project_name}' AND branch = '{branch}' "
                      f"AND type = 'architecture'")
         table.add(arch_records)
@@ -6382,15 +6488,15 @@ async def index_project():
         print(f"✅ Graph re-indexed: {len(arch_records)} community chunks.")
         return
 
-    # MODO SMART-ALL — incremental real contra LanceDB (novus-rag update)
-    # Recorre TODOS los archivos del proyecto, compara el hash de disco contra
-    # el hash guardado en LanceDB, e indexa SOLO los que difieren. Borra de
-    # LanceDB los archivos que ya no existen en disco. Sin git, sin JSON
-    # intermedio: la DB es la fuente de verdad.
+    # SMART-ALL MODE — real incremental against LanceDB (novus-rag update)
+    # Walks ALL project files, compares disk hash against the hash stored in
+    # LanceDB, and indexes ONLY those that differ. Removes from LanceDB files
+    # that no longer exist on disk. No git, no intermediate JSON: the DB is
+    # the source of truth.
     if _smart_all_mode() or _PROGRESSIVE_SMART:
-        # Desactivar el embed cache: en incremental los archivos cambiados
-        # tienen texto nuevo → 0 hits útiles. Evita leer/reescribir el JSON
-        # de embeddings (que puede pesar GBs).
+        # Disable the embed cache: in incremental mode changed files have new text
+        # -> 0 useful hits. Avoids reading/rewriting the embeddings JSON (which
+        # can weigh GBs).
         _embed_cache.disabled = True
 
         indexed = get_indexed_hashes(table, project_name, branch)
@@ -6398,15 +6504,15 @@ async def index_project():
             print("⚠️ Project not indexed in LanceDB. Run `novus-rag sync` first (full).")
             return
 
-        # El walk mira CODIGO + DOCS + SQL. Solo codigo era el agujero que
-        # obligaba a `novus-rag sync` (90 min en un monorepo) por crear UN fichero:
-        # el rescate de mas abajo re-hashea lo que YA esta en LanceDB, asi que
-        # modificar un .md se detectaba, pero crear uno nuevo no lo veia nadie.
-        # El porton de frescura entonces cortaba y la regla mandaba sync.
-        # Con los docs ya indexados y las migraciones .sql que este repo genera
-        # a diario, ese caso pasaba de raro a cotidiano.
+        # The walk looks at CODE + DOCS + SQL. Code alone was the hole that forced
+        # `novus-rag sync` (90 min in a monorepo) just to create ONE file: the
+        # rescue below re-hashes what is ALREADY in LanceDB, so modifying a .md was
+        # detected, but creating a new one went unseen.
+        # The freshness gate then cut and the rule demanded a sync.
+        # With docs already indexed and the .sql migrations this repo generates
+        # daily, that case went from rare to everyday.
         valid_exts = CODE_EXTS | {'.md', '.mdx', '.sql'}
-        fs_paths: dict[str, str] = {}  # path → hash de disco
+        fs_paths: dict[str, str] = {}  # path -> disk hash
         for root, dirs, files in os.walk('.'):
             dirs[:] = prune_walk_dirs(dirs)
             for fname in files:
@@ -6424,43 +6530,43 @@ async def index_project():
                 except OSError:
                     continue
 
-        # El walk solo ve valid_exts, pero el sync full indexa lo que diga el
-        # pack de Repomix (package.json, index.html, index.css…). Sin este
-        # rescate esos paths no aparecen en fs_paths y el diff los lee como
-        # eliminados: novus-rag update los borraba del índice estando en disco.
-        # Se re-hashean para que un cambio en ellos también entre en `changed`.
+        # The walk only sees valid_exts, but a full sync indexes whatever the
+        # Repomix pack says (package.json, index.html, index.css…). Without this
+        # rescue those paths do not appear in fs_paths and the diff reads them as
+        # deleted: novus-rag update removed them from the index while on disk.
+        # They are re-hashed so a change to them also enters `changed`.
         for p in indexed:
             if p in fs_paths or indexed.get(p, "") == "":
                 continue
             if not os.path.isfile(p):
                 continue
             try:
-                with open(p, 'r', encoding='utf-8', errors='ignore') as _pf:
-                    _content = _pf.read()
+                with open(p, 'r', encoding='utf-8', errors='ignore') as _phase_fields:
+                    _content = _phase_fields.read()
                 fs_paths[p] = get_file_hash(_content)
             except OSError:
-                # Ilegible ≠ borrado: fuera del diff, el chunk se conserva.
+                # Unreadable ≠ deleted: outside the diff, the chunk is kept.
                 fs_paths[p] = indexed[p]
 
-        # Pillar 6 — los docs de reglas de negocio también participan del diff incremental.
-        _negocio = business_logic_files()
-        _solo_negocio = {p for p in _negocio if p not in fs_paths}   # no son del recorrido de código
-        for _p in _negocio:
+        # Pillar 6 — business-rule docs also take part in the incremental diff.
+        _business = business_logic_files()
+        _business_only = {p for p in _business if p not in fs_paths}   # not part of the code walk
+        for _p in _business:
             if _p not in fs_paths:
                 try:
-                    with open(_p, 'r', encoding='utf-8', errors='ignore') as _pf:
-                        _content = _pf.read()
+                    with open(_p, 'r', encoding='utf-8', errors='ignore') as _phase_fields:
+                        _content = _phase_fields.read()
                     fs_paths[_p] = get_file_hash(_content)
                 except FileNotFoundError:
-                    pass  # desaparecio entre el walk y la lectura: normal en rescates
+                    pass  # disappeared between the walk and the read: normal in rescues
                 except OSError as exc:
                     print(f"⚠️ [rescue] no pude leer {_p}: {exc}", file=sys.stderr)
 
         # Diff contra LanceDB:
-        #  - changed: el archivo existe en disco y su hash difiere del indexado
-        #             (incluye chunks viejos con file_hash='' → siempre re-index)
-        #  - new:     existe en disco, no está en LanceDB
-        #  - deleted: está en LanceDB pero ya no en disco
+        #  - changed: the file exists on disk and its hash differs from the indexed
+        #             one (includes old chunks with file_hash='' -> always re-index)
+        #  - new:     exists on disk, not in LanceDB
+        #  - deleted: in LanceDB but no longer on disk
         changed = [p for p, h in fs_paths.items() if indexed.get(p) != h]
         if _STAMP_MISMATCH and fs_paths:
             # The extractor changed: identical bytes may still produce different
@@ -6470,23 +6576,23 @@ async def index_project():
             # an unchanged generic project: stored stamp stayed at the old
             # value run after run).
             changed = sorted(fs_paths)
-        # Doble condición a propósito: el borrado lo manda el DISCO, no el
-        # alcance del walk. Si mañana cambia valid_exts, un archivo fuera del
-        # recorrido deja de indexarse, pero nunca se borra estando presente.
+        # Two conditions on purpose: deletion is dictated by the DISK, not by the
+        # walk's scope. If valid_exts changes tomorrow, a file outside the walk
+        # stops being indexed but is never deleted while present.
         deleted = [p for p in indexed
                    if p not in fs_paths
                    and not os.path.exists(p)
-                   and indexed.get(p, "") != ""]  # solo paths de archivo real (arch/conv tienen hash='')
+                   and indexed.get(p, "") != ""]  # only real file paths (arch/conv have hash='')
 
         if not changed and not deleted:
             print(f"✨ Everything in sync in LanceDB. No changes on branch '{branch}'.")
             if _PROGRESSIVE_SMART:
-                # P7 — nada que reindexar: pero si el tip de la rama se movió
-                # desde el último índice completo, el grafo sí cambió (nuevo
-                # graph.json) y las comunidades quedan viejas. Comparar contra
-                # el sha del estado, ANTES del resellado de abajo.
-                _sha_antes = (read_index_state(project_name, branch).get("commit_sha") or "")
-                if _sha_antes and _sha_antes != _COMMIT_SHA:
+                # P7 — nothing to re-index: but if the branch tip moved since the last full
+                # index, the graph DID change (new graph.json) and the communities are stale.
+                # Compare against the state's SHA, BEFORE the re-seal below.
+
+                _sha_before = (read_index_state(project_name, branch).get("commit_sha") or "")
+                if _sha_before and _sha_before != _COMMIT_SHA:
                     print("🌿 Branch tip moved — refreshing graph and conventions in the background...")
                     write_index_state(project_name, branch, phase="background",
                                       pillars={"summaries": {"done": 0, "total": 0,
@@ -6504,7 +6610,7 @@ async def index_project():
                                       pid=None, commit_sha=_COMMIT_SHA)
             return
 
-        # Borrar de LanceDB los archivos eliminados del disco
+        # Remove from LanceDB files deleted from disk
         if deleted:
             print(f"🗑️  {len(deleted)} files deleted from disk — removing them from LanceDB:")
             for p in deleted:
@@ -6512,38 +6618,38 @@ async def index_project():
                 table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{p}'")
 
         if changed:
-            # Los docs de negocio van además por su propia ruta (type='business_rule').
-            br_changed = [p for p in changed if p in _negocio]
+            # Business docs also go through their own route (type='business_rule').
+            br_changed = [p for p in changed if p in _business]
             code_changed = [p for p in changed if p != BUSINESS_LOGIC_FILENAME and os.path.isfile(p)
-                            and p not in _solo_negocio]
+                            and p not in _business_only]
 
             print(f"🩹 [Smart-All] {len(code_changed)} code files + "
                   f"{len(br_changed)} business-rule docs to re-index on '{branch}'...")
 
             if code_changed:
-                _Progreso.empezar(len(code_changed))
-                # Pasamos project_hashes vacío al process_file: el diff ya se
-                # hizo contra LanceDB. NO queremos que el JSON intermedio haga
-                # un segundo skip que contradiga la fuente de verdad (la DB).
+                _Progress.start(len(code_changed))
+                # We pass an empty project_hashes to process_file: the diff was already
+                # done against LanceDB. We do NOT want the intermediate JSON to make a
+                # second skip that contradicts the source of truth (the DB).
                 try:
-                    _contenidos = {}
+                    _contents = {}
                     for f in code_changed:
                         with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
-                            _contenidos[f] = _rf.read()
+                            _contents[f] = _rf.read()
                     await asyncio.gather(*[
-                        process_file(f, _contenidos[f],
+                        process_file(f, _contents[f],
                                      project_name, branch, table, {}, stack)
                         for f in code_changed
                     ])
                 except LLMCaidoError as exc:
-                    # En incremental cada fichero se sustituye al indexarse, asi
-                    # que lo ya hecho queda sin resumen y SIN hash: el siguiente
-                    # novus-rag update lo reintenta. Lo que no se toco, intacto.
+                    # In incremental mode each file is replaced when indexed, so what was done
+                    # is left without a summary and WITHOUT a hash: the next novus-rag update
+                    # retries it. Untouched files stay intact.
                     if os.environ.get("NOVUS_DEMO") == "1":
                         print("\n⚠️ [Demo] LLM no available: se indexa sin resumenes (solo AST).")
                     elif _PROGRESSIVE_SMART:
-                        # P7 — en progresivo no se aborta: los ficheros quedan
-                        # pendientes (sin hash) y la continuación los retoma.
+                        # P7 — in progressive mode we do not abort: files are left
+                        # pending (no hash) and the continuation picks them up.
                         print(f"\n⚠️ [Progressive] LLM down ({exc}): changed files stay "
                               "pending; the background continuation retries them.")
                     else:
@@ -6552,13 +6658,13 @@ async def index_project():
                               "next novus-rag update redoes them); nothing else was touched.")
                         sys.exit(2)
             if br_changed:
-                # delete previo de las reglas viejas de esos docs y re-index.
-                # project_hashes vacío: el diff ya se hizo contra LanceDB.
+                # prior delete of the old rules for those docs, then re-index.
+                # empty project_hashes: the diff was already done against LanceDB.
                 for _p in br_changed:
                     table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{_p}' "
                                  f"AND type = 'business_rule'")
                 br_sink: list[CodeIndex] = []
-                await index_business_rules(project_name, branch, table, {}, br_sink, solo=br_changed)
+                await index_business_rules(project_name, branch, table, {}, br_sink, only=br_changed)
                 if br_sink:
                     table.add(br_sink)
 
@@ -6566,28 +6672,28 @@ async def index_project():
         _embed_cache.flush()
         all_hashes[hash_key] = project_hashes
         save_hashes(all_hashes)
-        _refresh_fts_index(table)  # incremental: optimize() en vez de rebuild completo
+        _refresh_fts_index(table)  # incremental: optimize() instead of a full rebuild
         print("🔍 [FTS] Full-text index updated (incremental).")
         stats = embedder.stats()
         print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Texts: {stats['texts_embedded']}")
-        # Re-sellado: sin esto los chunks no tocados conservan el sha de su
-        # ultimo indexado y el MCP rechaza por "rama movida" (ver resellar_rama).
-        # Va aunque `changed` este vacio: el tip puede haberse movido con
-        # ficheros que el indice no cubre, y el sello describe la corrida.
+        # Re-seal: without this, untouched chunks keep the SHA from their last
+        # indexing and the MCP rejects with "branch moved" (see resellar_rama).
+        # Runs even when `changed` is empty: the tip may have moved with files the
+        # index does not cover, and the seal describes the run.
         resellar_rama(table, project_name, branch, _COMMIT_SHA)
         print(f"✅ Smart-All done: {len(changed)} indexed, {len(deleted)} deleted.")
         if _PROGRESSIVE_SMART:
             if changed or deleted:
-                # P7 — lo estructural ya está al día; lo pendiente de resumen
-                # (hash vacío) y grafo/conventions van en la continuación
-                # (reanudable, no bloquea a nadie).
-                _pendientes = len([p for p, h in get_indexed_hashes(
+                # P7 — the structural part is up to date; pending summaries
+                # (empty hash) and graph/conventions go to the continuation
+                # (resumable, blocks nobody).
+                _pending_items = len([p for p, h in get_indexed_hashes(
                     table, project_name, branch).items()
                     if h == "" and os.path.isfile(p)])
                 write_index_state(project_name, branch, phase="background",
                                   pillars={"structural": {"status": "done"},
-                                           "summaries": {"done": 0, "total": _pendientes,
-                                                         "status": "running" if _pendientes
+                                           "summaries": {"done": 0, "total": _pending_items,
+                                                         "status": "running" if _pending_items
                                                          else "done"},
                                            "graph": {"status": "running"},
                                            "conventions": {"status": "running"}},
@@ -6601,34 +6707,34 @@ async def index_project():
                                   pid=None, commit_sha=_COMMIT_SHA)
         return
 
-    # MODO POR LENGUAJE: `index_project.py --lang php [vue ...]`
-    # Cuando cambia el extractor de UN lenguaje, el sync completo reprocesa todo
-    # el proyecto (un monolito Symfony: 2.130 ficheros, ~86 min) aunque solo cambien los
-    # .php. Aquí se reprocesan solo los ficheros YA indexados con esa extensión
-    # (lo que el pack decidió incluir, sin re-decidirlo), forzando aunque el
-    # contenido no haya cambiado. El resto del proyecto no se toca.
+    # PER-LANGUAGE MODE: `index_project.py --lang php [vue ...]`
+    # When the extractor for ONE language changes, a full sync reprocesses the
+    # whole project (a Symfony monolith: 2,130 files, ~86 min) even if only the
+    # .php files changed. Here only files ALREADY indexed with that extension
+    # are reprocessed (what the pack decided to include, without re-deciding),
+    # forcing them even if content is unchanged. The rest is untouched.
     if len(sys.argv) > 2 and sys.argv[1] == '--lang':
         exts = {'.' + e.lstrip('.').lower() for e in sys.argv[2:]}
         indexed = get_indexed_hashes(table, project_name, branch)
-        # graph.json (pilar de arquitectura) y lo excluido NO son ficheros de código:
-        # reprocesarlos como tales metió 602 chunks basura y borró el grafo (medido).
-        _no_codigo = {"graph.json", ".graphify_analysis.json", "repomix-output.xml", BUSINESS_LOGIC_FILENAME}
+        # graph.json (architecture pillar) and excluded files are NOT code files:
+        # reprocessing them as such injected 602 junk chunks and deleted the graph.
+        _non_code = {"graph.json", ".graphify_analysis.json", "repomix-output.xml", BUSINESS_LOGIC_FILENAME}
         files = sorted(p for p in indexed
                        if os.path.splitext(p)[1].lower() in exts and os.path.isfile(p)
-                       and os.path.basename(p) not in _no_codigo and not should_ignore(p))
+                       and os.path.basename(p) not in _non_code and not should_ignore(p))
         print(f"🔤 [Novus-Lang] {len(files)} {sorted(exts)} files of {len(indexed)} in '{project_name}' "
               f"(branch '{branch}'); the rest is untouched.")
         for f in files:
-            project_hashes.pop(f, None)          # forzar: mismo contenido, otro extractor
+            project_hashes.pop(f, None)          # force: same content, different extractor
         sem = asyncio.Semaphore(24)
 
-        async def _uno(f):
+        async def _one(f):
             async with sem:
                 with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
-                    _contenido = _rf.read()
-                await process_file(f, _contenido,
+                    _file_content = _rf.read()
+                await process_file(f, _file_content,
                                    project_name, branch, table, project_hashes, stack)
-        await asyncio.gather(*[_uno(f) for f in files])
+        await asyncio.gather(*[_one(f) for f in files])
         await embedder.drain()
         _embed_cache.flush()
         all_hashes[hash_key] = project_hashes
@@ -6643,12 +6749,12 @@ async def index_project():
         files = [f for f in sys.argv[1:] if os.path.isfile(f)]
         if files:
             print(f"🩹 [Novus-Smart] Updating {len(files)} files on branch '{branch}'...")
-            _contenidos = {}
+            _contents = {}
             for f in files:
                 with open(f, 'r') as _rf:
-                    _contenidos[f] = _rf.read()
+                    _contents[f] = _rf.read()
             await asyncio.gather(*[
-                process_file(f, _contenidos[f],
+                process_file(f, _contents[f],
                              project_name, branch, table, project_hashes, stack)
                 for f in files
             ])
@@ -6660,47 +6766,47 @@ async def index_project():
             print("🔍 [FTS] Full-text index updated (incremental).")
             stats = embedder.stats()
             print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Texts: {stats['texts_embedded']}")
-            # Mismo motivo que en smart-all: un parche parcial deja el resto de
-            # los chunks con su sha viejo (ver resellar_rama).
+            # Same reason as smart-all: a partial patch leaves the rest of the chunks
+            # with their old SHA (see resellar_rama).
             resellar_rama(table, project_name, branch, _COMMIT_SHA)
             return
 
-    # MODO SYNC TOTAL — limpieza completa + bulk insert + grafo paralelo
+    # FULL SYNC MODE — full cleanup + bulk insert + parallel graph
     print(f"🚀 [NOVUS RAG {NOVUS_RAG_VERSION}] Project: {project_name.upper()} | Branch: {branch}")
     _embed_cache.empezar_corrida(project_name)
-    # V11.9.115 — EL BORRADO VA AL FINAL, DESPUES DEL INSERT. Antes era aqui,
-    # "un solo delete masivo al inicio", y el proyecto pasaba TODA la corrida
-    # vacio: medido, un monorepo grande con 0 chunks durante sus ~20
-    # minutos de sync, asi que cualquier agente que preguntase en ese rato no
-    # obtenia nada. Y si el proceso moria a mitad (una sesion cerrada, un
-    # Ctrl-C), el proyecto se quedaba vacio hasta el siguiente sync. Ahora se
-    # inserta lo nuevo y despues se borra solo lo anterior a esta corrida: el
-    # indice viejo sirve hasta el ultimo momento y sobrevive a un fallo.
-    _inicio_corrida = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # V11.9.115 — THE DELETE GOES LAST, AFTER THE INSERT. It used to be here,
+    # "one big delete at the start", and the project stayed EMPTY the whole run:
+    # measured, a large monorepo with 0 chunks during its ~20 minutes of sync,
+    # so any agent asking during that window got nothing. And if the process
+    # died midway (a closed session, a Ctrl-C), the project stayed empty until
+    # the next sync. Now new data is inserted and only pre-run data is deleted
+    # afterwards: the old index serves until the last moment and survives a
+    # failure.
+    _run_start = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     all_hashes[hash_key] = {}
     project_hashes = {}
 
-    # Sink global donde TODOS los archivos depositan sus records.
-    # Al final hacemos UN solo table.add() con todos.
+    # Global sink where ALL files deposit their records.
+    # At the end we do ONE table.add() with all of them.
     all_records: list[CodeIndex] = []
-    # P1.1 — mapa global symbol → (path, line). Lo llenan los process_file en
-    # paralelo y luego index_graph_semantically lo usa para enriquecer MEMBERS.
+    # P1.1 — global symbol -> (path, line) map. Filled by process_file in
+    # parallel, then used by index_graph_semantically to enrich MEMBERS.
     symbols_map: dict[str, tuple[str, int]] = {}
 
-    # 1. Pack nativo (P5-A) — fuente única de verdad para sync total, sin XML
-    with _Fase("parsing the native pack"):
+    # 1. Native pack (P5-A) — single source of truth for full sync, no XML
+    with _Phase("parsing the native pack"):
         file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
     if file_matches:
-        # Pre-calcular el hash desde el archivo real en disco (compatibilidad con
-        # novus-rag update que compara md5 disco vs indexed). Fallback al contenido XML.
+        # Pre-compute the hash from the real file on disk (compatibility with
+        # novus-rag update, which compares disk md5 vs indexed). Fall back to XML.
         file_tasks = []
         for p, c in file_matches:
             if should_ignore(p):
                 continue
             try:
                 if os.path.exists(p):
-                    with open(p, 'r', encoding='utf-8', errors='ignore') as _pf:
-                        disk_content = _pf.read()
+                    with open(p, 'r', encoding='utf-8', errors='ignore') as _phase_fields:
+                        disk_content = _phase_fields.read()
                 else:
                     disk_content = c
                 fhash = get_file_hash(disk_content)
@@ -6711,11 +6817,11 @@ async def index_project():
                 file_hash=fhash, records_sink=all_records, symbols_sink=symbols_map,
             ))
         if file_tasks:
-            _Progreso.empezar(len(file_tasks))
+            _Progress.start(len(file_tasks))
             print(f"⏳ Requesting summaries from the LLM in parallel "
                   f"(max wait per model: {API_TIMEOUT:g}s, retries included).")
             try:
-                with _Fase(f"files: AST + LLM summary ({len(file_tasks)})"):
+                with _Phase(f"files: AST + LLM summary ({len(file_tasks)})"):
                     await asyncio.gather(*file_tasks)
             except LLMCaidoError as exc:
                 if os.environ.get("NOVUS_DEMO") == "1":
@@ -6727,65 +6833,65 @@ async def index_project():
                           "replace it with one without summaries. Fix the LLM and run it again.")
                     sys.exit(2)
 
-    # No solicitar más resúmenes ni purgar caches si el índice ya falló el
-    # umbral de calidad. La base anterior todavía no se ha modificado.
+    # Do not ask for more summaries or purge caches if the index already failed
+    # the quality threshold. The previous base has not been modified yet.
     if (os.environ.get("NOVUS_DEMO") != "1"
             and _INTENTS_PEDIDOS
-            and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _UMBRAL_FINAL_FRAC):
+            and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _FINAL_THRESHOLD_FRAC):
         print(f"\n❌ [LLM unstable] {_INTENTS_SIN_LLM} of {_INTENTS_PEDIDOS} "
-              f"files ended up without a summary (>{_UMBRAL_FINAL_FRAC:.0%}). The previous "
+              f"files ended up without a summary (>{_FINAL_THRESHOLD_FRAC:.0%}). The previous "
               "index is kept: replacing it would leave it worse. Run it again when the LLM "
               "answers (with novus-rag update, those files have no hash and are retried).")
         sys.exit(2)
 
-    # 2. Grafo (architecture chunks) — DESPUÉS de los archivos para que pueda
+    # 2. Graph (architecture chunks) — AFTER files so it can use them
     # cruzar MEMBERS contra symbols_map (P1.1).
-    # El grafo tambien es opcional frente al codigo: sin comunidades el RAG
-    # responde peor, sin los 212 bloques logicos no responde.
-    # P7 — en fase rápida se salta (es LLM); lo retoma la continuación.
-    arch_records = []   # si la fase opcional falla, esto queda intacto
+    # The graph is also optional relative to code: without communities the RAG
+    # answers worse; without the 212 logical blocks it does not answer at all.
+    # P7 — skipped in the fast phase (it is LLM); the continuation resumes it.
+    arch_records = []   # if the optional phase fails, this stays intact
     if not _FAST_PHASE:
-        with _FaseOpcional("graph: communities + LLM summary"):
+        with _OptionalPhase("graph: communities + LLM summary"):
             arch_records = await index_graph_semantically(
                 project_name, table, branch, stack, symbols_map=symbols_map
             )
     if arch_records:
         all_records.extend(arch_records)
 
-    # 4. Conventions (también va al sink). OPCIONAL: su fallo no tumba la
-    # corrida — ver `_FaseOpcional`. P7 — en fase rápida se salta (es LLM).
+    # 4. Conventions (also goes to the sink). OPTIONAL: its failure does not
+    # bring down the run — see `_OptionalPhase`. P7 — skipped in fast phase.
     if not _FAST_PHASE:
-        with _FaseOpcional("conventions (Pillar 5)"):
+        with _OptionalPhase("conventions (Pillar 5)"):
             await index_conventions(project_name, branch, table, file_matches, stack,
                                     records_sink=all_records)
 
-    # 4-bis. Pillar 6 — reglas de negocio de docs/ (y B-LOGIC.md). OPCIONAL.
-    with _FaseOpcional("business rules (Pillar 6)"):
+    # 4-bis. Pillar 6 — business rules from docs/ (and B-LOGIC.md). OPTIONAL.
+    with _OptionalPhase("business rules (Pillar 6)"):
         await index_business_rules(
             project_name, branch, table, project_hashes, all_records,
         )
 
-    # 5. Drain del BatchEmbedder y flush del cache
-    with _Fase("embeddings (batch drain)"):
+    # 5. Drain BatchEmbedder and flush the cache
+    with _Phase("embeddings (batch drain)"):
         await embedder.drain()
         _embed_cache.flush()
-        # Un sync total embebe TODOS los textos vigentes del proyecto, asi que
-        # lo suyo que no se haya tocado es codigo que ya no existe.
-        _purgados = _embed_cache.purgar_project()
-        if _purgados:
-            print(f"🧹 [Embed Cache] {_purgados} old entries of "
+        # A full sync embeds ALL current texts of the project, so its own untouched
+        # entries are code that no longer exists.
+        _purged = _embed_cache.purgar_project()
+        if _purged:
+            print(f"🧹 [Embed Cache] {_purged} old entries of "
                   f"{project_name} removed.")
 
-    # 6. UN solo bulk insert con TODOS los records, y DESPUES fuera lo viejo.
+    # 6. ONE bulk insert with ALL records, and THEN remove the old ones.
     if all_records:
         print(f"💾 [LanceDB Bulk Insert] {len(all_records)} chunks...")
-        with _Fase(f"LanceDB bulk insert ({len(all_records)} chunks)"):
+        with _Phase(f"LanceDB bulk insert ({len(all_records)} chunks)"):
             table.add(all_records)
-        # Lo nuevo lleva indexed_at >= _inicio_corrida; lo de corridas
-        # anteriores, menos. Entre el add y este delete hay unos segundos con
-        # chunks duplicados, que es mucho mejor que veinte minutos sin ninguno.
+        # New records carry indexed_at >= _run_start; older runs carry less.
+        # Between the add and this delete there are a few seconds with duplicate
+        # chunks, which is much better than twenty minutes with none.
         table.delete(f"project = '{project_name}' AND branch = '{branch}' "
-                     f"AND indexed_at < '{_inicio_corrida}'")
+                     f"AND indexed_at < '{_run_start}'")
     else:
         print("⚠️ The run produced no chunks: the previous index "
               "is kept as it was.")
@@ -6794,29 +6900,29 @@ async def index_project():
     all_hashes[hash_key] = project_hashes
     save_hashes(all_hashes)
 
-    with _Fase("LanceDB full-text index (FTS)"):
+    with _Phase("LanceDB full-text index (FTS)"):
         table.create_fts_index('text', replace=True)
     print("🔍 [FTS] Full-text index updated.")
 
-    # --- DETECTOR DE ARCHIVOS SIN INDEXAR ---
-    # EL ALCANCE DEL AUTO-PATCH ES EL PACK, NO EL DISCO.
+    # --- UNINDEXED FILE DETECTOR ---
+    # THE AUTO-PATCH SCOPE IS THE PACK, NOT THE DISK.
     #
-    # Su trabajo es tapar un HUECO (un fichero que el pack trajo y que por lo
-    # que sea no se indexo), no ampliar el corpus. Recorriendo el disco no
-    # distingue un hueco de una exclusion deliberada, y lo que `mix` deja
-    # fuera por NO INCLUIRLO vuelve enterito. En un proyecto Laravel eso resucito
-    # `nova/` —laravel/nova, 362 ficheros de codigo ajeno— el mismo sync en
-    # que acababamos de excluirlo, mas los scripts sueltos de la raiz
+    # Its job is to cover a HOLE (a file the pack brought in that was not
+    # indexed for some reason), not to enlarge the corpus. Walking disk cannot
+    # tell a hole from a deliberate exclusion, and what `mix` leaves out by NOT
+    # INCLUDING IT comes right back. In a Laravel project that resurrected
+    # `nova/` —laravel/nova, 362 files of foreign code— in the very same sync
+    # in which we had just excluded it, plus loose scripts at the root.
     # (server.php, test-hospital.php, webpack.mix.js).
     #
-    # Ya habia pasado con la otra mitad del problema: `should_ignore` llevaba
-    # su propia lista corta y el AUTO-PATCH resucitaba storybook y los
-    # __tests__ de un monorepo grande (ver el comentario de _MASTER_IGNORE). Se tapo
-    # alineando esa lista. Esto cierra la clase entera en vez de la siguiente
-    # lista: lo que manda es el pack.
+    # It had already happened with the other half of the problem: `should_ignore`
+    # carried its own short list and AUTO-PATCH resurrected storybook and the
+    # __tests__ of a large monorepo (see the _MASTER_IGNORE comment). It was
+    # fixed by aligning that list. This closes the whole class instead of the
+    # next list: what governs is the pack.
     #
-    # Si el pack no se pudo parsear no hay alcance que respetar, y entonces el
-    # disco es lo unico que hay: se mantiene el comportamiento de siempre.
+    # If the pack could not be parsed there is no scope to respect, and disk is
+    # all there is: keep the usual behavior.
     indexed_paths = set(project_hashes.keys())
     pack_paths = {p for p, _ in file_matches} if file_matches else set()
     fs_paths = set()
@@ -6828,11 +6934,11 @@ async def index_project():
                 fpath = os.path.join(root, fname).lstrip('./')
                 if not should_ignore(fpath):
                     fs_paths.add(fpath)
-    candidatos = fs_paths & pack_paths if pack_paths else fs_paths
-    fuera_del_pack = len(fs_paths - pack_paths) if pack_paths else 0
-    missing = sorted(candidatos - indexed_paths)
-    if fuera_del_pack:
-        print(f"    ℹ️  AUTO-PATCH: {fuera_del_pack} files on disk outside the "
+    candidates = fs_paths & pack_paths if pack_paths else fs_paths
+    outside_pack = len(fs_paths - pack_paths) if pack_paths else 0
+    missing = sorted(candidates - indexed_paths)
+    if outside_pack:
+        print(f"    ℹ️  AUTO-PATCH: {outside_pack} files on disk outside the "
               f"pack (excluded on purpose) — not indexed.")
     if missing:
         print(f"\n🔄 AUTO-PATCH: {len(missing)} unindexed files found — indexing them now...")
@@ -6847,18 +6953,18 @@ async def index_project():
                     records_sink=patch_records,
                 ))
             except FileNotFoundError:
-                pass  # desaparecio entre el walk y la lectura: normal en el auto-parche
+                pass  # disappeared between the walk and the read: normal in auto-patch
             except OSError as exc:
                 print(f"⚠️ [auto-patch] no pude leer {fpath}: {exc}", file=sys.stderr)
         if missing_tasks:
-            # Su propio total: el AUTO-PATCH reutilizaba el del pack y el
-            # contador se iba a "[1558/1196 130%]".
-            _Progreso.empezar(len(missing_tasks))
+            # Its own total: AUTO-PATCH reused the pack's and the counter went to
+            # "[1558/1196 130%]".
+            _Progress.start(len(missing_tasks))
             try:
                 await asyncio.gather(*missing_tasks)
             except LLMCaidoError as exc:
-                # El indice principal ya esta escrito; solo se pierden estos
-                # ficheros sueltos, que el siguiente sync volvera a detectar.
+                # The main index is already written; only these loose files are lost, and
+                # the next sync will detect them again.
                 print(f"    ⚠️ AUTO-PATCH stopped, LLM down ({exc}): these files "
                       "are left for the next sync.")
                 patch_records.clear()
@@ -6873,27 +6979,27 @@ async def index_project():
         print(f"    ✅ AUTO-PATCH done — {len(missing_tasks)} additional files indexed.")
     else:
         print("\n✅ Full coverage — every file is indexed.")
-        # Drain residual por si el sync total dejó algo en cola
+        # Residual drain in case the full sync left something in the queue
         await embedder.drain()
         _embed_cache.flush()
 
     stats = embedder.stats()
     print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Texts: {stats['texts_embedded']}")
 
-    # --- REPORTE DE CONSOLIDACIÓN NOVUS RAG (versión: ver _version.py) ---
+    # --- NOVUS RAG CONSOLIDATION REPORT (version: see _version.py) ---
     all_rows = table.search().where(f"project = '{project_name}' AND branch = '{branch}'").to_list()
     counts = {}
     for row in all_rows:
         counts[row.get('type', 'unknown')] = counts.get(row.get('type', 'unknown'), 0) + 1
     total_vectors  = len(all_rows)
-    # Comunidades reales desde el grafo, no chunks vectorizados
-    _gp_resumen = _graph_json_path()
-    if _gp_resumen:
-        with open(_gp_resumen) as _gf:
-            _gd = json.load(_gf)
-        total_arch = len({n.get('community', 0) for n in _gd.get('nodes', [])})
+    # Real communities from the graph, not vectorized chunks
+    _gp_summary = _graph_json_path()
+    if _gp_summary:
+        with open(_gp_summary) as _group_fields:
+            _gd = json.load(_group_fields)
+        total_files = len({n.get('community', 0) for n in _gd.get('nodes', [])})
     else:
-        total_arch     = counts.get('architecture', 0)
+        total_files     = counts.get('architecture', 0)
     total_summary  = counts.get('summary', 0)
     total_code     = counts.get('code', 0)
     total_contract = counts.get('contract', 0)
@@ -6901,13 +7007,13 @@ async def index_project():
     total_health   = counts.get('health', 0)
     total_db       = counts.get('db_impact', 0)
     total_flow     = counts.get('flow', 0)
-    total_errpath  = counts.get('error_path', 0)
-    total_xcall    = counts.get('cross_call', 0)  # P1.3
-    total_brule    = counts.get('business_rule', 0)  # Pillar 6
+    total_error_paths  = counts.get('error_path', 0)
+    total_cross_calls    = counts.get('cross_call', 0)  # P1.3
+    total_business_rules    = counts.get('business_rule', 0)  # Pillar 6
 
     print("\n" + "="*55)
     print(f"💎 CONSOLIDATED STRUCTURE: {project_name.upper()} | branch={branch} [{NOVUS_RAG_VERSION}]")
-    print(f"  🕸️  Architecture communities   : {total_arch} communities ({counts.get('architecture', 0)} chunks)")
+    print(f"  🕸️  Architecture communities   : {total_files} communities ({counts.get('architecture', 0)} chunks)")
     print(f"  📝  Intents (semantic headers) : {total_summary}")
     print(f"  📦  Logical blocks (AST chunks): {total_code}")
     print(f"  🔏  Contracts (signatures)     : {total_contract}")
@@ -6915,68 +7021,68 @@ async def index_project():
     print(f"  🩺  Health / technical debt     : {total_health}")
     print(f"  🗄️  DB impact (writes)          : {total_db}")
     print(f"  🔀  Flows (call sequences)      : {total_flow}")
-    print(f"  ⚠️  Error Paths (try/catch)       : {total_errpath}")
-    print(f"  🌉  Cross-project calls (HTTP)  : {total_xcall}")
-    print(f"  🧠  Business rules (docs/)      : {total_brule}")
-    _n_conv = counts.get('conventions', 0)
+    print(f"  ⚠️  Error Paths (try/catch)       : {total_error_paths}")
+    print(f"  🌉  Cross-project calls (HTTP)  : {total_cross_calls}")
+    print(f"  🧠  Business rules (docs/)      : {total_business_rules}")
+    _n_conventions = counts.get('conventions', 0)
     if _FAST_PHASE:
-        # Fase rápida: las conventions NO se saltaron por fallo, vienen de
-        # camino en la continuación. El ❌ de arriba mentiría.
+        # Fast phase: conventions were NOT skipped due to failure, they come via
+        # the continuation. The ❌ above would be a lie.
         print("  📐  Conventions (Pillar 5)      : ⏳ indexing in the background")
     else:
-        print(f"  📐  Conventions (Pillar 5)      : {_n_conv}"
-              + ("" if _n_conv else "   ❌ MISSING"))
+        print(f"  📐  Conventions (Pillar 5)      : {_n_conventions}"
+              + ("" if _n_conventions else "   ❌ MISSING"))
     print(f"  🚀  TOTAL VECTORS IN THE RAG    : {total_vectors}")
     print("="*55)
-    # Lo que no entro, dicho donde se lee el resumen. Un cero en
-    # "Convenciones (Pillar 5)" es ambiguo: puede ser que el proyecto no de
-    # para mas o que el proveedor diera 429. Aqui se distingue.
-    if _PILARES_FALLIDOS:
-        print(f"\n⚠️  {len(_PILARES_FALLIDOS)} OPTIONAL PHASE(S) DID NOT MAKE IT "
+    # What did not make it, said where the summary is read. A zero in
+    # "Conventions (Pillar 5)" is ambiguous: the project may not allow more,
+    # or the provider may have returned 429. Here they are distinguished.
+    if _FAILED_PILLARS:
+        print(f"\n⚠️  {len(_FAILED_PILLARS)} OPTIONAL PHASE(S) DID NOT MAKE IT "
               "— the index you just saw does NOT include them:")
-        for _n, _m in _PILARES_FALLIDOS:
+        for _n, _m in _FAILED_PILLARS:
             print(f"     · {_n}: {_m}")
         print("     It is not that the project lacks them: they failed. "
               "Run `novus-rag sync` again to complete them.")
-    if _FASES:
-        _tot = sum(_d for _, _d in _FASES)
-        print(f"\n⏱️  WHERE THE TIME WENT ({_tot:.0f}s measured)")
-        for _n, _d in sorted(_FASES, key=lambda x: -x[1]):
-            _pct = (_d / _tot * 100) if _tot else 0
+    if _PHASES:
+        _total = sum(_d for _, _d in _PHASES)
+        print(f"\n⏱️  WHERE THE TIME WENT ({_total:.0f}s measured)")
+        for _n, _d in sorted(_PHASES, key=lambda x: -x[1]):
+            _pct = (_d / _total * 100) if _total else 0
             print(f"     {_d:7.1f}s  {_pct:4.0f}%  {_n}")
         print("     (not counted here: novus-rag clean, graphify extract and "
               "repomix, which run before this process)")
-    # El resumen tiene que delatar lo que falta, no solo contar lo que hay.
-    # Un indexado que termina con "listo para el agente" teniendo 0
-    # conventions es un exito aparente: el RAG respondera igual y esa seccion
-    # se la inventara el modelo a partir del codigo, con el formato del
-    # artefacto real. Asi estuvo `un proyecto React de prueba`, y solo se vio preguntandole al
-    # indice a mano.
-    if not _n_conv and not _FAST_PHASE:
+    # The summary must give away what is missing, not just count what is there.
+    # An indexing that ends with "ready for the agent" while having 0
+    # conventions is an apparent success: the RAG answers anyway and the model
+    # invents that section from the code, using the format of the real
+    # artifact. That is how a test React project was, and it was only seen by
+    # querying the index by hand.
+    if not _n_conventions and not _FAST_PHASE:
         print(f"\n❌ {project_name} has NO indexed conventions"
-              + (f" ({_CONVENTIONS_FALLO[-1]})" if _CONVENTIONS_FALLO else "")
+              + (f" ({_CONVENTIONS_FAILURE[-1]})" if _CONVENTIONS_FAILURE else "")
               + ".")
         print("   The RAG will warn in every answer and infer that section")
         print("   from the code. To repair it without re-indexing everything:")
         print(f"   cd {os.getcwd()} && index_project.py --conventions-only")
     print(f"\n✅ {project_name} is ready for the agent.")
 
-    # ── P7 — cierre del sync progresivo ──
-    # Solo el SYNC TOTAL llega hasta aquí (los demás modos retornan antes).
+    # ── P7 — progressive sync close ──
+    # Only the FULL SYNC reaches here (other modes return earlier).
     if _progressive and not _PROGRESSIVE_WAIT:
-        # Fase rápida terminada: el índice YA es consultable. Estado + continuación.
-        _pendientes = len([p for p, h in project_hashes.items() if h == ""])
+        # Fast phase finished: the index is ALREADY queryable. State + continuation.
+        _pending_items = len([p for p, h in project_hashes.items() if h == ""])
         write_index_state(project_name, branch, phase="background",
                           pillars={"structural": {"status": "done"},
-                                   "summaries": {"done": 0, "total": _pendientes,
-                                                 "status": "running" if _pendientes else "done"},
+                                   "summaries": {"done": 0, "total": _pending_items,
+                                                 "status": "running" if _pending_items else "done"},
                                    "graph": {"status": "pending"},
                                    "conventions": {"status": "pending"}},
                           pid=None, commit_sha=_COMMIT_SHA)
         _spawn_llm_continuation()
         return 0
     if _progressive and _PROGRESSIVE_WAIT:
-        # El usuario pidió esperar: la fase LLM corre aquí mismo, reanudable igual.
+        # The user asked to wait: the LLM phase runs here, resumably as well.
         _FAST_PHASE = False
         print("\n⏳ [Progressive --wait] completing the LLM phases in this process...")
         return await _run_llm_continuation(project_name, branch, table, stack,

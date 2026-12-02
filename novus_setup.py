@@ -1,9 +1,13 @@
-"""Configuración interactiva de NOVUS RAG: `novus-rag init` y `novus-rag config`.
+"""Interactive configuration of NOVUS RAG: `novus-rag init` and `novus-rag config`.
 
-`init` pregunta en la terminal (idioma, proveedor de LLM, claves, embeddings, workspace) y escribe
-~/.novus-rag/config.toml (valores) y ~/.novus-rag/.env (claves, permisos 600). Sin terminal interactiva
-(CI, scripts) escribe los valores por defecto sin preguntar. `config` lee o cambia un valor suelto.
-Las preguntas se hacen a través de funciones inyectables (`preguntar`, `secreto`) para poder probarlas.
+`init` asks in the terminal (language, LLM provider, keys, embeddings, workspace) and writes
+~/.novus-rag/config.toml (values) and ~/.novus-rag/.env (keys, mode 600). Without an interactive
+terminal (CI, scripts) it writes the default values without asking. `config` reads or changes a
+single value. The questions go through injectable functions (`preguntar`, `secreto`) so they can be
+tested.
+
+NOTE: `assistant`, `extras`, `config_set`, `config_get`, `T` and the `preguntar`/`secreto`
+parameters keep their Spanish names because novus_cli.py and test/test_novus_setup.py call them.
 """
 from __future__ import annotations
 
@@ -21,7 +25,7 @@ T = {
         "via": "¿Cómo te conectas?\n  1) Suscripción a través de un endpoint local (Clauxy, FCC…)\n  2) Clave API\nElige",
         "url": "URL del endpoint",
         "url_api": "¿Qué formato habla ese endpoint?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nElige",
-        "modelo": "Modelo para indexar",
+        "model": "Modelo para indexar",
         "ant_key": "Clave de Anthropic NOVUS_LLM_API_KEY (no se muestra)",
         "oai_key": "Clave de OpenAI NOVUS_LLM_API_KEY (no se muestra; también sirve para los embeddings)",
         "url_key": "Clave del endpoint, si la pide (Enter = ninguna; no se muestra)",
@@ -31,25 +35,25 @@ T = {
         "proxy_url": "URL del proxy",
         "proxy_model": "Modelo del proxy",
         "emb": "Embeddings:\n  1) Locales con Ollama (nomic-embed-text, gratis; requiere Ollama)\n  2) En la nube: text-embedding-3-small{via}\nElige",
-        "modo": "Tareas grandes:\n  1) Con subagentes: el agente principal planifica y reparte el trabajo entre modelos más baratos\n  2) Sin subagentes: el mismo agente planifica y ejecuta\nElige",
-        "maxpar": "Subagentes a la vez (los modelos free limitan el ritmo: más de 3-4 con 2 cuentas provoca 429 y esperas)",
-        "maxpar_mal": "Número entre 1 y 20; dejo",
+        "mode": "Tareas grandes:\n  1) Con subagentes: el agente principal planifica y reparte el trabajo entre modelos más baratos\n  2) Sin subagentes: el mismo agente planifica y ejecuta\nElige",
+        "max_parallel": "Subagentes a la vez (los modelos free limitan el ritmo: más de 3-4 con 2 cuentas provoca 429 y esperas)",
+        "max_parallel_invalid": "Número entre 1 y 20; dejo",
         "review": ("Revisión de cada cambio: todas las comprobaciones van activas ({n}; la lista, con "
                    "`novus-rag review-checks`).\nQuitar alguna: escribe sus nombres separados por comas, o Enter para "
                    "dejarlas todas"),
-        "ws": "Nombre del workspace (empresa o grupo de proyectos)",
-        "ok": "✅ Configuración guardada en {c}" ,
+        "workspace": "Nombre del workspace (empresa o grupo de proyectos)",
+        "ok": "✅ Configuración guardada en {c}",
         "ok_env": "🔐 Claves guardadas en {e} (permisos 600)",
-        "sig": "Siguiente: `novus-rag mcp-config claude` (o codex / opencode) y `novus-rag sync` en un proyecto.",
-        "nada": "Sin cambios.",
-        "noint": "Sin terminal interactiva: se escriben los valores por defecto en {c}.",
-        "conserva": "Se parte de tu configuración actual: Enter conserva cada valor y lo que no se pregunta no se toca.",
+        "next": "Siguiente: `novus-rag mcp-config claude` (o codex / opencode) y `novus-rag sync` en un proyecto.",
+        "nothing": "Sin cambios.",
+        "no_tty": "Sin terminal interactiva: se escriben los valores por defecto en {c}.",
+        "keep": "Se parte de tu configuración actual: Enter conserva cada valor y lo que no se pregunta no se toca.",
         "hooks": "¿Instalar los hooks de git? (recomendado)\n  · pre-commit: revisa compilador y patrones del proyecto antes de cada commit\n  · post-merge: reindexa al mergear y cierra las tareas hechas\n  Solo actúan en proyectos indexados; en el resto no hacen nada. (S/n)",
         "engram": "¿Activar la memoria entre chats con Engram? Guarda tareas, decisiones y tus conventions. (S/n)",
         "engram_ok": "✅ Engram instalado: la memoria del proyecto queda activa.",
         "engram_manual": "ℹ️  Instala Engram a mano y vuelve a lanzar `novus-rag init`: https://github.com/Gentleman-Programming/engram",
-        "engram_ya": "✅ Engram ya está instalado: memoria del proyecto activa.",
-        "emb_cambio": "⚠️ Cambias de embeddings ({a} → {b}): se usará OTRA base vectorial ({db}). Tus proyectos indexados con {a} no se verán hasta reindexarlos (la base anterior no se borra).",
+        "engram_already": "✅ Engram ya está instalado: memoria del proyecto activa.",
+        "emb_change": "⚠️ Cambias de embeddings ({a} → {b}): se usará OTRA base vectorial ({db}). Tus proyectos indexados con {a} no se verán hasta reindexarlos (la base anterior no se borra).",
     },
     "en": {
         "hola": "🧠 NOVUS RAG — initial setup (Enter = value in brackets)",
@@ -58,7 +62,7 @@ T = {
         "via": "How do you connect?\n  1) Subscription through a local endpoint (Clauxy, FCC…)\n  2) API key\nChoose",
         "url": "Endpoint URL",
         "url_api": "Which format does that endpoint speak?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nChoose",
-        "modelo": "Model for indexing",
+        "model": "Model for indexing",
         "ant_key": "Anthropic key NOVUS_LLM_API_KEY (hidden)",
         "oai_key": "OpenAI key NOVUS_LLM_API_KEY (hidden; also used for embeddings)",
         "url_key": "Endpoint key, if it needs one (Enter = none; hidden)",
@@ -68,48 +72,56 @@ T = {
         "proxy_url": "Proxy URL",
         "proxy_model": "Proxy model",
         "emb": "Embeddings:\n  1) Local with Ollama (nomic-embed-text, free; requires Ollama)\n  2) Cloud: text-embedding-3-small{via}\nChoose",
-        "modo": "Big tasks:\n  1) With sub-agents: the main agent plans and spreads the work across cheaper models\n  2) Without sub-agents: the same agent plans and executes\nChoose",
-        "maxpar": "Sub-agents at once (free models throttle the rate: beyond 3-4 with 2 accounts you get 429s and waits)",
-        "maxpar_mal": "Number between 1 and 20; keeping",
+        "mode": "Big tasks:\n  1) With sub-agents: the main agent plans and spreads the work across cheaper models\n  2) Without sub-agents: the same agent plans and executes\nChoose",
+        "max_parallel": "Sub-agents at once (free models throttle the rate: beyond 3-4 with 2 accounts you get 429s and waits)",
+        "max_parallel_invalid": "Number between 1 and 20; keeping",
         "review": ("Review of every change: every check is on ({n}; the list, with `novus-rag review-checks`)."
                    "\nTurn some off: type their names separated by commas, or Enter to keep them all"),
-        "ws": "Workspace name (company or group of projects)",
+        "workspace": "Workspace name (company or group of projects)",
         "ok": "✅ Configuration saved to {c}",
         "ok_env": "🔐 Keys saved to {e} (mode 600)",
-        "sig": "Next: `novus-rag mcp-config claude` (or codex / opencode) and `novus-rag sync` in a project.",
-        "nada": "No changes.",
-        "noint": "No interactive terminal: writing defaults to {c}.",
-        "conserva": "Starting from your current configuration: Enter keeps each value and anything not asked is left untouched.",
+        "next": "Next: `novus-rag mcp-config claude` (or codex / opencode) and `novus-rag sync` in a project.",
+        "nothing": "No changes.",
+        "no_tty": "No interactive terminal: writing defaults to {c}.",
+        "keep": "Starting from your current configuration: Enter keeps each value and anything not asked is left untouched.",
         "hooks": "Install the git hooks? (recommended)\n  · pre-commit: checks the compiler and the project's patterns before each commit\n  · post-merge: re-indexes on merge and closes finished tasks\n  They only act in indexed projects; anywhere else they do nothing. (Y/n)",
         "engram": "Turn on memory across chats with Engram? It keeps tasks, decisions and your conventions. (Y/n)",
         "engram_ok": "✅ Engram installed: the project memory is on.",
         "engram_manual": "ℹ️  Install Engram by hand and run `novus-rag init` again: https://github.com/Gentleman-Programming/engram",
-        "engram_ya": "✅ Engram is already installed: project memory on.",
-        "emb_cambio": "⚠️ Changing embeddings ({a} → {b}): ANOTHER vector base will be used ({db}). Projects indexed with {a} won't show until reindexed (the old base is not deleted).",
+        "engram_already": "✅ Engram is already installed: project memory on.",
+        "emb_change": "⚠️ Changing embeddings ({a} → {b}): ANOTHER vector base will be used ({db}). Projects indexed with {a} won't show until reindexed (the old base is not deleted).",
     },
 }
 
 
-def _preguntar(texto: str, defecto: str = "") -> str:
-    r = input(f"{texto} [{defecto}]: " if defecto else f"{texto}: ").strip()
+def _preguntar(prompt: str, defecto: str = "") -> str:
+    """Ask one question with an optional default.
+
+    NOTE: the name and its arguments are kept because they are injectable from novus_cli.py/tests.
+    """
+    r = input(f"{prompt} [{defecto}]: " if defecto else f"{prompt}: ").strip()
     return r or defecto
 
 
-def _secreto(texto: str) -> str:
-    return getpass.getpass(f"{texto}: ").strip()
+def _secreto(prompt: str) -> str:
+    """Read a secret without echoing it.
+
+    NOTE: the name is kept because it is injectable from novus_cli.py/tests.
+    """
+    return getpass.getpass(f"{prompt}: ").strip()
 
 
-def _toml(valor) -> str:
-    if isinstance(valor, bool):
-        return "true" if valor else "false"
-    if isinstance(valor, (int, float)):
-        return str(valor)
-    if isinstance(valor, (list, tuple)):
-        return "[" + ", ".join(_toml(v) for v in valor) + "]"
-    return '"' + str(valor).replace("\\", "\\\\").replace('"', '\\"') + '"'
+def _toml_value(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-_CABECERA = {
+_HEADER = {
     "es": ["# NOVUS RAG — configuración del usuario (novus-rag init / novus-rag config).",
            "# Precedencia: entorno > .novus-rag.toml del proyecto > workspace > este fichero > defaults.",
            "# Las CLAVES no van aquí: ~/.novus-rag/.env."],
@@ -119,36 +131,36 @@ _CABECERA = {
 }
 
 
-def escribir_toml(ruta: str, datos: dict) -> None:
-    idioma = ((datos.get("output") or {}).get("language") or "en")
-    lineas = _CABECERA.get(idioma, _CABECERA["en"]) + [""]
-    for seccion, claves in datos.items():
-        if not isinstance(claves, dict) or not claves:
+def write_toml(path: str, data: dict) -> None:
+    lang = ((data.get("output") or {}).get("language") or "en")
+    lines = _HEADER.get(lang, _HEADER["en"]) + [""]
+    for section, keys in data.items():
+        if not isinstance(keys, dict) or not keys:
             continue
-        lineas.append(f"[{seccion}]")
-        lineas += [f"{k} = {_toml(v)}" for k, v in claves.items()]
-        lineas.append("")
-    os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    with open(ruta, "w", encoding="utf-8") as f:
-        f.write("\n".join(lineas))
+        lines.append(f"[{section}]")
+        lines += [f"{k} = {_toml_value(v)}" for k, v in keys.items()]
+        lines.append("")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
 
 
-def save_secrets(nuevos: dict[str, str]) -> None:
-    """Añade o actualiza claves en ~/.novus-rag/.env sin tocar las demás; permisos 600."""
-    if not nuevos:
+def save_secrets(new: dict[str, str]) -> None:
+    """Adds or updates keys in ~/.novus-rag/.env without touching the others; mode 600."""
+    if not new:
         return
-    actuales = cfg.read_env(cfg.ENV_FILE)
-    actuales.update({k: v for k, v in nuevos.items() if v})
+    current = cfg.read_env(cfg.ENV_FILE)
+    current.update({k: v for k, v in new.items() if v})
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     with open(cfg.ENV_FILE, "w", encoding="utf-8") as f:
-        f.write("# NOVUS RAG — claves (no compartir). Escrito por novus-rag init.\n")
-        f.writelines(f"{k}={v}\n" for k, v in actuales.items())
+        f.write("# NOVUS RAG — keys (do not share). Written by novus-rag init.\n")
+        f.writelines(f"{k}={v}\n" for k, v in current.items())
     os.chmod(cfg.ENV_FILE, 0o600)
 
 
 # Generic model names (provider/model), never an account or instance of a client: the planner
 # resolves them to whatever accounts the user has when it launches the sub-agents.
-_EJECUTORES = {
+_EXECUTORS = {
     "1": {"max_parallel": 3,
           "primary": ["opencode-go/hy4-flash"],
           "fallback": ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]},
@@ -157,7 +169,7 @@ _EJECUTORES = {
 }
 
 
-def _perfil_actual(p_llm: dict) -> str:
+def _current_profile(p_llm: dict) -> str:
     """The profile an existing configuration corresponds to (Enter keeps it)."""
     if p_llm.get("provider") == "opencode" or not p_llm:
         return "1"
@@ -172,174 +184,182 @@ def _perfil_actual(p_llm: dict) -> str:
 
 
 def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:
-    """Devuelve la configuración elegida y la escribe. Sin interacción: valores por defecto."""
+    """Returns the chosen configuration and writes it. Without interaction: default values.
+
+    NOTE: the name and its `preguntar`/`secreto`/`interactivo` arguments are kept because
+    novus_cli.py and test/test_novus_setup.py call them that way.
+    """
     if interactivo is None:
         interactivo = sys.stdin.isatty()
     if not interactivo:
-        datos = {k: dict(v) for k, v in cfg.DEFAULTS.items() if isinstance(v, dict) and v}
-        escribir_toml(cfg.USER_CONFIG, datos)
-        salida(T["en"]["noint"].format(c=cfg.USER_CONFIG))
-        return datos
+        data = {k: dict(v) for k, v in cfg.DEFAULTS.items() if isinstance(v, dict) and v}
+        write_toml(cfg.USER_CONFIG, data)
+        salida(T["en"]["no_tty"].format(c=cfg.USER_CONFIG))
+        return data
 
-    previo = cfg._leer_toml(cfg.USER_CONFIG)
-    p_llm, p_emb = previo.get("llm") or {}, previo.get("embeddings") or {}
-    idioma = preguntar("Language / Idioma (en/es)", (previo.get("output") or {}).get("language", "en")).lower()
-    idioma = idioma if idioma in ("es", "en") else "en"
-    t = T[idioma]
+    previous = cfg._leer_toml(cfg.USER_CONFIG)
+    p_llm, p_emb = previous.get("llm") or {}, previous.get("embeddings") or {}
+    lang = preguntar("Language / Idioma (en/es)", (previous.get("output") or {}).get("language", "en")).lower()
+    lang = lang if lang in ("es", "en") else "en"
+    t = T[lang]
     salida(t["hola"])
-    if previo:
+    if previous:
         r = preguntar(t["existe"].format(f=cfg.USER_CONFIG), "n").lower()
         if r not in ("s", "si", "sí", "y", "yes"):
-            salida(t["nada"])
+            salida(t["nothing"])
             extras(preguntar, salida, t)   # hooks and memory are offered even without reconfiguring
             return {}
-        salida(t["conserva"])
+        salida(t["keep"])
         import shutil
         shutil.copy2(cfg.USER_CONFIG, cfg.USER_CONFIG + ".bak")
 
-    # Se parte de lo que ya hay: lo que el assistant no pregunta (exclusiones, timeouts,
-    # summarizer, storage...) se conserva tal cual.
-    datos: dict = {k: dict(v) for k, v in previo.items() if isinstance(v, dict)}
-    datos.setdefault("storage", {}).setdefault("uri", "file://~/.novus_rag_db")
-    datos.setdefault("output", {})["language"] = idioma
-    secretos: dict[str, str] = {}
-    ya = cfg.read_env(cfg.ENV_FILE)
-    perfil = _perfil_actual(p_llm)
-    llm = preguntar(t["llm"], perfil)
-    emb_nube: dict = {}          # where text-embedding-3-small comes from in this profile
+    # Start from what is there: what the assistant does not ask (exclusions, timeouts,
+    # summarizer, storage...) is kept as is.
+    data: dict = {k: dict(v) for k, v in previous.items() if isinstance(v, dict)}
+    data.setdefault("storage", {}).setdefault("uri", "file://~/.novus_rag_db")
+    data.setdefault("output", {})["language"] = lang
+    secrets_to_save: dict[str, str] = {}
+    existing = cfg.read_env(cfg.ENV_FILE)
+    profile = _current_profile(p_llm)
+    llm = preguntar(t["llm"], profile)
+    cloud_emb: dict = {}          # where text-embedding-3-small comes from in this profile
     if llm == "1":                                    # OpenCode Go (default)
-        datos["llm"] = {**{k: v for k, v in p_llm.items() if k not in ("base_url", "api")}, "provider": "opencode"}
-        if perfil != "1":
-            datos["llm"]["model"] = "opencode_go/hy4-flash"
-            datos["llm"]["fallback_models"] = ["opencode_go/deepseek-v4.1-flash",
-                                               "opencode_go/glm-5.3-flash",
-                                               "opencode_go/gpt-6-luna"]
-        tiene = len([k for k in ya if k.startswith("OPENCODE_API_KEY")])
-        n = int(preguntar(t["oc_keys"], str(tiene or 1)) or 1)
+        data["llm"] = {**{k: v for k, v in p_llm.items() if k not in ("base_url", "api")}, "provider": "opencode"}
+        if profile != "1":
+            data["llm"]["model"] = "opencode_go/hy4-flash"
+            data["llm"]["fallback_models"] = ["opencode_go/deepseek-v4.1-flash",
+                                              "opencode_go/glm-5.3-flash",
+                                              "opencode_go/gpt-6-luna"]
+        have = len([k for k in existing if k.startswith("OPENCODE_API_KEY")])
+        n = int(preguntar(t["oc_keys"], str(have or 1)) or 1)
         for i in range(1, max(1, n) + 1):
-            v = secreto(t["oc_key"].format(n=i) + (" (Enter = conservar)" if f"OPENCODE_API_KEY_{i}" in ya else ""))
+            v = secreto(t["oc_key"].format(n=i) + (" (Enter = conservar)" if f"OPENCODE_API_KEY_{i}" in existing else ""))
             if v:
-                secretos[f"OPENCODE_API_KEY_{i}"] = v
-        emb_nube = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
+                secrets_to_save[f"OPENCODE_API_KEY_{i}"] = v
+        cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
     elif llm in ("3", "4", "5"):                      # Claude, OpenAI/Codex or any endpoint
-        defecto = {"3": ("anthropic", "claude-haiku-5-5"), "4": ("openai", "gpt-6-luna"),
+        default = {"3": ("anthropic", "claude-haiku-5-5"), "4": ("openai", "gpt-6-luna"),
                    "5": (p_llm.get("api", "openai"), p_llm.get("model", ""))}[llm]
         via = "1" if llm == "5" else preguntar(t["via"], "1" if p_llm.get("base_url", "").startswith("http://127.") else "2")
         if via == "1":
             url = preguntar(t["url"], p_llm.get("base_url", "http://127.0.0.1:4000"))
-            api = defecto[0] if llm != "5" else ("openai" if preguntar(t["url_api"], "2" if defecto[0] == "openai" else "1") == "2" else "anthropic")
-            clave = secreto(t["url_key"])
+            api = default[0] if llm != "5" else ("openai" if preguntar(t["url_api"], "2" if default[0] == "openai" else "1") == "2" else "anthropic")
+            key = secreto(t["url_key"])
         else:
             url = "https://api.anthropic.com" if llm == "3" else "https://api.openai.com/v1"
-            api = defecto[0]
-            clave = secreto(t["ant_key"] if llm == "3" else t["oai_key"])
-        datos["llm"] = {k: v for k, v in p_llm.items() if k not in ("provider", "fallback_models")}
-        datos["llm"].update({"provider": "endpoint", "base_url": url, "api": api,
-                             "model": preguntar(t["modelo"], defecto[1] or "default")})
-        if clave:
-            secretos["NOVUS_LLM_API_KEY"] = clave
+            api = default[0]
+            key = secreto(t["ant_key"] if llm == "3" else t["oai_key"])
+        data["llm"] = {k: v for k, v in p_llm.items() if k not in ("provider", "fallback_models")}
+        data["llm"].update({"provider": "endpoint", "base_url": url, "api": api,
+                            "model": preguntar(t["model"], default[1] or "default")})
+        if key:
+            secrets_to_save["NOVUS_LLM_API_KEY"] = key
         if llm == "4" and via == "2":       # an OpenAI key also serves text-embedding-3-small
-            emb_nube = {"via": " (OpenAI)", "model": "text-embedding-3-small",
-                        "base_url": "https://api.openai.com/v1", "key": "NOVUS_EMBED_API_KEY", "value": clave}
+            cloud_emb = {"via": " (OpenAI)", "model": "text-embedding-3-small",
+                         "base_url": "https://api.openai.com/v1", "key": "NOVUS_EMBED_API_KEY", "value": key}
         else:
-            emb_nube = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
+            cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
     else:                                             # OpenRouter
-        datos["llm"] = {"provider": "openrouter", **{k: v for k, v in p_llm.items() if k not in ("provider", "base_url", "api")}}
-        v = secreto(t["or_key"] + (" (Enter = conservar)" if "NOVUS_OPENROUTER_KEY" in ya else ""))
+        data["llm"] = {"provider": "openrouter", **{k: v for k, v in p_llm.items() if k not in ("provider", "base_url", "api")}}
+        v = secreto(t["or_key"] + (" (Enter = conservar)" if "NOVUS_OPENROUTER_KEY" in existing else ""))
         if v:
-            secretos["NOVUS_OPENROUTER_KEY"] = v
-        emb_nube = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
+            secrets_to_save["NOVUS_OPENROUTER_KEY"] = v
+        cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
 
     # Embeddings: always the two measured options, local nomic or text-embedding-3-small
     # from the provider this profile already has.
-    antes = p_emb.get("model") or cfg.DEFAULTS["embeddings"]["model"]
-    actual_emb = "1" if "nomic" in str(antes) else ("2" if previo else "1")
-    if preguntar(t["emb"].format(via=emb_nube["via"]), actual_emb) == "1":
-        datos["embeddings"] = {**p_emb, "model": "nomic-embed-text",
-                               "base_url": p_emb.get("base_url", "http://localhost:11434/v1"), "dim": p_emb.get("dim", 768)}
-        if "NOVUS_EMBED_API_KEY" not in ya and "nomic" not in str(antes if previo else ""):
-            secretos["NOVUS_EMBED_API_KEY"] = "ollama"     # solo al ELEGIR Ollama
+    before = p_emb.get("model") or cfg.DEFAULTS["embeddings"]["model"]
+    current_emb = "1" if "nomic" in str(before) else ("2" if previous else "1")
+    if preguntar(t["emb"].format(via=cloud_emb["via"]), current_emb) == "1":
+        data["embeddings"] = {**p_emb, "model": "nomic-embed-text",
+                              "base_url": p_emb.get("base_url", "http://localhost:11434/v1"), "dim": p_emb.get("dim", 768)}
+        if "NOVUS_EMBED_API_KEY" not in existing and "nomic" not in str(before if previous else ""):
+            secrets_to_save["NOVUS_EMBED_API_KEY"] = "ollama"     # only when CHOOSING Ollama
     else:
-        datos["embeddings"] = {"model": emb_nube["model"], "dim": 1536,
-                               **({"base_url": emb_nube["base_url"]} if emb_nube.get("base_url") else {})}
-        if emb_nube.get("value"):
-            secretos[emb_nube["key"]] = emb_nube["value"]
-        elif emb_nube["key"] not in secretos and emb_nube["key"] not in ya:
+        data["embeddings"] = {"model": cloud_emb["model"], "dim": 1536,
+                              **({"base_url": cloud_emb["base_url"]} if cloud_emb.get("base_url") else {})}
+        if cloud_emb.get("value"):
+            secrets_to_save[cloud_emb["key"]] = cloud_emb["value"]
+        elif cloud_emb["key"] not in secrets_to_save and cloud_emb["key"] not in existing:
             v = secreto(t["or_key"])
             if v:
-                secretos[emb_nube["key"]] = v
-    despues = datos["embeddings"]["model"]
-    if previo and despues.split("/")[-1] != str(antes).split("/")[-1]:
-        slug = despues.split("/")[-1]
+                secrets_to_save[cloud_emb["key"]] = v
+    after = data["embeddings"]["model"]
+    if previous and after.split("/")[-1] != str(before).split("/")[-1]:
+        slug = after.split("/")[-1]
         db = "~/.novus_rag_db" + ("" if slug == "text-embedding-3-small" else f"_{slug}")
-        salida(t["emb_cambio"].format(a=antes, b=despues, db=db))
+        salida(t["emb_change"].format(a=before, b=after, db=db))
 
     # Executors for sub-agents: the chain measured for each profile (docs/BENCHMARK.md). Only
     # written when there is none yet: a chain the user tuned is never overwritten.
-    if "executors" not in previo:
-        datos["executors"] = dict(_EJECUTORES.get(llm, {"max_parallel": 3, "primary": [], "fallback": []}))
+    if "executors" not in previous:
+        data["executors"] = dict(_EXECUTORS.get(llm, {"max_parallel": 3, "primary": [], "fallback": []}))
     # Multi-agent or not is the user's call; Enter keeps what they had.
-    ej = datos.setdefault("executors", dict(previo.get("executors") or {}))
-    modo_previo = "2" if str(ej.get("mode", "")).lower() == "solo" else "1"
-    ej["mode"] = "solo" if preguntar(t["modo"], modo_previo) == "2" else "multi"
-    _mp_previo = int(ej.get("max_parallel") or 3)
-    _mp = preguntar(t["maxpar"], str(_mp_previo))
+    ex = data.setdefault("executors", dict(previous.get("executors") or {}))
+    previous_mode = "2" if str(ex.get("mode", "")).lower() == "solo" else "1"
+    ex["mode"] = "solo" if preguntar(t["mode"], previous_mode) == "2" else "multi"
+    _mp_previous = int(ex.get("max_parallel") or 3)
+    _mp = preguntar(t["max_parallel"], str(_mp_previous))
     try:
-        _mp = int(_mp or _mp_previo)
+        _mp = int(_mp or _mp_previous)
     except ValueError:
-        _mp = _mp_previo
+        _mp = _mp_previous
     if not 1 <= _mp <= 20:
-        salida(f"⚠️ {t['maxpar_mal']} {_mp_previo}. (recibido: {_mp})")
-        _mp = _mp_previo
-    ej["max_parallel"] = _mp
+        salida(f"⚠️ {t['max_parallel_invalid']} {_mp_previous}. (received: {_mp})")
+        _mp = _mp_previous
+    ex["max_parallel"] = _mp
 
     # Review checks: all on; the user turns off the ones that do not fit (Enter keeps the previous choice).
     import qa_review
-    rv = datos.setdefault("review", dict(previo.get("review") or {}))
-    antes = ", ".join(rv.get("disable") or [])
-    resp = preguntar(t["review"].format(n=len(qa_review.CHECKS)), antes)
-    fuera = [x.strip() for x in (resp or "").split(",") if x.strip() in qa_review.CHECKS]
-    if fuera:
-        rv["disable"] = fuera
+    rv = data.setdefault("review", dict(previous.get("review") or {}))
+    before = ", ".join(rv.get("disable") or [])
+    resp = preguntar(t["review"].format(n=len(qa_review.CHECKS)), before)
+    off = [x.strip() for x in (resp or "").split(",") if x.strip() in qa_review.CHECKS]
+    if off:
+        rv["disable"] = off
     else:
         rv.pop("disable", None)
     if not rv:
-        datos.pop("review", None)
+        data.pop("review", None)
 
-    datos.setdefault("workspace", {})["name"] = preguntar(t["ws"], (previo.get("workspace") or {}).get("name", "default"))
-    if not previo:
-        datos.setdefault("mcp", {}).setdefault("transport", "stdio")
-    escribir_toml(cfg.USER_CONFIG, datos)
-    save_secrets(secretos)
+    data.setdefault("workspace", {})["name"] = preguntar(t["workspace"], (previous.get("workspace") or {}).get("name", "default"))
+    if not previous:
+        data.setdefault("mcp", {}).setdefault("transport", "stdio")
+    write_toml(cfg.USER_CONFIG, data)
+    save_secrets(secrets_to_save)
     cfg.cargar.cache_clear()
     salida(t["ok"].format(c=cfg.USER_CONFIG))
-    if secretos:
+    if secrets_to_save:
         salida(t["ok_env"].format(e=cfg.ENV_FILE))
     extras(preguntar, salida, t)
-    salida(t["sig"])
-    return datos
+    salida(t["next"])
+    return data
 
 
-def _si(r: str) -> bool:
+def _yes(r: str) -> bool:
     return (r or "s").strip().lower() in ("s", "si", "sí", "y", "yes")
 
 
 def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> None:
-    """Everything the RAG can do, offered at install time: git hooks and Engram memory."""
+    """Everything the RAG can do, offered at install time: git hooks and Engram memory.
+
+    NOTE: the name and the `instalar_hooks`/`instalar_engram` arguments are kept because
+    test/test_novus_setup.py calls them.
+    """
     import shutil
     import subprocess
     if os.environ.get("NOVUS_NO_EXTRAS") and not (instalar_hooks or instalar_engram):
         return
-    if _si(preguntar(t["hooks"], "s")):
+    if _yes(preguntar(t["hooks"], "s")):
         if instalar_hooks:
             instalar_hooks()
         else:
             import novus_hooks
             novus_hooks.instalar(salida)
     if shutil.which("engram"):
-        salida(t["engram_ya"])
+        salida(t["engram_already"])
         return
-    if not _si(preguntar(t["engram"], "s")):
+    if not _yes(preguntar(t["engram"], "s")):
         return
     if instalar_engram:
         ok = instalar_engram()
@@ -353,8 +373,8 @@ def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> N
 
 
 # ── novus-rag config get|set|show ─────────────────────────────────────────────
-def _parsear(valor: str):
-    v = valor.strip()
+def _parse_value(value: str):
+    v = value.strip()
     if v.lower() in ("true", "false"):
         return v.lower() == "true"
     if v.lstrip("-").isdigit():
@@ -364,17 +384,21 @@ def _parsear(valor: str):
     return v
 
 
-def config_set(clave: str, valor: str) -> None:
-    """`seccion.clave valor` → ~/.novus-rag/config.toml (sin tocar el resto)."""
-    if "." not in clave:
-        raise ValueError("usa seccion.clave, p. ej. output.language")
-    seccion, k = clave.split(".", 1)
-    datos = cfg._leer_toml(cfg.USER_CONFIG)
-    datos.setdefault(seccion, {})[k] = _parsear(valor)
-    escribir_toml(cfg.USER_CONFIG, datos)
+def config_set(key: str, value: str) -> None:
+    """`section.key value` → ~/.novus-rag/config.toml (without touching the rest).
+
+    NOTE: the name and its arguments are kept because novus_cli.py and the tests call them.
+    """
+    if "." not in key:
+        raise ValueError("use section.key, e.g. output.language")
+    section, k = key.split(".", 1)
+    data = cfg._leer_toml(cfg.USER_CONFIG)
+    data.setdefault(section, {})[k] = _parse_value(value)
+    write_toml(cfg.USER_CONFIG, data)
     cfg.cargar.cache_clear()
 
 
-def config_get(clave: str):
-    seccion, _, k = clave.partition(".")
-    return cfg.cargar(os.getcwd()).get(seccion, {}).get(k)
+def config_get(key: str):
+    """Reads one `section.key` value (NOTE: Spanish name kept: novus_cli.py and tests)."""
+    section, _, k = key.partition(".")
+    return cfg.cargar(os.getcwd()).get(section, {}).get(k)

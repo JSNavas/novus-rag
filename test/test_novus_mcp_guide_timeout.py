@@ -1,4 +1,4 @@
-"""Verifica que un timeout en _GUIA_EN_CURSO se registre via _mcp_log."""
+"""Verifies that a timeout in _GUIA_EN_CURSO is logged via _mcp_log."""
 import asyncio
 import os
 import sys
@@ -14,7 +14,7 @@ def test_guide_timeout_logs(monkeypatch):
     logs: list[str] = []
     monkeypatch.setattr(M, "_mcp_log", logs.append)
 
-    # Evita dependencias de índice / disco / LLM.
+    # Avoids index / disk / LLM dependencies.
     monkeypatch.setattr(M, "_index_stamp", lambda projects: "")
     monkeypatch.setattr(M, "_read_guide_cache", lambda key: None)
     monkeypatch.setattr(M, "_save_guide_cache", lambda key, value: None)
@@ -47,7 +47,7 @@ def test_guide_timeout_logs(monkeypatch):
     real_wait_for = asyncio.wait_for
 
     async def fake_wait_for(fut, timeout):
-        # El único wait_for de 180 s es el que espera _GUIA_EN_CURSO.
+        # The only 180 s wait_for is the one waiting on _GUIA_EN_CURSO.
         if timeout == 180:
             raise asyncio.TimeoutError
         return await real_wait_for(fut, timeout)
@@ -69,4 +69,4 @@ def test_guide_timeout_logs(monkeypatch):
 
     assert any(
         "guide build in progress did not finish in time" in msg for msg in logs
-    ), f"no se registró el timeout; logs={logs}"
+    ), f"the timeout was not logged; logs={logs}"

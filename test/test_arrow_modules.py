@@ -1,14 +1,14 @@
-"""Módulos hechos de `export const f = async () => {}` (V11.9.124).
+"""Modules made of `export const f = async () => {}` (V11.9.124).
 
-En admin-frontend (Remix) ninguna función de ese estilo se indexaba:
-el walk solo conocía declaraciones de función/método, y las constantes de
-módulo daban un chunk que desactivaba el respaldo de "fichero entero". De
-customers.api.server.ts (403 líneas, 28 funciones) solo quedaba `API_URL`, y el
-proyecto entero tenía 0 llamadas HTTP indexadas: la base de la URL vive en una
-constante (`${API_URL}/list`), y el path no empezaba por `/`.
+In admin-frontend (Remix) no function written this way was indexed: the walk
+only knew about function/method declarations, and module constants produced a
+chunk that disabled the "whole file" fallback. From customers.api.server.ts
+(403 lines, 28 functions) only `API_URL` was left, and the whole project had 0
+indexed HTTP calls: the base of the URL lives in a constant
+(`${API_URL}/list`), and the path did not start with `/`.
 """
-import novus_mcp  # noqa: F401  (carga claves antes que el indexador)
 import index_project as ip
+import novus_mcp  # noqa: F401  (loads keys before the indexer)
 
 SRC = """
 import { envs } from '~/infrastructure/envs';
@@ -28,24 +28,24 @@ function helper() { return [1].map((x) => x * 2); }
 """
 
 
-def test_funciones_flecha_de_modulo_son_metodos():
+def test_module_arrow_functions_are_methods():
     r = ip.extract_all_chunks("app/services/customers.api.server.ts", SRC, "typescript")
     assert {"listClients", "getClientConfig", "helper"} <= set(r["symbols"])
-    firmas = " ".join(r["contracts"])
-    assert "listClients(params: TableParams = {}, request: Request) -> Promise<Res>" in firmas
-    assert "getClientConfig(clientId: string | number, request: Request)" in firmas
-    # El callback interno no es una función de módulo.
+    signatures = " ".join(r["contracts"])
+    assert "listClients(params: TableParams = {}, request: Request) -> Promise<Res>" in signatures
+    assert "getClientConfig(clientId: string | number, request: Request)" in signatures
+    # The inner callback is not a module function.
     assert "x" not in r["symbols"]
 
 
-def test_base_de_url_en_constante_y_genericos():
+def test_url_base_in_a_constant_and_generics():
     r = ip.extract_all_chunks("app/services/customers.api.server.ts", SRC, "typescript")
     cc = "\n".join(r["cross_calls"])
     assert "POST /customer/api/v1/manage/list FROM listClients" in cc
     assert "GET /customer/api/v1/manage/{id}/config FROM getClientConfig" in cc
 
 
-def test_bases_encadenadas_y_host():
+def test_chained_bases_and_host():
     b = ip._bases_url_del_fichero(
         "const API_URL = `${envs.baseUrlApiFlow}/customer/api`;\n"
         "const url = `${API_URL}/info/${id}`;\n"
@@ -56,7 +56,7 @@ def test_bases_encadenadas_y_host():
     assert "Y" not in b
 
 
-def test_tests_hermanos_se_registran(tmp_path, monkeypatch):
+def test_sibling_tests_are_registered(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "src/m").mkdir(parents=True)
     (tmp_path / "src/m/market.service.ts").write_text("export class M {}")

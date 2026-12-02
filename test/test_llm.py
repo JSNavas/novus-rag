@@ -1,6 +1,6 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
+    _os.path.abspath(__file__))))  # repo root: the tests live in test/
 import asyncio
 import json
 import socket
@@ -120,7 +120,7 @@ def _openrouter(base_url: str) -> openai.AsyncOpenAI:
     return openai.AsyncOpenAI(base_url=f"{base_url}/v1", api_key="test", max_retries=0)
 
 
-def test_sin_url_va_a_openrouter_con_la_peticion_de_siempre(serve: Callable[[Responder], _Endpoint]) -> None:
+def test_without_url_goes_to_openrouter_with_the_usual_request(serve: Callable[[Responder], _Endpoint]) -> None:
     endpoint = serve(_always(200, OPENROUTER_OK))
 
     result = asyncio.run(llm.complete(
@@ -147,7 +147,7 @@ def test_sin_url_va_a_openrouter_con_la_peticion_de_siempre(serve: Callable[[Res
     }]
 
 
-def test_sin_url_no_añade_campos_que_el_llamador_no_pidio(serve: Callable[[Responder], _Endpoint]) -> None:
+def test_without_url_it_adds_no_fields_the_caller_did_not_ask_for(serve: Callable[[Responder], _Endpoint]) -> None:
     endpoint = serve(_always(200, OPENROUTER_OK))
 
     asyncio.run(llm.complete("pregunta", timeout=5.0, openrouter=_openrouter(endpoint.url),
@@ -159,7 +159,7 @@ def test_sin_url_no_añade_campos_que_el_llamador_no_pidio(serve: Callable[[Resp
     }]
 
 
-def test_con_url_va_al_endpoint_anthropic_y_no_toca_openrouter(
+def test_with_url_it_goes_to_the_anthropic_endpoint_and_never_touches_openrouter(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     anthropic_endpoint = serve(_always(200, ANTHROPIC_OK))
@@ -180,20 +180,20 @@ def test_con_url_va_al_endpoint_anthropic_y_no_toca_openrouter(
         "max_tokens": 50,
         "system": "sistema",
         "messages": [{"role": "user", "content": "pregunta"}],
-        # Sin esto Haiku 5.5 piensa a effort medium y el thinking se come el
-        # max_tokens: triage y variante salian vacios el 100% de las veces.
+        # Without this Haiku 5.5 thinks at effort medium and the thinking eats
+        # the max_tokens: triage and variant came out empty 100% of the time.
         "thinking": {"type": "disabled"},
     }]
 
 
-def test_un_modelo_que_no_admite_thinking_off_cae_a_effort_low(
+def test_a_model_that_rejects_thinking_off_falls_back_to_effort_low(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
-    """Opus 5.5 / Sonnet 5.5 dan 400 a `disabled`: se cae una vez a effort low."""
-    _llamadas = {"n": 0}
+    """Opus 5.5 / Sonnet 5.5 return 400 for `disabled`: it falls back once to effort low."""
+    _calls = {"n": 0}
 
     def _resp(body):
-        _llamadas["n"] += 1
+        _calls["n"] += 1
         if "thinking" in body:
             return 400, {"type": "error", "error": {
                 "type": "invalid_request_error",
@@ -215,7 +215,7 @@ def test_un_modelo_que_no_admite_thinking_off_cae_a_effort_low(
     monkeypatch.setattr(llm, "_thinking_cfg", llm._THINKING_OFF)
 
 
-def test_con_url_sin_max_tokens_usa_el_defecto_del_endpoint(
+def test_with_url_and_no_max_tokens_it_uses_the_endpoint_default(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     endpoint = serve(_always(200, ANTHROPIC_OK))
@@ -228,7 +228,7 @@ def test_con_url_sin_max_tokens_usa_el_defecto_del_endpoint(
     assert "system" not in endpoint.requests[0]
 
 
-def test_con_url_respeta_el_modelo_configurado(
+def test_with_url_it_respects_the_configured_model(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     endpoint = serve(_always(200, ANTHROPIC_OK))
@@ -241,7 +241,7 @@ def test_con_url_respeta_el_modelo_configurado(
     assert endpoint.requests[0]["model"] == "claude-sonnet-5-5"
 
 
-def test_con_url_max_tokens_se_declara_como_length(
+def test_with_url_max_tokens_is_reported_as_length(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     cut = dict(ANTHROPIC_OK, stop_reason="max_tokens")
@@ -254,7 +254,7 @@ def test_con_url_max_tokens_se_declara_como_length(
     assert result.finish_reason == "length"
 
 
-def test_con_url_pasa_la_clave_solo_si_existe(
+def test_with_url_it_passes_the_key_only_when_present(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     endpoint = serve(_always(200, ANTHROPIC_OK))
@@ -267,7 +267,7 @@ def test_con_url_pasa_la_clave_solo_si_existe(
     assert llm._anthropic_client.api_key == "clave-de-prueba"
 
 
-def test_con_url_sin_clave_propia_no_usa_la_del_entorno(
+def test_with_url_and_no_own_key_it_does_not_use_the_environment_one(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     endpoint = serve(_always(200, ANTHROPIC_OK))
@@ -280,7 +280,7 @@ def test_con_url_sin_clave_propia_no_usa_la_del_entorno(
     assert llm._anthropic_client.api_key != "sk-ant-del-entorno"
 
 
-def test_anthropic_base_url_del_entorno_no_desvia_la_peticion(
+def test_environment_anthropic_base_url_does_not_hijack_the_request(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     configured = serve(_always(200, ANTHROPIC_OK))
@@ -295,7 +295,7 @@ def test_anthropic_base_url_del_entorno_no_desvia_la_peticion(
     assert decoy.requests == []
 
 
-def test_endpoint_con_conexion_rechazada_da_error_claro_sin_fallback(
+def test_endpoint_with_refused_connection_gives_a_clear_error_without_fallback(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     url = _refused_url()
@@ -310,7 +310,7 @@ def test_endpoint_con_conexion_rechazada_da_error_claro_sin_fallback(
     assert openrouter_endpoint.requests == []
 
 
-def test_sin_paquete_anthropic_con_url_da_error_que_nombra_el_paquete(
+def test_without_the_anthropic_package_a_url_raises_an_error_naming_the_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(sys.modules, "anthropic", None)
@@ -320,7 +320,7 @@ def test_sin_paquete_anthropic_con_url_da_error_que_nombra_el_paquete(
         asyncio.run(llm.complete("p", timeout=2.0, openrouter=_openrouter(_refused_url()), openrouter_model="x"))
 
 
-def test_endpoint_lento_da_timeout(monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint]) -> None:
+def test_slow_endpoint_times_out(monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint]) -> None:
     endpoint = serve(_always(200, ANTHROPIC_OK, delay=2.0))
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", endpoint.url)
 
@@ -329,7 +329,7 @@ def test_endpoint_lento_da_timeout(monkeypatch: pytest.MonkeyPatch, serve: Calla
 
 
 @pytest.mark.parametrize("code", [500, 503])
-def test_endpoint_5xx_agota_los_reintentos_y_luego_falla(
+def test_endpoint_5xx_exhausts_retries_and_then_fails(
     code: int, monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     endpoint = serve(_error(code))
@@ -338,14 +338,14 @@ def test_endpoint_5xx_agota_los_reintentos_y_luego_falla(
     with pytest.raises(llm.LLMUnavailableError, match=f"is not answering: HTTP {code}"):
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(endpoint.url), openrouter_model="x"))
 
-    # 1 intento + los reintentos del SDK. Se deriva de la constante: los
-    # reintentos subieron a 4 con el paralelismo (ver llm.py), y un 2 a mano
-    # aqui solo obliga a tocar el test cada vez que se mueva.
+    # 1 attempt + the SDK retries. Derived from the constant: retries went up
+    # to 4 with parallelism (see llm.py), and a hand-written 2 here only forces
+    # the test to be touched every time it moves.
     assert len(endpoint.requests) == 1 + llm._ENDPOINT_MAX_RETRIES
 
 
 @pytest.mark.parametrize("code", [401, 403, 429])
-def test_endpoint_credenciales_o_cuota_dan_error_claro_sin_volcar_la_clave(
+def test_endpoint_credentials_or_quota_give_a_clear_error_without_leaking_the_key(
     code: int, monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     endpoint = serve(_error(code))
@@ -358,7 +358,7 @@ def test_endpoint_credenciales_o_cuota_dan_error_claro_sin_volcar_la_clave(
     assert "clave-secreta-123" not in str(err.value)
 
 
-def test_endpoint_error_de_peticion_no_se_disfraza_de_caida(
+def test_endpoint_request_error_is_not_disguised_as_an_outage(
     monkeypatch: pytest.MonkeyPatch, serve: Callable[[Responder], _Endpoint],
 ) -> None:
     endpoint = serve(_error(400))
@@ -368,24 +368,24 @@ def test_endpoint_error_de_peticion_no_se_disfraza_de_caida(
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(endpoint.url), openrouter_model="x"))
 
 
-def test_openrouter_caido_da_el_mismo_tipo_de_error() -> None:
+def test_openrouter_down_gives_the_same_kind_of_error() -> None:
     url = _refused_url()
 
     with pytest.raises(llm.LLMUnavailableError, match="OpenRouter is not answering: connection error"):
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(url), openrouter_model="x"))
 
 
-def test_openrouter_sin_saldo_da_error_claro(serve: Callable[[Responder], _Endpoint]) -> None:
+def test_openrouter_without_balance_gives_a_clear_error(serve: Callable[[Responder], _Endpoint]) -> None:
     endpoint = serve(_error(402))
 
     with pytest.raises(llm.LLMUnavailableError, match="OpenRouter is not answering: HTTP 402"):
         asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(endpoint.url), openrouter_model="x"))
 
 
-def test_tope_de_paralelismo_solo_con_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Se afirma el COMPORTAMIENTO (sin endpoint no hay tope; con endpoint, el
-    # minimo de los dos), no el valor afinado: ese se mide y se mueve, y un 8
-    # escrito a mano aqui convierte una medida nueva en un test en rojo.
+def test_parallelism_cap_only_with_an_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The BEHAVIOUR is asserted (no endpoint means no cap; with an endpoint,
+    # the minimum of the two), not the tuned value: that one is measured and
+    # moves, and an 8 written by hand here turns a new measurement into a red test.
     assert llm.parallel_limit(40) == 40
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", "http://127.0.0.1:4000")
     assert llm.parallel_limit(40) == llm.ENDPOINT_MAX_PARALLEL
@@ -393,7 +393,7 @@ def test_tope_de_paralelismo_solo_con_endpoint(monkeypatch: pytest.MonkeyPatch) 
     assert llm.ENDPOINT_MAX_PARALLEL > 1
 
 
-def test_triage_con_endpoint_caido_puntua_2_sin_cachearlo(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_triage_with_endpoint_down_scores_2_without_caching(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", _refused_url())
     cache_before = set(novus_mcp._triage_score_cache)
 
@@ -405,7 +405,7 @@ def test_triage_con_endpoint_caido_puntua_2_sin_cachearlo(monkeypatch: pytest.Mo
     assert set(novus_mcp._triage_score_cache) == cache_before
 
 
-def test_fallback_timeout_y_circuito(monkeypatch):
+def test_fallback_timeout_and_circuit(monkeypatch):
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", "http://local")
     monkeypatch.setenv("NOVUS_LLM_MODEL", "primary")
     monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODEL", "backup")
@@ -425,7 +425,7 @@ def test_fallback_timeout_y_circuito(monkeypatch):
     assert calls == ["primary", "backup", "backup"]
 
 
-def test_principal_sano_no_usa_respaldo(monkeypatch):
+def test_healthy_primary_does_not_use_the_backup(monkeypatch):
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", "http://local")
     monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODEL", "backup")
     calls = []
@@ -438,7 +438,7 @@ def test_principal_sano_no_usa_respaldo(monkeypatch):
     assert calls == [None]
 
 
-def test_cadena_de_cinco_respaldos(monkeypatch):
+def test_chain_of_five_backups(monkeypatch):
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", "http://local")
     monkeypatch.setenv("NOVUS_LLM_MODEL", "p")
     monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODELS", "a, b, p, c, d, e, f")
@@ -455,10 +455,10 @@ def test_cadena_de_cinco_respaldos(monkeypatch):
     assert r.text == "OK" and calls == ["p", "a", "b", "c"]
     calls.clear()
     asyncio.run(llm.complete("t", timeout=3, openrouter=None, openrouter_model=""))
-    assert calls == ["c"]  # los caidos quedan en pausa
+    assert calls == ["c"]  # the failed ones stay paused
 
 
-def test_cadena_entera_caida_lanza(monkeypatch):
+def test_whole_chain_down_raises(monkeypatch):
     monkeypatch.setenv("NOVUS_LLM_BASE_URL", "http://local")
     monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODELS", "a")
     async def fake(base, prompt, system, tokens, timeout, model=None):
@@ -469,7 +469,7 @@ def test_cadena_entera_caida_lanza(monkeypatch):
         asyncio.run(llm.complete("t", timeout=1, openrouter=None, openrouter_model=""))
 
 
-def test_opencode_directo_cadena_modelo_por_key(monkeypatch, tmp_path):
+def test_opencode_direct_model_chain_per_key(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
     monkeypatch.setenv("NOVUS_LLM_MODEL", "opencode_go/beam-free")
     monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODELS", "opencode_go/deepseek-v4.1-flash")
@@ -494,10 +494,10 @@ def test_opencode_directo_cadena_modelo_por_key(monkeypatch, tmp_path):
                      "opencode:deepseek-v4.1-flash#1", "opencode:deepseek-v4.1-flash#2"]
     calls.clear()
     asyncio.run(llm.complete("t", timeout=5, openrouter=None, openrouter_model=""))
-    assert calls == ["opencode:deepseek-v4.1-flash#2"]  # las agotadas quedan en pausa
+    assert calls == ["opencode:deepseek-v4.1-flash#2"]  # the used-up ones stay paused
 
 
-def test_opencode_sin_keys_avisa(monkeypatch, tmp_path):
+def test_opencode_without_keys_warns(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.setattr(novus_config, "ENV_FILE", str(tmp_path / "no-existe"))
@@ -507,7 +507,7 @@ def test_opencode_sin_keys_avisa(monkeypatch, tmp_path):
         asyncio.run(llm.complete("t", timeout=1, openrouter=None, openrouter_model=""))
 
 
-def test_opencode_keys_dinamicas_y_mensaje_final(monkeypatch, tmp_path):
+def test_opencode_dynamic_keys_and_final_message(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
     monkeypatch.setenv("NOVUS_LLM_MODEL", "beam-free")
     monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODELS", "deepseek-v4.1-flash")
@@ -534,7 +534,7 @@ def test_opencode_keys_dinamicas_y_mensaje_final(monkeypatch, tmp_path):
     assert "account 2 -> beam-free: rate limit (429)" in msg
 
 
-def test_429_de_ritmo_espera_y_reintenta(monkeypatch, tmp_path):
+def test_429_rate_limit_waits_and_retries(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
     monkeypatch.setenv("NOVUS_LLM_MODEL", "beam-free")
     monkeypatch.delenv("NOVUS_LLM_FALLBACK_MODELS", raising=False)
@@ -551,14 +551,14 @@ def test_429_de_ritmo_espera_y_reintenta(monkeypatch, tmp_path):
             raise llm.LLMUnavailableError("HTTP 429 rate_limit_error")
         return llm.Completion("OK", "stop", 1)
     monkeypatch.setattr(llm, "_complete_opencode", fake)
-    reloj = {"t": 1000.0}
-    monkeypatch.setattr(llm.time, "monotonic", lambda: reloj["t"])
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock["t"])
     real_sleep = asyncio.sleep
     async def no_sleep(t):
-        reloj["t"] += t
+        clock["t"] += t
         await real_sleep(0)
     monkeypatch.setattr(llm.asyncio, "sleep", no_sleep)
-    # Con una sola key y un 429 de ritmo, no se rinde: espera y reintenta.
+    # With a single key and a rate 429, it does not give up: it waits and retries.
     orig = llm._retry_at
     async def run():
         return await llm.complete("t", timeout=60, openrouter=None, openrouter_model="")
@@ -568,18 +568,18 @@ def test_429_de_ritmo_espera_y_reintenta(monkeypatch, tmp_path):
     assert llm.parallel_limit(28) == 6
 
 
-def test_mensaje_de_solo_ritmo_no_dice_cuota():
+def test_rate_only_message_does_not_mention_quota():
     import llm
     m = llm._resumen_cuentas({"opencode_go/beam-free#2": "HTTP 429 rate limit",
                               "opencode_go/deepseek-v4.1-flash#2": "HTTP 429 rate limit"})
     assert "requests per minute" in m and "used up" not in m
 
 
-def test_llm_nunca_escribe_en_stdout():
-    """El MCP habla JSON-RPC por stdout: un aviso de llm.py ahí corrompe el protocolo del cliente."""
+def test_llm_never_writes_to_stdout():
+    """The MCP speaks JSON-RPC over stdout: a notice from llm.py there corrupts the client protocol."""
     import ast, pathlib
-    arbol = ast.parse(pathlib.Path(__file__).parent.parent.joinpath("llm.py").read_text())
-    for nodo in ast.walk(arbol):
-        if isinstance(nodo, ast.Call) and getattr(nodo.func, "id", None) == "print":
-            destinos = [k for k in nodo.keywords if k.arg == "file"]
-            assert destinos and ast.unparse(destinos[0].value) == "sys.stderr", f"print a stdout en llm.py:{nodo.lineno}"
+    tree = ast.parse(pathlib.Path(__file__).parent.parent.joinpath("llm.py").read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "print":
+            targets = [k for k in node.keywords if k.arg == "file"]
+            assert targets and ast.unparse(targets[0].value) == "sys.stderr", f"print to stdout in llm.py:{node.lineno}"

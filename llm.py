@@ -33,20 +33,20 @@ _ENDPOINT_MAX_RETRIES = 4
 # own rate limit, so chat concurrency is capped here rather than using the 20
 # and 28 slots tuned for OpenRouter.
 #
-# EL 8 ERA UNA SUPOSICION, NO UNA MEDIDA. Decia que 20/28 "saturarian" el
-# endpoint; nadie lo comprobo, y costaba 2,5x el tiempo de cada indexado. Lo
-# medido contra un proxy de suscripción con el prompt y el contexto REALES del intent (8000
-# chars de fichero, ~820 tokens de salida), sobre un proyecto de prueba:
-#     conc= 8 -> 1,25 req/s     conc=24 -> 2,87 req/s
-#     conc=16 -> 2,62 req/s     conc=32 -> 2,54 req/s  (ya no sube)
-# y en carga sostenida de 150 llamadas seguidas a 24: 4,29 req/s, p95 7,1s,
-# CERO errores. La proyeccion de los 291 ficheros de un proyecto de prueba pasa de los
-# 168s medidos a 68s. 32 no compra nada, asi que el tope se queda en 24.
+# THE 8 WAS AN ASSUMPTION, NOT A MEASUREMENT. It claimed 20/28 would "saturate"
+# the endpoint; nobody checked it, and it cost 2.5x the time of every index run. What was
+# measured against a subscription proxy with the intent's REAL prompt and context (8000
+# file chars, ~820 output tokens), on a test project:
+#     conc= 8 -> 1.25 req/s     conc=24 -> 2.87 req/s
+#     conc=16 -> 2.62 req/s     conc=32 -> 2.54 req/s  (no longer rises)
+# and under a sustained load of 150 calls in a row at 24: 4.29 req/s, p95 7.1s,
+# ZERO errors. The projection of a test project's 291 files goes from the
+# 168s measured to 68s. 32 buys nothing, so the cap stays at 24.
 #
-# CUIDADO AL MEDIR: la latencia la manda el numero de tokens de SALIDA, no la
-# concurrencia (p50 ~4,8s con 820 tokens contra 1,25s con 120). Un benchmark
-# con un prompt de juguete da 1,25s por llamada y hace creer que el endpoint
-# va sobrado.
+# CAREFUL WHEN MEASURING: latency is driven by the number of OUTPUT tokens, not by
+# concurrency (p50 ~4.8s with 820 tokens against 1.25s with 120). A benchmark
+# with a toy prompt gives 1.25s per call and makes you believe the endpoint
+# has plenty of headroom.
 ENDPOINT_MAX_PARALLEL = 24
 
 # Status codes that mean the provider cannot serve us right now: bad or
@@ -55,25 +55,25 @@ _UNAVAILABLE_STATUS = frozenset({401, 402, 403, 429})
 
 _anthropic_client: "AsyncAnthropic | None" = None
 
-# THINKING APAGADO EN EL ENDPOINT. Todo lo que el RAG le pide al LLM es
-# transcribir, puntuar o reformular: nada que razonar. Haiku 5.5 trae el
-# thinking encendido por defecto (effort `medium`) y sus tokens salen del mismo
-# `max_tokens` que la respuesta. La rama de OpenRouter ya lo bajaba
-# (`reasoning: {effort: "low"}` en `openrouter_extra`), pero este camino no lo
-# enviaba: desde que el RAG va por la suscripcion, medido con los prompts
-# REALES de una query de un grupo de servicios NestJS, 3 de 3 en cada caso:
-#     triage (max_tokens 188)     -> vacio siempre: puntuaba todo como 2
-#     variante de negocio (60)    -> vacio siempre: devolvia None
-#     summarizer (5000)           -> vacio 3/3, 22s tirados y un reintento
-# y con el thinking apagado: los tres completos, el summarizer en 10s. En el
-# log, el 29% de las queries pagaba ese reintento.
-# Si NOVUS_LLM_MODEL apunta a un modelo que no admite `disabled`, se baja por
-# la cadena y se recuerda: Sonnet 5.5 lo apaga con `between_tools`; Opus 5.5 no
-# se puede apagar y queda en `effort: low` (que corta mas, pero responde).
+# THINKING OFF ON THE ENDPOINT. Everything the RAG asks the LLM is to
+# transcribe, score or rephrase: nothing to reason about. Haiku 5.5 ships
+# thinking on by default (effort `medium`) and its tokens come out of the same
+# `max_tokens` as the answer. The OpenRouter branch already lowered it
+# (`reasoning: {effort: "low"}` in `openrouter_extra`), but this path did not
+# send it: since the RAG goes through the subscription, measured with the
+# REAL prompts of a query over a NestJS services group, 3 of 3 in each case:
+#     triage (max_tokens 188)     -> always empty: it scored everything as 2
+#     business variant (60)       -> always empty: it returned None
+#     summarizer (5000)           -> empty 3/3, 22s wasted and a retry
+# and with thinking off: all three complete, the summarizer in 10s. In the
+# log, 29% of queries paid for that retry.
+# If NOVUS_LLM_MODEL points to a model that does not accept `disabled`, it walks
+# down the chain and remembers it: Sonnet 5.5 turns it off with `between_tools`; Opus 5.5
+# cannot be turned off and falls back to `effort: low` (which trims more, but answers).
 _THINKING_OFF = {"thinking": {"type": "disabled"}}
 _THINKING_BETWEEN = {"thinking": {"type": "between_tools"}}
 _THINKING_LOW = {"output_config": {"effort": "low"}}
-_CADENA_THINKING = (_THINKING_OFF, _THINKING_BETWEEN, _THINKING_LOW)
+_THINKING_CHAIN = (_THINKING_OFF, _THINKING_BETWEEN, _THINKING_LOW)
 _thinking_cfg: dict = _THINKING_OFF
 
 
@@ -95,7 +95,7 @@ def endpoint_base_url() -> str | None:
 
 def parallel_limit(openrouter_limit: int) -> int:
     if opencode_directo():
-        # Las cuentas de OpenCode Go limitan el ritmo: 24 en paralelo daban 429.
+        # OpenCode Go accounts throttle the rate: 24 in parallel gave 429s.
         return min(openrouter_limit, int(_num_env("NOVUS_OPENCODE_MAX_PARALLEL", 6)))
     if endpoint_base_url():
         return min(openrouter_limit, ENDPOINT_MAX_PARALLEL)
@@ -131,42 +131,42 @@ def _anthropic(base_url: str) -> "AsyncAnthropic":
         except ImportError as exc:
             raise _missing_sdk() from exc
 
-        # FCC (Free Claude Code) -> OpenCode exige el header x-opencode-session
-        # en cada request (sin el, upstream responde 400 MissingSessionID). El
-        # resto de los endpoints Anthropic-compatibles ignora headers
-        # desconocidos, asi que enviarlo solo cuando la var existe es seguro
-        # para un proxy de suscripción y para api.anthropic.com.
+        # FCC (Free Claude Code) -> OpenCode requires the x-opencode-session header
+        # on every request (without it, upstream answers 400 MissingSessionID). The
+        # rest of the Anthropic-compatible endpoints ignore unknown headers,
+        # so sending it only when the var exists is safe for a subscription
+        # proxy and for api.anthropic.com.
         _session = os.getenv("NOVUS_LLM_SESSION_ID", "").strip()
         _anthropic_client = AsyncAnthropic(
             base_url=base_url,
             # Never None: the SDK would fall back to ANTHROPIC_API_KEY and send it to NOVUS_LLM_BASE_URL.
             # Never "": that builds an illegal "Bearer " header. The placeholder is not a secret.
             api_key=os.getenv("NOVUS_LLM_API_KEY") or _ENDPOINT_PLACEHOLDER_KEY,
-            # Un 429 NO es un fallo del endpoint: es "ahora no". El proxy rota
-            # de cuenta y el SDK respeta el retry-after con backoff. Con 1 solo
-            # reintento, un 429 se clasifica como LLMUnavailableError y el sitio
-            # de llamada del intent abandona ese fichero sin resumen (y sin
-            # hash, asi que el siguiente reindex lo repite). Con ENDPOINT_MAX_PARALLEL
-            # en 24 ese riesgo sube, asi que los reintentos suben con el.
+            # A 429 is NOT an endpoint failure: it is "not now". The proxy rotates
+            # accounts and the SDK honors retry-after with backoff. With only 1
+            # retry, a 429 is classified as LLMUnavailableError and the intent's
+            # call site drops that file with no summary (and no hash, so the next
+            # reindex repeats it). With ENDPOINT_MAX_PARALLEL at 24 that risk rises,
+            # so the retries rise with it.
             max_retries=_ENDPOINT_MAX_RETRIES,
             default_headers={"x-opencode-session": _session} if _session else None,
         )
     return _anthropic_client
 
 
-# ── OpenCode Go DIRECTO, sin fcc ─────────────────────────────────────────────
-# NOVUS_LLM_PROVIDER=opencode: el RAG llama a OpenCode Go el mismo, con las keys
-# OPENCODE_API_KEY, OPENCODE_API_KEY_2, _3... de ~/.novus-rag/.env (o del
-# entorno). La cadena es modelo x key: hy4-flash K1 -> K2 -> K3, luego el
-# siguiente modelo con K1 -> K2... Motivo, medido 2026-11-26: con la K1 agotada
-# (GoUsageLimitError semanal) fcc bloqueaba el proveedor entero ~50 min y la
-# K2, que respondia en <1 s, nunca se usaba.
+# ── OpenCode Go DIRECT, without fcc ──────────────────────────────────────────
+# NOVUS_LLM_PROVIDER=opencode: the RAG calls OpenCode Go itself, with the keys
+# OPENCODE_API_KEY, OPENCODE_API_KEY_2, _3... from ~/.novus-rag/.env (or the
+# environment). The chain is model x key: hy4-flash K1 -> K2 -> K3, then the
+# next model with K1 -> K2... Reason, measured on 2026-11-26: with K1 used up
+# (weekly GoUsageLimitError) fcc blocked the whole provider for ~50 min and
+# K2, which answered in <1 s, was never used.
 _OPENCODE_URL = os.getenv("NOVUS_OPENCODE_URL", "https://opencode.ai/zen/go/v1/chat/completions")
 _OPENCODE_SESSION = f"novus-rag-{os.getpid()}"
 
 
 def _read_project_env() -> dict[str, str]:
-    """Claves de ~/.novus-rag/.env (y, como respaldo, del .env antiguo dentro del repo)."""
+    """Keys from ~/.novus-rag/.env (and, as a fallback, from the old .env inside the repo)."""
     return novus_config.secrets()
 
 
@@ -175,61 +175,69 @@ _read_env_project = _read_project_env
 
 
 def _opencode_keys() -> list[str]:
-    """OPENCODE_API_KEY (o _1), OPENCODE_API_KEY_2, _3... en orden de numero.
-    Las que tenga el usuario, sin tope fijo; un hueco (1 y 3, sin 2) no corta.
-    El entorno manda sobre el .env del proyecto."""
+    """OPENCODE_API_KEY (or _1), OPENCODE_API_KEY_2, _3... in numeric order.
+    Whatever the user has, with no fixed cap; a gap (1 and 3, no 2) does not stop it.
+    The environment wins over the project's .env."""
     env = {**_read_project_env(), **{k: v for k, v in os.environ.items() if k.startswith("OPENCODE_API_KEY")}}
-    numeradas: dict[int, str] = {}
-    for nombre, valor in env.items():
-        m = re.fullmatch(r"OPENCODE_API_KEY(?:_(\d+))?", nombre)
-        valor = (valor or "").strip()
-        if m and valor:
+    numbered: dict[int, str] = {}
+    for name, value in env.items():
+        m = re.fullmatch(r"OPENCODE_API_KEY(?:_(\d+))?", name)
+        value = (value or "").strip()
+        if m and value:
             n = int(m.group(1) or 1)
-            numeradas.setdefault(n, valor)
-    return [numeradas[n] for n in sorted(numeradas)]
+            numbered.setdefault(n, value)
+    return [numbered[n] for n in sorted(numbered)]
 
 
-def _resumen_cuentas(errores: dict[str, str]) -> str:
-    """"Cuenta 1 y 2 agotadas", con el motivo de cada una."""
-    por_cuenta: dict[str, list[str]] = {}
-    for spec, err in errores.items():
-        modelo, _, n = spec.split(":", 1)[-1].partition("#")
+def _resumen_cuentas(errors: dict[str, str]) -> str:
+    """"Account 1 and 2 are used up", with the reason for each one.
+
+    NOTE: the name and its argument are kept because test/test_llm.py calls it.
+    """
+    by_account: dict[str, list[str]] = {}
+    for spec, err in errors.items():
+        model, _, n = spec.split(":", 1)[-1].partition("#")
         if "UsageLimit" in err or "usage limit" in err.lower():
-            motivo = "quota used up"
+            reason = "quota used up"
         elif "429" in err:
-            motivo = "rate limit (429)"
+            reason = "rate limit (429)"
         elif "401" in err or "403" in err:
-            motivo = "invalid key or no permission"
+            reason = "invalid key or no permission"
         else:
-            motivo = "no answer"
-        por_cuenta.setdefault(n or "1", []).append(f"{modelo}: {motivo}")
-    if not por_cuenta:
+            reason = "no answer"
+        by_account.setdefault(n or "1", []).append(f"{model}: {reason}")
+    if not by_account:
         return "OpenCode: no account answered (all paused)."
-    cuentas = sorted(por_cuenta, key=lambda x: int(x) if x.isdigit() else 0)
-    lista = " and ".join(cuentas) if len(cuentas) <= 2 else ", ".join(cuentas[:-1]) + " and " + cuentas[-1]
-    detalle = "; ".join(f"account {c} -> " + ", ".join(por_cuenta[c]) for c in cuentas)
-    motivos = [m for vs in por_cuenta.values() for m in vs]
-    if motivos and all("429" in m for m in motivos):
-        # Solo ritmo (y alguna sin cuota): no es que se acabaran las cuentas, es que se pidió
-        # demasiado rápido durante todo el plazo. Lo que ayuda es bajar el paralelismo.
-        return (f"OpenCode: accounts {lista} answered 'rate limit' (429, requests per minute) "
-                f"for the whole wait; it is not a lack of quota. Detail: {detalle}. "
+    accounts = sorted(by_account, key=lambda x: int(x) if x.isdigit() else 0)
+    listing = " and ".join(accounts) if len(accounts) <= 2 else ", ".join(accounts[:-1]) + " and " + accounts[-1]
+    detail = "; ".join(f"account {c} -> " + ", ".join(by_account[c]) for c in accounts)
+    reasons = [m for vs in by_account.values() for m in vs]
+    if reasons and all("429" in m for m in reasons):
+        # Rate only (plus some with no quota): it is not that the accounts ran out, it is that
+        # too much was asked for during the whole window. What helps is lowering parallelism.
+        return (f"OpenCode: accounts {listing} answered 'rate limit' (429, requests per minute) "
+                f"for the whole wait; it is not a lack of quota. Detail: {detail}. "
                 f"Lower NOVUS_OPENCODE_MAX_PARALLEL or retry in a moment.")
-    return (f"OpenCode: accounts {lista} are used up or not answering; no fallback left. "
-            f"Detail: {detalle}. Add another OPENCODE_API_KEY_N to ~/.novus-rag/.env or wait for the quota to renew.")
+    return (f"OpenCode: accounts {listing} are used up or not answering; no fallback left. "
+            f"Detail: {detail}. Add another OPENCODE_API_KEY_N to ~/.novus-rag/.env or wait for the quota to renew.")
 
 
 def _es_ritmo(err: str) -> bool:
-    """429 por ritmo de peticiones (se pasa en segundos), no por cuota."""
+    """429 for request rate (it clears in seconds), not for quota.
+
+    NOTE: Spanish name kept: it is internal but small and stable.
+    """
     return "429" in err and "UsageLimit" not in err and "usage limit" not in err.lower()
 
 
 def opencode_directo() -> bool:
+    """True when NOVUS_LLM_PROVIDER=opencode (NOTE: Spanish name kept: tests monkeypatch it)."""
     return os.getenv("NOVUS_LLM_PROVIDER", "").strip().lower() == "opencode"
 
 
-def _es_opencode(modelo: str | None) -> bool:
-    return bool(modelo) and modelo.startswith("opencode:")
+def _es_opencode(model: str | None) -> bool:
+    """True for an `opencode:model#key` entry (NOTE: Spanish name kept, internal)."""
+    return bool(model) and model.startswith("opencode:")
 
 
 async def _complete_opencode(spec: str, prompt: str, system: str | None,
@@ -237,34 +245,34 @@ async def _complete_opencode(spec: str, prompt: str, system: str | None,
     import json
     import urllib.error
     import urllib.request
-    cuerpo = spec.split(":", 1)[1]
-    modelo, _, n = cuerpo.partition("#")
+    body = spec.split(":", 1)[1]
+    model, _, n = body.partition("#")
     keys = _opencode_keys()
     idx = int(n) - 1 if n.isdigit() else 0
     if not (0 <= idx < len(keys)):
         raise LLMUnavailableError(f"OpenCode: key {idx + 1} is not configured")
-    mensajes = ([{"role": "system", "content": system}] if system else []) + \
+    messages = ([{"role": "system", "content": system}] if system else []) + \
         [{"role": "user", "content": prompt}]
     req = urllib.request.Request(
         _OPENCODE_URL,
-        data=json.dumps({"model": modelo, "max_tokens": max_tokens, "messages": mensajes}).encode(),
+        data=json.dumps({"model": model, "max_tokens": max_tokens, "messages": messages}).encode(),
         headers={"Authorization": f"Bearer {keys[idx]}", "Content-Type": "application/json",
                  "User-Agent": "novus-rag", "x-opencode-session": _OPENCODE_SESSION})
 
-    def _llamar():
+    def _call():
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            raise LLMUnavailableError(f"OpenCode {modelo}#{idx + 1}: HTTP {e.code} "
+            raise LLMUnavailableError(f"OpenCode {model}#{idx + 1}: HTTP {e.code} "
                                       f"{e.read().decode(errors='replace')[:160]}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise LLMUnavailableError(f"OpenCode {modelo}#{idx + 1}: {e}") from None
-    datos = await asyncio.to_thread(_llamar)
-    eleccion = (datos.get("choices") or [{}])[0]
-    texto = (eleccion.get("message") or {}).get("content") or ""
-    uso = (datos.get("usage") or {}).get("completion_tokens")
-    return Completion(texto, eleccion.get("finish_reason") or "stop", uso)
+            raise LLMUnavailableError(f"OpenCode {model}#{idx + 1}: {e}") from None
+    data = await asyncio.to_thread(_call)
+    choice = (data.get("choices") or [{}])[0]
+    text = (choice.get("message") or {}).get("content") or ""
+    usage = (data.get("usage") or {}).get("completion_tokens")
+    return Completion(text, choice.get("finish_reason") or "stop", usage)
 
 
 async def _complete_anthropic(
@@ -297,11 +305,11 @@ async def _complete_anthropic(
                 response = await _crear(_thinking_cfg)
                 break
             except anthropic.BadRequestError as exc:
-                _i = _CADENA_THINKING.index(_thinking_cfg)
-                if (_i == len(_CADENA_THINKING) - 1
+                _i = _THINKING_CHAIN.index(_thinking_cfg)
+                if (_i == len(_THINKING_CHAIN) - 1
                         or "thinking" not in str(exc).lower()):
                     raise
-                _thinking_cfg = _CADENA_THINKING[_i + 1]
+                _thinking_cfg = _THINKING_CHAIN[_i + 1]
     except Exception as exc:
         unavailable = _classify(anthropic, provider, exc)
         if unavailable is None:
@@ -391,87 +399,87 @@ async def _complete_openrouter(
     )
 
 
-def _num_env(nombre: str, default: float) -> float:
-    """Primer numero del valor del entorno, con el default si no hay. Los .env y
-    .zshrc crecen comentarios inline y comillas (`60" # por intento...`): un valor
-    asi nunca debe producir un traceback del CLI."""
-    m = re.search(r"-?\d+(?:\.\d+)?", os.getenv(nombre, "") or "")
+def _num_env(name: str, default: float) -> float:
+    """First number in the environment value, or the default when there is none. .env files and
+    .zshrc grow inline comments and quotes (`60" # per attempt...`): a value
+    like that must never produce a CLI traceback."""
+    m = re.search(r"-?\d+(?:\.\d+)?", os.getenv(name, "") or "")
     return float(m.group()) if m else default
 
 
 _primary_retry_at = 0.0  # compat
 _retry_at: dict[str, float] = {}
-# Pausa maxima que vale la pena esperar dentro de la MISMA llamada: solo el
-# 429 de ritmo (~20 s) vuelve de verdad. Una cuota agotada (+1 h) o un
-# "no answer" (+5 min) no: para eso esta el aviso y el fallo temprano.
+# Longest pause worth waiting for inside the SAME call: only the rate
+# 429 (~20 s) really comes back. A used-up quota (+1 h) or a
+# "no answer" (+5 min) do not: that is what the warning and the early failure are for.
 _UNAVAILABLE_GRACE = _num_env("NOVUS_LLM_UNAVAILABLE_GRACE", 60)
-_unavailable_aviso_dado = False
+_unavailable_warned = False
 
 
 def fallback_models() -> list[str]:
-    """Respaldo: NOVUS_LLM_FALLBACK_MODELS (coma, max 5) o NOVUS_LLM_FALLBACK_MODEL."""
+    """Fallbacks: NOVUS_LLM_FALLBACK_MODELS (comma separated, max 5) or NOVUS_LLM_FALLBACK_MODEL."""
     raw = os.getenv("NOVUS_LLM_FALLBACK_MODELS") or os.getenv("NOVUS_LLM_FALLBACK_MODEL") or ""
-    principal = os.getenv("NOVUS_LLM_MODEL", "")
+    primary = os.getenv("NOVUS_LLM_MODEL", "")
     out = []
     for m in (x.strip() for x in raw.split(",")):
-        if m and m != principal and m not in out:
+        if m and m != primary and m not in out:
             out.append(m)
     return out[:5]
 
 
-def _cadena_endpoint() -> tuple[str | None, list[str], str]:
-    """(primero, cadena, base_url) tal como los usa complete(): el modelo principal
-    con sus fallbacks, cada cuenta de OpenCode como una entrada opencode:modelo#n."""
+def _endpoint_chain() -> tuple[str | None, list[str], str]:
+    """(first, chain, base_url) as complete() uses them: the main model with its
+    fallbacks, each OpenCode account as one opencode:model#n entry."""
     base_url = endpoint_base_url()
-    cadena = fallback_models()
-    primero = None
+    chain = fallback_models()
+    first = None
     if opencode_directo():
         keys = _opencode_keys()
         if not keys:
             raise LLMUnavailableError("NOVUS_LLM_PROVIDER=opencode but no OPENCODE_API_KEY in ~/.novus-rag/.env or the environment")
-        principal = os.getenv("NOVUS_LLM_MODEL") or "hy4-flash"
-        principal = principal.split("/", 1)[-1]
-        modelos_oc = [principal] + [m.split("/", 1)[-1] for m in cadena]
-        cadena = [f"opencode:{m}#{i}" for m in dict.fromkeys(modelos_oc)
-                  for i in range(1, len(keys) + 1)]
-        primero, cadena = cadena[0], cadena[1:]
-    return primero, cadena, base_url
+        primary = os.getenv("NOVUS_LLM_MODEL") or "hy4-flash"
+        primary = primary.split("/", 1)[-1]
+        oc_models = [primary] + [m.split("/", 1)[-1] for m in chain]
+        chain = [f"opencode:{m}#{i}" for m in dict.fromkeys(oc_models)
+                 for i in range(1, len(keys) + 1)]
+        first, chain = chain[0], chain[1:]
+    return first, chain, base_url
 
 
-# Un sondeo (preflight) no es el indexador: su aviso de "el índice sigue sin LLM"
-# despistaria al usuario de `ask`, que ya recibe su propio mensaje de error.
-_preflight_silencio = False
+# A probe (preflight) is not the indexer: its "the index is still without LLM" warning
+# would confuse the `ask` user, who already gets their own error message.
+_preflight_silent = False
 
 
 async def preflight(timeout: float = 10.0) -> None:
-    """Se entera AHORA de que no hay modelo (cuota agotada, key invalida, cadena
-    caida) en vez de despues de que la consulta quemo el retrieval.
+    """Learns NOW that there is no model (quota used up, invalid key, chain
+    down) instead of after the query burned the retrieval.
 
-    Coste: 0 llamadas si una completion anterior ya dejo TODA la cadena en pausa
-    por un motivo que no vuelve en esta llamada (cuota, +1 h; "no answer", +5 min);
-    1 sonda barata (max_tokens=1) si la cadena esta viva o el fallo es solo de
-    ritmo (un 429 de ritmo vuelve en ~20 s y complete() sabe esperarlo).
-    Sin endpoint configurado no hay nada que sondear: el cliente OpenRouter del
-    punto de llamada lleva su propio comportamiento. Lanza LLMUnavailableError
-    con el motivo concreto cuando no hay nadie vivo.
+    Cost: 0 calls if an earlier completion already left the WHOLE chain paused
+    for a reason that does not come back within this call (quota, +1 h; "no answer", +5 min);
+    1 cheap probe (max_tokens=1) if the chain is alive or the failure is only
+    rate (a rate 429 comes back in ~20 s and complete() knows how to wait for it).
+    With no endpoint configured there is nothing to probe: the call site's OpenRouter
+    client brings its own behavior. Raises LLMUnavailableError
+    with the concrete reason when nobody is alive.
     """
     if not endpoint_base_url():
         return
-    primero, cadena, _ = _cadena_endpoint()
-    modelos = [primero] + cadena
-    ahora = time.monotonic()
-    falta = max((_retry_at.get(m or "", 0.0) for m in modelos), default=0.0) - ahora
-    if falta > 2 * timeout:
+    first, chain, _ = _endpoint_chain()
+    models = [first] + chain
+    now = time.monotonic()
+    remaining = max((_retry_at.get(m or "", 0.0) for m in models), default=0.0) - now
+    if remaining > 2 * timeout:
         raise LLMUnavailableError(
-            f"the whole model chain is cooling down for about {int(falta // 60)} more minutes "
+            f"the whole model chain is cooling down for about {int(remaining // 60)} more minutes "
             f"(quota used up or providers down, measured by the previous call)")
-    global _preflight_silencio
-    _preflight_silencio = True
+    global _preflight_silent
+    _preflight_silent = True
     try:
         await complete("ping", max_tokens=1, timeout=timeout,
                        openrouter=None, openrouter_model="")
     finally:
-        _preflight_silencio = False
+        _preflight_silent = False
 
 
 async def complete(
@@ -492,86 +500,86 @@ async def complete(
     """
     base_url = endpoint_base_url()
     if base_url:
-        primero, cadena, _ = _cadena_endpoint()
-        if not cadena and not primero:
+        first, chain, _ = _endpoint_chain()
+        if not chain and not first:
             return await _complete_endpoint(base_url, prompt, system, max_tokens, timeout)
-        # [None] = el modelo principal (NOVUS_LLM_MODEL); detras, hasta 5 de
-        # respaldo. Cada intento tiene su PROPIO plazo corto y un cortocircuito
-        # por modelo: fcc pone el proveedor entero en "recovery" y deja la
-        # peticion esperando ~50 min (medido 2026-11-26: 3155 s) sin probar sus
-        # fallbacks, asi que la cadena tiene que vivir aqui.
-        modelos = [primero] + cadena
-        intento_max = _num_env("NOVUS_LLM_PRIMARY_TIMEOUT", 90)
-        fin = time.monotonic() + timeout
-        ultimo_error: Exception | None = None
-        errores: dict[str, str] = {}
-        # Rondas: un 429 de RITMO (rate_limit, no cuota) solo pide esperar unos
-        # segundos. Si en una ronda lo unico que fallo fue ritmo, se espera a la
-        # primera key que se libera y se repite, en vez de rendirse: medido el
-        # 26-nov, la cuenta 2 frenaba la rafaga de 24 llamadas del indexador y
-        # con la pausa de 5 min el sync se quedaba sin fallbacks y abortaba.
+        # [None] = the main model (NOVUS_LLM_MODEL); behind it, up to 5
+        # fallbacks. Each attempt has its OWN short deadline and a per-model
+        # circuit breaker: fcc puts the whole provider in "recovery" and leaves the
+        # request waiting ~50 min (measured on 2026-11-26: 3155 s) without trying its
+        # fallbacks, so the chain has to live here.
+        models = [first] + chain
+        attempt_max = _num_env("NOVUS_LLM_PRIMARY_TIMEOUT", 90)
+        end = time.monotonic() + timeout
+        last_error: Exception | None = None
+        errors: dict[str, str] = {}
+        # Rounds: a RATE 429 (rate_limit, not quota) only asks to wait a few
+        # seconds. If in a round the only failure was rate, it waits for the
+        # first key that frees up and repeats, instead of giving up: measured on
+        # 26-nov, account 2 throttled the indexer's burst of 24 calls and
+        # with the 5 min pause the sync ran out of fallbacks and aborted.
         while True:
-            ahora = time.monotonic()
-            vivos = [m for m in modelos if ahora >= _retry_at.get(m or "", 0.0)]
-            if not vivos:
-                # Se espera solo a una opcion con pausa CORTA (ritmo, ~20 s): es el
-                # unico caso en el que el modelo vuelve de verdad en la misma
-                # llamada (27-nov: la cuenta 2, libre a los 20 s por un 429).
-                # Una pausa larga (cuota +1 h, "no answer" +5 min) no vuelve en
-                # esta llamada: esperarla dejaba el indexador mudo al 0% de CPU
-                # durante decenas de minutos (30-nov, sync de 15+ min sin una
-                # linea de salida), asi que se falla enseguida y el indexador
-                # sigue sin LLM. La pausa larga igual sirve de cortocircuito
-                # para las llamadas siguientes.
-                gracia = min(_UNAVAILABLE_GRACE, fin - ahora)
-                pronto = [_retry_at.get(m or "", 0.0) - ahora for m in modelos
-                          if 0 < _retry_at.get(m or "", 0.0) - ahora < gracia]
-                if pronto:
-                    await asyncio.sleep(min(pronto) + random.uniform(0, 2))
+            now = time.monotonic()
+            alive = [m for m in models if now >= _retry_at.get(m or "", 0.0)]
+            if not alive:
+                # It waits only for an option with a SHORT pause (rate, ~20 s): it is the
+                # only case in which the model really comes back within the same
+                # call (27-nov: account 2, free after 20 s because of a 429).
+                # A long pause (quota +1 h, "no answer" +5 min) does not come back in
+                # this call: waiting for it left the indexer silent at 0% CPU
+                # for tens of minutes (30-nov, a 15+ min sync with not one
+                # line of output), so it fails early and the indexer
+                # continues without LLM. The long pause still works as a circuit breaker
+                # for the following calls.
+                grace = min(_UNAVAILABLE_GRACE, end - now)
+                soon = [_retry_at.get(m or "", 0.0) - now for m in models
+                        if 0 < _retry_at.get(m or "", 0.0) - now < grace]
+                if soon:
+                    await asyncio.sleep(min(soon) + random.uniform(0, 2))
                     continue
-                vivos = modelos if not errores else []
-                if not vivos:
+                alive = models if not errors else []
+                if not alive:
                     break
-            if None in vivos and time.time() < _num_env("NOVUS_LLM_PRIMARY_RETRY_AFTER", 0):
-                vivos = [m for m in vivos if m is not None] or vivos
-            for i, modelo in enumerate(vivos):
-                restante = fin - time.monotonic()
-                if restante <= 0:
+            if None in alive and time.time() < _num_env("NOVUS_LLM_PRIMARY_RETRY_AFTER", 0):
+                alive = [m for m in alive if m is not None] or alive
+            for i, model in enumerate(alive):
+                left = end - time.monotonic()
+                if left <= 0:
                     break
-                plazo = restante if i == len(vivos) - 1 else min(intento_max, restante)
+                deadline = left if i == len(alive) - 1 else min(attempt_max, left)
                 try:
-                    llamada = (_complete_opencode(modelo, prompt, system, max_tokens or 4096, plazo)
-                               if _es_opencode(modelo) else
-                               _complete_endpoint(base_url, prompt, system, max_tokens, plazo, modelo))
-                    return await asyncio.wait_for(llamada, timeout=plazo)
+                    call = (_complete_opencode(model, prompt, system, max_tokens or 4096, deadline)
+                            if _es_opencode(model) else
+                            _complete_endpoint(base_url, prompt, system, max_tokens, deadline, model))
+                    return await asyncio.wait_for(call, timeout=deadline)
                 except (LLMUnavailableError, TimeoutError) as e:
-                    ultimo_error = e
+                    last_error = e
                     _txt = str(e) or "no answer in time"
-                    errores[modelo or ""] = _txt
+                    errors[model or ""] = _txt
                     if ("UsageLimit" in _txt or "usage limit" in _txt.lower()
                             or "HTTP 401" in _txt or "HTTP 403" in _txt):
-                        # Cuota agotada o key invalida/revocada: no vuelve en minutos.
-                        _retry_at[modelo or ""] = time.monotonic() + 3600
+                        # Quota used up or invalid/revoked key: it does not come back in minutes.
+                        _retry_at[model or ""] = time.monotonic() + 3600
                     elif _es_ritmo(_txt):
-                        _retry_at[modelo or ""] = time.monotonic() + 20
-                    elif plazo >= intento_max:
-                        _retry_at[modelo or ""] = time.monotonic() + 300
-                    if i + 1 < len(vivos):
-                        print(f"⚠️ LLM {modelo or os.getenv('NOVUS_LLM_MODEL', 'primary')} not available "
-                              f"in time; using {vivos[i + 1]}.", file=sys.stderr, flush=True)
-            if fin - time.monotonic() <= 1 or not any(
-                    0 < _retry_at.get(m or "", 0.0) - time.monotonic() < fin - time.monotonic()
-                    or _es_ritmo(errores.get(m or "", "")) for m in modelos):
+                        _retry_at[model or ""] = time.monotonic() + 20
+                    elif deadline >= attempt_max:
+                        _retry_at[model or ""] = time.monotonic() + 300
+                    if i + 1 < len(alive):
+                        print(f"⚠️ LLM {model or os.getenv('NOVUS_LLM_MODEL', 'primary')} not available "
+                              f"in time; using {alive[i + 1]}.", file=sys.stderr, flush=True)
+            if end - time.monotonic() <= 1 or not any(
+                    0 < _retry_at.get(m or "", 0.0) - time.monotonic() < end - time.monotonic()
+                    or _es_ritmo(errors.get(m or "", "")) for m in models):
                 break
-        global _unavailable_aviso_dado
-        if not _unavailable_aviso_dado and not _preflight_silencio:
-            _unavailable_aviso_dado = True
+        global _unavailable_warned
+        if not _unavailable_warned and not _preflight_silent:
+            _unavailable_warned = True
             print("⚠️ LLM unavailable: the index continues WITHOUT LLM summaries/conventions "
                   "(they will be missing). Run `novus-rag sync` again when the quota renews, "
                   "or add another OPENCODE_API_KEY_N to ~/.novus-rag/.env.", file=sys.stderr, flush=True)
         if opencode_directo():
-            raise LLMUnavailableError(_resumen_cuentas(errores))
-        raise LLMUnavailableError(f"no model in the chain answered: {ultimo_error}")
+            raise LLMUnavailableError(_resumen_cuentas(errors))
+        raise LLMUnavailableError(f"no model in the chain answered: {last_error}")
     return await _complete_openrouter(
         openrouter, prompt, system, max_tokens,
         openrouter_model, openrouter_temperature, openrouter_extra,

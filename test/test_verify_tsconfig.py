@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """
-`verify_file` tiene que decir la verdad en las DOS direcciones.
+`verify_file` has to tell the truth in BOTH directions.
 
-Un falso positivo (error inventado) es el peor de los dos: el agente se pone a
-"arreglar" codigo que esta bien, y el contrato le prohibe ignorar el
-verificador. Los tres que habia:
+A false positive (an invented error) is the worst of the two: the agent starts
+"fixing" code that is fine, and the contract forbids it from ignoring the
+verifier. The three there were:
 
-  · `--module commonjs` fijo => TS1343 en `import.meta` de cualquier fichero
-    ESM que compila perfectamente.
-  · `paths` no se puede pasar por CLI => TS2307 en todo import con alias
-    (`@core/*`), que es el estandar de facto en Nest.
-  · sin TypeScript local, `npx tsc` cae en el paquete broma `tsc` de npm y su
-    rc=1 se reportaba como fallo de compilacion.
+  · a fixed `--module commonjs` => TS1343 on `import.meta` of any ESM file that
+    compiles perfectly.
+  · `paths` cannot be passed on the CLI => TS2307 on every aliased import
+    (`@core/*`), which is the de facto standard in Nest.
+  · without a local TypeScript, `npx tsc` falls into npm's joke `tsc` package and
+    its rc=1 was reported as a compilation failure.
 
-Y un falso negativo es igual de grave al reves, asi que cada caso comprueba
-tambien que los errores DE VERDAD siguen saliendo.
+And a false negative is just as bad the other way, so each case also checks
+that the REAL errors still come out.
 
-Correr: ./venv_v9/bin/python test_verify_tsconfig.py
+Run: ./venv_v9/bin/python test_verify_tsconfig.py
 """
 import json
 import os
@@ -25,28 +25,28 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo raiz
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root
 import novus_mcp as M
 
-fallos = []
+failures = []
 
 
-def ok(cond, nombre, detalle=""):
-    print(f"  {'✅' if cond else '❌'} {nombre}")
-    if detalle:
-        print(f"      {detalle}")
+def ok(cond, name, detail=""):
+    print(f"  {'✅' if cond else '❌'} {name}")
+    if detail:
+        print(f"      {detail}")
     if not cond:
-        fallos.append(nombre)
+        failures.append(name)
 
 
-def proyecto(ficheros: dict) -> str:
-    raiz = tempfile.mkdtemp(prefix="novus-verify-test-")
-    for rel, contenido in ficheros.items():
-        destino = os.path.join(raiz, rel)
-        os.makedirs(os.path.dirname(destino), exist_ok=True)
-        with open(destino, "w", encoding="utf-8") as f:
-            f.write(contenido)
-    return raiz
+def project(files: dict) -> str:
+    root = tempfile.mkdtemp(prefix="novus-verify-test-")
+    for rel, content in files.items():
+        target = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(content)
+    return root
 
 
 CFG_CLIENT = json.dumps({
@@ -62,43 +62,43 @@ CFG_SERVER = json.dumps({
     "exclude": ["node_modules", "dist"],
 })
 
-print("\n[1] El tsconfig que gobierna el fichero se elige por su RUTA")
-# El reparto cliente/servidor con un solo package.json se hace asi, y notes-app no
-# tiene tsconfig.json: coger uno fijo es coger el equivocado la mitad de las
-# veces.
-raiz = proyecto({
+print("\n[1] The tsconfig that governs the file is chosen by its PATH")
+# The client/server split with a single package.json is done this way, and
+# notes-app has no tsconfig.json: picking one fixed is picking the wrong one
+# half the time.
+root = project({
     "tsconfig.client.json": CFG_CLIENT,
     "tsconfig.server.json": CFG_SERVER,
     "src/server/repo.ts": "export const a = import.meta.url;\n",
     "src/client/ui.tsx": "export const b = 1;\n",
 })
-cfg_srv = M._tsconfig_para(os.path.join(raiz, "src/server/repo.ts"), raiz)
-cfg_cli = M._tsconfig_para(os.path.join(raiz, "src/client/ui.tsx"), raiz)
+cfg_srv = M._tsconfig_para(os.path.join(root, "src/server/repo.ts"), root)
+cfg_cli = M._tsconfig_para(os.path.join(root, "src/client/ui.tsx"), root)
 ok(cfg_srv and os.path.basename(cfg_srv) == "tsconfig.server.json",
-   "un fichero de src/server coge el tsconfig del servidor",
+   "a file from src/server picks the server tsconfig",
    f"-> {cfg_srv and os.path.basename(cfg_srv)}")
 ok(cfg_cli and os.path.basename(cfg_cli) == "tsconfig.client.json",
-   "un fichero de src/client coge el del cliente",
+   "a file from src/client picks the client one",
    f"-> {cfg_cli and os.path.basename(cfg_cli)}")
 opts = M._tsconfig_options(cfg_srv)
 ok(opts.get("module") == "NodeNext",
-   "y de ahi sale el module real, no un commonjs inventado",
+   "and from there comes the real module, not an invented commonjs",
    f"module={opts.get('module')}")
 
-print("\n[2] El glob de `include` no puede cruzar las barras")
-# Con fnmatch, "src/client/**/*" casa con src/server/repo.ts, porque su `*`
-# atraviesa los directorios. Seria elegir el tsconfig equivocado en silencio.
+print("\n[2] The `include` glob cannot cross the slashes")
+# With fnmatch, "src/client/**/*" matches src/server/repo.ts, because its `*`
+# goes through directories. That would be silently picking the wrong tsconfig.
 import re as _re
 
 ok(not _re.match(M._ts_glob_a_regex("src/client/**/*"), "src/server/repo.ts"),
-   "src/client/**/* NO casa con src/server/repo.ts")
+   "src/client/**/* does NOT match src/server/repo.ts")
 ok(bool(_re.match(M._ts_glob_a_regex("src/client/**/*"), "src/client/a/b/c.ts")),
-   "pero si con cualquier profundidad bajo src/client")
+   "but it does at any depth under src/client")
 ok(bool(_re.match(M._ts_glob_a_regex("src/server"), "src/server/x.ts")),
-   "un patron sin comodines es un directorio: incluye lo que hay debajo")
+   "a pattern with no wildcards is a directory: it includes what is below")
 
-print("\n[3] `exclude` manda sobre `include`")
-raiz2 = proyecto({
+print("\n[3] `exclude` wins over `include`")
+root2 = project({
     "tsconfig.json": json.dumps({
         "compilerOptions": {"module": "ESNext"},
         "include": ["src/**/*"],
@@ -107,14 +107,14 @@ raiz2 = proyecto({
     "src/a.ts": "export const a = 1;\n",
     "src/generado/b.ts": "export const b = 1;\n",
 })
-ok(M._tsconfig_para(os.path.join(raiz2, "src/a.ts"), raiz2) is not None,
-   "un fichero incluido encuentra su tsconfig")
-ok(M._tsconfig_para(os.path.join(raiz2, "src/generado/b.ts"), raiz2) is None,
-   "un fichero excluido no lo reclama nadie")
+ok(M._tsconfig_para(os.path.join(root2, "src/a.ts"), root2) is not None,
+   "an included file finds its tsconfig")
+ok(M._tsconfig_para(os.path.join(root2, "src/generado/b.ts"), root2) is None,
+   "an excluded file is claimed by nobody")
 
-print("\n[4] La cadena de `extends` se resuelve")
-# En un monorepo o con @tsconfig/node20 el `module` vive en la base.
-raiz3 = proyecto({
+print("\n[4] The `extends` chain is resolved")
+# In a monorepo or with @tsconfig/node20 the `module` lives in the base.
+root3 = project({
     "base/tsconfig.base.json": json.dumps({
         "compilerOptions": {"module": "NodeNext", "strict": True,
                             "target": "ES2020"},
@@ -125,89 +125,90 @@ raiz3 = proyecto({
     }),
     "src/a.ts": "export const a = 1;\n",
 })
-o3 = M._tsconfig_options(os.path.join(raiz3, "tsconfig.json"))
-ok(o3.get("module") == "NodeNext", "hereda lo que solo declara la base",
+o3 = M._tsconfig_options(os.path.join(root3, "tsconfig.json"))
+ok(o3.get("module") == "NodeNext", "it inherits what only the base declares",
    f"module={o3.get('module')}")
-ok(o3.get("target") == "ES2022", "y el hijo gana donde pisa a la base",
+ok(o3.get("target") == "ES2022", "and the child wins where it overrides the base",
    f"target={o3.get('target')}")
 
-print("\n[5] Un tsconfig es JSONC, no JSON")
-raiz4 = proyecto({
+print("\n[5] A tsconfig is JSONC, not JSON")
+root4 = project({
     "tsconfig.json": '''{
-  // un comentario de linea
+  // a line comment
   "compilerOptions": {
-    /* y uno de bloque */
+    /* and a block one */
     "module": "ESNext",
-    "paths": { "@app/*": ["src/*"] },   // con coma final abajo
+    "paths": { "@app/*": ["src/*"] },   // with a trailing comma below
   },
 }''',
 })
-o4 = M._tsconfig_options(os.path.join(raiz4, "tsconfig.json"))
+o4 = M._tsconfig_options(os.path.join(root4, "tsconfig.json"))
 ok(o4.get("module") == "ESNext",
-   "sobrevive a comentarios y comas finales", f"module={o4.get('module')}")
-raiz5 = proyecto({
+   "it survives comments and trailing commas", f"module={o4.get('module')}")
+root5 = project({
     "tsconfig.json": json.dumps({
         "compilerOptions": {"module": "ESNext",
                             "comentario": "ver https://algo/x#y"},
     }),
 })
-o5 = M._tsconfig_options(os.path.join(raiz5, "tsconfig.json"))
+o5 = M._tsconfig_options(os.path.join(root5, "tsconfig.json"))
 ok(o5.get("comentario") == "ver https://algo/x#y",
-   "un // DENTRO de una cadena no es un comentario",
+   "a // INSIDE a string is not a comment",
    f"-> {o5.get('comentario')!r}")
 
-print("\n[6] El puente vive dentro del proyecto y se borra")
-raiz6 = proyecto({
+print("\n[6] The bridge lives inside the project and is deleted")
+root6 = project({
     "tsconfig.json": json.dumps({"compilerOptions": {"module": "NodeNext"}}),
     "src/a.ts": "export const a = 1;\n",
 })
-os.makedirs(os.path.join(raiz6, "node_modules"), exist_ok=True)
-fichero6 = os.path.join(raiz6, "src/a.ts")
-puente = M._tsconfig_puente(fichero6, raiz6)
-ok(puente is not None, "se genera un puente cuando hay tsconfig")
-# El descubrimiento de @types parte del directorio del config y sube buscando
-# node_modules/@types: desde /var/folders no encuentra nada y se pierde el
-# namespace NodeJS en ficheros que compilan.
-ok(puente and os.path.realpath(puente).startswith(os.path.realpath(raiz6)),
-   "y vive DENTRO del proyecto, para que @types se resuelva igual que al compilar",
-   f"-> {puente and os.path.relpath(puente, raiz6)}")
-with open(puente, encoding="utf-8") as _f:
-    contenido = json.load(_f)
-ok(contenido.get("extends") == os.path.abspath(
-       os.path.join(raiz6, "tsconfig.json")),
-   "extiende el tsconfig del proyecto por ruta absoluta")
-ok(contenido.get("files") == [os.path.abspath(fichero6)],
-   "y acota la comprobacion a ese unico fichero")
-ok(contenido["compilerOptions"].get("composite") is False,
-   "apaga composite: un proyecto composite rechaza --noEmit (TS6304)")
-M._run_verifier_sync(["true"], raiz6, puente)
-ok(not os.path.exists(puente), "el runner lo borra tras ejecutar")
-M._run_verifier_sync(["false"], raiz6, puente)
-ok(True, "borrarlo dos veces no revienta")
-# Sin tsconfig no hay puente: se sigue por flags sueltos.
-raiz7 = proyecto({"src/a.ts": "export const a = 1;\n"})
-ok(M._tsconfig_puente(os.path.join(raiz7, "src/a.ts"), raiz7) is None,
-   "sin tsconfig no hay puente (se cae al respaldo por flags)")
+os.makedirs(os.path.join(root6, "node_modules"), exist_ok=True)
+file6 = os.path.join(root6, "src/a.ts")
+bridge = M._tsconfig_puente(file6, root6)
+ok(bridge is not None, "a bridge is generated when there is a tsconfig")
+# @types discovery starts from the config's directory and goes up looking for
+# node_modules/@types: from /var/folders it finds nothing and the NodeJS
+# namespace is lost in files that compile.
+ok(bridge and os.path.realpath(bridge).startswith(os.path.realpath(root6)),
+   "and it lives INSIDE the project, so @types resolves as when compiling",
+   f"-> {bridge and os.path.relpath(bridge, root6)}")
+with open(bridge, encoding="utf-8") as _f:
+    content = json.load(_f)
+ok(content.get("extends") == os.path.abspath(
+       os.path.join(root6, "tsconfig.json")),
+   "it extends the project tsconfig by absolute path")
+ok(content.get("files") == [os.path.abspath(file6)],
+   "and narrows the check to that single file")
+ok(content["compilerOptions"].get("composite") is False,
+   "it turns composite off: a composite project rejects --noEmit (TS6304)")
+M._run_verifier_sync(["true"], root6, bridge)
+ok(not os.path.exists(bridge), "the runner deletes it after running")
+M._run_verifier_sync(["false"], root6, bridge)
+ok(True, "deleting it twice does not blow up")
+# Without a tsconfig there is no bridge: it continues with loose flags.
+root7 = project({"src/a.ts": "export const a = 1;\n"})
+ok(M._tsconfig_puente(os.path.join(root7, "src/a.ts"), root7) is None,
+   "without a tsconfig there is no bridge (it falls back to flags)")
 
-print("\n[7] Integracion con el tsc de verdad")
+print("\n[7] Integration with the real tsc")
 _tsc = None
 for _cand in tuple(x for x in (os.environ.get("NOVUS_TEST_NODE_MODULES", ""),) if x):
     if os.path.isfile(os.path.join(_cand, ".bin", "tsc")):
         _tsc = _cand
         break
 if not _tsc:
-    print("  ⏭️  omitido: no hay un TypeScript local a mano")
+    print("  ⏭️  skipped: there is no local TypeScript at hand")
 else:
-    raiz8 = proyecto({
-        # Con NodeNext, que un .ts sea ESM o CJS lo decide el `type` del
-        # package.json mas cercano. Sin esto, `import.meta` da TS1470 y el
-        # fixture estaria mintiendo, no el codigo.
+    root8 = project({
+        # With NodeNext, whether a .ts is ESM or CJS is decided by the `type` of
+        # the nearest package.json. Without this, `import.meta` gives TS1470 and
+        # the fixture would be lying, not the code.
         "package.json": json.dumps({"name": "fx", "type": "module"}),
         "tsconfig.json": json.dumps({
-            # ESNext + bundler es el tandem real de un front con Vite (y el
-            # de tsconfig.client.json de notes-app): admite `import.meta` y
-            # alias sin extension. Con NodeNext habria que escribir
-            # '@app/dep.js', y entonces el fixture probaria otra cosa.
+            # ESNext + bundler is the real tandem of a front end with Vite (and
+            # the one in notes-app's tsconfig.client.json): it accepts
+            # `import.meta` and aliases without extension. With NodeNext one
+            # would have to write '@app/dep.js', and then the fixture would be
+            # testing something else.
             "compilerOptions": {"module": "ESNext",
                                 "moduleResolution": "bundler",
                                 "strict": True, "baseUrl": ".",
@@ -215,76 +216,76 @@ else:
             "include": ["src/**/*"],
         }),
         "src/dep.ts": "export const valor: number = 1;\n",
-        # import.meta: lo que el commonjs fijo convertia en TS1343.
-        # Alias @app/*: lo que no se puede pasar por CLI.
-        "src/bien.ts": ("import { valor } from '@app/dep';\n"
+        # import.meta: what the fixed commonjs turned into TS1343.
+        # @app/* alias: what cannot be passed on the CLI.
+        "src/good.ts": ("import { valor } from '@app/dep';\n"
                         "export const url = import.meta.url;\n"
                         "export const n: number = valor;\n"),
-        "src/mal.ts": ("import { valor } from '@app/dep';\n"
+        "src/bad.ts": ("import { valor } from '@app/dep';\n"
                        "export const s: string = valor;\n"),
     })
-    os.symlink(_tsc, os.path.join(raiz8, "node_modules"))
+    os.symlink(_tsc, os.path.join(root8, "node_modules"))
 
-    def correr(rel):
-        spec = M._verifier_for_typescript(os.path.join(raiz8, rel), raiz8)
-        r = M._run_verifier_sync(spec["cmd"], raiz8, spec.get("cleanup"))
-        salida = "" if isinstance(r, str) else (r.stdout or "") + (r.stderr or "")
-        return (0 if isinstance(r, str) else r.returncode), salida
+    def run(rel):
+        spec = M._verifier_for_typescript(os.path.join(root8, rel), root8)
+        r = M._run_verifier_sync(spec["cmd"], root8, spec.get("cleanup"))
+        output = "" if isinstance(r, str) else (r.stdout or "") + (r.stderr or "")
+        return (0 if isinstance(r, str) else r.returncode), output
 
-    rc_bien, out_bien = correr("src/bien.ts")
-    ok(rc_bien == 0, "un fichero ESM con import.meta y alias COMPILA",
-       out_bien.strip()[:160] or "sin errores")
-    rc_mal, out_mal = correr("src/mal.ts")
-    ok(rc_mal != 0 and "TS2322" in out_mal,
-       "y un error de tipos de verdad sigue saliendo",
-       out_mal.strip()[:160])
+    rc_good, out_good = run("src/good.ts")
+    ok(rc_good == 0, "an ESM file with import.meta and aliases COMPILES",
+       out_good.strip()[:160] or "no errors")
+    rc_bad, out_bad = run("src/bad.ts")
+    ok(rc_bad != 0 and "TS2322" in out_bad,
+       "and a real type error still comes out",
+       out_bad.strip()[:160])
 
-    # El respaldo por flags, sin tsconfig pero con tsc.
-    raiz9 = proyecto({"src/mal.ts": 'export const n: number = "x";\n'})
-    os.symlink(_tsc, os.path.join(raiz9, "node_modules"))
-    spec9 = M._verifier_for_typescript(os.path.join(raiz9, "src/mal.ts"), raiz9)
+    # The flags fallback, without a tsconfig but with tsc.
+    root9 = project({"src/bad.ts": 'export const n: number = "x";\n'})
+    os.symlink(_tsc, os.path.join(root9, "node_modules"))
+    spec9 = M._verifier_for_typescript(os.path.join(root9, "src/bad.ts"), root9)
     ok(spec9 is not None and "-p" not in spec9["cmd"],
-       "sin tsconfig se verifica por flags, no por puente")
-    r9 = M._run_verifier_sync(spec9["cmd"], raiz9, spec9.get("cleanup"))
+       "without a tsconfig it verifies by flags, not by bridge")
+    r9 = M._run_verifier_sync(spec9["cmd"], root9, spec9.get("cleanup"))
     ok(not isinstance(r9, str) and r9.returncode != 0,
-       "y tambien caza el error")
+       "and it catches the error too")
 
-print("\n[8] Sin TypeScript de verdad: SKIP, no un fallo inventado")
-_antes = dict(M._TSC_GLOBAL_OK)
+print("\n[8] Without a real TypeScript: SKIP, not an invented failure")
+_before = dict(M._TSC_GLOBAL_OK)
 try:
-    raiz10 = proyecto({
+    root10 = project({
         "tsconfig.json": json.dumps({"compilerOptions": {"module": "ESNext"}}),
         "src/a.ts": "export const a = 1;\n",
     })
-    M._TSC_GLOBAL_OK[raiz10] = False
-    spec10 = M._verifier_for_typescript(os.path.join(raiz10, "src/a.ts"), raiz10)
+    M._TSC_GLOBAL_OK[root10] = False
+    spec10 = M._verifier_for_typescript(os.path.join(root10, "src/a.ts"), root10)
     ok(spec10 is None,
-       "no se devuelve verificador, para que el flujo emita VERIFY_SKIP")
-    restos = [f for f in os.listdir(raiz10) if f.startswith(".novus-verify-")]
-    ok(not restos, "y el puente ya creado no se queda huerfano", f"restos={restos}")
-    razon, detalle = M._verify_skip_diagnosis(".ts", raiz10)
-    ok(razon == "verifier_not_installed" and "no es TypeScript" in detalle,
-       "el motivo del skip nombra el paquete broma")
+       "no verifier is returned, so the flow emits VERIFY_SKIP")
+    leftovers = [f for f in os.listdir(root10) if f.startswith(".novus-verify-")]
+    ok(not leftovers, "and the bridge already created is not left orphaned", f"leftovers={leftovers}")
+    reason, detail = M._verify_skip_diagnosis(".ts", root10)
+    ok(reason == "verifier_not_installed" and "no es TypeScript" in detail,
+       "the skip reason names the joke package")
 finally:
     M._TSC_GLOBAL_OK.clear()
-    M._TSC_GLOBAL_OK.update(_antes)
+    M._TSC_GLOBAL_OK.update(_before)
 
-print("\n[9] El `tsc` global de esta maquina")
+print("\n[9] The global `tsc` of this machine")
 real = M._tsc_global_es_typescript()
-print(f"  ℹ️  npx --no-install tsc {'ES' if real else 'NO es'} TypeScript")
+print(f"  ℹ️  npx --no-install tsc {'IS' if real else 'is NOT'} TypeScript")
 ver = shutil.which("tsc")
 if ver:
     try:
         out = subprocess.run([ver, "--version"], capture_output=True,
                              text=True, timeout=20, check=False).stdout.strip()
-        print(f"      tsc en PATH: {ver} -> {out[:60]!r}")
+        print(f"      tsc on PATH: {ver} -> {out[:60]!r}")
     except (OSError, subprocess.SubprocessError):
         pass
 
 print("\n" + "=" * 60)
-if fallos:
-    print(f"❌ {len(fallos)} FALLOS")
-    for f in fallos:
+if failures:
+    print(f"❌ {len(failures)} FAILURES")
+    for f in failures:
         print("  •", f)
     sys.exit(1)
-print("✅ VERIFY_FILE DICE LA VERDAD EN LAS DOS DIRECCIONES")
+print("✅ VERIFY_FILE TELLS THE TRUTH IN BOTH DIRECTIONS")

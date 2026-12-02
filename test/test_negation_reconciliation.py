@@ -1,13 +1,12 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
-"""Dos secciones de la misma respuesta con datos distintos (V11.9.108).
+    _os.path.abspath(__file__))))  # repo root: the tests live in test/
+"""Two sections of the same answer with different data (V11.9.108).
 
-La superficie se pide a LanceDB APARTE y se pega despues del summarizer, asi
-que el summarizer puede negar con toda honestidad un simbolo que la seccion de
-abajo lista en primera posicion. No es invencion: la respuesta se contradice
-sola. Y el badge decia "indexed desde: <el chunk mas viejo>", que se leia como
-la fecha del indice.
+The surface is requested from LanceDB SEPARATELY and appended after the
+summarizer, so the summarizer can honestly deny a symbol that the section below
+lists first. It is not an invention: the answer contradicts itself. And the
+badge said "indexed desde: <oldest chunk>", which read as the index date.
 """
 import novus_mcp as m
 
@@ -27,92 +26,92 @@ NEGACION = (
 )
 
 
-# ---------- simbolos de la superficie ----------
+# ---------- surface symbols ----------
 
-def test_extrae_method_function_e_interface_y_omite_routes():
-    simbolos = m._simbolos_de_superficie(CONTRATOS)
-    assert simbolos["_resolve_intent"] == "novus_mcp.py"
-    assert "_wants_conventions" in simbolos
-    assert not any(k.startswith("GET") for k in simbolos)
+def test_extracts_method_function_and_interface_and_skips_routes():
+    symbols = m._simbolos_de_superficie(CONTRATOS)
+    assert symbols["_resolve_intent"] == "novus_mcp.py"
+    assert "_wants_conventions" in symbols
+    assert not any(k.startswith("GET") for k in symbols)
 
 
-def test_superficie_vacia_no_rompe():
+def test_empty_surface_does_not_break():
     assert m._simbolos_de_superficie([]) == {}
     assert m._simbolos_de_superficie([{"text": "", "path": ""}]) == {}
 
 
-# ---------- la reconciliacion ----------
+# ---------- the reconciliation ----------
 
-def test_corrige_el_caso_medido():
+def test_fixes_the_measured_case():
     out = m._reconcile_negation(NEGACION, "_resolve_intent", CONTRATOS)
     assert "CORRECCIÓN DEL ÍNDICE" in out
     assert "`_resolve_intent` — CONTRACT indexado en `novus_mcp.py`" in out
     assert 'body of _resolve_intent implementation' in out
-    # no borra la respuesta original: la contradice a la vista
+    # it does not delete the original answer: it contradicts it in plain sight
     assert NEGACION in out
 
 
-def test_no_toca_una_respuesta_sin_negacion():
+def test_does_not_touch_an_answer_without_negation():
     ok = "### 📦 SNIPPETS\n\n**`_resolve_intent(query)`**\n\n```python\ndef _resolve_intent(q): pass\n```"
     assert m._reconcile_negation(ok, "_resolve_intent", CONTRATOS) == ok
 
 
-def test_no_corrige_un_simbolo_cuyo_cuerpo_si_entrego():
-    """Si el cuerpo esta en un bloque de codigo, la negacion es de OTRA cosa."""
-    texto = (NEGACION.replace("_resolve_intent", "_otra_cosa")
-             + "\n```python\ndef _resolve_intent(q, t): return q\n```")
-    out = m._reconcile_negation(texto, "_resolve_intent", CONTRATOS)
+def test_does_not_fix_a_symbol_whose_body_was_delivered():
+    """If the body is in a code block, the negation is about SOMETHING ELSE."""
+    text = (NEGACION.replace("_resolve_intent", "_something_else")
+            + "\n```python\ndef _resolve_intent(q, t): return q\n```")
+    out = m._reconcile_negation(text, "_resolve_intent", CONTRATOS)
     assert "CORRECCIÓN DEL ÍNDICE" not in out
 
 
-def test_no_corrige_simbolos_que_la_query_no_pidio():
+def test_does_not_fix_symbols_the_query_did_not_ask_for():
     out = m._reconcile_negation(NEGACION, "_resolve_intent", CONTRATOS)
     assert "_wants_conventions" not in out
 
 
-def test_simbolo_inexistente_de_verdad_sigue_siendo_NO_DATA():
-    texto = NEGACION.replace("_resolve_intent", "metodoQueNoExiste")
-    out = m._reconcile_negation(texto, "metodoQueNoExiste", CONTRATOS)
+def test_a_really_missing_symbol_is_still_NO_DATA():
+    text = NEGACION.replace("_resolve_intent", "methodThatDoesNotExist")
+    out = m._reconcile_negation(text, "methodThatDoesNotExist", CONTRATOS)
     assert "CORRECCIÓN DEL ÍNDICE" not in out
 
 
-def test_sin_contratos_no_inventa_nada():
+def test_without_contracts_it_invents_nothing():
     assert m._reconcile_negation(NEGACION, "_resolve_intent", []) == NEGACION
 
 
-# ---------- el badge de frescura ----------
+# ---------- the freshness badge ----------
 
-def test_badge_con_una_sola_fecha_la_dice_tal_cual():
+def test_badge_with_a_single_date_states_it_verbatim():
     b = m._freshness_badge(["2026-11-24T10:00:58Z"])
     assert "chunks indexados: 2026-11-24T10:00:58Z" in b
     assert "entre" not in b
 
 
-def test_badge_con_fechas_distintas_da_el_rango_y_lo_explica():
+def test_badge_with_different_dates_gives_the_range_and_explains_it():
     b = m._freshness_badge(["2026-11-24T10:00:58Z", "2026-11-11T18:56:42Z",
                            "2026-11-24T10:00:58Z"])
     assert "2026-11-11T18:56:42Z" in b and "2026-11-24T10:00:58Z" in b
     assert "incremental" in b
-    # lo que se leia como "la fecha del indice" ya no aparece solo
+    # what read as "the index date" no longer appears alone
     assert "indexed desde" not in b
 
 
-def test_badge_sin_fechas_lo_declara():
+def test_badge_without_dates_declares_it():
     assert "desconocida" in m._freshness_badge([])
     assert "desconocida" in m._freshness_badge(["", None])
 
 
-def test_badge_sigue_diciendo_fresco():
+def test_badge_still_says_fresh():
     for ts in ([], ["2026-11-24T10:00:58Z"], ["a", "b"]):
         assert "RAG FRESCO — fuente de verdad" in m._freshness_badge(ts)
 
 
 # ============================================================
-# La redaccion real que se escapo al primer arreglo
+# The real wording that escaped the first fix
 # ============================================================
-# La v1 de _NEGACION_MARCAS no cubria "ausente" ni "firma no disponible", y el
-# bug sobrevivio al arreglo: el fix pasaba los tests y en vivo no disparaba.
-# El summarizer redacta la negacion como quiere.
+# v1 of _NEGACION_MARCAS did not cover "ausente" or "firma no disponible", and
+# the bug survived the fix: the fix passed the tests and did not fire live.
+# The summarizer words the negation however it likes.
 
 NEGACION_REAL = (
     "NO_DATA — la query intent=snippets no halló chunks suficientes.\n\n"
@@ -123,67 +122,67 @@ NEGACION_REAL = (
 )
 
 
-def test_corrige_la_redaccion_que_se_vio_en_vivo():
+def test_fixes_the_wording_seen_live():
     out = m._reconcile_negation(NEGACION_REAL, "_resolve_intent", CONTRATOS)
     assert "CORRECCIÓN DEL ÍNDICE" in out
-    # y publica la firma, porque la respuesta decia "Firma no disponible"
+    # and it publishes the signature, because the answer said "Firma no disponible"
     assert "_resolve_intent(query: str, type_filter: str | None) -> tuple" in out
 
 
-def test_variantes_de_negacion_cubiertas():
-    for frase in ("`_resolve_intent` está ausente del contexto.",
-                  "Firma no disponible para `_resolve_intent`.",
-                  "No hay chunk CODE ni CONTRACT para `_resolve_intent`.",
-                  "`_resolve_intent` no aparece en ningún chunk.",
-                  "`_resolve_intent` no existe en el índice.",
-                  "`_resolve_intent` no se muestra: sin firma."):
+def test_negation_variants_cover():
+    for phrase in ("`_resolve_intent` está ausente del contexto.",
+                   "Firma no disponible para `_resolve_intent`.",
+                   "No hay chunk CODE ni CONTRACT para `_resolve_intent`.",
+                   "`_resolve_intent` no aparece en ningún chunk.",
+                   "`_resolve_intent` no existe en el índice.",
+                   "`_resolve_intent` no se muestra: sin firma."):
         assert "CORRECCIÓN DEL ÍNDICE" in m._reconcile_negation(
-            frase, "_resolve_intent", CONTRATOS), frase
+            phrase, "_resolve_intent", CONTRATOS), phrase
 
 
-def test_cuerpo_no_indexado_a_secas_no_es_una_negacion():
-    """Esa etiqueta es la CORRECTA cuando hay contrato y falta el cuerpo.
-    Si disparara aqui, cada respuesta legitima llevaria una 'correccion'."""
-    legitimo = ("**`_resolve_intent(query, type_filter)`**\n\n"
-                "[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge(\"x\")]\n")
-    assert m._reconcile_negation(legitimo, "_resolve_intent", CONTRATOS) == legitimo
+def test_bare_unindexed_body_is_not_a_negation():
+    """That label is the CORRECT one when there is a contract and the body is
+    missing. If it fired here, every legitimate answer would carry a 'fix'."""
+    legit = ("**`_resolve_intent(query, type_filter)`**\n\n"
+             "[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge(\"x\")]\n")
+    assert m._reconcile_negation(legit, "_resolve_intent", CONTRATOS) == legit
 
 
-def test_la_firma_sale_sin_el_path_del_final():
-    pares = m._simbolos_y_firmas(CONTRATOS)
-    _path, _firma = pares["_resolve_intent"]
+def test_the_signature_comes_out_without_the_trailing_path():
+    pairs = m._simbolos_y_firmas(CONTRATOS)
+    _path, _signature = pairs["_resolve_intent"]
     assert _path == "novus_mcp.py"
-    assert _firma.startswith("_resolve_intent(")
-    assert "[novus_mcp.py]" not in _firma
-    assert not _firma.startswith("CONTRACT:")
+    assert _signature.startswith("_resolve_intent(")
+    assert "[novus_mcp.py]" not in _signature
+    assert not _signature.startswith("CONTRACT:")
 
 
-def test_un_verbo_de_la_pregunta_no_es_un_simbolo():
-    """clinic-app: "store payment for an invoice" -> CORRECCION con el `store()`
-    de CreateComment.vue, que no tiene nada que ver."""
-    _contratos = [{"path": "resources/js/Components/Comments/CreateComment.vue",
+def test_a_verb_from_the_question_is_not_a_symbol():
+    """clinic-app: "store payment for an invoice" -> CORRECCION with the `store()`
+    from CreateComment.vue, which has nothing to do with it."""
+    _contracts = [{"path": "resources/js/Components/Comments/CreateComment.vue",
                    "text": "CONTRACT: Method store() in CreateComment.vue [resources/js/Components/Comments/CreateComment.vue]"}]
     _txt = "### GAPS\n- Método `store` de pagos: NO existe en el contexto."
-    assert "CORRECCIÓN" not in m._reconcile_negation(_txt, "store payment for an invoice", _contratos)
-    # Si la query lo marca como codigo, si se corrige
-    assert "CORRECCIÓN" in m._reconcile_negation(_txt, "body of `store` in comments", _contratos)
+    assert "CORRECCIÓN" not in m._reconcile_negation(_txt, "store payment for an invoice", _contracts)
+    # If the query marks it as code, then it is fixed
+    assert "CORRECCIÓN" in m._reconcile_negation(_txt, "body of `store` in comments", _contracts)
 
 
-def test_la_notacion_de_php_no_dispara_firma_incompleta():
+def test_php_notation_does_not_trigger_incomplete_signature():
     assert m._params_de("excecute($input: array)", "excecute") == m._params_de(
         "public function excecute(array $input)", "excecute") == ["$input"]
     assert m._params_de("rules($id: int)", "rules") == m._params_de(
         "public static function rules(int $id = null)", "rules") == ["$id"]
 
 
-def test_un_cuerpo_presente_no_se_declara_no_indexado():
-    """proxy, "body of token_for and renew_session": los dos cuerpos al final
-    y la prosa diciendo CUERPO NO INDEXADO — Lanzar la misma query. Un bucle."""
-    _pres = {"token_for": {"path": "token_proxy.py", "line": 430, "text": "def token_for(alias): ..."}}
+def test_a_present_body_is_not_declared_unindexed():
+    """proxy, "body of token_for and renew_session": both bodies at the end
+    and the prose saying CUERPO NO INDEXADO — Lanzar the same query. A loop."""
+    _present = {"token_for": {"path": "token_proxy.py", "line": 430, "text": "def token_for(alias): ..."}}
     _txt = ('`token_for` — [CUERPO NO INDEXADO — Lanzar: search_novus_knowledge("body of token_for '
             'implementation", type_filter="code", projects=["proxy"])]\n'
             "- CUERPO NO DISPONIBLE — `token_for`: no hay chunk CODE.")
-    _out = m._apuntar_cuerpos_presentes(_txt, _pres)
+    _out = m._apuntar_cuerpos_presentes(_txt, _present)
     assert "[CUERPO LITERAL → token_proxy.py:430, código en 📎 CUERPOS LITERALES]" in _out
     assert "Lanzar" not in _out.split("\n")[0]
     assert "CUERPO DISPONIBLE" in _out
@@ -192,7 +191,7 @@ def test_un_cuerpo_presente_no_se_declara_no_indexado():
         "`token_for`: CUERPO NO DISPONIBLE, no aparece", "body of token_for", _c, presentes={"token_for"})
 
 
-def test_la_inyeccion_reconoce_declaraciones_de_cada_lenguaje():
+def test_the_injection_recognises_every_language_declaration():
     import re
     _src = open(m.__file__).read()
     _i = _src.index("_DEF_RE_INJECT = re.compile(")
@@ -206,7 +205,7 @@ def test_la_inyeccion_reconoce_declaraciones_de_cada_lenguaje():
         assert _R.search(_l).group(1) == _n, _l
 
 
-def test_la_correccion_va_al_sujeto_de_la_linea():
-    _pres = {"token_for": {"path": "p.py", "line": 1}}
+def test_the_fix_goes_to_the_subject_of_the_line():
+    _present = {"token_for": {"path": "p.py", "line": 1}}
     _l = "- `_keychain_get` — CUERPO NO DISPONIBLE — solo aparece como referencia en `token_for`."
-    assert m._limpiar_no_recuperado(_l, _pres) == _l
+    assert m._limpiar_no_recuperado(_l, _present) == _l

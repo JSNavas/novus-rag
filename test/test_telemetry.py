@@ -1,4 +1,4 @@
-"""Telemetría local y offline del cumplimiento del contrato del RAG."""
+"""Local, offline telemetry of RAG contract compliance."""
 import importlib
 import os
 
@@ -20,7 +20,7 @@ def _cfg(monkeypatch, tmp_path, user_toml=""):
     return c
 
 
-def test_record_y_summary(monkeypatch, tmp_path):
+def test_record_and_summary(monkeypatch, tmp_path):
     _cfg(monkeypatch, tmp_path)
     telemetry.record("analyze_implementation_task", project="projA")
     telemetry.record("analyze_implementation_task", project="projA")
@@ -36,14 +36,14 @@ def test_record_y_summary(monkeypatch, tmp_path):
     assert d["reviews"] == 1
 
 
-def test_desactivado_por_config(monkeypatch, tmp_path):
+def test_disabled_by_config(monkeypatch, tmp_path):
     _cfg(monkeypatch, tmp_path, "[telemetry]\nenabled = false\n")
     assert telemetry.enabled() is False
     assert telemetry.record("analyze_implementation_task", project="p") is False
     assert not os.path.exists(tmp_path / "telemetry.json")
 
 
-def test_desactivado_por_env(monkeypatch, tmp_path):
+def test_disabled_by_env(monkeypatch, tmp_path):
     _cfg(monkeypatch, tmp_path)
     monkeypatch.setenv("NOVUS_TELEMETRY", "0")
     assert telemetry.enabled() is False
@@ -60,7 +60,7 @@ def test_reset(monkeypatch, tmp_path):
     assert not os.path.exists(tmp_path / "telemetry.json")
 
 
-def test_aviso_contrato_no_seguido(monkeypatch, tmp_path):
+def test_warns_when_contract_not_followed(monkeypatch, tmp_path):
     _cfg(monkeypatch, tmp_path)
     telemetry.record("staged_review", project="p", kind="fs")
     d = telemetry.summary(project="p", as_text=False)

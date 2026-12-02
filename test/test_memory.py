@@ -32,9 +32,9 @@ def engram(tmp_path, monkeypatch):
 def test_postponed_task_stops_the_agent(engram):
     engram("task", "Primera parte del plan de exportación",
            "STATUS: postponed\nPLAN: plan de exportación\nUNTIL: 2099-12-01\nWHY: esperar la cuota del CI\nDATE: 2026-11-27")
-    aviso = memory.task_warning("shop-api", "vamos a implementar la primera parte del plan de exportación")
-    assert "APLAZADA" in aviso and "2099-12-01" in aviso and "esperar la cuota del CI" in aviso
-    assert "¿seguro que se hace ya?" in aviso
+    warning = memory.task_warning("shop-api", "vamos a implementar la primera parte del plan de exportación")
+    assert "APLAZADA" in warning and "2099-12-01" in warning and "esperar la cuota del CI" in warning
+    assert "¿seguro que se hace ya?" in warning
 
 
 def test_done_task_is_reported_and_unrelated_task_is_silent(engram):
@@ -49,7 +49,7 @@ def test_deleted_entries_and_other_projects_do_not_leak(engram):
     assert memory.read("shop-api") == []
 
 
-def test_estado_groups_tasks_by_status(engram):
+def test_status_groups_tasks_by_status(engram):
     engram("task", "Tarea A", "STATUS: done")
     engram("task", "Tarea B", "STATUS: pending")
     engram("relation", "shop-web es el front", "ROLE: front\nWITH: shop-web")
@@ -58,31 +58,31 @@ def test_estado_groups_tasks_by_status(engram):
     assert "Relaciones entre proyectos" in out and "con shop-web" in out
 
 
-def test_estado_antes_el_estado_y_recorta_el_hecho(engram):
+def test_status_puts_status_first_and_trims_done_items(engram):
     engram("task", "📌 Estado al último push", "lo subido al repo")
     for i in range(7):
         engram("task", f"Hecha {i}", "STATUS: done", fecha=f"2026-11-27 10:0{i}:00")
     engram("task", "Abierta", "STATUS: pending")
     out = memory.estado("shop-api")
-    assert out.index("📡") < out.index("🟡 Pendiente")          # el estado va primero
-    assert "Hecha 6" in out and "Hecha 0" not in out           # el archivo done se recorta a las 5 últimas
+    assert out.index("📡") < out.index("🟡 Pendiente")          # the status goes first
+    assert "Hecha 6" in out and "Hecha 0" not in out           # the done archive is trimmed to the last 5
 
 
-def test_avisa_de_regresion_cuando_lo_hecho_falla(engram):
+def test_warns_about_regression_when_done_work_fails(engram):
     engram("task", "Reordenar tareas arrastrando",
            "STATUS: done\nCOMMIT: 7c77f3d50fde84dc66fa803176572dbf5e6dcdf2\n"
            "FILES: src/client/components/NoteTaskList.tsx, src/server/notes.repo.ts")
-    texto = "La opción de reordenar las tareas arrastrándolas falla: no guarda el orden"
-    out = memory.task_warning("shop-api", texto)
+    text = "La opción de reordenar las tareas arrastrándolas falla: no guarda el orden"
+    out = memory.task_warning("shop-api", text)
     assert "POSIBLE REGRESIÓN" in out and "7c77f3d5" in out and "git log 7c77f3d5..HEAD" in out
-    # Sin palabras de fallo: la misma tarea hecha es solo un aviso, no una alarma
+    # Without failure words: the same done task is only a hint, not an alarm
     out2 = memory.task_warning("shop-api", "quiero cambiar el reordenar tareas a otro estilo")
     assert "POSIBLE REGRESIÓN" not in out2 and "ya está HECHA" in out2
 
 
-    # El caso SUELTO (casa solo por significado, p.ej. subtareas en otro idioma): con fallo + commit
-    # también dispara la alarma; sin fallo sigue siendo la pista blanda. El ids_extra es lo que el
-    # llamador (la guía, con su pase de LLM) pasa como coincidencias por sentido.
+    # The LOOSE case (matches by meaning alone, e.g. subtasks in another language): with a
+    # failure + commit it also trips the alarm; without a failure it is still the soft hint.
+    # ids_extra is what the caller (the guide, with its LLM pass) passes as meaning matches.
     engram("task", "P12-A: Servidor — endpoint PUT /api/notes/:id/tasks/order",
            "STATUS: done\nCOMMIT: 7c77f3d50fde84dc66fa803176572dbf5e6dcdf2\nFILES: src/server/notes.repo.ts")
     p12a = next(e for e in memory.read("shop-api") if e["title"].startswith("P12-A"))
@@ -91,14 +91,14 @@ def test_avisa_de_regresion_cuando_lo_hecho_falla(engram):
     assert "POSIBLE REGRESIÓN" in out3 and "7c77f3d5..HEAD" in out3
 
 
-    # El caso del PLAN (el título que casa es el plan, sin commit): la alarma hereda el commit de
-    # sus subtareas hechas.
+    # The PLAN case (the matching title is the plan, with no commit): the alarm inherits the
+    # commit from its done subtasks.
     engram("task", "P12: Reordenar las tareas de una nota arrastrándolas", "STATUS: done\nPLAN: P12")
     out4 = memory.task_warning("shop-api", "el reordenar las tareas arrastrándolas falla: no guarda el orden")
     assert "POSIBLE REGRESIÓN" in out4 and "7c77f3d5..HEAD" in out4
 
 
-def test_state_on_push_levanta_lo_subido(tmp_path, monkeypatch, engram):
+def test_state_on_push_records_what_was_pushed(tmp_path, monkeypatch, engram):
     import json as _json
     import subprocess as _sp
 
@@ -114,12 +114,12 @@ def test_state_on_push_levanta_lo_subido(tmp_path, monkeypatch, engram):
     hashes = tmp_path / "hashes.json"
     hashes.write_text(_json.dumps({"shop-api::main": {}}))
     monkeypatch.setattr(novus_config, "hashes_path", lambda: str(hashes))
-    guardado = {}
-    monkeypatch.setattr(memory, "save", lambda *a, **k: guardado.update(title=a[2], detail=a[3]) or "#9")
+    saved = {}
+    monkeypatch.setattr(memory, "save", lambda *a, **k: saved.update(title=a[2], detail=a[3]) or "#9")
     memory.state_on_push(f"refs/heads/main {head} refs/heads/main {base}\n", str(tmp_path), proyecto="shop-api")
-    assert guardado["title"] == "📌 Estado al último push"
-    assert "`main` (realidad compartida): feat: drag and drop UI; feat: reorder persist" in guardado["detail"]
-    assert "PENDIENTE: Tarea pendiente" in guardado["detail"]
+    assert saved["title"] == "📌 Estado al último push"
+    assert "`main` (realidad compartida): feat: drag and drop UI; feat: reorder persist" in saved["detail"]
+    assert "PENDIENTE: Tarea pendiente" in saved["detail"]
 
 
 def test_user_convention_wins_over_measured_pattern(engram):
@@ -131,8 +131,8 @@ def test_user_convention_wins_over_measured_pattern(engram):
                                               "validarPago", "enviarCorreo"]]}
     pat = task_resolver.patrones_del_project(d)["metodos"]["TypeScript/JavaScript"]
     assert naming.revisar_nombre("removeUser", pat) == []
-    fallo = naming.revisar_nombre("eliminarUsuario", pat)[0]
-    assert "convención del usuario" in fallo and "→ `removeUser`" in fallo
+    failure = naming.revisar_nombre("eliminarUsuario", pat)[0]
+    assert "convención del usuario" in failure and "→ `removeUser`" in failure
     assert any("convención del usuario" in x for x in task_resolver._nombres(d))
 
 
@@ -152,19 +152,19 @@ def test_forget_removes_the_entry(engram):
 
 def test_contradicting_rule_is_refused_until_replace(engram, monkeypatch):
     engram("convention", "Código en español", "RULE: lang=es; case=camelCase")
-    guardadas, olvidadas = [], []
+    saved, forgotten = [], []
     monkeypatch.setattr(memory.shutil, "which", lambda x: "/bin/engram")
 
     class R:
         returncode, stdout, stderr = 0, "Memory saved: #9", ""
-    monkeypatch.setattr(memory.subprocess, "run", lambda args, **k: guardadas.append(args) or R())
+    monkeypatch.setattr(memory.subprocess, "run", lambda args, **k: saved.append(args) or R())
     with pytest.raises(memory.Contradiccion, match="lang=en"):
         memory.save("shop-api", "convention", "Código nuevo en inglés", rule="lang=en")
-    assert guardadas == []
-    monkeypatch.setattr(memory, "forget", lambda *a: olvidadas.append(a) or 1)
+    assert saved == []
+    monkeypatch.setattr(memory, "forget", lambda *a: forgotten.append(a) or 1)
     memory.save("shop-api", "convention", "Código nuevo en inglés", replace=True, rule="lang=en")
     # the old entry keeps case=camelCase and loses lang=es; then the new one is written
-    assert "RULE: case=camelCase" in guardadas[0][3] and "RULE: lang=en" in guardadas[1][3]
+    assert "RULE: case=camelCase" in saved[0][3] and "RULE: lang=en" in saved[1][3]
 
 
 def test_near_duplicate_title_is_refused(engram):
@@ -177,10 +177,10 @@ def test_near_duplicate_title_is_refused(engram):
 def test_entries_linked_to_files_show_up_when_those_files_are_touched(engram):
     engram("decision", "Los pagos no reintentan", "FILES: src/payments/, **/*.gateway.ts\nDATE: 2026-11-27\n\nEl proveedor cobra doble.")
     engram("task", "Migrar facturas", "STATUS: done\nFILES: src/invoices/")
-    avisos = memory.files_warning("shop-api", ["src/payments/charge.service.ts", "src/invoices/a.ts",
-                                                  "src/x/stripe.gateway.ts"])
-    assert len(avisos) == 1 and "Los pagos no reintentan" in avisos[0]
-    assert "`src/payments/charge.service.ts`" in avisos[0] and "`src/x/stripe.gateway.ts`" in avisos[0]
+    warnings = memory.files_warning("shop-api", ["src/payments/charge.service.ts", "src/invoices/a.ts",
+                                                 "src/x/stripe.gateway.ts"])
+    assert len(warnings) == 1 and "Los pagos no reintentan" in warnings[0]
+    assert "`src/payments/charge.service.ts`" in warnings[0] and "`src/x/stripe.gateway.ts`" in warnings[0]
     assert memory.files_warning("shop-api", ["src/orders/a.ts"]) == []
 
 
@@ -197,8 +197,8 @@ def test_task_in_another_language_is_matched_by_meaning(engram, monkeypatch):
         assert "Compartir notas con enlace público" in prompt
         return R()
     monkeypatch.setattr(novus_mcp.llm, "complete", fake_complete)
-    aviso = asyncio.run(novus_mcp._memoria_de_tarea(["shop-api"], "Add a public read-only link to share a note"))
-    assert "APLAZADA" in aviso
+    warning = asyncio.run(novus_mcp._memoria_de_tarea(["shop-api"], "Add a public read-only link to share a note"))
+    assert "APLAZADA" in warning
     R.text = "NONE"
     assert asyncio.run(novus_mcp._memoria_de_tarea(["shop-api"], "Sort notes by priority")) == ""
 
@@ -212,8 +212,8 @@ def test_guide_cache_keeps_memory_fresh_and_changes_with_the_index(monkeypatch, 
     novus_mcp._save_guide_cache(k1, {"cuerpo": "A\n<<NOVUS_MEMORIA>>B **Preparación:** <<NOVUS_ESTADO>>.", "estado": "LISTO"})
     hit = novus_mcp._read_guide_cache(k1)
     assert novus_mcp._build_guide(hit["cuerpo"], hit["estado"], "") == "A\nB **Preparación:** LISTO."
-    aplazada = novus_mcp._build_guide(hit["cuerpo"], hit["estado"], "- ⛔ aplazada\n", "⚡ caché\n\n")
-    assert aplazada.startswith("⚡ caché") and "⛔ CONFIRMAR CON EL USUARIO" in aplazada and "- ⛔ aplazada" in aplazada
+    postponed = novus_mcp._build_guide(hit["cuerpo"], hit["estado"], "- ⛔ aplazada\n", "⚡ caché\n\n")
+    assert postponed.startswith("⚡ caché") and "⛔ CONFIRMAR CON EL USUARIO" in postponed and "- ⛔ aplazada" in postponed
     monkeypatch.setattr(novus_mcp, "_index_stamp", lambda ps: "idx-2")      # a merge re-indexed
     assert novus_mcp._guide_cache_key("Añadir X", ["notas"]) != k1
     assert novus_mcp._guide_cache_key("Añadir Y", ["notas"]) != novus_mcp._guide_cache_key("Añadir X", ["notas"])
@@ -225,11 +225,11 @@ def test_done_task_sharing_only_detail_words_is_a_hint_not_a_stop(engram):
            "STATUS: done\n\nEn NoteCard añade un botón Imprimir en la tarjeta de la nota.")
     engram("task", "Botón Copiar en la tarjeta de la nota", "STATUS: done")
     t = "Un botón para copiar el contenido de la tarjeta de una nota al portapapeles"
-    aviso = memory.task_warning("shop-api", t)
+    warning = memory.task_warning("shop-api", t)
     # the same feature still stops; the neighbour that only shares words is a hint
-    assert "`Botón Copiar en la tarjeta de la nota` ya está HECHA" in aviso
-    assert "Posible relación: **`P1-C: Imprimir una nota`**" in aviso
+    assert "`Botón Copiar en la tarjeta de la nota` ya está HECHA" in warning
+    assert "Posible relación: **`P1-C: Imprimir una nota`**" in warning
     engram("task", "P1-C: Imprimir una nota", "STATUS: done\n\nEn NoteCard añade un botón Imprimir en la tarjeta "
            "de la nota.", project="otra")
-    solo = memory.task_warning("otra", t)
-    assert "CONFIRMAR" not in novus_mcp._build_guide("<<NOVUS_MEMORIA>><<NOVUS_ESTADO>>", "LISTO", solo)
+    only_hint = memory.task_warning("otra", t)
+    assert "CONFIRMAR" not in novus_mcp._build_guide("<<NOVUS_MEMORIA>><<NOVUS_ESTADO>>", "LISTO", only_hint)

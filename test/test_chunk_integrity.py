@@ -1,29 +1,28 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
+    _os.path.abspath(__file__))))  # repo root: the tests live in test/
 """
-Test de integridad de chunks del indexer (extract_all_chunks).
+Indexer chunk integrity test (extract_all_chunks).
 
-Garantiza que NINGÚN chunk de código quede truncado a mitad de
-instrucción. Regresión que cubre: el bug donde una clase grande se
-indexaba truncada a CODE_CHUNK_MAX_CHARS partiendo métodos a mitad
-de palabra (ej. `posPlayers.slice(c`).
+Guarantees that NO code chunk is left truncated mid-statement. Regression it
+covers: the bug where a big class was indexed truncated at
+CODE_CHUNK_MAX_CHARS, splitting methods mid-word (e.g. `posPlayers.slice(c`).
 
-Reglas verificadas:
-  1. Ningún chunk excede CODE_CHUNK_MAX_CHARS (salvo overhead del
-     header "[parte N/M]\n" que es de unas pocas decenas de chars).
-  2. Una clase/método que NO entra completo en el límite NO se trunca:
-     o se omite el chunk de clase (quedan los métodos), o se parte
-     por LÍNEAS completas con header [parte N/M].
-  3. Ningún chunk parte una línea de código a mitad: la última línea
-     no vacía de cada chunk debe estar completa (no termina en un
-     identificador cortado tipo `slice(c`).
-  4. Sintético: una clase con un método > límite se parte sin perder
-     código y sin cortar líneas.
+Rules verified:
+  1. No chunk exceeds CODE_CHUNK_MAX_CHARS (except the overhead of the
+     "[parte N/M]\n" header, which is a few dozen chars).
+  2. A class/method that does NOT fit whole in the limit is NOT truncated:
+     either the class chunk is skipped (the methods remain), or it is split
+     by WHOLE LINES with a [parte N/M] header.
+  3. No chunk splits a code line in half: the last non-empty line of each
+     chunk must be complete (it does not end in a cut identifier like
+     `slice(c`).
+  4. Synthetic: a class with a method > limit is split without losing code
+     and without cutting lines.
 
-Uso:
+Usage:
   python test/test_chunk_integrity.py
-  python test/test_chunk_integrity.py /ruta/al/proyecto
+  python test/test_chunk_integrity.py /path/to/project
 """
 import importlib.util
 import os
@@ -40,7 +39,7 @@ def _load_indexer():
 
 
 def _strip_part_header(text: str) -> str:
-    """Quita el header '[parte N/M]\\n' o 'FILE: ...\\n' si está presente."""
+    """Removes the '[parte N/M]\\n' or 'FILE: ...\\n' header if present."""
     if text.startswith("[parte ") or text.startswith("FILE:"):
         nl = text.find("\n")
         return text[nl + 1:] if nl != -1 else text
@@ -55,23 +54,23 @@ def _last_nonempty_line(text: str) -> str:
 
 
 def _looks_truncated_midline(text: str) -> bool:
-    """Heurística: la última línea no vacía termina en un carácter que
-    sugiere corte a mitad de identificador/llamada. Un final legítimo
-    de código termina en } ) ; , o un literal/comentario. Un corte a
-    mitad típico deja algo como `posPlayers.slice(c` o `String(p.position`."""
+    """Heuristic: the last non-empty line ends in a character that suggests a
+    cut mid-identifier/call. A legitimate code ending ends in } ) ; , or a
+    literal/comment. A typical mid cut leaves something like
+    `posPlayers.slice(c` or `String(p.position`."""
     last = _last_nonempty_line(text).rstrip()
     if not last:
         return False
-    # Finales legítimos comunes en TS/JS/PY
+    # Common legitimate endings in TS/JS/PY
     if last[-1] in "});,:.\"'`/*>=]":
         return False
     if last.endswith("=>") or last.endswith("({") or last.endswith("[") or last.endswith("{"):
         return False
-    # Termina en letra/dígito/_ → posible identificador cortado.
-    # Excepción: palabras clave de cierre o declaración no son corte.
+    # Ends in a letter/digit/_ → possible cut identifier.
+    # Exception: closing or declaration keywords are not a cut.
     if last[-1].isalnum() or last[-1] == "_":
-        # Si la línea está balanceada en paréntesis, probablemente es
-        # un final de expresión legítimo (ej. `return allowed`).
+        # If the line is balanced in parentheses, it is probably a legitimate
+        # expression end (e.g. `return allowed`).
         if last.count("(") == last.count(")") and last.count("[") == last.count("]"):
             return False
         return True
@@ -79,31 +78,31 @@ def _looks_truncated_midline(text: str) -> bool:
 
 
 def check_file(mod, rel_path: str, content: str, lang: str) -> list[str]:
-    """Devuelve lista de errores encontrados (vacía = OK)."""
+    """Returns the list of errors found (empty = OK)."""
     errors: list[str] = []
     limit = mod.CODE_CHUNK_MAX_CHARS
     res = mod.extract_all_chunks(rel_path, content, lang)
     chunks = res["chunks"]
 
     if not chunks:
-        errors.append(f"{rel_path}: 0 chunks generados")
+        errors.append(f"{rel_path}: 0 chunks generated")
         return errors
 
     for i, c in enumerate(chunks):
         txt = c["text"]
         is_part = txt.startswith("[parte ")
-        # Regla 1: tamaño. Tolerancia para el header [parte N/M].
+        # Rule 1: size. Tolerance for the [parte N/M] header.
         max_allowed = limit + (40 if is_part else 0)
         if len(txt) > max_allowed:
             errors.append(
-                f"{rel_path}: chunk #{i} excede el límite "
+                f"{rel_path}: chunk #{i} exceeds the limit "
                 f"({len(txt)} > {max_allowed}) line={c['line']}"
             )
-        # Regla 3: no partir línea a mitad. Solo aplica a sub-chunks
-        # [parte N/M] que NO son el último (el último termina natural).
+        # Rule 3: do not split a line in half. Only applies to sub-chunks
+        # [parte N/M] that are NOT the last (the last ends naturally).
         if is_part:
             body = _strip_part_header(txt)
-            # Detectar "X/M" para saber si es el último
+            # Detect "X/M" to know whether it is the last one
             try:
                 frag = txt.split("]", 1)[0]  # "[parte 2/5"
                 n, m = frag.replace("[parte ", "").split("/")
@@ -112,14 +111,14 @@ def check_file(mod, rel_path: str, content: str, lang: str) -> list[str]:
                 is_last = False
             if not is_last and _looks_truncated_midline(body):
                 errors.append(
-                    f"{rel_path}: sub-chunk #{i} corta una línea a mitad: "
+                    f"{rel_path}: sub-chunk #{i} cuts a line in half: "
                     f"...{_last_nonempty_line(body)[-40:]!r}"
                 )
     return errors
 
 
 def test_real_project(project_root: str, mod) -> tuple[int, list[str]]:
-    """Recorre los .ts/.js/.py del proyecto y valida cada uno."""
+    """Walks the project's .ts/.js/.py files and validates each one."""
     lang_map = {".ts": "typescript", ".tsx": "tsx", ".js": "javascript",
                 ".py": "python", ".php": "php"}
     all_errors: list[str] = []
@@ -149,10 +148,10 @@ def test_real_project(project_root: str, mod) -> tuple[int, list[str]]:
 
 
 def test_synthetic_huge_method(mod) -> list[str]:
-    """Clase con un método gigante que SUPERA el límite. Debe partirse
-    sin perder código y sin cortar líneas."""
+    """A class with a giant method that EXCEEDS the limit. It must be split
+    without losing code and without cutting lines."""
     limit = mod.CODE_CHUNK_MAX_CHARS
-    # Generar un método cuyo cuerpo sea ~2.5x el límite, líneas cortas
+    # Generate a method whose body is ~2.5x the limit, short lines
     body_lines = [f"    const v{i} = compute({i}) + helper({i});"
                   for i in range(int(limit * 2.5 / 40))]
     huge = (
@@ -168,27 +167,27 @@ def test_synthetic_huge_method(mod) -> list[str]:
     chunks = res["chunks"]
 
     if not chunks:
-        return ["sintético: 0 chunks para clase con método gigante"]
+        return ["synthetic: 0 chunks for a class with a giant method"]
 
-    # 1. Ningún chunk excede el límite (+ header)
+    # 1. No chunk exceeds the limit (+ header)
     for i, c in enumerate(chunks):
         is_part = c["text"].startswith("[parte ")
         if len(c["text"]) > limit + (40 if is_part else 0):
             errors.append(
-                f"sintético: chunk #{i} excede límite ({len(c['text'])})"
+                f"synthetic: chunk #{i} exceeds the limit ({len(c['text'])})"
             )
 
-    # 2. El método pequeño debe estar completo en algún chunk
+    # 2. The small method must be whole in some chunk
     joined = "\n".join(c["text"] for c in chunks)
     if "small(): number { return 42; }" not in joined.replace("\n", " ") \
        and "small()" not in joined:
-        errors.append("sintético: método small() no indexado")
+        errors.append("synthetic: small() method not indexed")
 
-    # 3. No se pierde código: todas las líneas const vN deben estar
+    # 3. No code is lost: all the const vN lines must be there
     missing = [f"const v{i} " for i in range(0, len(body_lines), 50)
                if f"const v{i} " not in joined]
     if missing:
-        errors.append(f"sintético: líneas perdidas en split: {missing[:3]}")
+        errors.append(f"synthetic: lines lost in the split: {missing[:3]}")
 
     return errors
 
@@ -200,40 +199,40 @@ def main():
 
     total_errors = 0
 
-    # Test sintético (no depende de proyecto externo)
-    print("\n[1] Test sintético — clase con método gigante")
+    # Synthetic test (does not depend on an external project)
+    print("\n[1] Synthetic test — class with a giant method")
     syn_errors = test_synthetic_huge_method(mod)
     if syn_errors:
         total_errors += len(syn_errors)
         for e in syn_errors:
             print(f"  ❌ {e}")
     else:
-        print("  ✅ Método gigante partido sin truncar ni perder código")
+        print("  ✅ Giant method split without truncating or losing code")
 
-    # Test contra proyecto real
+    # Test against a real project
     default_root = os.environ.get("NOVUS_TEST_PROJECT", "")
     project_root = sys.argv[1] if len(sys.argv) > 1 else default_root
     if os.path.isdir(project_root):
-        print(f"\n[2] Test proyecto real: {project_root}")
+        print(f"\n[2] Real project test: {project_root}")
         n, errs = test_real_project(project_root, mod)
-        print(f"  Archivos analizados: {n}")
+        print(f"  Files analysed: {n}")
         if errs:
             total_errors += len(errs)
             for e in errs[:25]:
                 print(f"  ❌ {e}")
             if len(errs) > 25:
-                print(f"  ... y {len(errs) - 25} más")
+                print(f"  ... and {len(errs) - 25} more")
         else:
-            print("  ✅ Ningún chunk truncado a mitad de línea/método")
+            print("  ✅ No chunk truncated mid-line/method")
     else:
-        print(f"\n[2] SKIP proyecto real (no existe: {project_root})")
+        print(f"\n[2] SKIP real project (does not exist: {project_root})")
 
     print("\n" + "=" * 60)
     if total_errors == 0:
-        print("✅ TODOS LOS TESTS PASARON — sin chunks truncados")
+        print("✅ ALL TESTS PASSED — no truncated chunks")
         sys.exit(0)
     else:
-        print(f"❌ {total_errors} FALLOS — hay chunks truncados")
+        print(f"❌ {total_errors} FAILURES — there are truncated chunks")
         sys.exit(1)
 
 

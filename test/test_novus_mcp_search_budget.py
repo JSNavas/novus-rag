@@ -1,7 +1,7 @@
-"""P10-B — regresiones de la ruta pública de búsqueda: scope, timeout y recorte.
+"""P10-B — regressions of the public search path: scope, timeout and trimming.
 
-Se aísla de índice, disco y LLM: solo se ejercen los helpers y el cuerpo de
-`_search_novus_knowledge_public_impl` con dependencias sustituidas.
+Isolated from the index, disk and LLM: only the helpers and the body of
+`_search_novus_knowledge_public_impl` are exercised, with substituted dependencies.
 """
 import asyncio
 import os
@@ -14,7 +14,7 @@ import pytest
 import novus_config as C
 import novus_mcp as M
 
-# ---------------------------------------------------------------- presupuesto
+# ---------------------------------------------------------------- budget
 
 def test_default_timeout_is_raised_and_overrides_win(monkeypatch):
     def fake_valor(seccion, clave, env=None, proyecto_dir=None):

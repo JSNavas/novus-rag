@@ -145,6 +145,90 @@ PROVIDERS = ["Anthropic"]          # summarizer — Claude Haiku 5.5
 TRIAGE_PROVIDERS = ["Google"]      # triage — Gemini es nativo de Google, sin fallback a Alibaba
 LIMIT = 25
 MAX_CHARS = 30000
+# D4 — deep mode widens the retrieval pool before the score cutoff. The
+# default (normal, no `candidates`) is byte-identical to the old behaviour.
+DEEP_POOL_MULTIPLIER = 2
+
+
+def _resolve_candidate_pool(candidates: int | None = None,
+                            depth: str = "normal") -> int:
+    """Effective per-channel retrieval k (the candidate pool).
+
+    `candidates` is an explicit floor; `depth="deep"` doubles the default.
+    Both only widen the pool that triage sees — no score or ranking rule
+    changes. Invalid values fall back to the default.
+    """
+    limit = LIMIT
+    if str(depth or "").strip().lower() == "deep":
+        limit *= DEEP_POOL_MULTIPLIER
+    if candidates is not None:
+        try:
+            n = int(candidates)
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:
+            limit = max(limit, n)
+    return max(LIMIT, limit)
+
+
+def _triage_summary_line(candidates: int, limit: int, used: int,
+                         reason: str = "low_confidence") -> str:
+    """One-line, numeric triage summary (D4).
+
+    `candidates` is everything triage scored, `limit` what survived the score
+    cutoff, `used` what fit in the context, and `dropped` the difference
+    between the first and the last. The human sentence keeps the numbers.
+    """
+    candidates = max(0, int(candidates))
+    limit = max(0, int(limit))
+    used = max(0, int(used))
+    dropped = max(0, candidates - used)
+    return (
+        f"⚠️ triage: candidates={candidates} limit={limit} used={used} "
+        f"dropped={dropped} reason={reason} — {candidates} candidatos "
+        f"evaluados, {limit} pasaron el corte y {used} entraron al contexto; "
+        f"{dropped} quedaron fuera. Ampliá con candidates=<N> o "
+        f'depth="deep".'
+    )
+
+
+def _render_analyze_trace(entries: list[dict]) -> str:
+    """Compact per-subquery trace for `analyze_feature` (D6).
+
+    Never includes file contents: only counts, the finish reason and the
+    summarizer token usage.
+    """
+    if not entries:
+        return ""
+    lines = [
+        "",
+        "",
+        "---",
+        "",
+        "## 🔎 TRAZA",
+        "_Por subquery: intent · top-k · hits · finish_reason · tokens · triage._",
+    ]
+    for e in entries:
+        tri = e.get("triage") or {}
+        tri_s = (
+            "triage(candidates={c},limit={l},used={u},dropped={d},reason={r})"
+            .format(
+                c=tri.get("candidates", "-"),
+                l=tri.get("limit", "-"),
+                u=tri.get("used", "-"),
+                d=tri.get("dropped", "-"),
+                r=tri.get("reason", "-"),
+            )
+        )
+        lines.append(
+            f"- `{e.get('intent', '?')}` top_k={e.get('top_k', '-')} "
+            f"hits={e.get('hits', 0)} "
+            f"finish={e.get('finish_reason', '-')} "
+            f"tokens={e.get('tokens', '-')} {tri_s}"
+        )
+    return "\n".join(lines)
+
+
 # NOTA: multi-proyecto ya NO necesita caps especiales. El wrapper
 # search_novus_knowledge divide multi en N llamadas single internas;
 # cada subquery usa MAX_CHARS=30000 y max_tokens=5000 normales.
@@ -307,7 +391,11 @@ def _info() -> str:
 
 _INDEX_STAMP_CACHE: dict[str, tuple[float, str]] = {}
 _triage_sem = asyncio.Semaphore(llm.parallel_limit(40))  # ≤8 con endpoint propio, ver llm.py
-_summarizer_sem = asyncio.Semaphore(4)  # 4 paralelas — Claude lanza hasta 4 calls simultáneas en queries complejas
+# The 4 was a per-provider assumption. `analyze_feature` launches 7 subqueries
+# and each one needs a summarizer call: with 4 slots the last chains started
+# only after the first ones (and their retries) finished. The provider's own
+# limit is what must cap this, so ask llm.py (opencode: 6, OpenRouter: 8).
+_summarizer_sem = asyncio.Semaphore(llm.parallel_limit(8))
 
 # Singleton LanceDB — evita reconexión en cada query, pero NO congela la vista.
 #
@@ -1299,7 +1387,8 @@ def _tramo_indice_metodos(raw_context: str) -> str:
 async def summarize_with_api_async(query, code_context, cache_key: str = "",
                                     method_index: str = "", map_only: bool = False,
                                     intent: str | None = None,
-                                    type_filter: str = "auto"):
+                                    type_filter: str = "auto",
+                                    usage: dict | None = None):
     # map_only=True: modo MAPA — solo comunidades, URLs, matriz; SIN snippets.
     # Lo usa multi-proyecto para que cada bloque sea conciso (~5KB) y el
     # cliente no se sature con N×bloques. El agente luego hace single para
@@ -1628,15 +1717,21 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         _cached_summary = _summarizer_cache_get(cache_key)
         if _cached_summary is not None:
             print(f"⚡ [Summarizer Cache HIT] key={cache_key[:16]}")
+            if usage is not None:
+                usage["finish_reason"] = "cache"
+                usage["tokens"] = 0
             return _cached_summary
 
     try:
         await asyncio.wait_for(_summarizer_sem.acquire(), timeout=240)
     except asyncio.TimeoutError:
+        if usage is not None:
+            usage["finish_reason"] = "busy"
+            usage["tokens"] = 0
         return "⚠️ Summarizer ocupado (timeout esperando semáforo). Reintenta la query."
     try:
         async def _pedir(_tope: int, _prompt: str | None = None):
-            return await asyncio.wait_for(
+            completion = await asyncio.wait_for(
                 llm.complete(
                     prompt if _prompt is None else _prompt,
                     system="Eres un arquitecto de software senior. Solo extraes lógica y arquitectura real.",
@@ -1659,7 +1754,18 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                 ),
                 timeout=120
             )
+            if usage is not None:
+                usage["finish_reason"] = completion.finish_reason
+                usage["tokens"] = completion.completion_tokens
+            return completion
 
+        # Budget of the request that produced `response`. The cut retry below
+        # must start from THIS, not from the intent's initial `_max_tokens`:
+        # after the empty retry already raised the budget, recomputing it from
+        # the old value issued the same call a second time (~40 s measured,
+        # same truncated text). Whatever the retry returned is reused.
+        _presupuesto_actual = _max_tokens
+        _hubo_reintento_por_vacio = False
         response = await _pedir(_max_tokens)
         result = response.text
         _mcp_log(f"SUMMARIZER_USAGE input_chars={len(prompt)} output_tokens={response.completion_tokens} finish={response.finish_reason}")
@@ -1686,22 +1792,50 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             # numero que adivinemos: se mide en caliente y se corrige. Un solo
             # reintento, con techo, para que un fallo real no se vuelva un bucle.
             _tope2 = min(_max_tokens * 3, 12000)
-            _mcp_log(f"SUMMARIZER_VACIO finish={_fin} max_tokens={_max_tokens} "
-                     f"completion_tokens={_ct} → reintento con {_tope2} "
-                     f"query={query[:60]!r}")
-            print(f"⚠️ [Summarizer] respuesta VACIA (finish={_fin}, "
-                  f"max_tokens={_max_tokens}) — el thinking se comió el "
-                  f"presupuesto; reintentando con {_tope2}")
-            response = await _pedir(_tope2)
-            result = response.text
-            if not result:
+            _ctx_red = _contexto_reducido(code_context, 3)
+            _n_chunks = len(_chunks_de_contexto(code_context))
+            # Measured on SonarAutomation (7 subqueries, 39 KB): with more
+            # than six chunks the bigger FULL-context retry came back empty
+            # every time (tables, deps, urls, snippets) — the model spent the
+            # whole budget in thinking again. What answers is the reduced
+            # context. Spending the retry on that one saves the empty call
+            # (~40 s) without dropping content: the full retry produced none.
+            _reducir_directo = bool(
+                _ctx_red and _ctx_red != code_context and _n_chunks > 6)
+            if _reducir_directo:
+                _prompt_red = prompt.replace(code_context, _ctx_red, 1)
+                _mcp_log(f"SUMMARIZER_VACIO_REDUCIDO finish={_fin} "
+                         f"max_tokens={_max_tokens} completion_tokens={_ct} "
+                         f"chunks={_n_chunks} → reintento directo con contexto "
+                         f"reducido ({_tope2}) query={query[:60]!r}")
+                print(f"⚠️ [Summarizer] respuesta VACIA (finish={_fin}, "
+                      f"max_tokens={_max_tokens}) — reintentando directamente "
+                      f"con contexto reducido (top 3 chunks)")
+                response = await _pedir(_tope2, _prompt_red)
+                result = response.text
+                _presupuesto_actual = _tope2
+                _hubo_reintento_por_vacio = True
                 _fin2 = response.finish_reason
-                # Tercer intento, sin LLM más caro: menos contexto. El
-                # presupuesto de salida compite con el thinking, y subirlo
-                # hasta 12000 puede seguir sin dejar texto. Recortar a los
-                # primeros chunks es la otra palanca, y es barata.
-                _ctx_red = _contexto_reducido(code_context, 3)
-                if _ctx_red and _ctx_red != code_context:
+                if result:
+                    _mcp_log(f"SUMMARIZER_CONTEXTO_REDUCIDO_OK intent={intent} "
+                             f"finish={_fin2} query={query[:60]!r}")
+            else:
+                _mcp_log(f"SUMMARIZER_VACIO finish={_fin} max_tokens={_max_tokens} "
+                         f"completion_tokens={_ct} → reintento con {_tope2} "
+                         f"query={query[:60]!r}")
+                print(f"⚠️ [Summarizer] respuesta VACIA (finish={_fin}, "
+                      f"max_tokens={_max_tokens}) — el thinking se comió el "
+                      f"presupuesto; reintentando con {_tope2}")
+                response = await _pedir(_tope2)
+                result = response.text
+                _presupuesto_actual = _tope2
+                _hubo_reintento_por_vacio = True
+                _fin2 = response.finish_reason
+                if not result and _ctx_red and _ctx_red != code_context:
+                    # Tercer intento, sin LLM más caro: menos contexto. El
+                    # presupuesto de salida compite con el thinking, y subirlo
+                    # hasta 12000 puede seguir sin dejar texto. Recortar a los
+                    # primeros chunks es la otra palanca, y es barata.
                     _prompt_red = prompt.replace(code_context, _ctx_red, 1)
                     _mcp_log(f"SUMMARIZER_CONTEXTO_REDUCIDO intent={intent} "
                              f"chunks={len(_chunks_de_contexto(_ctx_red))} "
@@ -1714,30 +1848,30 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                     if result:
                         _mcp_log(f"SUMMARIZER_CONTEXTO_REDUCIDO_OK intent={intent} "
                                  f"finish={_fin2} query={query[:60]!r}")
-                if not result:
-                    # Ni con menos contexto. Se devuelve un resumen
-                    # EXTRACTIVO del índice, no un NO_DATA: había chunks y
-                    # la sección quedaba vacía por presupuesto, no por falta
-                    # de datos. Si de verdad no hay chunks, se mantiene el
-                    # mensaje de no-datos.
-                    _extractivo = _resumen_extractivo(
-                        code_context, query, intent,
-                        motivo=f"finish={_fin2}, max_tokens={_tope2}")
-                    if _extractivo is not None:
-                        _mcp_log(f"SUMMARIZER_EXTRACTIVO intent={intent} "
-                                 f"chunks={len(_chunks_de_contexto(code_context))} "
-                                 f"query={query[:60]!r}")
-                        print("⚠️ [Summarizer] sin texto tras el contexto "
-                              "reducido — se entrega resumen extractivo")
-                        return _extractivo
-                    _mcp_log(f"SUMMARIZER_VACIO_2 finish={_fin2} max_tokens={_tope2} "
-                             f"sin_chunks=1 query={query[:60]!r}")
-                    print(f"⚠️ [Summarizer] VACÍA tambien con {_tope2} "
-                          f"(finish={_fin2}) — se declara, no se disfraza")
-                    return (f"NO_DATA — el summarizer devolvió texto vacío dos veces "
-                            f"(finish={_fin2}, max_tokens={_tope2}). No es falta de "
-                            f"datos en el índice: el presupuesto no alcanza para esta "
-                            f"query.")
+            if not result:
+                # Ni con menos contexto. Se devuelve un resumen
+                # EXTRACTIVO del índice, no un NO_DATA: había chunks y
+                # la sección quedaba vacía por presupuesto, no por falta
+                # de datos. Si de verdad no hay chunks, se mantiene el
+                # mensaje de no-datos.
+                _extractivo = _resumen_extractivo(
+                    code_context, query, intent,
+                    motivo=f"finish={_fin2}, max_tokens={_tope2}")
+                if _extractivo is not None:
+                    _mcp_log(f"SUMMARIZER_EXTRACTIVO intent={intent} "
+                             f"chunks={len(_chunks_de_contexto(code_context))} "
+                             f"query={query[:60]!r}")
+                    print("⚠️ [Summarizer] sin texto tras el contexto "
+                          "reducido — se entrega resumen extractivo")
+                    return _extractivo
+                _mcp_log(f"SUMMARIZER_VACIO_2 finish={_fin2} max_tokens={_tope2} "
+                         f"sin_chunks=1 query={query[:60]!r}")
+                print(f"⚠️ [Summarizer] VACÍA tambien con {_tope2} "
+                      f"(finish={_fin2}) — se declara, no se disfraza")
+                return (f"NO_DATA — el summarizer devolvió texto vacío dos veces "
+                        f"(finish={_fin2}, max_tokens={_tope2}). No es falta de "
+                        f"datos en el índice: el presupuesto no alcanza para esta "
+                        f"query.")
         # V11.9.76 — CORTE POR PRESUPUESTO, con texto. Habia tratamiento para
         # la respuesta VACIA (finish=length y content=None) pero no para la
         # respuesta CORTADA: finish=length con texto se devolvia tal cual, a
@@ -1753,17 +1887,25 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         # vez con mas presupuesto y, si sigue cortada, se DICE.
         _fin_len = response.finish_reason
         if result and _fin_len == "length":
-            _tope_l = min(_max_tokens * 3, 12000)
-            if _tope_l > _max_tokens:
+            _tope_l = min(_presupuesto_actual * 3, 12000)
+            # No second call when the text already comes from the empty retry:
+            # that retry spent a bigger budget and this one would repeat it.
+            if not _hubo_reintento_por_vacio and _tope_l > _presupuesto_actual:
                 _mcp_log(f"SUMMARIZER_CORTADO finish=length intent={intent} "
-                         f"max_tokens={_max_tokens} → reintento con {_tope_l}")
+                         f"max_tokens={_presupuesto_actual} → reintento con {_tope_l}")
                 print(f"⚠️ [Summarizer] respuesta CORTADA (finish=length, "
-                      f"max_tokens={_max_tokens}) — reintentando con {_tope_l}")
+                      f"max_tokens={_presupuesto_actual}) — reintentando con {_tope_l}")
                 _resp_l = await _pedir(_tope_l)
+                _presupuesto_actual = _tope_l
                 _res_l = _resp_l.text
                 if _res_l:
                     response, result = _resp_l, _res_l
                     _fin_len = _resp_l.finish_reason
+                    _tope_l = _presupuesto_actual
+            else:
+                # The message must name the budget that actually produced the
+                # text, not one that was never requested.
+                _tope_l = _presupuesto_actual
             if result and _fin_len == "length":
                 _mcp_log(f"SUMMARIZER_CORTADO_2 intent={intent} "
                          f"max_tokens={_tope_l}")
@@ -1909,12 +2051,21 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             await _save_summarizer_cache()
         return result
     except asyncio.TimeoutError:
+        if usage is not None:
+            usage["finish_reason"] = "timeout"
+            usage["tokens"] = 0
         return "⚠️ Summarizer timeout (>60s). Intenta con una query más específica."
     except llm.LLMUnavailableError as e:
         # No cacheado: el fallo no debe sobrevivir a la caída del proveedor.
         _mcp_log(f"SUMMARIZER_SIN_LLM intent={intent} {e}")
+        if usage is not None:
+            usage["finish_reason"] = "unavailable"
+            usage["tokens"] = 0
         return f"⚠️ Summarizer sin LLM: {e}. Esta sección no se generó; no es falta de datos en el índice."
     except Exception as e:
+        if usage is not None:
+            usage["finish_reason"] = "error"
+            usage["tokens"] = 0
         return f"⚠️ Error Summarizer: {str(e)}"
     finally:
         _summarizer_sem.release()
@@ -2561,6 +2712,10 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
 
 async def _exact_symbol_answer(query, intent, table, project, branch, map_only=False):
     """Resolve explicit identities from indexed contracts, never inferred neighbours."""
+    # Engram seeds are appended to the retrieval query (they bias the embedding),
+    # but they are not part of the user's explicit identity: a seeded file path
+    # must not be read as "the file this symbol lives in".
+    query = query.split(_ENGRAM_SEED_MARK, 1)[0]
     qualified = re.search(r'\b([A-Z]\w*)\.([A-Za-z_]\w*)\b', query)
     cls = qualified.group(1) if qualified else None
     symbol = qualified.group(2) if qualified else None
@@ -2695,9 +2850,16 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                                          intent: str | None = None,
                                          bloque_multi: list[str] | None = None,
                                          suppress_auto_inject_business: bool = False,
-                                         suppress_conventions_fastpath: bool = False):
+                                         suppress_conventions_fastpath: bool = False,
+                                         candidates: int | None = None,
+                                         depth: str = "normal",
+                                         trace: dict | None = None):
     """Flujo SINGLE-PROYECTO. Las queries multi-proyecto se dividen en N
     llamadas a este inner (una por proyecto) desde el wrapper público.
+
+    `candidates`/`depth` widen the retrieval pool before the score cutoff
+    (D4). `trace` is an optional mutable sink that receives intent, top-k,
+    hits, finish reason, token usage and the numeric triage summary (D6).
 
     map_only=True: el wrapper multi pasa esto en cada subquery para que
     el summarizer emita solo MAPA arquitectónico (comunidades, URLs,
@@ -2712,6 +2874,14 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
     Si X tiene varias ramas indexadas, usamos la MÁS RECIENTE (mayor
     indexed_at). Política simple: el usuario re-indexa si quiere otra.
     """
+    _pool_limit = _resolve_candidate_pool(candidates, depth)
+    if trace is not None:
+        trace.setdefault("intent", intent or "auto")
+        trace.setdefault("top_k", _pool_limit)
+        trace.setdefault("hits", 0)
+        trace.setdefault("finish_reason", "-")
+        trace.setdefault("tokens", "-")
+        trace.setdefault("triage", {})
     try:
         loop = asyncio.get_running_loop()
         table = _get_table()
@@ -3046,12 +3216,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         ck_code_parallel = f"{current_project}:{_resolved_branch}:{q_hash}:code_parallel"
 
         arch_task         = _search_lancedb(table, emb, arch_where, 30, ck_arch)
-        vector_task       = _search_lancedb(table, emb, code_type_where, LIMIT, ck_vector)
-        fts_task          = _fts_lancedb(table, query, code_type_where, LIMIT, ck_fts)
+        vector_task       = _search_lancedb(table, emb, code_type_where, _pool_limit, ck_vector)
+        fts_task          = _fts_lancedb(table, query, code_type_where, _pool_limit, ck_fts)
         conv_task         = _search_lancedb(table, emb, f"{base_where} AND type = 'conventions'", 1, ck_conv)
         async def _empty(): return []
         code_parallel_task = (
-            _search_lancedb(table, emb, code_parallel_where, LIMIT, ck_code_parallel)
+            _search_lancedb(table, emb, code_parallel_where, _pool_limit, ck_code_parallel)
             if resolved_type not in (None, 'code')
             else _empty()
         )
@@ -3071,8 +3241,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 # Para architecture: complementar con flow/code — FTS primero para keywords exactos
                 code_complement_where = f"{base_where} AND (type = 'flow' OR type = 'code' OR type = 'contract')"
                 v_fb, fts_fb = await asyncio.gather(
-                    _search_lancedb(table, emb, code_complement_where, LIMIT),
-                    _fts_lancedb(table, query, code_complement_where, LIMIT),
+                    _search_lancedb(table, emb, code_complement_where, _pool_limit),
+                    _fts_lancedb(table, query, code_complement_where, _pool_limit),
                 )
                 combined_code = list({res['path'] + '::' + res.get('type', ''): res for res in (fts_fb + v_fb)}.values())
             else:
@@ -3081,8 +3251,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 if code_query:
                     no_arch_where += f" AND {documentation_sql_exclusion()}"
                 v_fb, fts_fb = await asyncio.gather(
-                    _search_lancedb(table, emb, no_arch_where, LIMIT),
-                    _fts_lancedb(table, query, no_arch_where, LIMIT),
+                    _search_lancedb(table, emb, no_arch_where, _pool_limit),
+                    _fts_lancedb(table, query, no_arch_where, _pool_limit),
                 )
                 combined_code = list({res['path'] + '::' + res.get('type', ''): res for res in (fts_fb + v_fb + combined_code)}.values())
 
@@ -4016,6 +4186,17 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 # empuja al agente al filesystem, que es justo lo que el
                 # contrato le prohíbe. Le damos por dónde volver a preguntar.
                 vecinos = await _nearest_indexed(current_project, query)
+                if trace is not None:
+                    trace["hits"] = 0
+                    trace["finish_reason"] = "no_context"
+                    trace["tokens"] = 0
+                    trace["triage"] = {
+                        "candidates": len(all_results),
+                        "limit": len(scored_results),
+                        "used": 0,
+                        "dropped": len(all_results),
+                        "reason": "empty_context",
+                    }
                 return ("[Titan-Triaje] No se encontró contexto relevante con score >= 3."
                         + vecinos)
 
@@ -4140,6 +4321,17 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         if conventions_only and scored_results:
             conv_text = scored_results[0][0].get('text', '')
             cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit else ""
+            if trace is not None:
+                trace["hits"] = len(scored_results)
+                trace["finish_reason"] = "conventions"
+                trace["tokens"] = 0
+                trace["triage"] = {
+                    "candidates": len(all_results),
+                    "limit": len(scored_results),
+                    "used": len(scored_results),
+                    "dropped": max(0, len(all_results) - len(scored_results)),
+                    "reason": "conventions_only",
+                }
             if multi_project:
                 # Multi: NO stale-check (requeriría git de N repos distintos)
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS | {_scope_header}]\n"
@@ -4176,12 +4368,14 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 f"cruzan al final con el endpoint que las atiende. No declares como "
                 f"hueco ni como problema que aqui falte el codigo de otro proyecto.] {query}")
 
+        _summary_usage: dict = {}
         if multi_project:
             # Multi: sin stale-check (N repos). Summarizer solo.
             summary = await summarize_with_api_async(
                 _effective_query, raw_context, summarizer_cache_key,
                 method_index=method_index_str, map_only=map_only,
                 intent=intent, type_filter=type_filter,
+                usage=_summary_usage,
             )
             timestamps = [r.get('indexed_at', '') for r, _ in scored_results if r.get('indexed_at')]
             oldest = min(timestamps) if timestamps else "desconocido"
@@ -4216,6 +4410,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 _effective_query, raw_context, summarizer_cache_key,
                 method_index=method_index_str, map_only=map_only,
                 intent=intent, type_filter=type_filter,
+                usage=_summary_usage,
             )
 
             # P3.2 — auto-inject business: en single, para intents que
@@ -4275,94 +4470,102 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             )
             stale_files = []  # ya validado y rechazado arriba si habia algo
 
-            # P3.3 + P3.4 — filtro por umbral de relevancia.
-            # Calibración con text-embedding-3-small + business_rule:
-            #   - 1.05-1.15 → matches directos
-            #   - 1.15-1.35 → matches contextuales (tabla relacionada)
-            #   - 1.35-1.40 → frontera; mezcla relevantes con ruido
-            #   - > 1.40    → ruido (capítulos no relacionados)
-            # P3.4 con dual-query relaja el umbral a 1.40: la variante en
-            # español acerca distancias de §7.1.2 Tools (1.34→1.10) y
-            # similares, así que aceptamos hasta 1.40. §8.2 UX queda fuera
-            # con su 1.3962 SOLO en la query original — la variante NO debe
-            # subirla porque su lenguaje es de UX, no de negocio core.
-            _BUSINESS_DISTANCE_THRESHOLD = 1.40
+        # D6 — the summarizer usage is the last request that actually ran.
+        if trace is not None:
+            trace["finish_reason"] = _summary_usage.get("finish_reason") or "-"
+            trace["tokens"] = (
+                _summary_usage.get("tokens")
+                if _summary_usage.get("tokens") is not None else "-"
+            )
 
-            if business_chunks:
-                business_chunks = [
-                    c for c in business_chunks
-                    if c.get("_distance", 999) < _BUSINESS_DISTANCE_THRESHOLD
-                    and not _is_orphan_business_part(c.get("text", ""))
-                ]
+        # P3.3 + P3.4 — filtro por umbral de relevancia.
+        # Calibración con text-embedding-3-small + business_rule:
+        #   - 1.05-1.15 → matches directos
+        #   - 1.15-1.35 → matches contextuales (tabla relacionada)
+        #   - 1.35-1.40 → frontera; mezcla relevantes con ruido
+        #   - > 1.40    → ruido (capítulos no relacionados)
+        # P3.4 con dual-query relaja el umbral a 1.40: la variante en
+        # español acerca distancias de §7.1.2 Tools (1.34→1.10) y
+        # similares, así que aceptamos hasta 1.40. §8.2 UX queda fuera
+        # con su 1.3962 SOLO en la query original — la variante NO debe
+        # subirla porque su lenguaje es de UX, no de negocio core.
+        _BUSINESS_DISTANCE_THRESHOLD = 1.40
 
-            # Construir bloque de business rules para anexar (si hay)
-            _business_block = ""
-            if business_chunks:
-                _br_text = "\n\n---\n\n".join(c.get('text', '') for c in business_chunks)
-                _business_block = (
-                    f"\n\n### 🧠 BUSINESS RULES RELACIONADAS (docs/ — auto-inject)\n\n"
-                    f"_Top-{len(business_chunks)} secciones del documento de negocio. "
-                    f"P3.4: el MCP hizo DOS búsquedas en paralelo — la query "
-                    f"original (lenguaje técnico) + una variante en español "
-                    f"generada por LLM (lenguaje de negocio). Resultados "
-                    f"deduplicados y filtrados por relevancia (L2 < "
-                    f"{_BUSINESS_DISTANCE_THRESHOLD}). Citá el texto exacto al "
-                    f"validar reglas; lanzá `intent=business` para la lista "
-                    f"completa sin filtros._\n\n"
-                    f"{_br_text}"
-                )
+        if business_chunks:
+            business_chunks = [
+                c for c in business_chunks
+                if c.get("_distance", 999) < _BUSINESS_DISTANCE_THRESHOLD
+                and not _is_orphan_business_part(c.get("text", ""))
+            ]
 
-            if _otra_rama:
-                # No es un desfase: el índice describe otra rama que la del
-                # árbol de trabajo. Se responde, pero diciendo de qué rama
-                # habla — si no, el agente aplicaría sobre `feature-x` un mapa
-                # de `main` creyéndolo actual.
-                _ramas = sorted({f.split("(rama '")[1].rstrip("')")
-                                 for f in _otra_rama if "(rama '" in f})
-                _ramas_txt = ", ".join(f"'{r}'" for r in _ramas) or "otra rama"
-                _lista_or = "\n".join(f"  ↪️  {f}" for f in _otra_rama[:20])
-                _resto = (f"\n  ... y {len(_otra_rama) - 20} más"
-                          if len(_otra_rama) > 20 else "")
-                stale_badge = (
-                    f"\n🌿 [OTRA RAMA — verificado contra el índice, no contra tu disco]\n"
-                    f"  Estás en '{cwd_branch or 'rama desconocida'}'; esto describe "
-                    f"{_ramas_txt}.\n"
-                    f"  El índice de esa rama es fiel, pero tu disco tiene otra cosa:\n"
-                    f"{_lista_or}{_resto}\n"
-                    f"  Si ya mergeaste esa rama a la indexada, corré `novus-rag sync` "
-                    f"antes de confiar en esto.\n")
-            elif _modificados:
-                # El índice está bien: describe el commit de la rama. Lo que
-                # divergió es el árbol de trabajo. No es un desfase —un
-                # `git checkout` lo deshace— pero el agente tiene que releer
-                # esos ficheros antes de editarlos, porque sus `path:line`
-                # son los del commit, no los de tu borrador.
-                _lista_mod = "\n".join(f"  ✏️  {f}" for f in _modificados[:20])
-                _resto_mod = (f"\n  ... y {len(_modificados) - 20} más"
-                              if len(_modificados) > 20 else "")
-                stale_badge = (
-                    f"\n✅ [RAG FRESCO — rama '{cwd_branch}' al día]\n"
-                    f"  Pero tienes cambios SIN COMMITEAR en estos ficheros, así "
-                    f"que sus `path:line` son los del último commit:\n"
-                    f"{_lista_mod}{_resto_mod}\n"
-                    f"  Releé el fichero antes de editarlo. El índice no está "
-                    f"desfasado: lo que cambió es tu copia local.\n")
-            elif stale_files:
-                stale_list = "\n".join(f"  ⚠️  {f}" for f in stale_files)
-                stale_badge = f"\n🔴 [STALE — COTEJO LOCAL OBLIGATORIO] Estos archivos fueron modificados después del último re-index:\n{stale_list}\n"
-            else:
-                timestamps = [r.get('indexed_at', '') for r, _ in scored_results if r.get('indexed_at')]
-                # V11.9.108 — decia "indexed desde: <el mas viejo>" y se leia
-                # como la fecha del indice. Con `novus-rag update` solo se
-                # reindexa lo que cambio, asi que el chunk mas viejo de una
-                # respuesta puede ser de hace semanas mientras el sello es de
-                # hoy: el badge contradecia al propio FRESCO de su izquierda.
-                # No es un problema de frescura (el sha manda, y si la rama se
-                # movio esto ni se imprime): es que la fecha mostrada no era
-                # la del indice sino la del chunk mas antiguo que entro.
-                # Ahora se dice el RANGO cuando hay varios, que ademas informa
-                # de algo real — esta respuesta mezcla chunks de dos corridas.
-                stale_badge = _freshness_badge(timestamps)
+        # Construir bloque de business rules para anexar (si hay)
+        _business_block = ""
+        if business_chunks:
+            _br_text = "\n\n---\n\n".join(c.get('text', '') for c in business_chunks)
+            _business_block = (
+                f"\n\n### 🧠 BUSINESS RULES RELACIONADAS (docs/ — auto-inject)\n\n"
+                f"_Top-{len(business_chunks)} secciones del documento de negocio. "
+                f"P3.4: el MCP hizo DOS búsquedas en paralelo — la query "
+                f"original (lenguaje técnico) + una variante en español "
+                f"generada por LLM (lenguaje de negocio). Resultados "
+                f"deduplicados y filtrados por relevancia (L2 < "
+                f"{_BUSINESS_DISTANCE_THRESHOLD}). Citá el texto exacto al "
+                f"validar reglas; lanzá `intent=business` para la lista "
+                f"completa sin filtros._\n\n"
+                f"{_br_text}"
+            )
+
+        if _otra_rama:
+            # No es un desfase: el índice describe otra rama que la del
+            # árbol de trabajo. Se responde, pero diciendo de qué rama
+            # habla — si no, el agente aplicaría sobre `feature-x` un mapa
+            # de `main` creyéndolo actual.
+            _ramas = sorted({f.split("(rama '")[1].rstrip("')")
+                             for f in _otra_rama if "(rama '" in f})
+            _ramas_txt = ", ".join(f"'{r}'" for r in _ramas) or "otra rama"
+            _lista_or = "\n".join(f"  ↪️  {f}" for f in _otra_rama[:20])
+            _resto = (f"\n  ... y {len(_otra_rama) - 20} más"
+                      if len(_otra_rama) > 20 else "")
+            stale_badge = (
+                f"\n🌿 [OTRA RAMA — verificado contra el índice, no contra tu disco]\n"
+                f"  Estás en '{cwd_branch or 'rama desconocida'}'; esto describe "
+                f"{_ramas_txt}.\n"
+                f"  El índice de esa rama es fiel, pero tu disco tiene otra cosa:\n"
+                f"{_lista_or}{_resto}\n"
+                f"  Si ya mergeaste esa rama a la indexada, corré `novus-rag sync` "
+                f"antes de confiar en esto.\n")
+        elif _modificados:
+            # El índice está bien: describe el commit de la rama. Lo que
+            # divergió es el árbol de trabajo. No es un desfase —un
+            # `git checkout` lo deshace— pero el agente tiene que releer
+            # esos ficheros antes de editarlos, porque sus `path:line`
+            # son los del commit, no los de tu borrador.
+            _lista_mod = "\n".join(f"  ✏️  {f}" for f in _modificados[:20])
+            _resto_mod = (f"\n  ... y {len(_modificados) - 20} más"
+                          if len(_modificados) > 20 else "")
+            stale_badge = (
+                f"\n✅ [RAG FRESCO — rama '{cwd_branch}' al día]\n"
+                f"  Pero tienes cambios SIN COMMITEAR en estos ficheros, así "
+                f"que sus `path:line` son los del último commit:\n"
+                f"{_lista_mod}{_resto_mod}\n"
+                f"  Releé el fichero antes de editarlo. El índice no está "
+                f"desfasado: lo que cambió es tu copia local.\n")
+        elif stale_files:
+            stale_list = "\n".join(f"  ⚠️  {f}" for f in stale_files)
+            stale_badge = f"\n🔴 [STALE — COTEJO LOCAL OBLIGATORIO] Estos archivos fueron modificados después del último re-index:\n{stale_list}\n"
+        else:
+            timestamps = [r.get('indexed_at', '') for r, _ in scored_results if r.get('indexed_at')]
+            # V11.9.108 — decia "indexed desde: <el mas viejo>" y se leia
+            # como la fecha del indice. Con `novus-rag update` solo se
+            # reindexa lo que cambio, asi que el chunk mas viejo de una
+            # respuesta puede ser de hace semanas mientras el sello es de
+            # hoy: el badge contradecia al propio FRESCO de su izquierda.
+            # No es un problema de frescura (el sha manda, y si la rama se
+            # movio esto ni se imprime): es que la fecha mostrada no era
+            # la del indice sino la del chunk mas antiguo que entro.
+            # Ahora se dice el RANGO cuando hay varios, que ademas informa
+            # de algo real — esta respuesta mezcla chunks de dos corridas.
+            stale_badge = _freshness_badge(timestamps)
 
         _contratos_superficie: list[dict] = []
         # Superficie de cada fichero, literal desde los CONTRACT del contexto.
@@ -4773,25 +4976,6 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                             or _w.startswith("_"))]
             _avisos_c = []
             _avisos_p_c: list[str] = []
-            if _syms_q:
-                for _s_q, _d in (await _rescue_bodies(current_project, _syms_q,
-                                                      consulta=query)).items():
-                    if (_d["path"], _d["line"]) in _vistos_c:
-                        continue
-                    _vistos_c.add((_d["path"], _d["line"]))
-                    _lit_map[_s_q] = {"path": _d["path"], "line": _d["line"],
-                                      "text": _d["text"]}
-                    _avisos_c.append(_s_q)
-                    _trozos_c.insert(
-                        0, f"`{_d['path']}:{_d['line']}` ← traído por nombre exacto"
-                           f"\n```\n{_d['text']}\n```")
-                    # D8 — si ni aun asi estan todas las partes, se declara UNA
-                    # vez aqui (fuera del fence). El hueco no se rellena.
-                    if _d.get("missing") and _s_q not in _partes_vistas:
-                        _partes_vistas.add(_s_q)
-                        _avisos_p_c.append(aviso_partes_faltantes(
-                            _s_q, _d["missing"], _d.get("total") or 1,
-                            current_project))
             # Bodies the summarizer marked as not indexed are retried by
             # name too: the marker says "not in THIS context", not "not in
             # the index". Measured on SonarAutomation — seven symbols came
@@ -4806,8 +4990,33 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             # silently.
             _marked_budget = max(1_500, min(6_000, _TOPE_ANALYZE - 12_000
                                            - len(summary) - len(_cuerpos_block)))
-            _marked, _omitted_marked = await _rescue_marked_bodies(
-                current_project, summary, query, presupuesto=_marked_budget)
+            # Two independent rescues: the symbols named in the query and the
+            # ones the summary marked. Each used to wait for the other with a
+            # full index lookup; they share no state, so they run together.
+            _q_rescue_task = (asyncio.ensure_future(
+                _rescue_bodies(current_project, _syms_q, consulta=query))
+                if _syms_q else None)
+            _marked_task = asyncio.ensure_future(_rescue_marked_bodies(
+                current_project, summary, query, presupuesto=_marked_budget))
+            _q_rescatados = await _q_rescue_task if _q_rescue_task else {}
+            for _s_q, _d in _q_rescatados.items():
+                if (_d["path"], _d["line"]) in _vistos_c:
+                    continue
+                _vistos_c.add((_d["path"], _d["line"]))
+                _lit_map[_s_q] = {"path": _d["path"], "line": _d["line"],
+                                  "text": _d["text"]}
+                _avisos_c.append(_s_q)
+                _trozos_c.insert(
+                    0, f"`{_d['path']}:{_d['line']}` ← traído por nombre exacto"
+                       f"\n```\n{_d['text']}\n```")
+                # D8 — si ni aun asi estan todas las partes, se declara UNA
+                # vez aqui (fuera del fence). El hueco no se rellena.
+                if _d.get("missing") and _s_q not in _partes_vistas:
+                    _partes_vistas.add(_s_q)
+                    _avisos_p_c.append(aviso_partes_faltantes(
+                        _s_q, _d["missing"], _d.get("total") or 1,
+                        current_project))
+            _marked, _omitted_marked = await _marked_task
             _omitted_note = ""
             for _piece in _marked:
                 _s_m = _piece["symbol"]
@@ -4867,8 +5076,32 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         summary = _reconcile_negation(summary, query, _contratos_superficie,
                                         presentes=set(_lit_map) if _cuerpos_block else set())
         cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit else ""
-        if any(r.get('_triage_low_confidence') for r, _ in scored_results):
-            cache_badge += "⚠️ Selección de contexto de menor confianza: triage incompleto; se limitaron los candidatos de respaldo.\n"
+        # D4 — numeric, structured triage summary. `candidates` is everything
+        # triage scored, `limit` what survived the score cutoff, `used` what
+        # fit in the context budget, and `dropped` the remainder.
+        _triage_low = any(r.get('_triage_low_confidence') for r, _ in scored_results)
+        _tri_candidates = len(all_results)
+        _tri_limit = len(scored_results)
+        _tri_used = len(included_chunks)
+        _tri_reason = "low_confidence" if _triage_low else "ok"
+        if trace is not None:
+            trace["hits"] = _tri_used
+            trace["triage"] = {
+                "candidates": _tri_candidates,
+                "limit": _tri_limit,
+                "used": _tri_used,
+                "dropped": max(0, _tri_candidates - _tri_used),
+                "reason": _tri_reason,
+            }
+        _mcp_log(
+            f"TRIAGE_STATS query='{query[:60]}' candidates={_tri_candidates} "
+            f"limit={_tri_limit} used={_tri_used} "
+            f"dropped={max(0, _tri_candidates - _tri_used)} "
+            f"reason={_tri_reason} pool={_pool_limit}"
+        )
+        if _triage_low:
+            cache_badge += _triage_summary_line(
+                _tri_candidates, _tri_limit, _tri_used, _tri_reason) + "\n"
 
         if multi_project:
             return f"🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | type={type_label} | {_scope_header}]{stale_badge}{conflict_badge}\n{cache_badge}{summary}"
@@ -5033,7 +5266,9 @@ def _sanitize_llm_output(txt: str, project: str | None = None) -> str:
 async def _run_single(query: str, type_filter: str, project: str, timeout: int,
                        map_only: bool = False,
                        intent: str | None = None,
-                       todos: list[str] | None = None) -> tuple[str, str]:
+                       todos: list[str] | None = None,
+                       candidates: int | None = None,
+                       depth: str = "normal") -> tuple[str, str]:
     """Ejecuta UNA subquery single para un proyecto específico.
     Retorna (project, respuesta). Cada subquery es independiente con su
     rama auto-resuelta.
@@ -5051,6 +5286,7 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: int,
             _search_novus_knowledge_inner(
                 query, type_filter, projects=[project],
                 map_only=map_only, intent=intent, bloque_multi=todos,
+                candidates=candidates, depth=depth,
             ),
             timeout=timeout,
         )
@@ -5711,7 +5947,9 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 @_i18n.in_language
 @_doc_language
 async def search_novus_knowledge(query: str, type_filter: str = "auto",
-                                 projects: list[str] | str | None = None):
+                                 projects: list[str] | str | None = None,
+                                 candidates: int | None = None,
+                                 depth: str = "normal"):
     """
     Search the NOVUS RAG. THIS is the tool to understand the code: do NOT use
     Read/grep/find to explore, map flows or find where something lives — the RAG
@@ -5734,6 +5972,11 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
                        communities, matrix, routes and tables, and NO code.
                        For a method's code, run a single query on that project.
         Use list_indexed_projects() for the exact names.
+    - candidates: optional int. Widens the retrieval pool before the triage
+      cutoff (default 25 per channel). Use it when the answer says the triage
+      dropped candidates and you want more of them considered.
+    - depth: "normal" (default) or "deep" (doubles the pool). Higher
+      `candidates` or `deep` only widens the pool; ranking rules are unchanged.
 
     Independent RAG calls may run in parallel; a query built from another answer goes after it.
     """
@@ -5750,14 +5993,20 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
         # cut-section hint used to suggest it and the call came back as INTENT NO DETECTADO.
         if type_filter in ("db_read", "db_reads", "reads"):
             type_filter = "db_impact"
-        answer = await _search_novus_knowledge_public_impl(query, type_filter, projects)
+        answer = await _search_novus_knowledge_public_impl(
+            query, type_filter, projects, candidates=candidates, depth=depth)
     return _compact_mcp_answer(answer)
 
 
 async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
-                                                projects: list[str] | str | None):
+                                                projects: list[str] | str | None,
+                                                candidates: int | None = None,
+                                                depth: str = "normal"):
     """Implementación real del wrapper público. Separada para que el semáforo
     de P2.6 envuelva todo el cuerpo sin tener que indentar 200 líneas."""
+    _pool_limit = _resolve_candidate_pool(candidates, depth)
+    _pool_tag = ("" if candidates is None and str(depth).lower() != "deep"
+                 else f"-cand-{_pool_limit}")
     _q_short = query[:70].replace("\n", " ")
     _t0 = time.perf_counter()
     # `projects="NOVUS-STACK"` en vez de `["NOVUS-STACK"]` es el error mas
@@ -5800,7 +6049,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         # colisiones (antes, dos queries distintas con mismos proyectos+type
         # compartían cache y el agente recibía mapas irrelevantes).
         _cache_tag_pre = _engram_cache_tag(_valid, type_filter,
-                                            intent=_sub_intent, query=query)
+                                            intent=_sub_intent, query=query) + _pool_tag
         _loop = asyncio.get_running_loop()
         _cached = await _engram_get_cached_map(_loop, _cache_tag_pre, _ENGRAM_CACHE_TTL_HOURS)
         if _cached:
@@ -5830,7 +6079,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                 asyncio.gather(*[
                     _run_single(query, type_filter, p, _timeout_each,
                                  map_only=_sub_map_only, intent=_sub_intent,
-                                 todos=list(_valid))
+                                 todos=list(_valid), candidates=candidates,
+                                 depth=depth)
                     for p in _valid
                 ]),
                 timeout=_timeout_total,
@@ -5967,7 +6217,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     # respuesta del indice viejo (GAPs de chunks que ya existen).
     _idx_tag = _index_stamp([_single_proj]) if _single_proj else ""
     _single_tag = (f"#single-{_single_proj}-{_intent}-{_tf_tag}-{_q_hash}"
-                   f"{'-idx-' + _idx_tag if _idx_tag else ''}-v-{NOVUS_VER}")
+                   f"{'-idx-' + _idx_tag if _idx_tag else ''}{_pool_tag}-v-{NOVUS_VER}")
     _mcp_log(f"INTENT query='{_q_short}' intent={_intent} type={type_filter}"
              + (f" nota={_nota_intent}" if _nota_intent else ""))
 
@@ -5991,7 +6241,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
 
     try:
         result = await asyncio.wait_for(
-            _search_novus_knowledge_inner(query, type_filter, projects, intent=_intent),
+            _search_novus_knowledge_inner(query, type_filter, projects, intent=_intent,
+                                          candidates=candidates, depth=depth),
             timeout=_timeout,
         )
         # V11.9.123 — normalizar ANTES del auto-save: el cache hereda la
@@ -6230,6 +6481,13 @@ _ANALYZE_FEATURE_SUBQUERIES = [
     # tokens en _MAX_TOKENS_BY_INTENT.
     ("urls",         "routes paths and files where {f} lives"),
 ]
+
+# Engram seeds (D5): a matching task/decision from the project memory biases the
+# retrieval queries with its paths and its title. The marker separates those
+# hints from the user's query so identity resolution never treats a seeded path
+# as an explicit symbol location.
+_ENGRAM_SEED_MARK = "\n[engram-seed]"
+_ENGRAM_SEED_INTENTS = ("architecture", "urls", "snippets")
 
 # Headers visuales por sección. Usan los mismos emojis que la respuesta
 # legacy para que el agente cliente reconozca el formato sin cambios.
@@ -8935,7 +9193,7 @@ async def _rescue_bodies(project: str, symbols: list[str],
     # no contratos: el LIKE va contra el nombre a secas. Con el prefijo
     # `Method `/`Function ` —que es la forma de los CONTRACT— esta query no
     # devolvia nunca nada y el rescate parecia confirmar el hueco.
-    _likes = " OR ".join(f"text LIKE '%{_s}(%'" for _s in _sanos)
+    _likes = " OR ".join(f"text LIKE '%{_s}%'" for _s in _sanos)
     try:
         def _fetch():
             return (table.search()
@@ -8946,40 +9204,62 @@ async def _rescue_bodies(project: str, symbols: list[str],
     except Exception as _e:
         print(f"⚠️ [Rescate de cuerpos] fallo: {_e}")
         return {}
+    # The declaration must be on the first REAL line of the chunk (the
+    # `[parte k/N]` marker is not part of it). A chunk that only calls
+    # bulkTrashAction is not its body, and returning it as such is the same
+    # lie with another face.
+    _elegidos: list[tuple[str, dict]] = []
+    for _s in _sanos:
+        _chosen = select_body_candidate(_s, rows, hints=hints, query=consulta)
+        if _chosen:
+            _elegidos.append((_s, _chosen))
+    if not _elegidos:
+        return {}
+
+    # D8 — the rescued body may be only `[parte k/N]` of a split function.
+    # The other parts of the SAME path are fetched and joined: the literal of
+    # `body of <symbol>` has to be the whole function. This used to be one DB
+    # round-trip per symbol, one after another; the paths are all known before
+    # joining, so they are fetched concurrently and rebuilt in symbol order
+    # (the budget walks that order).
+    _paths_partidos: list[str] = []
+    for _s, _chosen in _elegidos:
+        if (unir_partes(_chosen["text"], [])["partido"]
+                and _chosen["path"] not in _paths_partidos):
+            _paths_partidos.append(_chosen["path"])
+
+    async def _fetch_partes(_path: str):
+        _path_p = (_path or "").replace("'", "''")
+        _proj_p = project.replace("'", "''")
+        _br_p = _br.replace("'", "''")
+
+        def _query():
+            return (table.search()
+                    .where(f"project = '{_proj_p}' AND branch = '{_br_p}' "
+                           f"AND type = 'code' AND path = '{_path_p}'")
+                    .select(["path", "text"]).limit(0)
+                    .to_arrow().to_pylist())
+        try:
+            return _path, await loop.run_in_executor(None, _query)
+        except (OSError, AttributeError, ValueError, RuntimeError) as _e:
+            print(f"⚠️ [Rescate de partes] fallo: {_e}")
+            return _path, []
+
+    _partes: dict[str, list[str]] = {}
+    if _paths_partidos:
+        for _path, _filas_p in await asyncio.gather(
+                *[_fetch_partes(p) for p in _paths_partidos]):
+            _partes[_path] = [x.get("text") or "" for x in _filas_p]
+
     _res: dict[str, dict] = {}
     _gastado = 0
-    for _s in _sanos:
-        # The declaration must be on the first REAL line of the chunk (the
-        # `[parte k/N]` marker is not part of it). A chunk that only calls
-        # bulkTrashAction is not its body, and returning it as such is the
-        # same lie with another face.
-        _chosen = select_body_candidate(_s, rows, hints=hints, query=consulta)
-        if not _chosen:
-            continue
+    for _s, _chosen in _elegidos:
         _r = {"path": _chosen["path"], "text": _chosen["text"]}
         _ln, _txt = _split_chunk(_chosen["text"])
-        # D8 — the rescued body may be only `[parte k/N]` of a split
-        # function. The other parts of the SAME path are fetched and joined:
-        # the literal of `body of <symbol>` has to be the whole function.
         _u = unir_partes(_r.get("text") or "", [])
         if _u["partido"]:
-            _path_p = (_r.get("path") or "").replace("'", "''")
-            _proj_p = project.replace("'", "''")
-            _br_p = _br.replace("'", "''")
-
-            def _fetch_partes(_proj_p=_proj_p, _br_p=_br_p, _path_p=_path_p):
-                return (table.search()
-                        .where(f"project = '{_proj_p}' AND branch = '{_br_p}' "
-                               f"AND type = 'code' AND path = '{_path_p}'")
-                        .select(["path", "text"]).limit(0)
-                        .to_arrow().to_pylist())
-            try:
-                _filas_p = await loop.run_in_executor(None, _fetch_partes)
-            except (OSError, AttributeError, ValueError, RuntimeError) as _e:
-                print(f"⚠️ [Rescate de partes] fallo: {_e}")
-                _filas_p = []
             _u = unir_partes(_r.get("text") or "",
-                             [x.get("text") or "" for x in _filas_p])
+                             _partes.get(_r.get("path") or "", []))
             if _u["text"]:
                 if _u["line"] is not None:
                     _ln, _txt = _split_chunk(_u["text"])
@@ -10261,6 +10541,94 @@ async def _memoria_por_significado(texto: str, cands: list[dict]) -> set:
     return {cands[n - 1]["id"] for n in nums}
 
 
+def _seed_file_in_index(project: str, branch: str | None, path: str) -> bool:
+    """True when `path` is indexed for this project/branch (never raises)."""
+    try:
+        safe_project = project.replace("'", "''")
+        where = f"project = '{safe_project}' AND path = '{path.replace(chr(39), chr(39) * 2)}'"
+        if branch:
+            where = (f"project = '{safe_project}' AND branch = "
+                     f"'{branch.replace(chr(39), chr(39) * 2)}' AND path = "
+                     f"'{path.replace(chr(39), chr(39) * 2)}'")
+        return _get_table().count_rows(where) > 0
+    except Exception:  # noqa: BLE001 - a missing index only means "not indexed"
+        return False
+
+
+async def _engram_seeds(project: str, feature: str,
+                        branch: str | None) -> tuple[list[str], list[str]]:
+    """(files, titles) of remembered tasks/decisions this feature is about.
+
+    An entry qualifies when its title shares a meaningful term with the feature
+    or when at least one of its linked files exists in the index. Titles keep
+    their original language: the retrieval queries carry them as extra terms so
+    a memory written in another language can reach the code. Empty on no
+    memory, no match, or any failure: the caller then behaves exactly as before.
+    """
+    try:
+        import novus_memory as _mem
+    except Exception:  # noqa: BLE001 - no Engram installed means no seeds
+        return [], []
+    try:
+        entries = _mem.read(project)
+    except Exception:  # noqa: BLE001 - unreadable memory means no seeds
+        return [], []
+    tokens = _mem._tokens(feature) if hasattr(_mem, "_tokens") else set()
+    paths: list[str] = []
+    titles: list[str] = []
+    checked: dict[str, bool] = {}
+    for entry in entries:
+        if entry.get("kind") not in ("task", "decision"):
+            continue
+        title = entry.get("title") or ""
+        if not title:
+            continue
+        files = [f.strip() for f in re.split(r"[,\s]+", entry.get("files") or "")
+                 if f.strip()]
+        title_tokens = (_mem._tokens(title + " " + entry.get("plan", ""))
+                        if hasattr(_mem, "_tokens") else set())
+        # Only terms long enough to mean something: "all"/"new" would seed half
+        # the memory. The same _tokens helper already drops the generic ones.
+        by_title = bool(tokens & {t for t in title_tokens if len(t) >= 4})
+        if by_title:
+            # A title match uses every file the memory links.
+            used = files
+        else:
+            # Otherwise the entry only qualifies through files that really exist
+            # in this index (probed once per call; never assumed).
+            used = []
+            for f in files:
+                if f not in checked:
+                    checked[f] = (not any(c in f for c in "*?[]")) and _seed_file_in_index(
+                        project, branch, f)
+                if checked[f] and f not in used:
+                    used.append(f)
+            if not used:
+                continue
+        for f in used:
+            if f not in paths:
+                paths.append(f)
+        if title not in titles:
+            titles.append(title)
+        if len(titles) >= 3:
+            break
+    return paths[:8], titles
+
+
+def _expand_with_seeds(intent_name: str, query: str,
+                       paths: list[str], titles: list[str]) -> str:
+    """Append Engram hints to a retrieval query; never changes it without seeds."""
+    if not paths and not titles:
+        return query
+    terms: list[str] = []
+    if intent_name in _ENGRAM_SEED_INTENTS:
+        terms.extend(paths)
+    terms.extend(titles)
+    if not terms:
+        return query
+    return query + _ENGRAM_SEED_MARK + " " + " ".join(terms)
+
+
 @mcp.tool()
 @_i18n.in_language
 @_doc_language
@@ -10709,6 +11077,14 @@ async def analyze_feature(feature_name: str,
             None, lambda: _get_table().search().where(_scope_where).select(['path', 'text']).limit(None).to_list())
         _feature_scope = resolve_feature_scope(feature_name, _scope_rows) or feature_name
 
+    # D5 — what Engram remembers about this feature biases the retrieval before
+    # any subquery is launched. The hint is only an extra term in the query;
+    # memory text never becomes part of the answer as if it were code.
+    _seed_paths, _seed_titles = await _engram_seeds(
+        _project_hint, feature_name, _scope_branch)
+    if _seed_paths or _seed_titles:
+        _mcp_log(f"ENGRAM_SEEDS files={len(_seed_paths)} terms={len(_seed_titles)}")
+
     # Idioma: si la consulta viene en otro idioma que el código y NINGUNA de
     # sus palabras está en el índice, no se gastan 7 subqueries en material
     # genérico. Se dice y se piden las queries en el idioma del código.
@@ -10743,7 +11119,17 @@ async def analyze_feature(feature_name: str,
         # No usamos _run_single porque queremos el resultado directo sin
         # el wrap (project, result) — acá ya sabemos el proyecto.
         async def _one(intent_name: str, query_template: str):
-            q = query_template.format(f=_feature_scope)
+            q = _expand_with_seeds(intent_name, query_template.format(f=_feature_scope),
+                                   _seed_paths, _seed_titles)
+            # D6 — one compact trace entry per subquery.
+            trace: dict = {
+                "intent": intent_name,
+                "top_k": LIMIT,
+                "hits": 0,
+                "finish_reason": "-",
+                "tokens": "-",
+                "triage": {},
+            }
             try:
                 result = await asyncio.wait_for(
                     _search_novus_knowledge_inner(
@@ -10757,19 +11143,26 @@ async def analyze_feature(feature_name: str,
                         # Keep the indexed conventions catalogue. A partial
                         # generated selection must not erase project-wide rules.
                         suppress_conventions_fastpath=False,
+                        trace=trace,
                     ),
                     timeout=int(os.getenv("NOVUS_RAG_QUERY_TIMEOUT", "90")),
                 )
-                return (intent_name, result)
+                return (intent_name, result, trace)
             except asyncio.TimeoutError as _te:
-                return (intent_name, f"⚠️ [TIMEOUT {int(os.getenv('NOVUS_RAG_QUERY_TIMEOUT', '90'))}s] subquery intent={intent_name}")
+                trace["finish_reason"] = "timeout"
+                return (intent_name, f"⚠️ [TIMEOUT {int(os.getenv('NOVUS_RAG_QUERY_TIMEOUT', '90'))}s] subquery intent={intent_name}", trace)
             except Exception as e:
-                return (intent_name, f"⚠️ Error subquery intent={intent_name}: {e}")
+                trace["finish_reason"] = "error"
+                return (intent_name, f"⚠️ Error subquery intent={intent_name}: {e}", trace)
 
         results = await asyncio.gather(*[
             _one(intent_name, query_template)
             for intent_name, query_template in _ANALYZE_FEATURE_SUBQUERIES
         ])
+
+        # D6 — compact trace, one line per subquery. Built once and appended
+        # before the size budget, so it can never push the report past 40 KB.
+        _traza = _render_analyze_trace([t for _, _, t in results])
 
         # Si el indice no sostiene la respuesta, la macro se niega UNA vez. El
         # rechazo de frescura lo emite cada subquery por su cuenta, y sin esto
@@ -10778,7 +11171,7 @@ async def analyze_feature(feature_name: str,
         # traian datos (conventions, que va por fast-path). Un reporte mitad
         # negativa mitad contenido es peor que una negativa limpia, porque el
         # agente se queda con la parte que si leyo.
-        for _intent_name, _raw in results:
+        for _intent_name, _raw, _trace in results:
             if (_raw or "").lstrip().startswith(_REFUSAL_MARK):
                 return _raw
 
@@ -10808,7 +11201,7 @@ async def analyze_feature(feature_name: str,
         _por_intent: dict[str, str] = {}
         _conv_indexadas = await _has_conventions(
             _project_hint, await _latest_branch(_project_hint))
-        for intent_name, raw in results:
+        for intent_name, raw, _trace in results:
             cleaned = _strip_subquery_envelope(raw or "")
             # V11.9.61 — era `"NO_DATA" in cleaned[:200]`, y tiraba la seccion
             # ENTERA si esa cadena aparecia en cualquier parte de los primeros
@@ -11555,6 +11948,7 @@ async def analyze_feature(feature_name: str,
             + (f"\n{_mem_af}" if _mem_af else "")
             + "\n---\n\n"
             + "\n\n---\n\n".join(sections_rendered)
+            + _traza
         )
         # La cabecera, el aviso de frescura y la memoria también cuentan: el
         # tope es de la RESPUESTA, no solo de las secciones. Además el wrapper

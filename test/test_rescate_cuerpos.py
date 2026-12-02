@@ -2,6 +2,7 @@ import asyncio
 import os as _os
 import re
 import sys as _sys
+import threading
 
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
     _os.path.abspath(__file__))))  # repo root: tests live in test/
@@ -173,6 +174,85 @@ def test_analyze_markers_no_longer_become_not_recovered(monkeypatch):
         "SonarAutomation", symbols, presupuesto=12000))
 
     assert set(rescued) == set(symbols)
+
+
+class _ConcurrentPartsQuery:
+    """Query that records whether the per-path part fetches overlap.
+
+    Two split symbols live in two different paths. The rescue must ask for
+    both paths at the same time: the barrier only releases when both queries
+    are inside `to_pylist`, and `overlap` stays False when they serialise.
+    """
+
+    def __init__(self, table, rows):
+        self._table = table
+        self._rows = rows
+        self._is_path_query = False
+
+    def where(self, cond, *_args):
+        self._is_path_query = " path = " in str(cond)
+        return self
+
+    def select(self, *_args):
+        return self
+
+    def limit(self, *_args):
+        return self
+
+    def to_arrow(self):
+        return self
+
+    def to_pylist(self):
+        if self._is_path_query:
+            with self._table.lock:
+                self._table.active += 1
+                if self._table.active == 2:
+                    self._table.overlap = True
+            try:
+                self._table.barrier.wait()
+            except threading.BrokenBarrierError:
+                pass
+            finally:
+                with self._table.lock:
+                    self._table.active -= 1
+        return list(self._rows)
+
+
+class _ConcurrentPartsTable:
+    def __init__(self, rows):
+        self._rows = rows
+        self.lock = threading.Lock()
+        self.active = 0
+        self.overlap = False
+        self.barrier = threading.Barrier(2, timeout=2)
+
+    def search(self):
+        return _ConcurrentPartsQuery(self, self._rows)
+
+
+def test_split_part_lookups_run_concurrently(monkeypatch):
+    """One path lookup per symbol would serialise; they must overlap."""
+    _OTRA_1 = ("FILE: src/otra.js (Line 10)\n[parte 1/2]\n"
+               "function otraFuncion() {\n  return 1;")
+    _OTRA_2 = ("FILE: src/otra.js (Line 40)\n[parte 2/2]\n  return 2;\n}")
+    rows = [{"path": "src/propagacion-nuevas.js", "text": _PROPAGAR_PART_1},
+            {"path": "src/propagacion-nuevas.js", "text": _PROPAGAR_PART_2},
+            {"path": "src/otra.js", "text": _OTRA_1},
+            {"path": "src/otra.js", "text": _OTRA_2}]
+    table = _ConcurrentPartsTable(rows)
+    monkeypatch.setattr(M, "_get_table", lambda: table)
+
+    async def _branch(_project):
+        return "main"
+    monkeypatch.setattr(M, "_latest_branch", _branch)
+
+    rescued = asyncio.run(M._rescue_bodies(
+        "SonarAutomation",
+        ["propagarNuevasEnCuenta", "otraFuncion"],
+        presupuesto=12000))
+
+    assert table.overlap is True
+    assert set(rescued) == {"propagarNuevasEnCuenta", "otraFuncion"}
 
 
 def test_rescue_joins_all_parts_without_lancedb(monkeypatch):

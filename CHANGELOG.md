@@ -96,6 +96,11 @@ All notable changes to this project are documented here. The format follows
   is labelled illustrative (not a captured run) and distinguishes related tests from coverage; and
   the privacy note covers both the LLM and embeddings providers, which can be local or remote.
 
+## [11.9.189] — 2026-12-01
+
+- README highlights the main clients first: Codex, Claude Code, OpenCode and Antigravity, with other
+  agents after them.
+
 ## [1.0.0] — Planned
 
 First public release.

@@ -2,8 +2,8 @@
 
 **El contexto de tus proyectos, disponible para tu agente de programación.**
 
-NOVUS RAG es un servidor MCP que analiza tus repositorios y entrega a Codex, Claude Code, Cursor y
-otros agentes un mapa estructural del código: dependencias reales, rutas, tablas, reglas de negocio
+NOVUS RAG es un servidor MCP que analiza tus repositorios y entrega a Codex, Claude Code, OpenCode,
+Antigravity y otros agentes un mapa estructural del código: dependencias reales, rutas, tablas, reglas de negocio
 documentadas y las convenciones propias del proyecto. Cada hecho lleva un `path:line` verificable.
 
 No es un buscador de código genérico. Cuando cambias de proyecto o empiezas una tarea, le dice al
@@ -172,7 +172,7 @@ Ver [docs-es/ENGRAM.md](docs-es/ENGRAM.md).
 ## Compatibilidad
 
 - Python 3.13-3.14 · macOS y Linux
-- Clientes MCP: Claude Code · Codex · OpenCode · Cursor · Cline · Antigravity
+- Clientes MCP: Codex · Claude Code · OpenCode · Antigravity · Cursor · Cline
 
 ## Contribuir
 

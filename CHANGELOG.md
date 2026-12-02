@@ -131,6 +131,15 @@ All notable changes to this project are documented here. The format follows
 - Add Fastify to the README stacks list, matching `docs/STACKS.md`; the parity test also checks that
   both READMEs name the same stacks.
 
+## [11.9.195] — 2026-12-01
+
+- `novus-rag sync` no longer asks graphify for the semantic backend by default: newer graphify
+  versions expose AST-only as `graphify update` (not `--code-only`), which needs no API key. Before,
+  a sync on a machine without `ANTHROPIC_API_KEY` printed an error, ignored it, and kept the old
+  graph while the index state said `graph: done`.
+- A graphify failure is now reported and makes the command fail, and `sync` continues with an
+  explicit warning instead of passing silently.
+
 ## [1.0.0] — Planned
 
 First public release.

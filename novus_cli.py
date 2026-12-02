@@ -74,6 +74,12 @@ def cmd_clean(_a=None) -> int:
     return 0
 
 
+def _graph_json_actual() -> str | None:
+    """El graph.json que indexa el proyecto, lo escriba graphify donde lo escriba."""
+    return next((p for p in ("graph.json", os.path.join("graphify-out", "graph.json"))
+                 if os.path.isfile(p)), None)
+
+
 def _graphify() -> str | None:
     """El binario de graphify: en el PATH o en el venv propio que crea install.sh."""
     import shutil
@@ -84,8 +90,9 @@ def _graphify() -> str | None:
 def cmd_graph_build(_a=None) -> int:
     """Extrae el grafo con graphify y lo expone en la raíz.
 
-    Por defecto solo el AST (`--code-only`: local, sin claves ni coste). Con GRAPHIFY_NO_SEMANTIC=0
-    añade la fase semántica con el backend de GRAPHIFY_LLM_BASE_URL / GRAPHIFY_LLM_API_KEY."""
+    Por defecto solo el AST (`graphify update`, o `--code-only`/`--no-semantic` en las versiones que
+    lo anuncian: local, sin claves ni coste). Con GRAPHIFY_NO_SEMANTIC=0 añade la fase semántica con
+    el backend de GRAPHIFY_LLM_BASE_URL / GRAPHIFY_LLM_API_KEY."""
     target = next((t for t in ("backend/src", "api/src", "src", "app") if os.path.isdir(t)), ".")
     print(f"🔍 [Graphify] Extrayendo mapa de: {target}")
     sys.stdout.flush()
@@ -100,13 +107,34 @@ def cmd_graph_build(_a=None) -> int:
         env["ANTHROPIC_BASE_URL"] = os.environ["GRAPHIFY_LLM_BASE_URL"]
     if os.environ.get("GRAPHIFY_LLM_API_KEY"):
         env["ANTHROPIC_API_KEY"] = os.environ["GRAPHIFY_LLM_API_KEY"]
-    args = [exe, "extract", target]
-    ayuda = subprocess.run([exe, "--help"], capture_output=True, text=True, env=env, check=False).stdout
-    if solo_ast and "--code-only" in ayuda:
-        args.append("--code-only")
+    # `graphify --help` lista los subcomandos, no los flags de `extract`; sin la
+    # segunda sonda, una versión con `--no-semantic` parecía no tener modo AST.
+    ayuda = ""
+    for sonda in ((exe, "--help"), (exe, "extract")):
+        probe = subprocess.run(sonda, capture_output=True, text=True, env=env, check=False)
+        ayuda += probe.stdout + probe.stderr
+    if solo_ast:
+        # `update` re-extrae el AST sin LLM y crea el grafo si no existe; es la
+        # vía de las versiones actuales. Luego caen los nombres antiguos.
+        if "update <path>" in ayuda:
+            args = [exe, "update", target]
+        elif "--code-only" in ayuda:
+            args = [exe, "extract", target, "--code-only"]
+        elif "--no-semantic" in ayuda:
+            args = [exe, "extract", target, "--no-semantic"]
+        else:
+            print("⚠️ graphify no anuncia modo solo-AST (update/--code-only/--no-semantic): "
+                  "no se toca el grafo.")
+            return 1
     else:
-        args += ["--backend", "claude", "--model", os.environ.get("GRAPHIFY_MODEL") or "claude-haiku-4-5"]
-    subprocess.call(args, env=env)
+        args = [exe, "extract", target, "--backend", "claude",
+                "--model", os.environ.get("GRAPHIFY_MODEL") or "claude-haiku-4-5"]
+    if subprocess.call(args, env=env) != 0:
+        print("⚠️ [Graphify] falló: el grafo no se actualizó"
+              + (" (no hay graph.json: se indexa sin comunidades)."
+                 if _graph_json_actual() is None else
+                 " (se reutiliza el graph.json anterior: las comunidades pueden estar viejas)."))
+        return 1
     origen = os.path.join(target, "graphify-out", "graph.json")
     if target != "." and os.path.isfile(origen):
         subprocess.call(["cp", origen, "./graph.json"])
@@ -174,7 +202,8 @@ def cmd_sync(a) -> int:
     rama = _exigir_rama()
     print(f"🚀 [Novus-Sync] Iniciando Sincronización Total: {proyecto} | Rama: {rama}")
     cmd_clean()
-    cmd_graph_build()
+    if cmd_graph_build() != 0:
+        print("⚠️ [Graph] Se indexa sin refrescar el grafo; el resto del sync continúa.")
     rc = pack.empaquetar(".")
     if rc != 0:
         return rc

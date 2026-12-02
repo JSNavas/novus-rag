@@ -99,3 +99,13 @@ def test_idioma_desconocido_no_avisa(monkeypatch):
 
     assert "Repetí la consulta en" not in out
     assert lanzadas
+
+
+def test_sin_indice_no_rompe_ni_avisa(monkeypatch):
+    """En CI (o en un clon sin índice) `_get_table` lanza: el aviso es opcional."""
+    def _sin_tabla():
+        raise RuntimeError("no project indexed yet")
+
+    monkeypatch.setattr(M, "_get_table", _sin_tabla)
+
+    assert asyncio.run(M._idioma_codigo("sonar")) is None

@@ -158,6 +158,12 @@ All notable changes to this project are documented here. The format follows
 - Test isolation: `conftest.py` reloads `novus_config` after every test, so a test that used a
   temporary HOME no longer changes the config seen by later tests.
 
+## [11.9.197] — 2026-12-01
+
+- The code-language notice no longer crashes when there is no index: `_idioma_codigo` returns
+  `None` instead of letting `_get_table` raise (`no project indexed yet`), which broke the suite on a
+  clean CI runner. The notice is an extra and cannot take the query down.
+
 ## [1.0.0] — Planned
 
 First public release.

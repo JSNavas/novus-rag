@@ -8471,13 +8471,19 @@ async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
     nada y por tanto no producen aviso.
     """
     loop = asyncio.get_running_loop()
-    table = _get_table()
     _p = project.replace("'", "''")
     _where = f"project = '{_p}' AND type = 'conventions'"
     if branch:
         _where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
 
     def _leer() -> str | None:
+        # El aviso de idioma es un extra: sin índice no se puede opinar, y eso
+        # no puede tumbar la consulta (en CI no hay base y `_get_table` crashea).
+        try:
+            table = _get_table()
+        except Exception as _e:
+            _mcp_log(f"IDIOMA_CODIGO sin índice project={project}: {_e}")
+            return None
         rows = (table.search().where(_where).select(["text"]).limit(5).to_list())
         for r in rows:
             texto = r.get("text") or ""

@@ -62,9 +62,9 @@ cd /ruta/a/tu-proyecto && novus-rag sync
 ```
 
 `sync` es progresivo: el índice estructural (AST, esquema, reglas de negocio) se puede consultar en
-torno a un minuto; los resúmenes, el grafo y las convenciones siguen en segundo plano y una ejecución
-interrumpida se reanuda donde se quedó. `novus-rag status` muestra el nivel por pilar y si el segundo
-plano sigue vivo.
+torno a un minuto (READY); los embeddings, resúmenes, grafo y convenciones siguen en segundo plano
+(COMPLETE) y una ejecución interrumpida se reanuda donde se quedó. `novus-rag status` muestra el
+hito, la cobertura semántica por proyecto y si el segundo plano sigue vivo.
 
 ## Trabajo entre proyectos
 

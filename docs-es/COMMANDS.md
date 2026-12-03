@@ -10,7 +10,7 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 | Comando | Qué hace |
 |---|---|
 | `novus-rag` / `novus-rag help` | Ayuda: comandos y contrato. |
-| `novus-rag sync [proyecto]` | Indexado completo. Por defecto es progresivo: el índice estructural se puede consultar en torno a un minuto y las fases LLM (resúmenes, grafo, convenciones) siguen en segundo plano. `--wait` espera a que terminen; `--force` reindexa desde cero. |
+| `novus-rag sync [proyecto]` | Indexado completo. Por defecto es progresivo: el índice estructural se puede consultar en torno a un minuto (READY) y los embeddings y las fases LLM siguen en segundo plano hasta COMPLETE. `--wait` espera a que terminen; `--force` reindexa desde cero; `--no-hints` silencia las recomendaciones de exclusión. |
 | `novus-rag update` | Incremental: solo los ficheros que cambiaron (requiere un sync inicial). También escribe los hooks en el repo, para que un agente con otro HOME pase la revisión y reindexe. |
 | `novus-rag ask "<tarea>" -p a,b` | La misma consulta que hace un agente por MCP (`analyze_implementation_task`), desde la terminal: dónde cambiar el código para una tarea y qué más se puede romper. |
 | `novus-rag review [ficheros] [--staged]` | La revisión que ejecuta el pre-commit: compilador/linter del proyecto y su propio patrón de nombres, solo sobre las líneas cambiadas. Sale con 1 y bloquea (salvo `[review] mode = "warn"`). |
@@ -23,11 +23,11 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 | `novus-rag graph` | Rehace el grafo y sus comunidades y actualiza el grafo del índice. |
 | `novus-rag watch` | Incremental en bucle mientras editas. |
 | `novus-rag pack [--dry-run]` | Genera el pack (o muestra qué entraría y qué exclusiones aplican). |
-| `novus-rag status` | Configuración efectiva y proyectos indexados. |
+| `novus-rag status` | Configuración efectiva y proyectos indexados, con el hito READY/COMPLETE y la cobertura semántica por proyecto. |
 | `novus-rag eval` | Tests + evaluación del repo + tus tareas reales locales: el control de regresiones. |
 | `novus-rag mcp-config <cliente>` | Registro del MCP para `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`, `claude-desktop` o `pi`; `--home <dir>` para una segunda cuenta del cliente. |
 | `novus-rag init` | **Asistente interactivo**: idioma, proveedor de LLM, claves (ocultas; se guardan en `~/.novus-rag/.env`, permisos 600), embeddings y workspace. Sin terminal interactiva (o con `--defaults`) escribe la plantilla comentada. |
-| `novus-rag config [show]` / `get s.clave` / `set s.clave valor` | Ver o cambiar un valor suelto, p. ej. `novus-rag config set output.language es`. |
+| `novus-rag config [show]` / `get s.clave` / `set s.clave valor` / `--exclude <ruta>` / `--remove <ruta>` | Ver o cambiar un valor suelto, p. ej. `novus-rag config set output.language es`; los flags de exclusión escriben `[index] exclude` en el `.novus-rag.toml` del proyecto. |
 | `novus-rag list` | Proyectos, ramas, chunks y fechas de la base activa. |
 
 ## Mantenimiento

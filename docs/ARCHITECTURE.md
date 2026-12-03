@@ -150,6 +150,10 @@ native pack (`novus_pack.pack_files`) → file list in memory
 **Full sync**: `python index_project.py` replaces the project's vectors for that branch (the old
 index is kept until the new one is complete), builds conventions and patches missing files.
 
+**READY, then COMPLETE**: the structural chunks are written first with a placeholder vector, so the
+index is usable at once (symbols, routes, tables, FTS); the real embeddings, summaries and graph fill
+in afterwards, and `novus-rag status` shows the semantic coverage until it reaches 100%.
+
 > Switching the embeddings model does NOT require deleting anything: the database, hashes and
 > caches are **namespaced by model**, so the cloud database (`~/.novus_rag_db`) and the nomic one
 > (`~/.novus_rag_db_nomic-embed-text`) live side by side. Each one is filled with `novus-rag sync`,

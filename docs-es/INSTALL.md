@@ -70,9 +70,11 @@ Sin ninguna clave, el MCP y la CLI arrancan igual; `sync` se detiene al principi
 ejecutes `novus-rag init`.
 
 `novus-rag sync` es **progresivo**: el índice estructural (AST, esquema, reglas de negocio) se puede
-consultar en torno a un minuto, mientras los resúmenes, el grafo y las convenciones terminan en
-segundo plano y se reanudan donde se quedaron si se interrumpen. Usa `novus-rag sync --wait` para
-esperar a las fases LLM, o `--force` para reindexar desde cero.
+consultar en torno a un minuto (READY), mientras los embeddings, resúmenes, grafo y convenciones
+terminan en segundo plano (COMPLETE) y se reanudan donde se quedaron si se interrumpen. Usa
+`novus-rag sync --wait` para esperar a las fases LLM, o `--force` para reindexar desde cero. Antes de
+indexar, `sync` recomienda excluir directorios de ruido (`backtest/`, `research/`…) y
+`novus-rag config --exclude <ruta>` lo aplica.
 
 **Reinstalar o actualizar es seguro.** Con una instalación existente, `install.sh` reutiliza el venv,
 actualiza dependencias y la CLI, y **no toca** tu configuración, tus claves ni tu índice (base

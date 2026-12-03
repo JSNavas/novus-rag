@@ -149,6 +149,10 @@ pack nativo (`novus_pack.pack_files`) → lista de ficheros en memoria
 índice anterior se conserva hasta que el nuevo está completo), genera las convenciones y parchea los
 ficheros que falten.
 
+**READY y luego COMPLETE**: los chunks estructurales se escriben primero con un vector provisional,
+así que el índice se puede usar al momento (símbolos, rutas, tablas, FTS); los embeddings reales, los
+resúmenes y el grafo llegan después, y `novus-rag status` muestra la cobertura semántica hasta el 100 %.
+
 > Cambiar de modelo de embeddings NO obliga a borrar nada: la base, los hashes y las cachés se
 > **separan por modelo**, así que la base de la nube (`~/.novus_rag_db`) y la de nomic
 > (`~/.novus_rag_db_nomic-embed-text`) conviven. Cada una se llena con `novus-rag sync`, y borrar una es

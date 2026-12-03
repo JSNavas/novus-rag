@@ -61,9 +61,9 @@ cd ~/mi-proyecto && novus-rag sync     # en la rama que quieras indexar (normalm
 ```
 
 `sync` es **progresivo**: el índice estructural (AST, esquema, reglas de negocio) se puede consultar
-en torno a un minuto; los resúmenes, el grafo y las convenciones siguen en segundo plano y una
-ejecución interrumpida se reanuda donde se quedó. `novus-rag sync --wait` espera a las fases LLM;
-`--force` reindexa desde cero.
+en torno a un minuto (READY); los embeddings, resúmenes, grafo y convenciones siguen en segundo plano
+(COMPLETE) y una ejecución interrumpida se reanuda donde se quedó. `novus-rag sync --wait` espera a
+las fases LLM; `--force` reindexa desde cero y `--no-hints` silencia las recomendaciones de exclusión.
 
 A partir de ahí el hook reconoce el proyecto.
 

@@ -6255,6 +6255,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     _avisos_p_c.append(aviso_partes_faltantes(
                         _s_m, _piece["missing"], _piece.get("total") or 1,
                         current_project))
+            # P62 — a table/column from a DDL row is not an omitted body.
+            _tablas_c = _table_column_names_in_text(summary)
+            _omitted_marked = [
+                e for e in _omitted_marked
+                if not _is_table_or_column_symbol(
+                    str(getattr(e[0], "requested", e[0])), _tablas_c)]
             if _omitted_marked:
                 for _s_o, _p_o, _l_o in _omitted_marked:
                     summary = _mark_omitted_not_missing(
@@ -9833,11 +9839,14 @@ def _omitted_fence_notes(text_value: str, after_index: int) -> str:
     same shape the 📎 omission manifest uses, so nothing disappears silently.
     """
     entries: list[str] = []
+    _tablas = _table_column_names_in_text(text_value)
     spans, _ = _fence_spans(text_value)
     for _start, _end in spans:
         if _start < after_index:
             continue
         symbol, path, line = _fence_descriptor(text_value, _start, _end)
+        if symbol and _is_table_or_column_symbol(symbol, _tablas):
+            continue
         if symbol and path and line:
             entries.append(
                 f'  `{symbol}` @ `{path}:{line}` — '
@@ -10264,6 +10273,8 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
         _previos = [(m.group(1), m.group(2), m.group(3))
                     for m in _RE_OMITTED_BODY.finditer(_cola or "")]
         _todos = _previos + [o for o in _nuevos_omitidos if o not in _previos]
+        _todos = _literal_entries_without_tables(
+            _todos, "\n".join(_secciones))
         _cola = _render_omitted_manifest(_todos, delivered=len(_units))
 
     # (4) Last resort: still over. Optional sections are sacrificed from the
@@ -10313,6 +10324,8 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
         _previos = [(m.group(1), m.group(2), m.group(3))
                     for m in _RE_OMITTED_BODY.finditer(_cola or "")]
         _todos = _previos + [o for o in _nuevos_omitidos if o not in _previos]
+        _todos = _literal_entries_without_tables(
+            _todos, "\n".join(_secciones))
         _cola = _render_omitted_manifest(_todos, delivered=len(_units))
 
     _output = "\n\n---\n\n".join(_secciones)
@@ -10495,6 +10508,46 @@ def _make_room_for_tail(text_value: str, need: int, cap_value: int,
     return "\n\n---\n\n".join(_secciones)
 
 
+def _fit_preserving_literal_block(
+        text_value: str, cap_value: int,
+        mandatory_heads: tuple[str, ...] | None = None) -> str:
+    """P66 — final size trim that never cuts a literal fence.
+
+    The refill runs after the byte cap decides what fits, so the last step
+    cannot be `_ajustar_analyze_a_tope`: that one may drop the reinstated
+    body again and leave the honest "no bodies" line. Room comes from
+    optional prose and table rows; the 📎 block survives whole.
+    """
+    if len(text_value) <= cap_value:
+        return text_value
+    _out = _make_room_for_tail(text_value, 0, cap_value, mandatory_heads)
+    if len(_out) <= cap_value:
+        return _out
+    _mand = (mandatory_heads if mandatory_heads is not None
+             else _MANDATORY_SECTION_HEADS)
+    _partido = _split_literal_bodies(_out)
+    if not _partido:
+        return _out
+    _prefijo, _intro, _units, _cola = _partido
+    _secciones = [s for s in _prefijo.split("\n\n---\n\n") if s.strip()]
+    _out = "\n\n---\n\n".join(_secciones)
+    if _out:
+        _out += "\n\n---\n\n"
+    _out += _join_literal_bodies(_intro, _units, _cola)
+    while len(_out) > cap_value:
+        _cand = [j for j, _s in enumerate(_secciones)
+                 if not _is_analyze_header_section(_s)
+                 and not _is_mandatory_section(_s, _mand)]
+        if not _cand:
+            break
+        _secciones.pop(max(_cand, key=lambda j: len(_secciones[j])))
+        _out = "\n\n---\n\n".join(_secciones)
+        if _out:
+            _out += "\n\n---\n\n"
+        _out += _join_literal_bodies(_intro, _units, _cola)
+    return _out
+
+
 def _clip_block_to(block_value: str, max_chars: int) -> str:
     """Keeps the block header and as many whole lines as fit."""
     if len(block_value) <= max_chars:
@@ -10585,6 +10638,41 @@ def _ensure_feature_routes_note(text_value: str,
         text_value, _block, cap_value, mandatory_heads)
 
 
+def _answer_named_code_symbols(text_value: str,
+                               limit: int = 12) -> list[str]:
+    """P63 — code symbols the answer names, backticked or in plain text.
+
+    The measured feature named `RationaleBackfill` and `backfillRationales` in
+    prose, with no backticks. The rescue only looked at backticked names, so
+    the index body was never requested and the 📎 block stayed empty. Only
+    code-shaped identifiers count (CamelCase/PascalCase/snake_case/dotted):
+    Spanish prose, SQL keywords and table/column names are excluded.
+    """
+    _text = text_value or ""
+    _tablas = _table_column_names_in_text(_text)
+    out: list[str] = []
+
+    def _add(candidate: str) -> None:
+        _c = (candidate or "").strip().strip("`")
+        if (not _c or len(_c) < 3 or _c in out
+                or _c.lower() in _KW_GENERICAS or "/" in _c
+                or _c.startswith("DB_")
+                or _is_table_or_column_symbol(_c, _tablas)
+                or not _looks_like_code_identifier(_c)):
+            return
+        out.append(_c)
+
+    # P66 — a callable written in backticks (`backfillRationales()`) is the
+    # most common way an answer names a body, and the old pattern required the
+    # closing backtick right after the name: with `()` in between the symbol
+    # was never returned, so the empty 📎 block was never retried for it.
+    for _m in re.finditer(r"`([A-Za-z_][\w.]*)(?:\(\))?`", _text):
+        _add(_m.group(1))
+    for _m in re.finditer(r"(?<![\w`$.])([A-Za-z_$][\w$]*)(?![\w`$])", _text):
+        _add(_m.group(1))
+    return out[:limit]
+
+
 def _feature_answer_symbols(text_value: str, symbols: list[str] | None = None,
                             known: set[str] | None = None,
                             limit: int = 8) -> list[str]:
@@ -10592,11 +10680,14 @@ def _feature_answer_symbols(text_value: str, symbols: list[str] | None = None,
 
     Surface signatures and contract names come first (they are the index's own
     words), then the symbols the feature/edit points already selected, then
-    backticked identifiers. Spanish prose and file names never enter: the same
-    shape rule that governs callers (P54) applies here.
+    backticked identifiers, then plain code-shaped names (P63). Spanish prose
+    and file names never enter: the same shape rule that governs callers (P54)
+    applies here.
     """
     _known = set(known or ()) | set(symbols or ())
     _tablas = _table_column_names_in_text(text_value or "")
+    _text = text_value or ""
+    _plain = set(_answer_named_code_symbols(_text, limit=64))
     out: list[str] = []
 
     def _add(candidate: str) -> None:
@@ -10611,13 +10702,17 @@ def _feature_answer_symbols(text_value: str, symbols: list[str] | None = None,
         out.append(_c)
 
     for _m in re.finditer(
-            r"(?m)^\s{4,}([A-Za-z_$][\w$]*)\s*[<(]", text_value or ""):
+            r"(?m)^\s{4,}([A-Za-z_$][\w$]*)\s*[<(]", _text):
         _add(_m.group(1))
     for _s in symbols or ():
-        if _s and re.search(r"`" + re.escape(_s) + r"`", text_value or ""):
+        if _s and (_s in _plain
+                   or re.search(r"`" + re.escape(_s) + r"`", _text)):
             _add(_s)
-    for _m in re.finditer(r"`([A-Za-z_][\w.]*)`", text_value or ""):
+    # P66 — callables in backticks carry `()`: capture the name, not nothing.
+    for _m in re.finditer(r"`([A-Za-z_][\w.]*)(?:\(\))?`", _text):
         _add(_m.group(1))
+    for _s in _answer_named_code_symbols(_text):
+        _add(_s)
     return out[:limit]
 
 
@@ -10634,7 +10729,11 @@ def _feature_location_entries(text_value: str, symbols: list[str],
         _m = re.search(r"`" + re.escape(_s) + r"`", text_value or "")
         if _m:
             _win = (text_value or "")[max(0, _m.start() - 240):_m.start() + 240]
-            _where = re.search(r"([\w./-]+\.\w+):(\d+)", _win)
+            # P66 — the boundary matters: without it `sofascore_backfill.py:34`
+            # also matched as `ackfill.py:34`, and a fake path:line in the
+            # manifest is worse than no entry.
+            _where = re.search(
+                r"(?<![\w./-])([\w./-]+\.\w+):(\d+)", _win)
         if not _where:
             for _p in (hints or {}).get(_s, []):
                 _where = re.search(re.escape(_p) + r":(\d+)", text_value or "")
@@ -10656,27 +10755,41 @@ def _ensure_feature_literal_block(text_value: str, expected: dict[str, dict],
                                   mandatory_heads: tuple[str, ...] | None = None,
                                   ordered: list[str] | None = None,
                                   fallback_entries: list[tuple[str, str, str]]
-                                  | None = None) -> str:
+                                  | None = None,
+                                  table_names: set[str] | None = None) -> str:
     """P53 — a feature answer never ends without 📎 CUERPOS LITERALES.
 
-    If the block survived with at least one whole body it is left untouched.
+    If the block survived with at least one whole body it is left untouched
+    except for its manifest (P65): a stale manifest can still name a
+    table/column from a DB_IMPACT row, and `body of <tabla>` never returns
+    anything.
     If the final cap dropped it (or left only the manifest), the top key body
     is reinstated whole plus the omission manifest, making room from optional
     prose. With no retrievable body the block still states the honest
     `path:line` + query of what is missing.
     """
     _has_block = _BODY_MARKER in text_value
+    _tablas = (_table_column_names_in_text(text_value)
+               | set(table_names or ()))
     if _has_block and _emitted_literal_bodies(text_value):
-        return text_value
+        return _drop_table_manifest_entries(text_value, _tablas)
     _base = _strip_literal_block(text_value) if _has_block else text_value
-    _tablas = _table_column_names_in_text(text_value)
-    _prev_omitted = [e for e in _omitted_manifest_entries(text_value)
-                     if not _is_table_or_column_symbol(e[0], _tablas)]
+    if _has_block:
+        # The separator that introduced the stripped block is not content.
+        _base = re.sub(r"(?:\s*\n)?-{3,}\s*$", "", _base)
+    _prev_omitted = _literal_entries_without_tables(
+        _omitted_manifest_entries(text_value), text_value, _tablas)
+    # P63 — rescue by name: a real symbol written in the answer (backticked or
+    # plain) gets its body from the state table even when the concept-based
+    # order brought nothing. Named symbols go before the remaining keys.
+    _named = [s for s in _answer_named_code_symbols(text_value)
+              if s in (expected or {})
+              and not _is_table_or_column_symbol(s, _tablas)]
     _order = [s for s in dict.fromkeys(
-        list(ordered or []) + list((expected or {}).keys()))
+        list(ordered or []) + _named + list((expected or {}).keys()))
         if not _is_table_or_column_symbol(s, _tablas)]
-    _fallback = [e for e in (fallback_entries or [])
-                 if not _is_table_or_column_symbol(e[0], _tablas)]
+    _fallback = _literal_entries_without_tables(
+        fallback_entries, text_value, _tablas)
     _entries: list[tuple[str, str, str]] = []
     _units_avail: list[tuple[str, dict]] = []
     for _s in _order:
@@ -10715,6 +10828,66 @@ def _ensure_feature_literal_block(text_value: str, expected: dict[str, dict],
     # every entry with its path:line and query.
     _block = _literal_block_text([], list(_entries) + _prev)
     return _place_mandatory_block(_base, _block, cap_value, mandatory_heads)
+
+
+async def _refill_empty_literal_block(
+        text_value: str, expected: dict[str, dict], project: str | None,
+        cap_value: int,
+        symbols: list[str] | None = None,
+        hints: dict[str, list[str]] | None = None,
+        mandatory_heads: tuple[str, ...] | None = None,
+        ordered: list[str] | None = None,
+        fallback_entries: list[tuple[str, str, str]] | None = None,
+        query_text: str = "",
+        table_names: set[str] | None = None) -> str:
+    """P64/P66 — an empty 📎 block is refilled before it is declared honest.
+
+    `_ensure_feature_literal_block` only rebuilt the block when it was
+    missing. If it was already present with `_No hay cuerpos literales
+    recuperables…_`, a symbol named by the answer whose state carried
+    `path:line` but no text (an earlier rescue that returned a location
+    without the body) was never asked again, and the answer kept the empty
+    line although `body of <symbol>` returns the literal. Named symbols are
+    retried here —including callables written as `` `name()` ``— and any
+    retrieval that succeeds replaces the honest line with a whole fence.
+    Table/column names never enter the retry nor the manifest.
+    """
+    if _BODY_MARKER not in text_value or _emitted_literal_bodies(text_value):
+        return text_value
+    _tablas = (_table_column_names_in_text(text_value)
+               | set(table_names or ()))
+    # P66 — every code-shaped name in the answer, not only the first eight
+    # "key" symbols: the DB columns were filling `_simb_clave` and the real
+    # body (`backfillRationales`) never got a turn.
+    _cands = list(dict.fromkeys(
+        list(_answer_named_code_symbols(text_value, limit=64))
+        + list(_feature_answer_symbols(
+            text_value, list(symbols or ()), known=set(expected or {}),
+            limit=24))
+        + [e[0] for e in (fallback_entries or [])]
+        + list(symbols or ())))
+    _cands = [s for s in _cands
+              if not _is_table_or_column_symbol(s, _tablas)]
+    if project and any(re.search(r"[a-z]_[a-z0-9]", s) for s in _cands):
+        # The tables subquery may have answered NO_DATA while DB_IMPACT rows
+        # still classify these names. One bounded look at the same branch.
+        _tablas |= await _db_impact_table_names(project, _cands)
+        _cands = [s for s in _cands
+                  if not _is_table_or_column_symbol(s, _tablas)]
+    _pending = [s for s in _cands
+                if not str(((expected or {}).get(s) or {}).get("text") or "").strip()]
+    if _pending and project:
+        _rescued = await _rescue_bodies(
+            project, _pending[:8], presupuesto=6000, hints=hints or {},
+            query_text=query_text)
+        for _s, _r in (_rescued or {}).items():
+            if (_r.get("text") and _r.get("path")
+                    and not _is_table_or_column_symbol(_s, _tablas)):
+                expected[_s] = _r
+    return _ensure_feature_literal_block(
+        text_value, expected, cap_value, mandatory_heads=mandatory_heads,
+        ordered=ordered, fallback_entries=fallback_entries,
+        table_names=_tablas)
 
 
 def _filter_surface(block_value: str, focus_value: set[str]) -> str:
@@ -10902,7 +11075,10 @@ def _emitted_literal_bodies(text_value: str) -> dict[str, tuple[str, str]]:
         return out
     for unit in partido[2]:
         _m = _RE_BODY_UNIT.match(unit.lstrip("\n"))
-        if _m:
+        # P64 — a unit header with an empty fence is not a delivered body: it
+        # used to silence both the honest line and the retry by name.
+        _fence = re.search(r"```[^\n]*\n(.*?)\n```", unit, re.DOTALL)
+        if _m and _fence and _fence.group(1).strip():
             out.setdefault(_m.group(1), (_m.group(2), _m.group(3)))
     return out
 
@@ -10925,7 +11101,9 @@ def _literal_body_count(text_value: str) -> int:
     return n
 
 
-def _omitted_manifest_entries(text_value: str) -> list[tuple[str, str, str]]:
+def _omitted_manifest_entries(text_value: str,
+                              table_names: set[str] | None = None
+                              ) -> list[tuple[str, str, str]]:
     """Entries of the omission manifest, de-duplicated and in order.
 
     P59 — table/column names are never omissions: a `body of <tabla>` query
@@ -10934,13 +11112,48 @@ def _omitted_manifest_entries(text_value: str) -> list[tuple[str, str, str]]:
     _m = re.search(r"(?m)^_\*\*\d+ cuerpos omitidos", text_value)
     if not _m:
         return []
-    _tablas = _table_column_names_in_text(text_value)
+    _tablas = (_table_column_names_in_text(text_value)
+               | set(table_names or ()))
     out: list[tuple[str, str, str]] = []
     for _e in _RE_OMITTED_BODY.finditer(text_value[_m.start():]):
         _t = (_e.group(1), _e.group(2), _e.group(3))
         if _t not in out and not _is_table_or_column_symbol(_t[0], _tablas):
             out.append(_t)
     return out
+
+
+def _raw_manifest_entries(text_value: str) -> list[tuple[str, str, str]]:
+    """Every manifest entry as written, before the table/column filter."""
+    _m = re.search(r"(?m)^_\*\*\d+ cuerpos omitidos", text_value)
+    if not _m:
+        return []
+    out: list[tuple[str, str, str]] = []
+    for _e in _RE_OMITTED_BODY.finditer(text_value[_m.start():]):
+        _t = (_e.group(1), _e.group(2), _e.group(3))
+        if _t not in out:
+            out.append(_t)
+    return out
+
+
+def _drop_table_manifest_entries(text_value: str,
+                                 table_names: set[str] | None = None) -> str:
+    """P65 — removes table/column names from an already delivered manifest.
+
+    `_ensure_feature_literal_block` returned early whenever the block carried
+    one body, so a manifest written before the classifier ran kept offering
+    `body of football_xg` for names that only appear in DB_IMPACT
+    `tables=[...]`/`columns=[...]` rows. The block keeps its bodies; only the
+    impossible entries are dropped (and the count is re-rendered).
+    """
+    _raw = _raw_manifest_entries(text_value)
+    if not _raw:
+        return text_value
+    _tablas = (_table_column_names_in_text(text_value)
+               | set(table_names or ()))
+    if not any(_is_table_or_column_symbol(e[0], _tablas) for e in _raw):
+        return text_value
+    _kept = _omitted_manifest_entries(text_value, _tablas)
+    return _rebuild_omitted_manifest(text_value, _kept)
 
 
 def _render_omitted_manifest(entries: list[tuple[str, str, str]],
@@ -11028,8 +11241,10 @@ def _body_truth_states(text_value: str,
     for _s, _p, _l in _omitted_manifest_entries(text_value):
         states.setdefault(_s, ("omitted", _p, _l))
     _en_fences = _literal_fence_symbols(text_value)
+    _tablas = _table_column_names_in_text(text_value)
     for _s, _r in (expected or {}).items():
-        if _s in states or not isinstance(_r, dict):
+        if (_s in states or not isinstance(_r, dict)
+                or _is_table_or_column_symbol(_s, _tablas)):
             continue
         _p = str(_r.get("path") or "")
         _l = str(_r.get("line") or "")
@@ -11366,6 +11581,11 @@ _TABLE_SQL_STOP = frozenset({
     "left", "right", "inner", "outer", "cross", "lateral", "only",
     "this", "that", "cual", "donde", "como", "para", "with", "as", "on",
 })
+# P66 — PostgREST query parameters are not code symbols either. `on_conflict`
+# comes back backticked in `params={"on_conflict": ...}` and ended up in the
+# omission manifest as `body of on_conflict`, a query that can never return a
+# body (measured on VIGIA's backfill feature).
+_DB_API_PARAM_NAMES = frozenset({"on_conflict"})
 _TABLE_NAME_PATTERNS = (
     re.compile(r"\btable\s+'([A-Za-z_][\w.]*)'", re.IGNORECASE),
     re.compile(r'\btable\s+"([A-Za-z_][\w.]*)"', re.IGNORECASE),
@@ -11394,6 +11614,11 @@ _RE_COLUMN_DEF = re.compile(
     r"(?:uuid|text|varchar|character|integer|int|int4|int8|bigint|smallint|"
     r"boolean|bool|timestamp|timestamptz|date|time|jsonb|json|serial|"
     r"bigserial|numeric|decimal|real|double|float)\b",
+    re.IGNORECASE)
+# `ALTER TABLE x ADD COLUMN on_conflict text` — the column is not at the
+# start of the line, so the DDL definition pattern above misses it.
+_RE_ADD_COLUMN = re.compile(
+    r"\bADD\s+COLUMN(?:\s+IF\s+NOT\s+EXISTS)?\s+[`\"']?([A-Za-z_][\w]*)",
     re.IGNORECASE)
 
 
@@ -11435,6 +11660,8 @@ def _table_column_names_in_text(text_value: str) -> set[str]:
                 _add(name)
     for _m in _RE_COLUMN_DEF.finditer(text_value):
         _add(_m.group(1))
+    for _m in _RE_ADD_COLUMN.finditer(text_value):
+        _add(_m.group(1))
     return out
 
 
@@ -11447,7 +11674,67 @@ def _is_table_or_column_symbol(candidate: str,
     _base = _c.rsplit(".", 1)[-1]
     if table_names and (_c in table_names or _base in table_names):
         return True
-    return _base.lower() in _TABLE_SQL_STOP
+    return (_base.lower() in _TABLE_SQL_STOP
+            or _base.lower() in _DB_API_PARAM_NAMES)
+
+
+async def _db_impact_table_names(project: str | None,
+                                 candidates: list[str]) -> set[str]:
+    """P66 — DB_IMPACT `tables=[...]`/`columns=[...]` names for `candidates`.
+
+    The tables subquery can answer `NO_DATA` while the index still has
+    DB_IMPACT rows for the feature's files (measured on VIGIA's backfill),
+    so the answer text alone is not enough to classify `football_xg` or
+    `sofascore_event_id`: they arrive backticked in prose and were listed as
+    omitted bodies. One bounded query against the same branch resolves them.
+    """
+    if not project or not candidates:
+        return set()
+    _sanos = [c for c in dict.fromkeys(candidates)
+              if re.fullmatch(r"[A-Za-z_]\w{2,}", c)]
+    # Only snake_case words can be a column/table; a CamelCase symbol is a
+    # code name and does not need the round-trip.
+    _sanos = [c for c in _sanos if re.search(r"[a-z]_[a-z0-9]", c)]
+    if not _sanos:
+        return set()
+    _br = await _latest_branch(project)
+    if not _br:
+        return set()
+    loop = asyncio.get_running_loop()
+    table = _get_table()
+    _likes = " OR ".join(
+        f"text LIKE '%{c.replace(chr(39), '')}%'" for c in _sanos)
+    try:
+        def _fetch():
+            return (table.search()
+                    .where(f"project = '{project.replace(chr(39), '')}' AND "
+                           f"branch = '{_br.replace(chr(39), '')}' AND "
+                           f"type = 'db_impact' AND ({_likes})")
+                    .select(["text"]).limit(0).to_arrow().to_pylist())
+        rows = await loop.run_in_executor(None, _fetch)
+    except (OSError, AttributeError, ValueError, RuntimeError) as _e:
+        print(f"⚠️ [DB_IMPACT names] failed: {_e}")
+        return set()
+    return _table_column_names_in_text(
+        "\n".join((r.get("text") or "") for r in rows or []))
+
+
+def _literal_entries_without_tables(
+        entries: list[tuple[str, str, str]] | None,
+        text_value: str,
+        table_names: set[str] | None = None) -> list[tuple[str, str, str]]:
+    """P62 — no literal manifest ever lists a table/column as a body.
+
+    The answer text supplies the context (DDL, `DB_*` rows, `tables=[...]`)
+    and `table_names` adds what the branch's DB_IMPACT rows knew even when
+    the tables subquery answered `NO_DATA`; any entry whose symbol is one of
+    those names is dropped before the manifest is rendered, in both the
+    single and the feature path.
+    """
+    _tablas = (_table_column_names_in_text(text_value or "")
+               | set(table_names or ()))
+    return [e for e in (entries or []) if not _is_table_or_column_symbol(e[0],
+                                                                        _tablas)]
 
 
 def _table_source_label(text_value: str, position: int) -> str:
@@ -16904,6 +17191,16 @@ async def analyze_feature(feature_name: str,
                                         feature_symbols=set(_simb_clave),
                                         edit_paths=set(_focus_edit_paths)):
                 _r = _usados[_s]
+                # P64 — a state with `path:line` but no text is a location,
+                # not a body: rendering it emits an empty fence that then
+                # counts as delivered and blocks the retry by name. It goes
+                # to the manifest, which is what it really is.
+                if not (_r.get("text") or "").strip():
+                    _omitidos.append((_body_label(_s.split(" (")[0],
+                                                  _r.get("text") or ""),
+                                      _r.get("path", ""),
+                                      str(_r.get("line", ""))))
+                    continue
                 # One neighbor spends from the whole budget; the others from what
                 # remains after the reserve.
                 _tope_aqui = (_presupuesto_c if _r.get("_por_llamada")
@@ -16942,6 +17239,9 @@ async def analyze_feature(feature_name: str,
             # ask and do not give it. This rule makes the invariant checkable
             # in one pass —no `→ 📎 CUERPOS LITERALES` without its body
             # behind— and does not depend on how each run prioritizes.
+            # P62 — the single-literal path uses the same classifier: a
+            # table/column never becomes an omitted body nor a bogus query.
+            _omitidos = _literal_entries_without_tables(_omitidos, _text)
             _text = _degrade_omitted_pointers(_text, _omitidos)
             _cola = ""
             if _omitidos:
@@ -17056,16 +17356,38 @@ async def analyze_feature(feature_name: str,
             set(re.findall(r"`([A-Za-z_]\w{2,})`", _text)), set(),
             feature_symbols=set(_simb_clave),
             edit_paths=set(_focus_edit_paths)) if _usados else [])
+        # P66 — the DB_IMPACT names of this branch are resolved ONCE, before
+        # the refill: the tables subquery can answer NO_DATA while the index
+        # still classifies `football_xg`/`sofascore_event_id`, and a manifest
+        # must never advertise `body of <tabla>`.
+        _tablas_final = _table_column_names_in_text(_text)
+        if _project_hint:
+            _tablas_final |= await _db_impact_table_names(
+                _project_hint,
+                list(dict.fromkeys(list(_usados) + list(_simb_clave))))
+        # P64/P66 — the refill is the LAST word on the 📎 block. It used to
+        # run before the final byte cap, which then dropped the body again
+        # and left "no bodies" with 7 omissions (measured: VIGIA 39.130 B).
+        _text = await _refill_empty_literal_block(
+            _text, _usados, _project_hint, _TOPE_ANALYZE,
+            symbols=_simb_clave, hints=_hints,
+            mandatory_heads=_mandatory_feature_heads,
+            ordered=_ord_cuerpos,
+            fallback_entries=_feature_location_entries(
+                _text, _simb_clave, _hints),
+            query_text=feature_name, table_names=_tablas_final)
         _text = _ensure_feature_literal_block(
             _text, _usados, _TOPE_ANALYZE,
             mandatory_heads=_mandatory_feature_heads,
             ordered=_ord_cuerpos,
             fallback_entries=_feature_location_entries(
-                _text, _simb_clave, _hints))
-        if len(_text) > _TOPE_ANALYZE:
-            _text = _ajustar_analyze_a_tope(
-                _text, _TOPE_ANALYZE,
-                mandatory_heads=_mandatory_feature_heads)
+                _text, _simb_clave, _hints),
+            table_names=_tablas_final)
+        # Room for the reinstated body comes from optional prose/tables; the
+        # fence is never cut and the refill is never undone.
+        _text = _fit_preserving_literal_block(
+            _text, _TOPE_ANALYZE,
+            mandatory_heads=_mandatory_feature_heads)
         sections_rendered = [_text]
         # The header announces the bodies the answer really emits, never the
         # blocks an earlier stage hoped to emit.
@@ -17237,6 +17559,16 @@ async def analyze_feature(feature_name: str,
             ordered=_ord_cuerpos,
             fallback_entries=_feature_location_entries(
                 _final, _simb_clave, _hints))
+        # P64 — the same refill on the response the client receives: a block
+        # that reached this point empty is retried by name before it stands.
+        _final = await _refill_empty_literal_block(
+            _final, _usados, _project_hint, _guard_cap,
+            symbols=_simb_clave, hints=_hints,
+            mandatory_heads=_mandatory_feature_heads,
+            ordered=_ord_cuerpos,
+            fallback_entries=_feature_location_entries(
+                _final, _simb_clave, _hints),
+            query_text=feature_name)
         # P57 — the routes note is emitted by the final assembly itself, so
         # no earlier branch (with or without a routes section) can omit it.
         _final = _ensure_feature_routes_note(

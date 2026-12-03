@@ -70,9 +70,10 @@ Without any key the MCP and the CLI still start; `sync` stops at the beginning a
 `novus-rag init`.
 
 `novus-rag sync` is **progressive**: the structural index (AST, schema, business rules) is queryable
-in about a minute, while summaries, graph and conventions finish in the background and resume where
-they stopped if interrupted. Use `novus-rag sync --wait` to wait for the LLM phases, or `--force` to
-reindex from zero.
+in about a minute (READY), while embeddings, summaries, graph and conventions finish in the background
+(COMPLETE) and resume where they stopped if interrupted. Use `novus-rag sync --wait` to wait for the
+LLM phases, or `--force` to reindex from zero. Before indexing, `sync` recommends excluding noise
+directories (`backtest/`, `research/`…) and `novus-rag config --exclude <path>` applies it.
 
 **Reinstalling or updating is safe.** With an existing install, `install.sh` reuses the venv,
 updates dependencies and the CLI, and **does not touch** your configuration, keys or index (vector

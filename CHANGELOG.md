@@ -238,7 +238,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [11.9.205] — 2026-12-03
 
-- Deterministic evaluation suite (`bench/eval_rag.py`): 12 objective probes per project, no LLM
+- Deterministic evaluation suite (`eval_rag.py`): 12 objective probes per project, no LLM
   judge, baseline JSON. It refuses to score an index that is not COMPLETE, so READY rows cannot
   produce false results.
 - Answer assembly overhaul from the 30-probe evaluation: one truth per body, byte cap that reserves
@@ -250,6 +250,15 @@ All notable changes to this project are documented here. The format follows
   default, deterministic community chunks, graph off the critical path.
 - Preflight exclusions: `sync` recommends noise directories BEFORE indexing and
   `novus-rag config --exclude <path>` applies them idempotently (never automatic).
+
+## [11.9.206] — 2026-12-03
+
+- Literal bodies: an empty `📎 CUERPOS LITERALES` is refilled after the final byte cap (the refill
+  used to be undone by the last trim), backticked callables like `backfillRationales()` are rescued,
+  and table/column names from `DB_IMPACT` never leak into the omission manifest.
+- Docs: READY/COMPLETE milestones, semantic coverage, `--no-hints`, `--force`, and
+  `config --exclude/--remove` documented in README, COMMANDS, INSTALL, OPERATIONS and ARCHITECTURE
+  (EN/ES with parity).
 
 ## [1.0.0] — Planned
 

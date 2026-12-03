@@ -62,9 +62,9 @@ cd /path/to/your-project && novus-rag sync
 ```
 
 `sync` is progressive: the structural index (AST, schema, business rules) is queryable in about a
-minute; summaries, graph and conventions continue in the background and an interrupted run resumes
-where it stopped. `novus-rag status` shows the level per pillar and whether the background is still
-running.
+minute (READY); embeddings, summaries, graph and conventions continue in the background (COMPLETE)
+and an interrupted run resumes where it stopped. `novus-rag status` shows the milestone, the
+semantic coverage per project and whether the background is still running.
 
 ## Working across projects
 

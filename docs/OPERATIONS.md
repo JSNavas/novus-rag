@@ -60,8 +60,9 @@ cd ~/my-project && novus-rag sync     # on the branch you want to index (usually
 ```
 
 `sync` is **progressive**: the structural index (AST, schema, business rules) is queryable in about a
-minute; summaries, graph and conventions continue in the background and an interrupted run resumes
-where it stopped. `novus-rag sync --wait` waits for the LLM phases; `--force` reindexes from zero.
+minute (READY); embeddings, summaries, graph and conventions continue in the background (COMPLETE)
+and an interrupted run resumes where it stopped. `novus-rag sync --wait` waits for the LLM phases;
+`--force` reindexes from zero, and `--no-hints` silences the exclusion recommendations.
 
 From then on the hook recognizes the project.
 

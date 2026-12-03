@@ -16,8 +16,7 @@ import pytest
 # that this distribution does not ship.
 _SUITE = Path(__file__).resolve().parents[1] / "bench" / "eval_rag.py"
 if not _SUITE.is_file():
-    pytest.skip("evaluation suite not shipped in this distribution",
-                allow_module_level=True)
+    pytest.skip("evaluation suite not available", allow_module_level=True)
 
 import sys
 

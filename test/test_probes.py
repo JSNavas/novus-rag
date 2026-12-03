@@ -3,7 +3,18 @@ import asyncio
 
 import pytest
 
+import novus_config
 import novus_probes as P
+
+
+@pytest.fixture(autouse=True)
+def _spanish_output(monkeypatch):
+    """These assertions quote the tool's Spanish copy.
+
+    CI runs with output.language=en; forcing it here keeps the check about the
+    behaviour, not about the runner's configuration.
+    """
+    monkeypatch.setattr(novus_config, "output_language", lambda: "es")
 
 
 @pytest.fixture(autouse=True)

@@ -1037,7 +1037,14 @@ def _probe_gate_findings(raiz: str, proyecto: str, paths: list[str]) -> list[str
     for task in linked:
         title = str(task.get("title") or "")
         probe = _task_probe(probes, proyecto, title)
-        result = (probe or {}).get("last_result") or {}
+        if not probe:
+            # A legacy task without a probe must not block every commit that
+            # touches a shared path: closing it is already gated by
+            # update_subtask(done). Warn, do not block.
+            findings.append(f"- ⚠️ Tarea abierta sin sonda: '{title}' "
+                            "(define una con verify_task)")
+            continue
+        result = probe.get("last_result") or {}
         if result.get("passed") is True:
             continue
         findings.append(f"- ❌ Falta verify de la sonda '{title}' (última: {_probe_last_label(result)})")
@@ -1148,7 +1155,11 @@ def cmd_review(a) -> int:
                 return any(int(tramo.group(1)) <= c <= int(tramo.group(2)) for c in nuevas.get(m.group(1), set()))
             return int(m.group(2)) in nuevas.get(m.group(1), set())
         return True
-    bloquean = [h for h in hallazgos if h.startswith("- ❌") and update_in(h)] + sonda_pendiente
+    # The probe gate returns warnings (`⚠️`) and blockers (`❌`): only the
+    # latter may block a commit.
+    _sonda_bloquea = [h for h in sonda_pendiente if h.startswith("- ❌")]
+    _sonda_avisa = [h for h in sonda_pendiente if not h.startswith("- ❌")]
+    bloquean = [h for h in hallazgos if h.startswith("- ❌") and update_in(h)] + _sonda_bloquea
     info = [h for h in hallazgos if not h.startswith("- ❌") and update_in(h) and not h.startswith("- ✅")]
     fallos, previos = [], []
     for f, v in zip(ficheros, verif, strict=False):
@@ -1166,7 +1177,7 @@ def cmd_review(a) -> int:
     modo = str(cfg.valor("review", "mode", proyecto_dir=raiz) or "block").lower()
     out = [f"🧠 NOVUS RAG — revisión de {proyecto} ({len(ficheros)} fichero(s))"]
     out += [v.strip() for v in verif if "VERIFY_OK" not in v]
-    out += bloquean + info
+    out += bloquean + _sonda_avisa + info
     if not bloquean and not fallos:
         out.append("✅ OK: compilador y patrones del proyecto.")
     print(i18n.traducir("\n".join(out), lang))

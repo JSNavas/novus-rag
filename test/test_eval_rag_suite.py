@@ -6,7 +6,25 @@ touched here. The real suite is exercised by running bench/eval_rag.py itself.
 
 from __future__ import annotations
 
-from bench import eval_rag as E
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+# `bench/` is internal and is not copied to the public mirror. Importing it
+# unconditionally broke CI collection there; skip instead of failing a suite
+# that this distribution does not ship.
+_SUITE = Path(__file__).resolve().parents[1] / "bench" / "eval_rag.py"
+if not _SUITE.is_file():
+    pytest.skip("evaluation suite not shipped in this distribution",
+                allow_module_level=True)
+
+import sys
+
+_spec = importlib.util.spec_from_file_location("bench_eval_rag", _SUITE)
+E = importlib.util.module_from_spec(_spec)
+sys.modules["bench_eval_rag"] = E  # dataclasses resolves cls.__module__
+_spec.loader.exec_module(E)
 
 GOOD_FEATURE = """## 🕸️ ARCHITECTURE
 - `src/modules/credits/credits.controller.ts:21` — CreditsController

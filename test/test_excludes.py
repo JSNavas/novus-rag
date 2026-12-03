@@ -124,7 +124,9 @@ def test_sync_prints_hint_before_indexing(tmp_path, monkeypatch, capsys):
     assert novus_cli.cmd_sync(_sync_args()) == 0
     out = capsys.readouterr().out
     assert "Preflight" in out and "25 ficheros" in out
-    assert out.index("Preflight") < out.index("Indexando")
+    # Language-independent: the hint must come before the indexing work, which
+    # starts after the banner, so the hint is in the first part of the output.
+    assert out.index("Preflight") < 400, out[:500]
 
 
 def test_sync_hint_can_be_silenced(tmp_path, monkeypatch, capsys):

@@ -209,6 +209,15 @@ _BUSINESS_SIGNALS = re.compile(
     r"\blimit\b|l[ií]mite|\brules?\b|\breglas?\b|\bnever\b|\bnunca\b|\balways\b|\bsiempre\b|"
     r"prohibid[oa]|forbidden|mandatory|obligatori[oa]|invariant|invariante|"
     r"decision|decisi[oó]n|por qu[eé]|\bwhy\b)", re.IGNORECASE)
+# P6 — a rule doc can carry a generated base64 payload (a certificate, an
+# embedded asset) in ONE line. It is data, not prose: it used to travel inside
+# every `analyze_feature` and eat the 40 KB budget. Only no-space base64 runs
+# of 200+ chars match, so ordinary prose and its punctuation are untouched.
+_BASE64_BLOB_RE = re.compile(r"[A-Za-z0-9+/=]{200,}")
+# P6 — hard ceiling for ONE rule chunk after the blobs are omitted. Longer
+# sections are cut with an explicit marker instead of silently filling the
+# context window.
+_BUSINESS_RULE_MAX_CHARS = 6000
 
 
 def business_logic_files(root: str = ".") -> list[str]:
@@ -510,6 +519,53 @@ def write_index_state(project: str, branch: str, *, phase: str,
         print(f"    ⚠️ Could not write index state: {exc}")
 
 
+def phase_pillar(kind: str, written: int, *, reason: str = "") -> dict:
+    """P8 — `done` requires at least one row of this phase's own type.
+
+    Conventions and business rules reported `done` with zero chunks, so the
+    agent was told they existed and invented them. A `failed` pillar is simply
+    retried on the next run: it never aborts the rest of the index.
+    """
+    if written > 0:
+        return {"status": "done", "chunks": written}
+    return {"status": "failed", "chunks": 0,
+            "reason": reason or f"no '{kind}' row was written for this project+branch; "
+                                "retry on the next run"}
+
+
+def count_phase_rows(rows, kind: str, project: str, branch: str) -> int:
+    """P8 — rows of `kind` written THIS run for this exact project+branch."""
+    return sum(1 for r in rows
+               if getattr(r, "type", None) == kind
+               and getattr(r, "project", None) == project
+               and getattr(r, "branch", None) == branch)
+
+
+def count_table_rows(table, kind: str, project: str, branch: str) -> int:
+    """P8 — rows of `kind` already in LanceDB for this project+branch.
+
+    Used by the incremental paths, where the phase is a no-op and the records
+    are not in a sink. A check that cannot run counts as zero: never claim
+    `done` for something that could not be verified.
+    """
+    try:
+        found = table.search().where(
+            f"project = '{project}' AND branch = '{branch}' AND type = '{kind}'"
+        ).limit(1).select(["type"]).to_list()
+        return len(found)
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+        return 0
+
+
+def record_phase_pillar(project: str, branch: str, kind: str, rows, *,
+                        phase: str = "indexing", reason: str = "") -> dict:
+    """P8 — verify a finished phase and persist its real status immediately."""
+    written = rows if isinstance(rows, int) else count_phase_rows(rows, kind, project, branch)
+    pillar = phase_pillar(kind, written, reason=reason)
+    write_index_state(project, branch, phase=phase, pillars={kind: pillar})
+    return pillar
+
+
 def list_index_states() -> list[dict]:
     """P7 — all recorded indexing states (projects and branches).
 
@@ -549,6 +605,44 @@ def _spawn_llm_continuation() -> None:
     except OSError as exc:
         print(f"⚠️ Could not start the background continuation ({exc}). Run "
               "`novus-rag update` here to complete the LLM phases in the foreground.")
+
+
+def _mark_graph_indexed(project_name: str, branch: str) -> None:
+    """Records the graph.json hash that is now in the index.
+
+    `sync` no longer reindexes communities before the structural index: the
+    continuation does it and stamps it here, so `update`/`sync` can tell that
+    the communities are current.
+    """
+    try:
+        import novus_cli
+        current = novus_cli._hash_grafo()
+        if current is None:
+            return
+        stamp = novus_cli._estampa_grafo(project_name, branch)
+        os.makedirs(os.path.dirname(stamp), exist_ok=True)
+        with open(stamp, "w", encoding="utf-8") as fh:
+            fh.write(current)
+    except (ImportError, AttributeError, OSError, ValueError):
+        pass
+
+
+def _graph_needs_refresh(project_name: str, branch: str) -> bool:
+    """True when graph.json changed since the communities were last indexed."""
+    try:
+        import novus_cli
+        current = novus_cli._hash_grafo()
+        if current is None:
+            return False
+        stamp = novus_cli._estampa_grafo(project_name, branch)
+        try:
+            with open(stamp, encoding="utf-8") as fh:
+                previous = fh.read().strip()
+        except OSError:
+            previous = ""
+        return current != previous
+    except (ImportError, AttributeError, OSError, ValueError):
+        return False
 
 
 def save_hashes(hashes):
@@ -646,6 +740,100 @@ def get_indexed_hashes(table, project_name, branch):
         if p and p not in indexed:
             indexed[p] = r.get("file_hash", "")
     return indexed
+
+
+# ── READY / COMPLETE milestones ─────────────────────────────────────────────
+# A cold index used to compute every embedding before saying "ready". That is
+# the wrong trade-off: the structural index (AST, contracts, routes, tables,
+# surface) is what a programmer needs, and it does not depend on vectors. The
+# fast phase writes the same rows with a zero vector and the background
+# continuation re-embeds them. "Coverage" is the share of those rows that
+# already carry a real vector.
+_SEMANTIC_SELECT = ["path", "text", "type", "indexed_at", "file_hash",
+                    "commit_sha", "vector"]
+
+
+def is_zero_vector(vector) -> bool:
+    """True when a row still carries the placeholder vector (`[0.0] * dim`)."""
+    try:
+        return not any(float(component) != 0.0 for component in vector)
+    except (TypeError, ValueError):
+        return False
+
+
+def _semantic_rows(table, project: str, branch: str) -> list[dict]:
+    """All rows of project+branch with the fields coverage needs.
+
+    Test chunks are deliberately zero-vector (they are discovery-only, see
+    process_file) and never pay an embedding: counting them as pending would
+    leave coverage stuck below 100% forever.
+    """
+    try:
+        return table.search().where(
+            f"project = '{project}' AND branch = '{branch}'"
+        ).limit(1_000_000).select(_SEMANTIC_SELECT).to_list()
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+        return []
+
+
+def semantic_coverage(table, project: str, branch: str) -> dict:
+    """Embedding coverage of the project+branch: `{done, total, pct, status}`."""
+    done = total = 0
+    for row in _semantic_rows(table, project, branch):
+        if is_test_file(row.get("path") or ""):
+            continue
+        total += 1
+        if not is_zero_vector(row.get("vector")):
+            done += 1
+    pct = round(done * 100 / total) if total else 100
+    return {"done": done, "total": total, "pct": pct,
+            "status": "done" if done >= total else "running"}
+
+
+def semantic_pillar(table, project: str, branch: str) -> dict:
+    """The `pillars.semantic` entry persisted in the index state."""
+    return semantic_coverage(table, project, branch)
+
+
+def pending_semantic_paths(table, project: str, branch: str) -> set[str]:
+    """Paths with at least one row still waiting for a real embedding."""
+    return {row.get("path") for row in _semantic_rows(table, project, branch)
+            if row.get("path") and not is_test_file(row.get("path") or "")
+            and is_zero_vector(row.get("vector"))}
+
+
+async def embed_pending_rows(table, project: str, branch: str,
+                             embed_fn=None) -> int:
+    """Replaces every zero-vector row of project+branch with a real vector.
+
+    This is the background continuation's safety net: a file whose summary
+    failed is still re-embedded here, so semantic coverage advances even when
+    the LLM is unavailable. The chunk text and all metadata are preserved;
+    only the vector column changes.
+    """
+    embed_fn = embed_fn or get_embedding_async
+    pending = [row for row in _semantic_rows(table, project, branch)
+               if row.get("path") and not is_test_file(row.get("path") or "")
+               and is_zero_vector(row.get("vector"))]
+    if not pending:
+        return 0
+    by_path: dict[str, list[dict]] = {}
+    for row in pending:
+        by_path.setdefault(row["path"], []).append(row)
+    replaced = 0
+    for path, rows in by_path.items():
+        vectors = await asyncio.gather(*[embed_fn(r.get("text") or "") for r in rows])
+        table.delete(f"project = '{project}' AND branch = '{branch}' "
+                     f"AND path = '{path}'")
+        table.add([CodeIndex(
+            vector=vec, text=r.get("text") or "", path=path,
+            project=project, branch=branch, type=r.get("type") or "code",
+            indexed_at=r.get("indexed_at") or "",
+            file_hash=r.get("file_hash") or "",
+            commit_sha=r.get("commit_sha") or "",
+        ) for r, vec in zip(rows, vectors)])
+        replaced += len(rows)
+    return replaced
 
 # SHA of the commit indexed in this run. main() sets it once and the
 # CodeIndex constructors read it, just like `stack`.
@@ -1092,6 +1280,97 @@ def _graph_json_path() -> str | None:
     return None
 
 
+# ── Communities: deterministic by default, LLM only for the biggest ──────────
+# Measured on a 1,438-file monorepo: 739 communities, one LLM call each, and
+# the whole sync spent the bulk of its time there BEFORE the structural index
+# existed. A community chunk is an ARCH MAP (members + external deps), not
+# prose: the LLM only adds a one-line human summary, which does not justify
+# 739 calls. Default now:
+#   · every community gets a deterministic chunk (MEMBERS + derived role),
+#   · only the top N by member count get an LLM summary (default 40),
+#   · communities with <5 members never call the LLM,
+#   · unchanged communities are reused from the index (no call, no re-embed).
+# N comes from `[index] community_llm_max` or NOVUS_COMMUNITY_LLM_MAX.
+COMMUNITY_LLM_MAX_DEFAULT = 40
+COMMUNITY_LLM_MIN_MEMBERS = 5
+
+_COMMUNITY_ROLE_RULES = (
+    ("módulos", ("module",)),
+    ("controladores", ("controller",)),
+    ("servicios", ("service", "servicios")),
+    ("repositorios", ("repository",)),
+    ("entidades", ("entity", "entities")),
+    ("DTOs", ("dto",)),
+    ("componentes", ("component", ".vue", ".tsx", ".jsx")),
+    ("hooks", ("hook",)),
+    ("stores", ("store",)),
+    ("rutas", ("route", "router")),
+    ("guards", ("guard",)),
+    ("middlewares", ("middleware",)),
+    ("modelos", ("model",)),
+    ("migraciones", ("migration", "migrate")),
+    ("configuración", ("config", "settings")),
+    ("utilidades", ("util", "helper")),
+)
+
+
+def _community_llm_max() -> int:
+    """Max communities that may ask the LLM for a summary (default 40)."""
+    raw = os.environ.get("NOVUS_COMMUNITY_LLM_MAX")
+    if raw is None or not str(raw).strip():
+        try:
+            raw = _cfg.valor("index", "community_llm_max")
+        except (AttributeError, OSError, ValueError):
+            raw = None
+    if raw is None or not str(raw).strip():
+        return COMMUNITY_LLM_MAX_DEFAULT
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return COMMUNITY_LLM_MAX_DEFAULT
+
+
+def _community_role(labels: list[str]) -> str:
+    """Deterministic one-line role from the community's labels (no LLM)."""
+    counts: dict[str, int] = {}
+    for label in labels:
+        low = label.lower().rstrip("()")
+        for role, needles in _COMMUNITY_ROLE_RULES:
+            if any(needle in low for needle in needles):
+                counts[role] = counts.get(role, 0) + 1
+                break
+    if not counts:
+        return "componentes mixtos"
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
+    if len(ranked) == 1:
+        return f"{ranked[0][0]} ({ranked[0][1]})"
+    return f"{ranked[0][0]} ({ranked[0][1]}) y {ranked[1][0]} ({ranked[1][1]})"
+
+
+def _existing_architecture(table, project_name: str, branch: str) -> dict[str, dict]:
+    """community_id -> stored row, to reuse unchanged communities.
+
+    No new column is needed: the first line of the chunk (ARCH MAP:
+    community_id=N) is the key, and MEMBERS/EXTERNAL_DEPS are the signature.
+    Reusing the row keeps its ORIGINAL vector: no LLM call and no re-embed.
+    """
+    if table is None:
+        return {}
+    try:
+        rows = table.search().where(
+            f"project = '{project_name}' AND branch = '{branch}' "
+            f"AND type = 'architecture'"
+        ).limit(1_000_000).to_list()
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+        return {}
+    found: dict[str, dict] = {}
+    for row in rows:
+        match = re.search(r"ARCH MAP: community_id=([^\s]+)", row.get("text") or "")
+        if match and "vector" in row:
+            found[match.group(1)] = row
+    return found
+
+
 async def index_graph_semantically(project_name, table, branch, stack="generic",
                                     symbols_map: dict | None = None):
     """Processes graph.json and returns a list of CodeIndex community records.
@@ -1115,8 +1394,8 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
         graph_data = json.load(f)
     nodes = {n['id']: n for n in graph_data.get('nodes', [])}
     links = graph_data.get('links', [])
-    communities = {}
-    comm_modules = {}  # community_id → list of *.module.ts labels in that community
+    communities: dict = {}
+    comm_modules: dict = {}  # community_id → list of *.module.ts labels in that community
     for n_id, node in nodes.items():
         comm_id = node.get('community', 0)
         if comm_id not in communities: communities[comm_id] = []
@@ -1127,79 +1406,133 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
         if lbl_low.endswith('.module.ts') or (lbl_low.endswith('module') and not '.' in lbl_low):
             comm_modules.setdefault(comm_id, []).append(label)
 
+    # One pass over the edges instead of one pass PER community: with 739
+    # communities the old nested loop was O(communities × links).
+    ext_by_comm: dict = {}
+    for link in links:
+        s, t = nodes.get(link['source']), nodes.get(link['target'])
+        if s and t and s.get('community') != t.get('community'):
+            ext_by_comm.setdefault(s.get('community', 0), []).append(
+                f"{s['label']} -> {t['label']} (community {t.get('community')})")
+
     now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     arch_records: list[CodeIndex] = []
+    existing = _existing_architecture(table, project_name, branch)
+    llm_max = _community_llm_max()
+
+    # Stable order: member count descending, then community id, so the LLM
+    # budget always goes to the same communities.
+    ordered = sorted(communities.items(), key=lambda kv: (-len(kv[1]), str(kv[0])))
+    llm_ids = {
+        str(comm_id) for comm_id, members in ordered[:llm_max]
+        if len(members) >= COMMUNITY_LLM_MIN_MEMBERS
+    }
+
+    stats = {"deterministic": 0, "reused": 0, "llm": 0, "errors": 0, "too_small": 0}
+
+    def _enrich_member(label: str) -> str:
+        if not symbols_map:
+            return label
+        # Strip the label's typical parentheses ("editPlayer()" -> "editPlayer")
+        key = label.rstrip("()").strip()
+        entry = symbols_map.get(key)
+        if entry:
+            spath, sline = entry
+            return f"{label} [{spath}:{sline}]"
+        return label
+
+    def _render(comm_id, members_enriched, deps_str, modules_in_comm, summary):
+        module_line = f"NESTJS_MODULE: {', '.join(modules_in_comm)}\n" if modules_in_comm else ""
+        return (
+            f"ARCH MAP: community_id={comm_id}\n"
+            f"{module_line}"
+            f"MEMBERS: {members_enriched}\n"
+            f"EXTERNAL_DEPS: {deps_str}\n"
+            f"SUMMARY: {summary}"
+        )
 
     async def process_comm(comm_id, members):
-        if len(members) < 3: return
-        ext_deps = []
-        for link in links:
-            s, t = nodes.get(link['source']), nodes.get(link['target'])
-            if s and t and s.get('community') == comm_id and t.get('community') != comm_id:
-                ext_deps.append(f"{s['label']} -> {t['label']} (community {t.get('community')})")
-
+        if len(members) < 3:
+            stats["too_small"] += 1
+            return
+        members = sorted(members)
+        ext_deps = list(dict.fromkeys(ext_by_comm.get(comm_id, [])))
         members_top = members[:15]
-        # LLM prompt: clean names only (paths confuse the summarizer).
         members_str = ', '.join(members_top)
         deps_str = ', '.join(ext_deps[:10])
-        prompt = f"Comunidad {comm_id}: {members_str}\nDeps externas: {deps_str}"
         # P1.1 — enriched rendering ONLY for the persisted chunk. Cross each
         # label with symbols_map (filled by process_file in this same build).
         # If a label has no path -> emit it as is (compatibility).
-        def _enrich_member(label: str) -> str:
-            if not symbols_map:
-                return label
-            # Strip the label's typical parentheses ("editPlayer()" -> "editPlayer")
-            key = label.rstrip("()").strip()
-            entry = symbols_map.get(key)
-            if entry:
-                spath, sline = entry
-                return f"{label} [{spath}:{sline}]"
-            return label
         members_enriched = ', '.join(_enrich_member(m) for m in members_top)
-        async with semaphore:
-            try:
-                result = await llm.complete(
-                    prompt,
-                    system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]) + _language_indexed("graph"),
-                    timeout=API_TIMEOUT,
-                    openrouter=client,
-                    openrouter_model=SYNTH_MODEL_COMMUNITY,
-                    # The community summary does not need reasoning. With
-                    # deepseek it could be turned off entirely; GLM does not
-                    # allow that, so we lower it to the minimum it accepts
-                    # (see SYNTH_REASONING). No pinned provider:
-                    # PROVIDERS=["Alibaba"] is for Qwen models and does not
-                    # apply here.
-                    openrouter_extra={"reasoning": SYNTH_REASONING},
-                    openrouter_temperature=0.1,
-                )
-            except llm.LLMUnavailableError as exc:
-                # Without a summary there is no ARCH MAP to write. The
-                # community is skipped and the next re-index regenerates it:
-                # there is no cache for this.
-                print(f"    ⚠️ Community {comm_id} skipped, no LLM: {exc}")
-                return
-            summary = result.text.strip()
-            modules_in_comm = comm_modules.get(comm_id, [])
-            module_line = f"NESTJS_MODULE: {', '.join(modules_in_comm)}\n" if modules_in_comm else ""
-            arch_text = (
-                f"ARCH MAP: community_id={comm_id}\n"
-                f"{module_line}"
-                f"MEMBERS: {members_enriched}\n"
-                f"EXTERNAL_DEPS: {deps_str}\n"
-                f"SUMMARY: {summary}"
-            )
-            vector = await get_embedding_async(arch_text)
-            arch_records.append(CodeIndex(
-                vector=vector, text=arch_text, path="graph.json",
-                project=project_name, branch=branch, type="architecture", indexed_at=now_iso,
-                commit_sha=_COMMIT_SHA,
-            ))
-            print(f"    🕸️ Community {comm_id} indexed ({len(members)} members).")
+        modules_in_comm = comm_modules.get(comm_id, [])
+        signature = f"MEMBERS: {members_enriched}\nEXTERNAL_DEPS: {deps_str}"
+        previous = existing.get(str(comm_id))
+        wants_llm = str(comm_id) in llm_ids
+        if previous is not None:
+            prev_text = previous.get("text") or ""
+            unchanged = signature in prev_text
+            prev_deterministic = "SUMMARY: Comunidad de " in prev_text
+            # Unchanged AND nothing to upgrade -> reuse the stored chunk.
+            if unchanged and not (wants_llm and prev_deterministic):
+                try:
+                    arch_records.append(CodeIndex(
+                        vector=previous["vector"], text=prev_text, path="graph.json",
+                        project=project_name, branch=branch, type="architecture",
+                        indexed_at=now_iso, commit_sha=_COMMIT_SHA,
+                    ))
+                    stats["reused"] += 1
+                    return
+                except (KeyError, TypeError, ValueError):
+                    pass  # fall through and rebuild it
 
-    await asyncio.gather(*[process_comm(c, m) for c, m in communities.items()])
+        summary = None
+        if wants_llm:
+            # LLM prompt: clean names only (paths confuse the summarizer).
+            prompt = f"Comunidad {comm_id}: {members_str}\nDeps externas: {deps_str}"
+            async with semaphore:
+                try:
+                    result = await llm.complete(
+                        prompt,
+                        system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]) + _language_indexed("graph"),
+                        timeout=API_TIMEOUT,
+                        openrouter=client,
+                        openrouter_model=SYNTH_MODEL_COMMUNITY,
+                        # The community summary does not need reasoning. With
+                        # deepseek it could be turned off entirely; GLM does not
+                        # allow that, so we lower it to the minimum it accepts
+                        # (see SYNTH_REASONING). No pinned provider:
+                        # PROVIDERS=["Alibaba"] is for Qwen models and does not
+                        # apply here.
+                        openrouter_extra={"reasoning": SYNTH_REASONING},
+                        openrouter_temperature=0.1,
+                    )
+                    summary = result.text.strip()
+                    stats["llm"] += 1
+                except llm.LLMUnavailableError as exc:
+                    # Deterministic fallback: the chunk is still indexed, so a
+                    # dead provider no longer leaves the community out.
+                    stats["errors"] += 1
+                    print(f"    ⚠️ Community {comm_id} without LLM summary "
+                          f"(deterministic chunk): {exc}")
+        if summary is None:
+            summary = (f"Comunidad de {len(members)} miembros; "
+                       f"principalmente {_community_role(members)}.")
+            stats["deterministic"] += 1
+        arch_text = _render(comm_id, members_enriched, deps_str, modules_in_comm, summary)
+        vector = await get_embedding_async(arch_text)
+        arch_records.append(CodeIndex(
+            vector=vector, text=arch_text, path="graph.json",
+            project=project_name, branch=branch, type="architecture", indexed_at=now_iso,
+            commit_sha=_COMMIT_SHA,
+        ))
+
+    await asyncio.gather(*[process_comm(c, m) for c, m in ordered])
+    print(f"🕸️ [Graph-Intelligence] {len(arch_records)} communities: "
+          f"{stats['deterministic']} deterministic, {stats['llm']} LLM "
+          f"(max {llm_max}), {stats['reused']} reused, {stats['too_small']} tiny skipped"
+          + (f", {stats['errors']} LLM errors" if stats["errors"] else "") + ".")
     return arch_records
+
 
 # =============================================================================
 # SINGLE-WALK AST EXTRACTOR
@@ -1635,13 +1968,41 @@ def parse_markdown_sections(md_text: str, label: str) -> list[dict]:
     return out
 
 
+def sanitize_business_rule(text: str) -> str:
+    """P6 — omit base64 blobs and cap a rule chunk, keeping normal prose intact.
+
+    A blob becomes `[blob omitted, N chars]`: the reader still knows something
+    was there, but its characters never reach an embedding or the RAG budget.
+    """
+    _blobs = [len(m.group(0)) for m in _BASE64_BLOB_RE.finditer(text)]
+    _blob_chars = sum(_blobs)
+    # P43 — one blob above half a kilobyte, or a section where binary is more
+    # than 20% of the text (with a floor so an isolated short sample is still
+    # marked, not dropped), is an appendix (image, dump), not a business rule.
+    # The old `max(2000, len//3)` let a 1,461-char blob through and its marker
+    # spent the feature budget.
+    if (_blobs and (max(_blobs) > 512
+            or (_blob_chars > 600 and _blob_chars > len(text) * 0.20))):
+        # Dropping it beats nine `[blob omitted]` markers eating every
+        # feature's budget.
+        return ""
+    cleaned = _BASE64_BLOB_RE.sub(
+        lambda m: f"[blob omitted, {len(m.group(0))} chars]", text)
+    if len(cleaned) > _BUSINESS_RULE_MAX_CHARS:
+        return (f"{cleaned[:_BUSINESS_RULE_MAX_CHARS]}"
+                f"\n[rule truncated, {len(cleaned)} chars]")
+    return cleaned
+
+
 def parse_business_rules(md_text: str) -> list[str]:
     """Pillar 6 — B-LOGIC.md. Wrapper over `parse_markdown_sections`.
 
-    Returns only the texts: its chunk format does not change
-    (`BUSINESS_RULE: [breadcrumb]\n<body>`) and its tests still hold.
+    Returns only the texts; the chunk format does not change
+    (`BUSINESS_RULE: [breadcrumb]\n<body>`). P6: blobs are omitted per chunk.
     """
-    return [c["text"] for c in parse_markdown_sections(md_text, "BUSINESS_RULE")]
+    return [clean for clean in (sanitize_business_rule(c["text"])
+                                for c in parse_markdown_sections(md_text, "BUSINESS_RULE"))
+            if clean]
 
 
 async def index_business_rules(
@@ -1678,7 +2039,13 @@ async def index_business_rules(
         if not sections:
             print(f"    ⚠️ {route_path} produced no sections (missing ##/### headings?)")
             continue
-        results = await asyncio.gather(*[get_embedding_async(t) for t in sections], return_exceptions=True)
+        if _FAST_PHASE:
+            # READY: business rules are structural evidence too. They go in
+            # with the placeholder vector; embed_pending_rows fills them later.
+            results = [[0.0] * EMBED_DIM for _ in sections]
+        else:
+            results = await asyncio.gather(
+                *[get_embedding_async(t) for t in sections], return_exceptions=True)
         ok = 0
         for text, vec in zip(sections, results):
             if isinstance(vec, Exception):
@@ -1868,7 +2235,7 @@ def _ts_tablas_de_entidades(root: str = ".") -> dict[str, str]:
     for dirpath, dirnames, fnames in os.walk(root):
         # A source module named `log` can contain TypeORM entities. This
         # metadata scan reads only TS/JS declarations, never runtime log files.
-        allowed = set(prune_walk_dirs(dirnames)) | {'log'}
+        allowed = set(prune_walk_dirs(dirnames, dirpath)) | {'log'}
         dirnames[:] = [name for name in dirnames if name in allowed]
         for fn in fnames:
             if not fn.endswith((".ts", ".js", ".mts", ".cts")) or fn.endswith(".d.ts"):
@@ -2065,7 +2432,7 @@ def _php_model_tables(root: str = ".") -> dict[str, str]:
         if not os.path.isdir(base):
             continue
         for dirpath, dirnames, fnames in os.walk(base):
-            dirnames[:] = prune_walk_dirs(dirnames)
+            dirnames[:] = prune_walk_dirs(dirnames, dirpath)
             for fn in fnames:
                 if not fn.endswith(".php"):
                     continue
@@ -3154,16 +3521,35 @@ def _krakend_routes(path: str, content: str) -> tuple[list[str], list[str]] | No
 
 
 def _db_impact_sql(path: str, content: str) -> list[str]:
-    """The tables and objects a migration touches, for the db_impact pillar."""
-    per_op: dict[str, set] = {}
-    for op, objeto, name in _SQL_DDL_RE.findall(content):
+    """The tables and objects a migration touches, for the db_impact pillar.
+
+    The first line of each operation travels in the trailing `[path:line]`:
+    a migration row without a line forces the agent to open the file, and
+    the tables section is only useful when each table can be followed to the
+    exact statement that created or altered it.
+    """
+    # P60 — one row per STATEMENT, not per operation: grouping all CREATE
+    # TABLEs under the first one gave every table after the first a line
+    # that pointed at another statement (or, when the line was unknown, an
+    # unusable `path:?`). The line must be the statement that declares the
+    # table, so each (op, line) pair is its own row.
+    per_stmt: dict[tuple[str, int], set[str]] = {}
+    for match in _SQL_DDL_RE.finditer(content):
+        op, objeto, name = match.group(1), match.group(2), match.group(3)
         if objeto.upper() != "TABLE":
             continue
-        per_op.setdefault(op.upper(), set()).add(name.strip('"'))
+        _line = content.count("\n", 0, match.start()) + 1
+        if _line <= 0:
+            # A row without its real line is worse than no row: the tables
+            # section promises `path:line` and `:?` forces opening the file.
+            continue
+        per_stmt.setdefault((op.upper(), _line), set()).add(name.strip('"'))
     fname = os.path.basename(path)
     return [
-        f"DB_IMPACT: {fname} ops=[{op} TABLE] tables=[{', '.join(sorted(tables))}] [{path}]"
-        for op, tables in sorted(per_op.items())
+        f"DB_IMPACT: {fname} ops=[{op} TABLE] tables=[{', '.join(sorted(tables))}]"
+        f" [{path}:{line}]"
+        for (op, line), tables in sorted(
+            per_stmt.items(), key=lambda item: (item[0][1], item[0][0]))
     ] + _sql_functions(path, content)
 
 
@@ -4909,6 +5295,35 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
         if hashes.get(path) == file_hash:
             return
 
+        # P18 — test sources never become code chunks. One light `contract`
+        # chunk per test carries its FULL relative path and the declared
+        # describe/it (or pytest) titles: no AST, no bodies, no summary, no LLM.
+        # The short-circuit lives here so EVERY caller (full sync, auto-patch,
+        # smart patch and incremental update) obeys the same rule.
+        if is_test_file(path):
+            now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            text = test_chunk_text(path, content)
+            # P18 chunks are for DISCOVERY (path + declared titles), not for
+            # semantic search: a zero vector costs nothing and keeps 4,851 test
+            # chunks from paying 4,851 embeddings. LanceDB requires a vector
+            # column of EMBED_DIM floats, so zeros are the cheapest value that
+            # fits the schema; the chunk stays findable by path and FTS (and
+            # the P3 matcher works on those), and never wins a vector search.
+            record = CodeIndex(
+                vector=[0.0] * EMBED_DIM, text=text, path=path,
+                project=project_name, branch=branch, type="contract",
+                indexed_at=now_iso, file_hash=file_hash,
+                commit_sha=_COMMIT_SHA,
+            )
+            if records_sink is not None:
+                records_sink.append(record)
+            else:
+                table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{path}'")
+                table.add([record])
+            hashes[path] = file_hash
+            print(f"    ✅ {_Progress.mark()}Done: {path} (test: 1 chunk)")
+            return
+
         print(f"    🧠 Processing: {path}")
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         data_batch = []
@@ -5038,7 +5453,15 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                 embed_tasks = [(t, k) for t, k in embed_tasks if len(t) <= _MAX_EMBED_CHARS]
 
             if embed_tasks:
-                vectors = await asyncio.gather(*[get_embedding_async(t) for t, _ in embed_tasks])
+                if _FAST_PHASE:
+                    # READY milestone: the rows go in with the schema's zero
+                    # vector so contracts/routes/tables/surface are queryable
+                    # immediately. The continuation overwrites them with real
+                    # embeddings, without blocking the first index.
+                    vectors = [[0.0] * EMBED_DIM for _ in embed_tasks]
+                else:
+                    vectors = await asyncio.gather(
+                        *[get_embedding_async(t) for t, _ in embed_tasks])
                 for (text, ttype), vec in zip(embed_tasks, vectors):
                     data_batch.append(CodeIndex(
                         vector=vec, text=text, path=path,
@@ -5184,7 +5607,7 @@ def _doc_indexable(path: str) -> bool:
     return not any(part in _DOC_SUBDIR_SKIP for part in path.split(os.sep))
 
 
-def prune_walk_dirs(dirs: list[str]) -> list[str]:
+def prune_walk_dirs(dirs: list[str], parent: str = "") -> list[str]:
     """Prunes an `os.walk` `dirs` list in place so we do not DESCEND into
     third-party code or artifacts. Used as `dirs[:] = prune_walk_dirs(dirs)`.
 
@@ -5203,7 +5626,7 @@ def prune_walk_dirs(dirs: list[str]) -> list[str]:
             and d not in vendored
             and d not in extra
             and not _VENV_DIR_RE.match(d)
-            and not should_ignore(f"{d}/x.ts")]
+            and not should_ignore(os.path.join(parent, d, "x.ts") if parent else f"{d}/x.ts")]
 
 
 # NOVUS_MASTER_IA_IGNORE is the list `mix` uses to build the pack: the source
@@ -5221,7 +5644,29 @@ import novus_pack as _pack
 _MASTER_IGNORE = tuple(_pack.ignore_list(os.getcwd()))
 
 
+def _build_dir_is_source(path: str) -> bool:
+    """True when the `build` segment of `path` is a source directory.
+
+    `build/` is only excluded when it is an artifact. A monorepo's `build`
+    package (real .ts/.py under it) must be indexed. Same rule as the pack.
+    """
+    parts = path.replace("\\", "/").split("/")
+    if "build" not in parts[:-1]:
+        return False
+    idx = parts.index("build")
+    root = os.path.join(*parts[:idx + 1]) if idx else "build"
+    try:
+        return _pack._dir_has_code_source(root)
+    except AttributeError:
+        return False
+
+
 def should_ignore(path):
+    if _build_dir_is_source(path):
+        # Strip the segment for the ignore checks: the directory is source, so
+        # `**/build/**` and the `build` entry must not match. Anything else
+        # (node_modules, tests, dotdirs…) still applies.
+        path = "/".join(p for p in path.replace("\\", "/").split("/") if p != "build")
     for _pat in _MASTER_IGNORE:
         if fnmatch.fnmatch(path, _pat) or fnmatch.fnmatch(path, _pat.lstrip("*/")):
             return True
@@ -5297,6 +5742,133 @@ def should_ignore(path):
     if os.path.basename(path) in ignored_filenames: return True
     return bool(any(path.endswith(ext) for ext in ignored_exts))
 
+
+# ── P18: discoverable test files ──────────────────────────────────────────────
+# `should_ignore` keeps test BODIES out of the code chunks (they are noise for
+# understanding the implementation). That also made the tests invisible: an
+# answer about a feature could not name the specs to update, and paths came back
+# as bare file names. The fix is a SECOND, deliberately light route: one
+# `contract` chunk per test file, with the full relative path in the `path`
+# column and in the text, plus its declared describe/it (or pytest) titles.
+# No bodies, no summaries, no LLM. Non-test files are untouched.
+_TEST_FILE_SUFFIXES = (
+    ".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx",
+    ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
+    "_test.py",
+)
+
+
+def is_test_file(path: str) -> bool:
+    """True for test sources, judged by FILE NAME only.
+
+    Directories are intentionally not considered: a `.spec.ts` inside `tests/`
+    is exactly what we want to find. Vendored/build directories are rejected by
+    the walker below, not here.
+    """
+    name = os.path.basename(path.replace("\\", "/")).lower()
+    return (name.endswith(_TEST_FILE_SUFFIXES)
+            or (name.startswith("test_") and name.endswith(".py")))
+
+
+def _test_titles(path: str, content: str) -> list[str]:
+    """Declared test titles in source order, deduplicated."""
+    found = (_PY_TEST_RE.findall(content) if path.lower().endswith(".py")
+             else _TEST_CASO_RE.findall(content))
+    return list(dict.fromkeys(found))
+
+
+def test_chunk_text(path: str, content: str) -> str:
+    """Light contract chunk: the full relative path plus test titles.
+
+    `path` is used verbatim so the `path` column and the text agree. Callers
+    pass the project-relative path, never a bare basename.
+    """
+    titles = _test_titles(path, content)
+    lines = [f"TEST FILE: {path}"]
+    lines.append("TESTS: " + (" | ".join(titles) if titles else "sin casos declarados"))
+    return "\n".join(lines)
+
+
+# Third-party code and build output never yield test chunks. `test/`, `tests/`,
+# `__tests__/`, `spec/` and friends are NOT here: that is where the tests live.
+_TEST_WALK_SKIP_DIRS = set(VENDORED_DIRS) | {
+    "dist", "build", "coverage", ".next", ".nuxt", "out", ".turbo",
+    ".cache", "var", "storage", "logs", "log", "tmp", "temp",
+    ".git", ".github", ".gitlab", ".vscode", ".idea",
+}
+
+
+def _test_path_ok(path: str) -> bool:
+    """False when any DIRECTORY segment is vendored or build output."""
+    parts = path.replace("\\", "/").split("/")
+    return not any(p in _TEST_WALK_SKIP_DIRS or _VENV_DIR_RE.match(p)
+                   or (p.startswith(".") and p not in (".", ".."))
+                   for p in parts[:-1])
+
+
+def _prune_test_walk_dirs(dirs: list[str]) -> list[str]:
+    vendored = _vendored_dependencies()
+    return [d for d in dirs
+            if d not in _TEST_WALK_SKIP_DIRS
+            and d not in vendored
+            and not _VENV_DIR_RE.match(d)]
+
+
+def collect_test_files(root: str = ".", only: set[str] | None = None) -> list[tuple[str, str]]:
+    """[(full relative path, content)] for test sources under `root`.
+
+    Paths stay relative to `root` and always keep their directories, so a
+    result is `apps/web/src/x.spec.ts`, never `x.spec.ts`. Vendored and build
+    dirs are pruned, so specs under `node_modules/` or `dist/` are ignored.
+    `only`, when given, restricts to those exact relative paths.
+    """
+    wanted = {os.path.normpath(p) for p in only} if only is not None else None
+    found: list[tuple[str, str]] = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = _prune_test_walk_dirs(dirs)
+        for fname in files:
+            full = os.path.join(dirpath, fname)
+            rel = os.path.normpath(os.path.relpath(full, root))
+            if not is_test_file(rel) or not _test_path_ok(rel):
+                continue
+            if wanted is not None and rel not in wanted:
+                continue
+            try:
+                with open(full, "r", encoding="utf-8", errors="ignore") as fh:
+                    content = fh.read()
+            except OSError:
+                continue
+            found.append((rel, content))
+    return sorted(found)
+
+
+async def index_test_files(project_name, branch, table, records_sink=None,
+                           root: str = ".", only: set[str] | None = None) -> dict[str, str]:
+    """Index one light contract chunk per test file.
+
+    Returns {full relative path: file hash}. No LLM and no AST: `process_file`
+    short-circuits test paths into a single path+titles record. With no sink,
+    the old chunks of those paths are replaced before inserting the new ones.
+    """
+    tests = collect_test_files(root=root, only=only)
+    if not tests:
+        return {}
+    sink = records_sink if records_sink is not None else []
+    hashes: dict[str, str] = {}
+    out: dict[str, str] = {}
+    for path, content in tests:
+        fhash = get_file_hash(content)
+        out[path] = fhash
+        await process_file(path, content, project_name, branch, table, hashes,
+                           "generic", file_hash=fhash, records_sink=sink)
+    if records_sink is None and sink:
+        for path in out:
+            table.delete(f"project = '{project_name}' AND branch = '{branch}' "
+                         f"AND path = '{path}' AND type = 'contract'")
+        table.add(sink)
+    return out
+
+
 def is_swagger_decorator(path):
     """Swagger/decorator files: index chunks but skip the LLM intent."""
     return (
@@ -5314,19 +5886,36 @@ def is_swagger_decorator(path):
 # synthesis model, which turned out to be 5% of the total.
 _PHASES: list[tuple[str, float]] = []
 
+# One-line baseline that future work can compare against:
+#   ⏱ [Perf] pack=..s parse=..s embed=..s graph=..s write=..s conventions=..s
+# Each `_Phase` can feed a coarse category while keeping its verbose name for
+# the detailed breakdown. Always printed: it is one line, and without it every
+# optimization is a guess.
+_PERF: dict[str, float] = {}
+_PERF_ORDER = ("pack", "parse", "embed", "graph", "write", "conventions")
+
+
+def _print_perf() -> None:
+    parts = " ".join(f"{name}={_PERF.get(name, 0.0):.1f}s" for name in _PERF_ORDER)
+    print(f"⏱ [Perf] {parts}")
+
 
 class _Phase:
     """Times a segment of indexing and records it for the final summary."""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, perf: str | None = None):
         self.name = name
+        self.perf = perf
 
     def __enter__(self):
         self.t0 = time.perf_counter()
         return self
 
     def __exit__(self, *_):
-        _PHASES.append((self.name, time.perf_counter() - self.t0))
+        elapsed = time.perf_counter() - self.t0
+        _PHASES.append((self.name, elapsed))
+        if self.perf:
+            _PERF[self.perf] = _PERF.get(self.perf, 0.0) + elapsed
         return False
 
 
@@ -5447,7 +6036,7 @@ def _files_from_disk(limit: int = 400) -> list[tuple[str, str]]:
     output: list[tuple[str, str]] = []
     _EXTS = (".ts", ".tsx", ".js", ".jsx", ".py", ".php")
     for _depth, _domain_name, _fn in os.walk("."):
-        _domain_name[:] = prune_walk_dirs(_domain_name)
+        _domain_name[:] = prune_walk_dirs(_domain_name, _depth)
         for _f in _fn:
             if not _f.endswith(_EXTS):
                 continue
@@ -5668,6 +6257,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     """Generates a single CONVENTIONS vector per project with observed patterns.
 
     If records_sink is not None, append the record there instead of table.add().
+    Returns the records actually written (empty on any failure) so the caller
+    can verify the pillar instead of trusting an unconditional `done` (P8).
     """
     # Disk fallback. `file_matches` comes from the repomix pack, and if the pack
     # was missing or empty this silently gave up — one of the two ways a
@@ -5792,7 +6383,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         print("       The project has NO indexed conventions and the RAG "
               "will say so in every answer. Check the repomix pack.")
         _CONVENTIONS_FAILURE.append("sin ficheros muestreables")
-        return
+        return []
 
     # P10-C — specs are not in the pack, so they are looked for among the sibling
     # tests of indexed files. They reserve a slot within the cap of 10.
@@ -6098,7 +6689,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         print("       The project has NO indexed conventions. "
               "Repair only that with: index_project.py --conventions-only")
         _CONVENTIONS_FAILURE.append(f"{type(e).__name__}: {e}")
-        return
+        return []
 
     # Before `_trim`: coherence is judged with ALL the examples the model cited,
     # not the three that survive truncation.
@@ -6140,6 +6731,8 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             IndexError, TypeError) as e:
         print(f"    ❌ [Conventions] failed to save ({type(e).__name__}: {e}).")
         _CONVENTIONS_FAILURE.append(f"guardado: {type(e).__name__}: {e}")
+        return []
+    return [record]
 
 # --- STACK DETECTION ---
 def detect_stack() -> str:
@@ -6251,9 +6844,15 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     indexed_now = get_indexed_hashes(table, project_name, branch)
     pending = sorted(p for p, h in indexed_now.items()
                      if h == "" and os.path.isfile(p) and not should_ignore(p))
+    # Rows that a READY structural write left with a zero vector: even if the
+    # file already has a hash, their embeddings are still pending.
+    zero_paths = pending_semantic_paths(table, project_name, branch)
+    pending = sorted(set(pending) | {p for p in zero_paths
+                                     if os.path.isfile(p) and not should_ignore(p)})
     total = len(pending)
     if pending:
-        print(f"\n🧠 [Continuation] {total} files pending summary — resuming, not restarting.")
+        print(f"\n🧠 [Continuation] {total} files pending summary/embeddings — "
+              "resuming, not restarting.")
         _Progress.start(total)
         sem = asyncio.Semaphore(24)
 
@@ -6261,12 +6860,18 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
             async with sem:
                 with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
                     _file_content = _rf.read()
+                # Force the reprocess: a zero-vector file may already have a
+                # hash from the structural pass, and we still need its vectors.
+                project_hashes.pop(f, None)
                 await process_file(f, _file_content,
                                    project_name, branch, table, project_hashes, stack)
 
         try:
             await asyncio.gather(*[_one(f) for f in pending])
         except LLMCaidoError as exc:
+            # Embeddings do not need the LLM: finish them even when summaries
+            # could not be produced, so the semantic coverage advances.
+            await embed_pending_rows(table, project_name, branch)
             await embedder.drain()
             _embed_cache.flush()
             remaining = len([p for p, h in get_indexed_hashes(table, project_name, branch).items()
@@ -6274,19 +6879,27 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
             write_index_state(project_name, branch, phase="llm-continuation",
                               pillars={"summaries": {"done": max(total - remaining, 0),
                                                      "total": total, "status": "partial"},
+                                       "semantic": semantic_pillar(table, project_name,
+                                                                   branch),
                                        "graph": {"status": "pending"},
                                        "conventions": {"status": "pending"}})
             print(f"⚠️ [Continuation] LLM down ({exc}): {remaining} files stay pending. "
                   "Everything already indexed stays in the index — run `novus-rag update` "
                   "(or this again) to RESUME, not restart.")
+            _print_perf()
             return 2
+        # Safety net: anything still zero (a file process_file skipped or an
+        # embedding that failed) is re-embedded without touching its text.
+        replaced = await embed_pending_rows(table, project_name, branch)
+        if replaced:
+            print(f"🧠 [Continuation] {replaced} chunks re-embedded to complete coverage.")
     else:
-        print("\n🧠 [Continuation] No files pending summary.")
+        print("\n🧠 [Continuation] No files pending summary or embeddings.")
 
     # Graph — symbols_map from the AST (local, no LLM), same path as --graph-only.
     symbols_map: dict[str, tuple[str, int]] = {}
     indexed_now = get_indexed_hashes(table, project_name, branch)
-    with _Phase("AST para symbols_map (continuation, sin LLM)"):
+    with _Phase("AST para symbols_map (continuation, sin LLM)", perf="parse"):
         for route_path in indexed_now:
             lang = LANG_MAP.get(os.path.splitext(route_path)[1].lower())
             if not lang or not os.path.isfile(route_path) or should_ignore(route_path):
@@ -6299,20 +6912,26 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
                 continue
             for name, src_line in extracted.get("symbols", {}).items():
                 symbols_map.setdefault(name, (route_path, src_line))
-    arch_records = await index_graph_semantically(
-        project_name, table, branch, stack, symbols_map=symbols_map
-    )
+    with _Phase("graph: communities + LLM summary", perf="graph"):
+        arch_records = await index_graph_semantically(
+            project_name, table, branch, stack, symbols_map=symbols_map
+        )
     if arch_records:
         # Same as --graph-only: old data is deleted ONLY after inserting the new.
         table.delete(f"project = '{project_name}' AND branch = '{branch}' "
                      f"AND type = 'architecture'")
         table.add(arch_records)
+        _mark_graph_indexed(project_name, branch)
     await embedder.drain()
     _embed_cache.flush()
 
     # Conventions — same path as --conventions-only.
     file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
-    await index_conventions(project_name, branch, table, file_matches, stack)
+    with _Phase("conventions (Pillar 5)", perf="conventions"):
+        conv_records = await index_conventions(project_name, branch, table, file_matches, stack)
+    conv_pillar = record_phase_pillar(
+        project_name, branch, "conventions", conv_records,
+        phase="llm-continuation", reason="; ".join(_CONVENTIONS_FAILURE))
     await embedder.drain()
     _embed_cache.flush()
     all_hashes[hash_key] = project_hashes
@@ -6324,12 +6943,17 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     for f in ("graph.json", "repomix-output.xml", ".graphify_analysis.json"):
         if os.path.exists(f):
             os.remove(f)
+    sem_pillar = semantic_pillar(table, project_name, branch)
     write_index_state(project_name, branch, phase="done",
                       pillars={"summaries": {"done": total, "total": total, "status": "done"},
+                               "semantic": sem_pillar,
                                "graph": {"status": "done" if arch_records else "empty"},
-                               "conventions": {"status": "done"}},
+                               "conventions": conv_pillar},
                       pid=None, commit_sha=_COMMIT_SHA)
-    print(f"\n✅ [Continuation] Index complete: summaries {total}/{total}, graph and conventions done.")
+    print(f"\n✅ [Continuation] Index complete: summaries {total}/{total}, "
+          f"graph done, conventions {conv_pillar['status']} "
+          f"(cobertura semántica {sem_pillar['pct']}%).")
+    _print_perf()
     return 0
 
 
@@ -6424,10 +7048,12 @@ async def index_project():
     # CONVENTIONS-ONLY MODE — re-index just the conventions chunk
     if len(sys.argv) > 1 and sys.argv[1] == '--conventions-only':
         file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
-        await index_conventions(project_name, branch, table, file_matches, stack)
+        conv_records = await index_conventions(project_name, branch, table, file_matches, stack)
         await embedder.drain()
         _embed_cache.flush()
         _refresh_fts_index(table)
+        record_phase_pillar(project_name, branch, "conventions", conv_records,
+                            phase="done", reason="; ".join(_CONVENTIONS_FAILURE))
         print("✅ Conventions re-indexed.")
         return
 
@@ -6455,7 +7081,7 @@ async def index_project():
 
         symbols_map: dict[str, tuple[str, int]] = {}
         read_items = 0
-        with _Phase(f"AST para symbols_map ({len(indexed)} ficheros, sin LLM)"):
+        with _Phase(f"AST para symbols_map ({len(indexed)} ficheros, sin LLM)", perf="parse"):
             for route_path in indexed:
                 lang = LANG_MAP.get(os.path.splitext(route_path)[1].lower())
                 if not lang or not os.path.isfile(route_path):
@@ -6471,11 +7097,13 @@ async def index_project():
                     symbols_map.setdefault(name, (route_path, src_line))
         print(f"    🔣 {len(symbols_map)} symbols from {read_items} files (without a single LLM call).")
 
-        arch_records = await index_graph_semantically(
-            project_name, table, branch, stack, symbols_map=symbols_map
-        )
+        with _Phase("graph: communities + summary", perf="graph"):
+            arch_records = await index_graph_semantically(
+                project_name, table, branch, stack, symbols_map=symbols_map
+            )
         if not arch_records:
             print("⚠️ The graph produced no communities — existing ones are left untouched.")
+            _print_perf()
             return
         await embedder.drain()
         _embed_cache.flush()
@@ -6485,7 +7113,9 @@ async def index_project():
                      f"AND type = 'architecture'")
         table.add(arch_records)
         _refresh_fts_index(table)
+        _mark_graph_indexed(project_name, branch)
         print(f"✅ Graph re-indexed: {len(arch_records)} community chunks.")
+        _print_perf()
         return
 
     # SMART-ALL MODE — real incremental against LanceDB (novus-rag update)
@@ -6514,7 +7144,7 @@ async def index_project():
         valid_exts = CODE_EXTS | {'.md', '.mdx', '.sql'}
         fs_paths: dict[str, str] = {}  # path -> disk hash
         for root, dirs, files in os.walk('.'):
-            dirs[:] = prune_walk_dirs(dirs)
+            dirs[:] = prune_walk_dirs(dirs, root)
             for fname in files:
                 if not any(fname.endswith(ext) for ext in valid_exts):
                     continue
@@ -6529,6 +7159,13 @@ async def index_project():
                     fs_paths[fpath] = get_file_hash(content)
                 except OSError:
                     continue
+
+        # P18 — the normal walk prunes `test/`, `tests/`, `__tests__` and spec
+        # extensions, so tests would never appear in the diff. They get their
+        # own walker (which only prunes vendored/build dirs) and follow the same
+        # hash diff as every other file; their chunks are light contracts.
+        for _tp, _tc in collect_test_files(root="."):
+            fs_paths.setdefault(_tp, get_file_hash(_tc))
 
         # The walk only sees valid_exts, but a full sync indexes whatever the
         # Repomix pack says (package.json, index.html, index.css…). Without this
@@ -6568,6 +7205,12 @@ async def index_project():
         #  - new:     exists on disk, not in LanceDB
         #  - deleted: in LanceDB but no longer on disk
         changed = [p for p, h in fs_paths.items() if indexed.get(p) != h]
+        # `novus-rag sync --force` must actually re-chunk everything: it used to
+        # clear a JSON hash file that is no longer the source of truth (the DB
+        # `file_hash` is), so it printed "Everything in sync" and reindexed
+        # nothing (measured on VIGIA: 10 s, zero changes).
+        if os.getenv("NOVUS_FORCE_REINDEX") == "1" and fs_paths:
+            changed = sorted(fs_paths)
         if _STAMP_MISMATCH and fs_paths:
             # The extractor changed: identical bytes may still produce different
             # chunks, so re-chunk EVERY file this run. This also guarantees
@@ -6579,9 +7222,12 @@ async def index_project():
         # Two conditions on purpose: deletion is dictated by the DISK, not by the
         # walk's scope. If valid_exts changes tomorrow, a file outside the walk
         # stops being indexed but is never deleted while present.
+        # A path that is now excluded (`[index] exclude`, research, dist...) must
+        # leave the index even though the file still exists on disk: otherwise the
+        # old chunks keep feeding retrieval after the exclusion is configured.
         deleted = [p for p in indexed
                    if p not in fs_paths
-                   and not os.path.exists(p)
+                   and (not os.path.exists(p) or should_ignore(p))
                    and indexed.get(p, "") != ""]  # only real file paths (arch/conv have hash='')
 
         if not changed and not deleted:
@@ -6602,11 +7248,15 @@ async def index_project():
                                       pid=None, commit_sha=_COMMIT_SHA)
                     _spawn_llm_continuation()
                 else:
+                    # P8 — nothing ran this time; `done` still needs a real row.
+                    conv_pillar = phase_pillar(
+                        "conventions",
+                        count_table_rows(table, "conventions", project_name, branch))
                     write_index_state(project_name, branch, phase="done",
                                       pillars={"structural": {"status": "done"},
                                                "summaries": {"status": "done"},
                                                "graph": {"status": "done"},
-                                               "conventions": {"status": "done"}},
+                                               "conventions": conv_pillar},
                                       pid=None, commit_sha=_COMMIT_SHA)
             return
 
@@ -6619,12 +7269,17 @@ async def index_project():
 
         if changed:
             # Business docs also go through their own route (type='business_rule').
+            # P18 — tests go through the light path+titles route, never through
+            # process_file's code chunks.
             br_changed = [p for p in changed if p in _business]
-            code_changed = [p for p in changed if p != BUSINESS_LOGIC_FILENAME and os.path.isfile(p)
+            test_changed = [p for p in changed if is_test_file(p)]
+            code_changed = [p for p in changed if p not in test_changed
+                            and p != BUSINESS_LOGIC_FILENAME and os.path.isfile(p)
                             and p not in _business_only]
 
             print(f"🩹 [Smart-All] {len(code_changed)} code files + "
-                  f"{len(br_changed)} business-rule docs to re-index on '{branch}'...")
+                  f"{len(test_changed)} test files + {len(br_changed)} business-rule docs "
+                  f"to re-index on '{branch}'...")
 
             if code_changed:
                 _Progress.start(len(code_changed))
@@ -6657,6 +7312,13 @@ async def index_project():
                               "already processed are left without summary and hash (the "
                               "next novus-rag update redoes them); nothing else was touched.")
                         sys.exit(2)
+
+            if test_changed:
+                # No LLM here: only the path and the declared test titles.
+                _test_hashes = await index_test_files(
+                    project_name, branch, table, only=set(test_changed))
+                project_hashes.update(_test_hashes)
+
             if br_changed:
                 # prior delete of the old rules for those docs, then re-index.
                 # empty project_hashes: the diff was already done against LanceDB.
@@ -6667,6 +7329,8 @@ async def index_project():
                 await index_business_rules(project_name, branch, table, {}, br_sink, only=br_changed)
                 if br_sink:
                     table.add(br_sink)
+                record_phase_pillar(project_name, branch, "business_rule", br_sink,
+                                    phase="indexing")
 
         await embedder.drain()
         _embed_cache.flush()
@@ -6683,7 +7347,13 @@ async def index_project():
         resellar_rama(table, project_name, branch, _COMMIT_SHA)
         print(f"✅ Smart-All done: {len(changed)} indexed, {len(deleted)} deleted.")
         if _PROGRESSIVE_SMART:
-            if changed or deleted:
+            # The graph is off the critical path in `sync`: if graph.json changed
+            # (or this is the first smart run after a `sync`), the continuation
+            # refreshes the communities in the background. It used to run
+            # BEFORE the pack, which on a 739-community monorepo meant 739 LLM
+            # calls before the structural index existed.
+            graph_due = _graph_needs_refresh(project_name, branch)
+            if changed or deleted or graph_due:
                 # P7 — the structural part is up to date; pending summaries
                 # (empty hash) and graph/conventions go to the continuation
                 # (resumable, blocks nobody).
@@ -6700,11 +7370,16 @@ async def index_project():
                                   pid=None, commit_sha=_COMMIT_SHA)
                 _spawn_llm_continuation()
             else:
+                # P8 — no phase ran: verify the index before claiming `done`.
+                conv_pillar = phase_pillar(
+                    "conventions",
+                    count_table_rows(table, "conventions", project_name, branch))
                 write_index_state(project_name, branch, phase="done",
                                   pillars={"summaries": {"status": "done"},
                                            "graph": {"status": "done"},
-                                           "conventions": {"status": "done"}},
+                                           "conventions": conv_pillar},
                                   pid=None, commit_sha=_COMMIT_SHA)
+        _print_perf()
         return
 
     # PER-LANGUAGE MODE: `index_project.py --lang php [vue ...]`
@@ -6794,7 +7469,7 @@ async def index_project():
     symbols_map: dict[str, tuple[str, int]] = {}
 
     # 1. Native pack (P5-A) — single source of truth for full sync, no XML
-    with _Phase("parsing the native pack"):
+    with _Phase("parsing the native pack", perf="pack"):
         file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
     if file_matches:
         # Pre-compute the hash from the real file on disk (compatibility with
@@ -6821,7 +7496,7 @@ async def index_project():
             print(f"⏳ Requesting summaries from the LLM in parallel "
                   f"(max wait per model: {API_TIMEOUT:g}s, retries included).")
             try:
-                with _Phase(f"files: AST + LLM summary ({len(file_tasks)})"):
+                with _Phase(f"files: AST + LLM summary ({len(file_tasks)})", perf="parse"):
                     await asyncio.gather(*file_tasks)
             except LLMCaidoError as exc:
                 if os.environ.get("NOVUS_DEMO") == "1":
@@ -6832,6 +7507,15 @@ async def index_project():
                           "and the previous index is kept intact: indexing now would "
                           "replace it with one without summaries. Fix the LLM and run it again.")
                     sys.exit(2)
+
+    # P18 — tests are deliberately excluded from the pack/code chunks, but a
+    # feature answer must be able to name the tests to update. Add ONE light
+    # contract chunk per test file: full relative path + describe/it titles,
+    # no bodies, no summaries, no LLM. They never enter the main code chunks.
+    with _Phase("test files (paths + titles)", perf="parse"):
+        _test_hashes = await index_test_files(
+            project_name, branch, table, records_sink=all_records)
+        project_hashes.update(_test_hashes)
 
     # Do not ask for more summaries or purge caches if the index already failed
     # the quality threshold. The previous base has not been modified yet.
@@ -6851,7 +7535,7 @@ async def index_project():
     # P7 — skipped in the fast phase (it is LLM); the continuation resumes it.
     arch_records = []   # if the optional phase fails, this stays intact
     if not _FAST_PHASE:
-        with _OptionalPhase("graph: communities + LLM summary"):
+        with _OptionalPhase("graph: communities + LLM summary", perf="graph"):
             arch_records = await index_graph_semantically(
                 project_name, table, branch, stack, symbols_map=symbols_map
             )
@@ -6861,18 +7545,28 @@ async def index_project():
     # 4. Conventions (also goes to the sink). OPTIONAL: its failure does not
     # bring down the run — see `_OptionalPhase`. P7 — skipped in fast phase.
     if not _FAST_PHASE:
-        with _OptionalPhase("conventions (Pillar 5)"):
+        with _OptionalPhase("conventions (Pillar 5)", perf="conventions"):
             await index_conventions(project_name, branch, table, file_matches, stack,
                                     records_sink=all_records)
+        # P8 — the sink, not the intention, decides whether this phase is done.
+        record_phase_pillar(project_name, branch, "conventions", all_records,
+                            phase="indexing", reason="; ".join(_CONVENTIONS_FAILURE))
 
     # 4-bis. Pillar 6 — business rules from docs/ (and B-LOGIC.md). OPTIONAL.
-    with _OptionalPhase("business rules (Pillar 6)"):
+    with _OptionalPhase("business rules (Pillar 6)", perf="parse"):
         await index_business_rules(
             project_name, branch, table, project_hashes, all_records,
         )
+    # P8 — same rule here: no chunk means no `done`. The reason distinguishes
+    # "there are no rule docs" from "the docs produced nothing".
+    _br_reason = ("no business-rule documents in docs/ or B-LOGIC.md"
+                  if not business_logic_files() else
+                  "business-rule phase wrote no chunk; retry on the next run")
+    record_phase_pillar(project_name, branch, "business_rule", all_records,
+                        phase="indexing", reason=_br_reason)
 
     # 5. Drain BatchEmbedder and flush the cache
-    with _Phase("embeddings (batch drain)"):
+    with _Phase("embeddings (batch drain)", perf="embed"):
         await embedder.drain()
         _embed_cache.flush()
         # A full sync embeds ALL current texts of the project, so its own untouched
@@ -6885,7 +7579,7 @@ async def index_project():
     # 6. ONE bulk insert with ALL records, and THEN remove the old ones.
     if all_records:
         print(f"💾 [LanceDB Bulk Insert] {len(all_records)} chunks...")
-        with _Phase(f"LanceDB bulk insert ({len(all_records)} chunks)"):
+        with _Phase(f"LanceDB bulk insert ({len(all_records)} chunks)", perf="write"):
             table.add(all_records)
         # New records carry indexed_at >= _run_start; older runs carry less.
         # Between the add and this delete there are a few seconds with duplicate
@@ -6900,9 +7594,16 @@ async def index_project():
     all_hashes[hash_key] = project_hashes
     save_hashes(all_hashes)
 
-    with _Phase("LanceDB full-text index (FTS)"):
+    with _Phase("LanceDB full-text index (FTS)", perf="write"):
         table.create_fts_index('text', replace=True)
     print("🔍 [FTS] Full-text index updated.")
+
+    if _FAST_PHASE:
+        _sem = semantic_coverage(table, project_name, branch)
+        print(f"\n✅ READY — listo para programar | cobertura semántica: {_sem['pct']}% "
+              f"({_sem['done']}/{_sem['total']} chunks)")
+        print("⏳ Embeddings, summaries, graph and conventions continue in the background; "
+              "`novus-rag status` shows the coverage.")
 
     # --- UNINDEXED FILE DETECTOR ---
     # THE AUTO-PATCH SCOPE IS THE PACK, NOT THE DISK.
@@ -6928,7 +7629,7 @@ async def index_project():
     fs_paths = set()
     valid_exts = CODE_EXTS
     for root, dirs, files in os.walk('.'):
-        dirs[:] = prune_walk_dirs(dirs)
+        dirs[:] = prune_walk_dirs(dirs, root)
         for fname in files:
             if any(fname.endswith(ext) for ext in valid_exts):
                 fpath = os.path.join(root, fname).lstrip('./')
@@ -7052,6 +7753,7 @@ async def index_project():
             print(f"     {_d:7.1f}s  {_pct:4.0f}%  {_n}")
         print("     (not counted here: novus-rag clean, graphify extract and "
               "repomix, which run before this process)")
+    _print_perf()
     # The summary must give away what is missing, not just count what is there.
     # An indexing that ends with "ready for the agent" while having 0
     # conventions is an apparent success: the RAG answers anyway and the model
@@ -7072,8 +7774,10 @@ async def index_project():
     if _progressive and not _PROGRESSIVE_WAIT:
         # Fast phase finished: the index is ALREADY queryable. State + continuation.
         _pending_items = len([p for p, h in project_hashes.items() if h == ""])
-        write_index_state(project_name, branch, phase="background",
+        _sem = semantic_pillar(table, project_name, branch)
+        write_index_state(project_name, branch, phase="ready",
                           pillars={"structural": {"status": "done"},
+                                   "semantic": _sem,
                                    "summaries": {"done": 0, "total": _pending_items,
                                                  "status": "running" if _pending_items else "done"},
                                    "graph": {"status": "pending"},

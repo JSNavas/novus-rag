@@ -96,13 +96,16 @@ def test_badge_with_different_dates_gives_the_range_and_explains_it():
     assert "indexed desde" not in b
 
 
-def test_badge_without_dates_declares_it():
-    assert "desconocida" in m._freshness_badge([])
-    assert "desconocida" in m._freshness_badge(["", None])
+def test_badge_without_dates_declares_that_the_age_is_not_judgeable():
+    for ts in ([], ["", None]):
+        badge = m._freshness_badge(ts)
+        assert "no se puede juzgar la antigüedad" in badge
+        assert "desconocida" not in badge
+        assert "RAG FRESCO" not in badge
 
 
-def test_badge_still_says_fresh():
-    for ts in ([], ["2026-11-24T10:00:58Z"], ["a", "b"]):
+def test_badge_still_says_fresh_when_there_are_dates():
+    for ts in (["2026-11-24T10:00:58Z"], ["a", "b"]):
         assert "RAG FRESCO — fuente de verdad" in m._freshness_badge(ts)
 
 

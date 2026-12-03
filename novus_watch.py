@@ -25,9 +25,9 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import novus_config as _cfg
 from index_project import prune_walk_dirs, should_ignore
 
-import novus_config as _cfg
 PYTHON = _cfg.python_exe()
 INDEXER = _cfg.indexer_path()
 
@@ -36,7 +36,7 @@ def signatures(root="."):
     """{path: (mtime, size)} of the files the indexer considers its own."""
     out = {}
     for dirpath, dirs, files in os.walk(root):
-        dirs[:] = prune_walk_dirs(dirs)
+        dirs[:] = prune_walk_dirs(dirs, dirpath)
         for name in files:
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, root)

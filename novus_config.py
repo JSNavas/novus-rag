@@ -67,7 +67,10 @@ DEFAULTS = {
     # P10-B — search timeout: 90s was the original calibration; the slowest
     # summarizer path needs more room. Env/config still win.
     "mcp": {"transport": "stdio", "host": "127.0.0.1", "port": 8765,
-            "query_timeout": 180},
+            "query_timeout": 180,
+            # Days after which the answer recommends `novus-rag sync` even when
+            # the branch did not move. Env NOVUS_RAG_AGE_WARN_DAYS wins.
+            "age_warn_days": 3},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
     # Default profile (docs/README/INSTALL): OpenCode with hy4-flash —beam-free

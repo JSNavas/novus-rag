@@ -14,6 +14,7 @@ on a laptop and in a CI pipeline.
     novus-rag eval                 suite + repo eval + real local tasks (no regressions)
     novus-rag mcp-config <client>  MCP registration for claude | codex | opencode
     novus-rag init                 create ~/.novus-rag/config.toml with the defaults
+    novus-rag config --exclude PATH   add PATH to [index] exclude in ./.novus-rag.toml
     novus-rag restart [--client PID]  stop the MCP (it restarts on the next query)
     novus-rag stats                tokens of the current pack
     novus-rag clean-cache          remove caches (never the index)
@@ -34,6 +35,7 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
 import novus_config as cfg
+import novus_excludes as excludes
 import novus_pack as pack
 import novus_telemetry as telemetry
 from i18n import (
@@ -258,12 +260,20 @@ def cmd_sync(a) -> int:
     proyecto = a.proyecto or os.path.basename(os.getcwd())
     rama = _exigir_rama()
     print(f"🚀 [Novus-Sync] Iniciando Sincronización Total: {proyecto} | Rama: {rama}")
+    # Preflight before the expensive pack/index: a cheap walk points at noise
+    # directories (backtest, research, ...) that would inflate a first sync.
+    # Informational only: nothing is written unless the user runs the command.
+    if not (os.environ.get("NOVUS_NO_EXCLUDE_HINTS") == "1" or getattr(a, "no_hints", False)):
+        candidatos = excludes.scan_noise(".")
+        if candidatos:
+            print(excludes.format_recommendation(candidatos))
     cmd_clean()
     if cmd_graph_build() != 0:
         print("⚠️ [Graph] Se indexa sin refrescar el grafo; el resto del sync continúa.")
-    elif _refrescar_grafo(proyecto, rama, construir=False) != 0:
-        # The sync goes on: communities are an improvement, not the queryable index.
-        print("⚠️ [Graph] El grafo cambió pero falló su reindexado; el resto del sync continúa.")
+    # The graph's communities are indexed by the background continuation (the
+    # same place as summaries/conventions). They used to be reindexed HERE,
+    # before the pack: one LLM call per community, so a 739-community monorepo
+    # spent its whole sync there BEFORE the structural index existed.
     rc = pack.empaquetar(".")
     if rc != 0:
         return rc
@@ -273,6 +283,9 @@ def cmd_sync(a) -> int:
     # repeating. Only --force wipes and reindexes everything from scratch.
     if getattr(a, "force", False):
         _limpiar_hashes(proyecto, rama)
+        # The DB is the source of truth for incremental indexing; the indexer
+        # needs an explicit flag to re-chunk every file.
+        os.environ["NOVUS_FORCE_REINDEX"] = "1"
     print("🧠 [LanceDB] Indexando Grafo y Código...")
     if getattr(a, "wait", False):
         rc = _indexer(proyecto, "--progressive", "--wait")
@@ -293,8 +306,8 @@ def cmd_sync(a) -> int:
         else:
             # P7 — in progressive mode the continuation purges on completion:
             # graph.json and the pack are ITS input and must survive the sync.
-            print("✅ Structural index ready — you can start working now.")
-            print("⏳ LLM phases (summaries, graph, conventions) continue in the background.")
+            print("✅ READY — structural index ready — you can start working now.")
+            print("⏳ Embeddings and LLM phases (summaries, graph, conventions) continue in the background.")
             print(f"    Progress: novus-rag status {proyecto}")
         return 0
     print("⚠️ Error: La indexación falló. Se mantienen los archivos locales para revisión.")
@@ -447,8 +460,23 @@ def _print_index_state(estado: dict, *, alive: bool) -> None:
     proyecto = estado.get("project", "?")
     rama = estado.get("branch", "?")
     actualizado = estado.get("updated_at", "?")
-    print(f"\n📊 [Index level] {proyecto} | branch {rama} | state: {estado.get('phase', '?')} "
+    fase = estado.get("phase", "?")
+    print(f"\n📊 [Index level] {proyecto} | branch {rama} | state: {fase} "
           f"| updated {str(actualizado)[:19]}")
+    # READY vs COMPLETE: "ready" means the structural index is queryable and
+    # embeddings/summaries continue in the background.
+    if fase == "done":
+        print("  🚦 Milestone: completo — todo queryable.")
+    elif fase in ("ready", "background", "llm-continuation"):
+        print("  🚦 Milestone: listo para programar — el resto continúa en segundo plano.")
+    else:
+        print(f"  🚦 Milestone: {fase}")
+    sem = pillar.get("semantic") if isinstance(pillar.get("semantic"), dict) else {}
+    if sem:
+        total = int(sem.get("total") or 0)
+        done = int(sem.get("done") or 0)
+        pct = int(sem.get("pct") or (round(done * 100 / total) if total else 100))
+        print(f"  🧠 Cobertura semántica: {pct}% ({done}/{total} chunks vectorizados)")
     struct = pillar.get("structural", {}).get("status", "unknown")
     res = pillar.get("summaries", {})
     print(f"  🧱 Structural (AST, schema, business): {struct}")
@@ -689,7 +717,25 @@ def cmd_init(a) -> int:
 
 
 def cmd_config(a) -> int:
-    """novus-rag config [show] | get section.key | set section.key value"""
+    """novus-rag config [show] | get section.key | set section.key value | --exclude PATH | --remove PATH"""
+    anadir = getattr(a, "exclude", None)
+    quitar = getattr(a, "remove", None)
+    if anadir and quitar:
+        print("uso: novus-rag config --exclude RUTA | novus-rag config --remove RUTA (uno a la vez)")
+        return 2
+    if anadir or quitar:
+        try:
+            res = (excludes.apply_exclude if anadir else excludes.remove_exclude)(
+                anadir or quitar, ".")
+        except (OSError, ValueError) as exc:
+            print(f"❌ No se pudo actualizar ./{cfg.PROJECT_CONFIG_NAME}: {exc}")
+            return 1
+        verbo = "Añadido" if anadir else "Eliminado"
+        destino = f"./{cfg.PROJECT_CONFIG_NAME}"
+        print(f"✅ {verbo} \"{res['pattern']}\" {'a' if anadir else 'de'} [index] exclude en {destino}")
+        if not res["changed"]:
+            print("   (no había nada que cambiar: ya estaba en el estado pedido)")
+        return 0
     import novus_setup
     if a.accion in (None, "show"):
         if os.path.exists(cfg.USER_CONFIG):
@@ -706,7 +752,8 @@ def cmd_config(a) -> int:
         novus_setup.config_set(a.clave, a.valor)
         print(f"✅ {a.clave} = {novus_setup.config_get(a.clave)}")
         return 0
-    print("uso: novus-rag config [show] | get seccion.clave | set seccion.clave valor")
+    print("uso: novus-rag config [show] | get seccion.clave | set seccion.clave valor"
+          " | --exclude RUTA | --remove RUTA")
     return 2
 
 
@@ -810,7 +857,8 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
     filas: list[dict] = []
     for consulta in consultas:
         emb, _ = await novus_mcp.get_embedding_async(consulta)
-        filas.extend(tabla.search(emb).where(f"({donde})").limit(40).to_list())
+        filas.extend(r for r in tabla.search(emb).where(f"({donde})").limit(40).to_list()
+                     if not novus_mcp._row_is_zero_vector(r))
     mejor: dict[tuple, dict] = {}          # dedupe between the original search and the variant
     for r in filas:
         clave = (r.get("path") or "?", (r.get("text") or "")[:80])
@@ -1355,6 +1403,8 @@ def main(argv=None) -> int:
                    help="clear per-file hashes and reindex everything from scratch")
     s.add_argument("--wait", action="store_true",
                    help="block until every phase (including LLM) is done")
+    s.add_argument("--no-hints", action="store_true",
+                   help="silence the preflight exclusion recommendation")
     s.set_defaults(f=cmd_sync)
     sub.add_parser("update").set_defaults(f=cmd_update)
     ak = sub.add_parser("ask", help="preguntas libres sobre el proyecto (indice + LLM)")
@@ -1380,7 +1430,10 @@ def main(argv=None) -> int:
     m.set_defaults(f=cmd_mcp_config)
     it = sub.add_parser("init"); it.add_argument("--defaults", action="store_true"); it.set_defaults(f=cmd_init)
     cf = sub.add_parser("config"); cf.add_argument("accion", nargs="?", choices=["show", "get", "set"])
-    cf.add_argument("clave", nargs="?"); cf.add_argument("valor", nargs="?"); cf.set_defaults(f=cmd_config)
+    cf.add_argument("clave", nargs="?"); cf.add_argument("valor", nargs="?")
+    cf.add_argument("--exclude", metavar="PATH", help="add PATH to [index] exclude in ./.novus-rag.toml")
+    cf.add_argument("--remove", metavar="PATH", help="remove PATH from [index] exclude in ./.novus-rag.toml")
+    cf.set_defaults(f=cmd_config)
     rs = sub.add_parser("restart"); rs.add_argument("--cliente", type=int); rs.set_defaults(f=cmd_restart)
     sub.add_parser("stats").set_defaults(f=cmd_stats)
     sub.add_parser("clean-cache").set_defaults(f=cmd_clean_cache)

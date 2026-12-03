@@ -58,19 +58,122 @@ def architecture_scope(query, rows):
     return paths
 
 
+_GRAPH_COMMUNITY_RE = re.compile(r'(?m)^ARCH MAP: community_id=(\d+)')
+
+
+def graph_communities(rows):
+    """Communities declared by the project's `graph.json` chunks.
+
+    One entry per community_id, in numeric order. The chunk is written by the
+    indexer (`ARCH MAP: … / MEMBERS: … / SUMMARY: …`) and is the only authority
+    on membership: nothing here is inferred from file proximity.
+    """
+    found = {}
+    for row in rows:
+        text = row.get('text') or ''
+        match = _GRAPH_COMMUNITY_RE.search(text)
+        if not match:
+            continue
+        community_id = int(match.group(1))
+        if community_id in found:  # first chunk wins; the index writes one per id
+            continue
+        members = re.search(r'(?m)^MEMBERS:\s*(.+)$', text)
+        summary = re.search(r'(?ms)^SUMMARY:\s*(.+)$', text)
+        found[community_id] = {
+            'id': community_id,
+            'members': members.group(1).strip() if members else '',
+            'summary': ' '.join(summary.group(1).split()) if summary else '',
+        }
+    return [found[key] for key in sorted(found)]
+
+
+def render_graph_communities(rows, limit=12, max_members=12, query=''):
+    """Literal community list, with members and role, for `architecture`.
+
+    When the query names terms, communities whose members or summary carry them
+    come first; ties (and queries with no matching term) keep community_id
+    order, so the output is deterministic.
+    """
+    communities = graph_communities(rows)
+    out = ['### 🕸️ COMUNIDADES DEL GRAFO (literal del índice)',
+           ('_Del grafo del proyecto (`graph.json`). La pertenencia a una '
+            'comunidad no demuestra una llamada._')]
+    if not communities:
+        out.append('NO_DATA: el índice no tiene chunks de grafo (`graph.json`) '
+                   'para este proyecto y rama; no se inventan comunidades. '
+                   'Se generan con `novus-rag graph-build` y luego `sync`.')
+        return '\n'.join(out)
+    terms = {t.lower() for t in re.findall(r'[A-Za-záéíóúñ_]\w{3,}', query or '')
+             if t.lower() not in {'architecture', 'communities', 'modules',
+                                  'flow', 'project', 'pipeline', 'arquitectura',
+                                  'comunidades', 'modulos', 'flujo', 'proyecto'}}
+
+    def _rank(community):
+        haystack = (community['members'] + ' ' + community['summary']).lower()
+        hits = sum(1 for term in terms if term in haystack)
+        return (-hits, -len(community['members'].split(',')), community['id'])
+
+    ordered = sorted(communities, key=_rank) if terms else communities
+    if len(communities) > limit:
+        out.append(f'_Mostrando {limit} de {len(communities)} comunidades'
+                   + (' (primero las que nombran términos de la consulta)'
+                      if terms else '') + '; acota con el nombre de un módulo '
+                   'o fichero._')
+    for community in ordered[:limit]:
+        role = community['summary'] or 'rol no resumido en el índice'
+        out.append(f"- **community_id={community['id']}** — Rol: {role}")
+        members = [m.strip() for m in community['members'].split(',') if m.strip()]
+        if members:
+            shown = ', '.join(members[:max_members])
+            if len(members) > max_members:
+                shown += f", … +{len(members) - max_members} miembros"
+            out.append(f"  MEMBERS: {shown}")
+        else:
+            out.append('  MEMBERS: sin miembros declarados en el chunk')
+    return '\n'.join(out)
+
+
+def _line_of_path(rows, path):
+    """First real line this path carries, from a chunk header or a MEMBERS entry."""
+    for row in rows:
+        if row.get('path') != path:
+            continue
+        match = re.search(r'\(Line (\d+)\)', row.get('text') or '')
+        if match:
+            return match.group(1)
+    for row in rows:
+        match = re.search(r'\[' + re.escape(path) + r':(\d+)\]', row.get('text') or '')
+        if match:
+            return match.group(1)
+    for row in rows:
+        match = re.search(re.escape(path) + r':(\d+)', row.get('text') or '')
+        if match:
+            return match.group(1)
+    return ''
+
+
 def render_architecture(query, rows, map_only=False):
+    graph_rows = [r for r in rows if (r.get('text') or '').startswith('ARCH MAP:')]
+    graph_block = render_graph_communities(
+        graph_rows, query=query,
+        limit=12 if map_only else 6)
     paths = architecture_scope(query, rows)
+    paths.discard('graph.json')
     if not paths:
-        return '### 🕸️ COMUNIDADES DEL GRAFO\nNO_DATA: no se recuperó evidencia directa para el alcance pedido; especifica archivo o clase. No se infieren llamadas desde comunidades.'
+        return (graph_block + '\n\n### ⚙️ MATRIZ TÉCNICA\n'
+                'NO_DATA: no se recuperó evidencia directa para el alcance '
+                'pedido; especifica archivo o clase. No se infieren llamadas '
+                'desde comunidades.')
     selected = [r for r in rows if r['path'] in paths]
-    out = ['### 🕸️ COMUNIDADES DEL GRAFO',
-           'Mapa de evidencia directa. La pertenencia a una comunidad no demuestra una llamada.',
-           '\n### ⚙️ MATRIZ TÉCNICA', '| Archivo | Evidencia |', '|---|---|']
+    out = [graph_block,
+           '\n### ⚙️ MATRIZ TÉCNICA', '| Archivo (path:line) | Evidencia |', '|---|---|']
     for path in sorted(paths):
         summaries = [r['text'].replace('\n', ' ').replace('|', '/') for r in selected
                      if r['path'] == path and r['type'] == 'summary']
         role = summaries[0].split('PATRON:')[0].strip() if summaries else 'Contratos y cuerpos indexados; rol no resumido'
-        out.append(f'| `{path}` | {role} |')
+        line = _line_of_path(rows, path)
+        location = f'{path}:{line}' if line else path
+        out.append(f'| `{location}` | {role} |')
     out += ['\n### 🔗 FLUJO',
             'Las siguientes relaciones son parámetros de constructor, no secuencias de ejecución.',
             '| Origen | Tipo | Destino | Parámetro | Evidencia |', '|---|---|---|---|---|']

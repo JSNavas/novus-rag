@@ -167,16 +167,22 @@ def test_declared_cut_keeps_exact_recovery_and_complete_output_stays_complete():
     assert 'type_filter="contract"' in _out
 
 
-def test_compact_answer_keeps_full_output_in_private_file():
-    from pathlib import Path
+def test_compact_answer_returns_queries_not_local_paths():
+    """A MCP client cannot read /var/folders: the answer must be self-contained."""
+    answer = ("evidencia literal\n" * 1000) + (
+        "`pagarPedido` @ `src/pagos/cobro.service.ts:42`\n```\n"
+        + "cuerpo literal\n" * 200 + "```\n") + "última línea"
 
-    answer = ("evidencia literal\n" * 1000) + "última línea"
-    compact = M._compact_mcp_answer(answer)
-    report = Path(compact.splitlines()[0].split("`")[1])
-    try:
-        assert len(compact) < 16_000
-        assert report.read_text(encoding="utf-8") == answer
-        assert report.stat().st_mode & 0o077 == 0
-        assert M._compact_mcp_answer("respuesta breve") == "respuesta breve"
-    finally:
-        report.unlink()
+    # The cap is exercised explicitly: the single hard cap is 40 KB, so this
+    # ~21 KB answer now travels whole through `_compact_mcp_answer`.
+    assert M._compact_mcp_answer(answer) == answer
+    compact = M._cap_tool_response(answer, 16_000)
+
+    assert len(compact) <= 16_000
+    assert "/var/folders" not in compact
+    assert "/tmp" not in compact
+    assert "Archivo completo" not in compact
+    # The omitted body is recoverable in one query, with its real location.
+    assert "src/pagos/cobro.service.ts:42" in compact
+    assert 'body of pagarPedido' in compact
+    assert M._compact_mcp_answer("respuesta breve") == "respuesta breve"

@@ -39,6 +39,13 @@ DEFAULT_IGNORE = [
     "**/plan/**", "**/archive/**", "**/archivo/**", "**/historico/**", "**/deprecated/**",
     "**/release-notes/**", "**/temp/**", "**/tmp/**", "**/*.log", "**/*.map", "**/*.lock", "**/*.sqlite",
     "**/*.test.ts", "**/*.spec.ts", "**/backups/**", "**/backup/**", "CLAUDE.md", "AGENTS.md", ".git/**",
+    # Research notes are not business code: they inflated the index (and the
+    # embedding bill) of monorepos with notebooks and scratch scripts. A project
+    # that DOES want them removes the pattern in `[pack] ignore_remove`.
+    "**/research/**",
+    # Backtests measure the product; they are not product code. Same rule as
+    # research: included only when the project removes the pattern.
+    "**/backtest/**", "**/backtests/**",
 ]
 
 CODE_DIR_MIN = int(os.environ.get("NOVUS_CODE_DIR_MIN") or 5)
@@ -51,6 +58,45 @@ _ARTIFACTS = {
     "announcements", "docs", "doc", "images", "static", "test", "tests", "__tests__", "e2e", "fixtures", "lang",
     "locales", "i18n", "node", "bower_components", "site-packages", "backups", "backup",
 }
+
+
+_CODE_SOURCE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php",
+                     ".go", ".rs", ".vue", ".svelte", ".java", ".kt")
+_SOURCE_DIR_CACHE: dict[str, bool] = {}
+
+
+def _dir_has_code_source(path: str) -> bool:
+    """True when `path` holds real code, not only compiled bundles.
+
+    `build/` is usually an artifact directory, but in monorepos it is also a
+    package name with source (e.g. `build/src/*.ts`). Skipping it blindly lost
+    code. Bounded walk (depth 2) and cached, so the walkers pay it once.
+    """
+    if not path or not os.path.isdir(path):
+        return False
+    key = os.path.abspath(path)
+    if key in _SOURCE_DIR_CACHE:
+        return _SOURCE_DIR_CACHE[key]
+    found = False
+    base_depth = key.rstrip(os.sep).count(os.sep)
+    try:
+        for root, dirs, files in os.walk(key):
+            depth = root.rstrip(os.sep).count(os.sep) - base_depth
+            if depth >= 2:
+                dirs[:] = []
+            if any(p in ("node_modules", "vendor", ".git") for p in root.split(os.sep)):
+                continue
+            for fname in files:
+                low = fname.lower()
+                if low.endswith(_CODE_SOURCE_EXTS) and ".min." not in low and ".bundle." not in low:
+                    found = True
+                    break
+            if found:
+                break
+    except OSError:
+        found = False
+    _SOURCE_DIR_CACHE[key] = found
+    return found
 
 
 def ignore_list(proyecto_dir: str | None = None) -> list[str]:
@@ -76,8 +122,19 @@ def ignore_list(proyecto_dir: str | None = None) -> list[str]:
             patterns += [str(x) for x in pk.get("ignore_extra") or [] if str(x) not in patterns]
             if isinstance(pk.get("ignore_remove"), list):
                 patterns = [x for x in patterns if x not in {str(y) for y in pk["ignore_remove"]}]
+            # `[index] exclude` is the indexing-side knob: noise dirs that must
+            # not be walked. It ADDS to the pack list; `ignore_remove` still wins.
+            idx = layer.get("index") or {}
+            if isinstance(idx.get("exclude"), list):
+                patterns += [str(x) for x in idx["exclude"] if str(x) not in patterns]
     except (OSError, ValueError) as exc:
         print(f"⚠️ [pack] could not read the config layers: {exc}", file=sys.stderr)
+    # A `build/` directory that holds SOURCE is not an artifact: generated
+    # monorepos and apps with a `build` package keep real code there. Only
+    # drop the bare pattern when the directory actually has code sources.
+    root = proyecto_dir if proyecto_dir is not None else os.getcwd()
+    if _dir_has_code_source(os.path.join(root, "build")):
+        patterns = [p for p in patterns if p not in ("**/build/**", "build/**")]
     return list(dict.fromkeys(patterns))
 
 

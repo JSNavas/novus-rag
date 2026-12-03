@@ -58,6 +58,8 @@ def _install_mocks(monkeypatch, entries, files_indexed):
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(M, "_memoria_de_tarea", lambda *a, **k: _as_awaitable(""))
+    # P16 seeds business rules too: this test is about Engram, not rules.
+    monkeypatch.setattr(M, "_business_rule_seeds", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(MEM, "read", lambda _project: list(entries))
     monkeypatch.setattr(M, "_seed_file_in_index", lambda *a, **k: files_indexed)
 

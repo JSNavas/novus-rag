@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import traceback
+import unicodedata
 from datetime import datetime
 from typing import TypedDict
 
@@ -176,24 +177,62 @@ def _resolve_candidate_pool(candidates: int | None = None,
     return max(LIMIT, limit)
 
 
+def _query_identifiers(query: str) -> set[str]:
+    """Symbols and file paths the query explicitly asks for."""
+    query = query or ""
+    names = set(re.findall(r'\b[A-Z]\w+\b', query))
+    names |= set(re.findall(
+        r'\b[\w./-]+\.(?:py|ts|tsx|js|jsx|php|vue|rb|go|java|kt|cs|cpp|c|h)\b',
+        query))
+    return names
+
+
+def _requested_in_dropped(query: str, dropped: list[dict]) -> bool:
+    """Whether widening the pool could actually bring back the requested identity.
+
+    The triage warning used to tell the agent to retry with `candidates`/`deep`
+    even when the dropped chunks were unrelated neighbours. That sends it into a
+    loop: the same symbol is already in the context or does not exist at all,
+    so a wider pool cannot help.
+    """
+    identifiers = _query_identifiers(query)
+    if not identifiers:
+        return False
+    for row in dropped or []:
+        path = row.get("path", "") or ""
+        text = row.get("text", "") or ""
+        for ident in identifiers:
+            if ident in path or re.search(
+                    r"(?<!\w)" + re.escape(ident) + r"(?!\w)", text):
+                return True
+    return False
+
+
 def _triage_summary_line(candidates: int, limit: int, used: int,
-                         reason: str = "low_confidence") -> str:
+                         reason: str = "low_confidence",
+                         widen: bool = True) -> str:
     """One-line, numeric triage summary (D4).
 
     `candidates` is everything triage scored, `limit` what survived the score
     cutoff, `used` what fit in the context, and `dropped` the difference
     between the first and the last. The human sentence keeps the numbers.
+
+    `widen=False` means the dropped chunks do not contain the requested
+    symbol/path: widening the pool cannot recover it, so the retry advice is
+    omitted instead of sending the agent into a loop.
     """
     candidates = max(0, int(candidates))
     limit = max(0, int(limit))
     used = max(0, int(used))
     dropped = max(0, candidates - used)
+    advice = ('Ampliá con candidates=<N> o depth="deep".' if widen
+              else ("No amplíes: lo descartado no incluye el símbolo/ruta "
+                    "pedido; un pool mayor no lo va a recuperar."))
     return (
         f"⚠️ triage: candidates={candidates} limit={limit} used={used} "
         f"dropped={dropped} reason={reason} — {candidates} candidatos "
         f"evaluados, {limit} pasaron el corte y {used} entraron al contexto; "
-        f"{dropped} quedaron fuera. Ampliá con candidates=<N> o "
-        f'depth="deep".'
+        f"{dropped} quedaron fuera. {advice}"
     )
 
 
@@ -241,6 +280,10 @@ TRIAGE_TIMEOUT = 5  # Gemini Flash Lite answers in <1s — 5s is a wide margin
 
 # Valid RAG types (12 types — see _version.py for the current version)
 VALID_TYPES = {"architecture", "summary", "code", "contract", "dependencies", "health", "db_impact", "conventions", "flow", "error_path", "cross_call", "business_rule", "documentation"}
+# `urls`, `tables` and `gaps` are presentation intents, not chunk types: an
+# explicit `type_filter` with those names must keep working (it did before the
+# validation was added) and simply searches every type.
+INTENT_ONLY_FILTERS = {"urls", "tables", "gaps"}
 
 # Documentation explains intent, not implementation. It stays authoritative
 # for the documentation and business pillars, but it is never evidence of what
@@ -314,7 +357,8 @@ def filter_code_evidence(rows: list, code_query: bool) -> list:
 # Heuristic: keywords in the query → automatic type_filter
 TYPE_HINTS = {
     "contract":     ["firma", "retorna", "return type", "signature", "contract", "interface", "dto"],
-    "dependencies": ["inyecta", "inject", "depends on", "constructor", "dependencia", "deps"],
+    "dependencies": ["inyecta", "inject", "depends on", "constructor", "dependencia", "deps",
+                     "who calls", "callers of", "usages of", "used by"],
     "health":       ["deuda", "debt", "regla 500", "god service", "líneas", "lines", "métodos"],
     "db_impact":    ["tabla", "table", "escribe", "writes", "columna", "column", "db", "entity", "save", "update"],
     "architecture": ["comunidad", "community", "community_id", "módulo", "arch", "arquitectura", "members", "miembros"],
@@ -387,9 +431,29 @@ def _with_directive(fn):
     @functools.wraps(fn)
     async def _wrapped(*args, **kwargs):
         out = await fn(*args, **kwargs)
-        if isinstance(out, str) and TOOL_DIRECTIVE.strip() not in out:
-            return out + TOOL_DIRECTIVE
-        return out
+        if not isinstance(out, str):
+            return out
+        # The single hard cap lives here, at the OUTERMOST layer: every query
+        # tool goes through this decorator, so no inner path (multi wrapper,
+        # architecture map, cross-call, exact-symbol rescue or a compact
+        # answer built elsewhere) can return more than one tool result allows.
+        # The directive is part of the delivered text, so its space is
+        # reserved before the final measurement.
+        # P36 — the cap is measured in BYTES, not characters: Spanish accents
+        # and emojis made a 39,8 KB (chars) answer weigh 40,3 KB on the wire,
+        # and the directive was part of the overflow. Reserve its exact UTF-8
+        # length so the delivered text (directive included) fits in 40,000 B.
+        if TOOL_DIRECTIVE.strip() in out:
+            # The footer is already inside: cap the body so the directive is
+            # never the thing the trim drops.
+            _index = out.rfind(TOOL_DIRECTIVE)
+            _tail = out[_index:]
+            _room = _TOPE_ANALYZE - _utf8_len(_tail)
+            if _room <= 0:
+                return _cap_tool_response(out, _TOPE_ANALYZE)
+            return _cap_tool_response(out[:_index], _room) + _tail
+        return _cap_tool_response(
+            out, _TOPE_ANALYZE - _utf8_len(TOOL_DIRECTIVE)) + TOOL_DIRECTIVE
     return _wrapped
 
 @mcp.resource("novus://info")
@@ -817,7 +881,9 @@ _INTENT_KEYWORDS = {
     "tables":       ["table", "tables", " db ", "database", "mongo", "schema",
                      "collection", "persistence"],
     "deps":         ["deps", "dependencies", "injection", "depends on",
-                     "constructor of", "who injects"],
+                     "constructor of", "who injects", "who calls",
+                     "callers of", "callers for", "usages of", "used by",
+                     "quien llama", "quién llama", "llamadores de"],
     "gaps":         ["gaps", "missing", "incomplete", "what's missing"],
     # Project documentation (doc/, docs/): specs, ADRs, playbooks, guides.
     # Without this entry the 'documentation' type existed in the index but the
@@ -876,6 +942,8 @@ def _intent_de_type_filter(type_filter: str | None) -> str | None:
     """
     if not type_filter or type_filter == "auto":
         return None
+    if type_filter in INTENT_ONLY_FILTERS:
+        return type_filter
     return _TYPE_TO_INTENT.get(type_filter)
 
 
@@ -1039,25 +1107,187 @@ def _reconcile_negation(texto: str, query: str, contratos: list[dict],
     return texto + "\n".join(_lineas)
 
 
-def _freshness_badge(timestamps: list[str]) -> str:
+DEFAULT_AGE_WARN_DAYS = 3
+
+
+def _age_warn_days() -> int:
+    """Days after which an index is old enough to recommend a sync.
+
+    Environment (`NOVUS_RAG_AGE_WARN_DAYS`) and configuration
+    (`[mcp] age_warn_days`) win over the default. Invalid or non-positive
+    values fall back to the default instead of disabling the notice by
+    accident.
+    """
+    raw = os.getenv("NOVUS_RAG_AGE_WARN_DAYS")
+    if raw is None:
+        try:
+            import novus_config
+            raw = novus_config.valor("mcp", "age_warn_days",
+                                     "NOVUS_RAG_AGE_WARN_DAYS")
+        except (ImportError, AttributeError, TypeError, ValueError, OSError):
+            raw = None
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_AGE_WARN_DAYS
+    return days if days > 0 else DEFAULT_AGE_WARN_DAYS
+
+
+def _parse_index_date(value: str):
+    """Parse an `indexed_at` value into an aware UTC datetime, or None."""
+    from datetime import UTC, datetime
+    try:
+        parsed = datetime.fromisoformat(str(value).rstrip("Z"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _index_age_note(timestamps: list[str], now=None) -> str:
+    """Non-blocking notice when the newest indexed chunk is older than the threshold.
+
+    A branch that did not move keeps the index "FRESH" by commit, but the
+    content itself can be weeks old. The age is measured on the NEWEST chunk:
+    with incremental reindexing the old ones are expected to keep their date.
+    """
+    from datetime import UTC, datetime
+    dates = [d for d in (_parse_index_date(t) for t in timestamps if t) if d]
+    if not dates:
+        return ""
+    now = now or datetime.now(UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    age_days = int((now - max(dates)).total_seconds() // 86400)
+    if age_days <= _age_warn_days():
+        return ""
+    return (f"\n⚠️ [índice de hace {age_days} días; considera "
+            f"`novus-rag sync`]\n")
+
+
+def _first_commit(rows) -> str:
+    """First commit sha available in a row set, or empty (no invented sha)."""
+    for r in rows or []:
+        if isinstance(r, dict) and r.get("commit_sha"):
+            return str(r["commit_sha"])
+    return ""
+
+
+def _read_pillar_state(project: str, branch: str | None) -> dict:
+    """Read P8's state file: `~/.novus-rag/state/<project>-<branch>.json`.
+
+    The path and the schema belong to `index_project` (P8 writes
+    `pillars.conventions.status` there). Read through the indexer instead of
+    rebuilding the filename: a change in that path must not split the verdict.
+    A missing/unreadable state is `{}` — never a guessed `done`.
+    """
+    if not project or not branch:
+        return {}
+    try:
+        import index_project as _ip
+        return _ip.read_index_state(project, branch) or {}
+    except (ImportError, OSError, TypeError, ValueError):
+        return {}
+
+
+def _conventions_pillar(project: str, branch: str | None) -> dict:
+    """The conventions pillar as P8 wrote it, without guessing its status."""
+    store = _read_pillar_state(project, branch).get("pillars") or {}
+    pillar = store.get("conventions") if isinstance(store, dict) else None
+    return dict(pillar) if isinstance(pillar, dict) else {}
+
+
+def _semantic_coverage(project: str, branch: str | None) -> dict:
+    """READY coverage of the project: `{done, total, pct}`, or `{}` if unknown."""
+    store = _read_pillar_state(project, branch).get("pillars") or {}
+    pillar = store.get("semantic") if isinstance(store, dict) else None
+    if not isinstance(pillar, dict):
+        return {}
+    total = int(pillar.get("total") or 0)
+    done = int(pillar.get("done") or 0)
+    return {"done": done, "total": total,
+            "pct": int(pillar.get("pct") or (round(done * 100 / total) if total else 100))}
+
+
+def _semantic_partial_note(project: str, branch: str | None = None) -> str:
+    """Badge for answers served while the background embeddings are incomplete.
+
+    Exact symbol, FTS, routes and tables still answer from the structural
+    index; only semantic recall is partial, and the caller must know it.
+    Without a branch, the project's most recently updated state is used.
+    """
+    cov = _semantic_coverage(project, branch)
+    if not cov and branch is None:
+        try:
+            import index_project as _ip
+            states = [s for s in _ip.list_index_states()
+                      if s.get("project") == project]
+            if states:
+                latest = max(states, key=lambda s: s.get("updated_at") or "")
+                cov = _semantic_coverage(project, latest.get("branch"))
+        except (ImportError, OSError, TypeError, ValueError):
+            cov = {}
+    if not cov or cov.get("pct", 100) >= 100:
+        return ""
+    return (f"⚠️ cobertura semántica: {cov['pct']}% "
+            f"({cov['done']}/{cov['total']} chunks vectorizados) — "
+            "resultados pueden estar incompletos; el resto continúa en segundo plano.")
+
+
+def _conventions_unavailable_note(project: str, branch: str | None,
+                                  pillar: dict | None = None) -> str:
+    """Say out loud that the conventions artifact is missing and how to fix it.
+
+    "No data" is not the same as "the LLM phase failed", and neither may be
+    presented as a healthy FRESH index. The distinction comes from the pillar
+    status P8 persisted, not from the prose of an answer.
+    """
+    pillar = pillar if pillar is not None else _conventions_pillar(project, branch)
+    if pillar.get("status") == "failed":
+        reason = str(pillar.get("reason") or "").strip()
+        detail = "la fase falló"
+        if reason:
+            detail += f" (motivo: {reason})"
+    else:
+        detail = "no se generó el chunk `conventions` (sin fase completada)"
+    _ctx = f" | project={project}" + (f" | branch={branch}" if branch else "")
+    return (f"\n⚠️ [CONVENCIONES NO INDEXADAS — convenciones no indexadas: {detail}; "
+            "rehacer con `novus-rag sync` (o `index_project.py --conventions-only`)"
+            f"{_ctx}]\n")
+
+
+def _freshness_badge(timestamps: list[str], now=None, *, project: str | None = None,
+                     branch: str | None = None, commit_sha: str | None = None) -> str:
     """
     The RAG FRESH badge with the dates of the chunks that answered.
 
     A single value if all are from the same run; the range otherwise. Plain `min`
     read as "the index date" and it is not: with `novus-rag update` only what
-    changed is reindexed.
+    changed is reindexed. With no readable date we do NOT claim freshness: the
+    age is not judgeable (no chunks / no state), and the branch and commit are
+    shown when known so the agent still has a reference point.
 
     """
     _limpios = sorted({t for t in timestamps if t})
     if not _limpios:
-        return "\n✅ [RAG FRESCO — fuente de verdad | fecha de indexado desconocida]\n"
+        _state = _read_pillar_state(project, branch) if project and branch else {}
+        _sha = commit_sha or _state.get("commit_sha") or ""
+        _razon = "no hay chunks con `indexed_at` legible"
+        if not _state:
+            _razon += " y falta el estado de indexación"
+        _ctx = (f" | rama={branch}" if branch else "") + (
+            f" | commit={_sha[:12]}" if _sha else "")
+        return ("\n⚠️ [ANTIGÜEDAD NO JUZGABLE — no se puede juzgar la antigüedad "
+                f"del índice: {_razon}{_ctx}. No afirmes que está al día.]\n")
     _viejo, _nuevo = _limpios[0], _limpios[-1]
     if _viejo == _nuevo:
         _txt = f"chunks indexados: {_viejo}"
     else:
         _txt = (f"chunks indexados entre {_viejo} y {_nuevo} "
                 f"(reindexado incremental: lo que no cambio conserva su fecha)")
-    return f"\n✅ [RAG FRESCO — fuente de verdad | {_txt}]\n"
+    return (f"\n✅ [RAG FRESCO — fuente de verdad | {_txt}]\n"
+            + _index_age_note(_limpios, now=now))
 
 
 def _wants_conventions(query: str, intent: str | None,
@@ -1121,6 +1351,29 @@ def _con_nota(nota: str, texto: str) -> str:
     return f"{head}\n{nota}\n{rest}" if sep else f"{head}\n{nota}"
 
 
+def _is_valid_type_filter(type_filter: str | None) -> bool:
+    """Whether the caller wrote an explicit filter the engine can honour."""
+    return (type_filter in VALID_TYPES or type_filter in ("auto", "all")
+            or type_filter in INTENT_ONLY_FILTERS)
+
+
+def _invalid_type_filter_message(type_filter: str | None) -> str:
+    """Reject an unknown filter with the valid options, never a dead end."""
+    return (
+        f"⚠️ [type_filter inválido: {type_filter!r}]\n\n"
+        "Valores válidos:\n"
+        "  • auto, all (búsqueda libre)\n"
+        "  • architecture, summary, flow, cross_call\n"
+        "  • code, contract, error_path\n"
+        "  • dependencies, db_impact\n"
+        "  • conventions, business_rule, documentation, health\n"
+        "  • urls, tables, gaps (intención: buscan en todos los tipos)\n\n"
+        "`all` no implica una sección: busca en todos los tipos y deja que la "
+        "query decida. Si querés una sección concreta, elegí su tipo o incluí "
+        "la keyword de intención en la query."
+    )
+
+
 def _resolve_intent(query: str, type_filter: str | None) -> tuple[str | None, str]:
     """
     (intent, note). `note` is "" unless there is something to tell the
@@ -1128,6 +1381,11 @@ def _resolve_intent(query: str, type_filter: str | None) -> tuple[str | None, st
     keyword. The intent is None ONLY if there is neither a usable keyword nor a
     usable type_filter — that is the only REJECT.
     """
+    if type_filter == "all":
+        # Explicit free search: the caller asked for every type on purpose, so
+        # no keyword is needed and no single section is forced.
+        return "all", ("ℹ️ type_filter=all: búsqueda libre en todos los tipos "
+                       "(la query no necesita keyword de intención).")
     por_keyword = _detect_intent(query)
     explicito = _intent_de_type_filter(type_filter)
     if explicito is None:
@@ -1206,6 +1464,7 @@ def _intent_error_message() -> str:
         "─────────────────────────────────────────────────────\n"
         "ATAJO: un `type_filter` EXPLÍCITO también sirve de intención — no\n"
         "necesitas keyword si ya dices el tipo. Equivalencias:\n"
+        "  all                             → búsqueda libre (todos los tipos)\n"
         "  code | contract | error_path   → snippets\n"
         "  architecture | summary | flow | cross_call → architecture\n"
         "  db_impact → tables      dependencies → deps\n"
@@ -1406,6 +1665,101 @@ def _extractive_summary(code_context: str, query: str, intent: str | None = None
     return _cab + "\n" + "\n".join(_items)
 
 
+# P21 — a section with rows of its type in the retrieved context is not NO_DATA.
+# The model may open its section with NO_DATA (wrong intent, truncated prompt,
+# budget) while the literal blocks below carry the very rows the section was
+# asked for. The rule is deterministic: rows in, extractive text out.
+_SECTION_ROW_PATTERNS = {
+    "tables": re.compile(
+        r"(?m)^\s*(?:DB_SCHEMA(?:_ALTER)?|DB_IMPACT|DB_READ|DB_FUNCTION)\s*:"),
+    # P40 — the section is NO_DATA only when there are no literal route rows.
+    # The `urls` intent never has a dedicated chunk: its rows arrive as a
+    # `ROUTES:` contract or as the literal `GET /path en file:line` lines the
+    # routes block emits. Matching only `ROUTES:` kept the opening NO_DATA
+    # right above thirteen real routes.
+    "urls": re.compile(
+        r"(?m)^\s*(?:ROUTES?|ENDPOINTS?)\s*:|"
+        r"^\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b[^\n]*?\s/\S"),
+    "snippets": re.compile(
+        r"(?m)(?:\[CUERPO LITERAL →|^FILE:\s*\S+\s*\(Line\s+\d+\))"),
+    "business": re.compile(r"(?m)^\s*(?:BUSINESS_RULE|B-LOGIC|RULE)\b"),
+    "deps": re.compile(r"(?m)^\s*(?:DEPS|DEPENDS|DEPENDENCIES|DEPENDENCY)\s*:"),
+    "conventions": re.compile(r"(?m)^\s*(?:CONVENTIONS?|CONVENCIONES)\s*:"),
+    "gaps": re.compile(r"(?m)^\s*(?:GAP|DEBT|MISSING)\s*:"),
+    "architecture": re.compile(
+        r"(?m)^\s*(?:COMMUNITY|COMMUNITIES|COMUNIDAD)\b|MEMBERS\s*:"),
+}
+
+_SECTION_ROW_LABEL = {
+    "tables": "filas de esquema (DB_*)",
+    "urls": "rutas del índice (ROUTES)",
+    "snippets": "cuerpos/ficheros de código",
+    "business": "reglas de negocio",
+    "deps": "dependencias",
+    "conventions": "convenciones",
+    "gaps": "gaps",
+    "architecture": "comunidades/arquitectura",
+}
+
+
+def _section_rows(intent: str | None, text_value: str, limit: int = 24) -> list[str]:
+    """Rows of `intent`'s own type found in `text_value`, deduplicated."""
+    if not intent or not text_value:
+        return []
+    _pat = _SECTION_ROW_PATTERNS.get(intent)
+    if _pat is None:
+        return []
+    _rows: list[str] = []
+    for _line in text_value.split("\n"):
+        _s = _line.strip()
+        if not _s or _s in _rows:
+            continue
+        if _pat.search(_line):
+            _rows.append(_s[:280])
+            if len(_rows) >= limit:
+                break
+    return _rows
+
+
+def _extractive_section_from_rows(intent: str | None, rows: list[str],
+                                  motivo: str = "") -> str:
+    """Deterministic section body from rows, with no model prose."""
+    _label = _SECTION_ROW_LABEL.get(intent or "", "filas")
+    _motivo = (motivo or "").replace("NO_DATA", "respuesta vacía")
+    _head = ("_Resumen extractivo del índice, sin prosa del modelo"
+             + (f" ({_motivo})" if _motivo else "")
+             + f": el contexto sí trae {len(rows)} {_label}, así que esta "
+               "sección tiene datos._")
+    _items = [f"- `{_row}`" for _row in rows[:16]]
+    _resto = len(rows) - len(_items)
+    if _resto > 0:
+        _items.append(f"- (+{_resto} filas más en el contexto)")
+    return _head + "\n" + "\n".join(_items)
+
+
+def _replace_section_no_data(text_value: str, intent: str | None,
+                             source: str, motivo: str = "") -> str:
+    """Replace a section-opening `NO_DATA` with rows the context really has.
+
+    Only the FIRST line that opens with NO_DATA is touched: field-level
+    NO_DATA lines inside a real section are honest and stay. With zero rows the
+    text is returned untouched, so a genuinely empty section still says NO_DATA.
+
+    """
+    if not isinstance(text_value, str) or not text_value:
+        return text_value
+    _rows = _section_rows(intent, source or text_value)
+    if not _rows:
+        return text_value
+    _lines = text_value.split("\n")
+    for _i, _line in enumerate(_lines):
+        _stripped = _line.strip().lstrip(">*- ").strip()
+        if _stripped.startswith("NO_DATA"):
+            _lines[_i] = _extractive_section_from_rows(intent, _rows, motivo=motivo)
+            return "\n".join(_lines)
+    return text_value
+
+
 def _tramo_indice_metodos(raw_context: str) -> str:
     """
     The [METHOD INDEX] block of the context, without what comes after it.
@@ -1428,7 +1782,8 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                                     method_index: str = "", map_only: bool = False,
                                     intent: str | None = None,
                                     type_filter: str = "auto",
-                                    usage: dict | None = None):
+                                    usage: dict | None = None,
+                                    ui_kind: str | None = None):
     # map_only=True: MAP mode — only communities, URLs, matrix; NO snippets.
     # Multi-project uses it so each block stays concise (~5KB) and the
     # client is not saturated with N×blocks. The agent then makes a single call
@@ -1478,6 +1833,9 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
     _deps_section = ""
     _gaps_section = ""
     _intent_strict_rule = ""
+    # P11 — DI only exists on backend stacks. Declared here because the strict
+    # section label (below) reads it before the prompt is assembled.
+    _is_ui_stack = (ui_kind == "frontend")
     # Default: GAPS not requested. The legacy block recomputes them by keyword;
     # with strict intent it stays False (no GAPS post-filter).
     _gaps_requested = False
@@ -1539,7 +1897,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                              "efecto colateral). Parafrasear en prosa lo que se lee "
                              "justo encima es relleno: omítelo."),
             "architecture": ("### 🕸️ COMUNIDADES DEL GRAFO + ### ⚙️ MATRIZ TÉCNICA + ### 🔗 FLUJO",
-                             "Comunidades del grafo (community_id → MEMBERS → Rol) + matriz técnica (Archivo|Lógica|Impacto) + flujo entre componentes. El flujo va en TABLA o en una lista `A -> B -> C` de una línea: NADA de diagramas ASCII con cajas, que ocupan miles de caracteres para decir lo que la matriz ya dice. MÉTODOS solo por NOMBRE EXACTO, NUNCA con bloques de código, NUNCA con firma `func(args): type`, NUNCA con la etiqueta [CUERPO NO INDEXADO]. Para ver código, intent=snippets."),
+                             "Comunidades del grafo (community_id → MEMBERS → Rol) + matriz técnica (Archivo|Lógica|Impacto) + flujo entre componentes. Cada fila de la matriz debe llevar `path:line` (por ejemplo `src/x.service.ts:42`) — sin línea no sirve para editar. El flujo va en TABLA o en una lista `A -> B -> C` de una línea: NADA de diagramas ASCII con cajas, que ocupan miles de caracteres para decir lo que la matriz ya dice. MÉTODOS solo por NOMBRE EXACTO, NUNCA con bloques de código, NUNCA con firma `func(args): type`, NUNCA con la etiqueta [CUERPO NO INDEXADO]. Para ver código, intent=snippets."),
             # It does NOT reproduce the endpoint table: the literal block
             # 🛣️ ROUTES IN DECLARATION ORDER already attaches it COMPLETE and without
             # passing through the LLM. When this section also generated it, the
@@ -1569,6 +1927,11 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             _section_label, _section_desc = ("### 📋 RESPUESTA", "Información solicitada del RAG")
         else:
             _section_label, _section_desc = _SECTION_DEFS[intent]
+        if intent == "deps" and _is_ui_stack:
+            _section_label = "### 🔗 PROPS, CONTEXT, HOOKS Y STORES"
+            _section_desc = ("props que recibe, context que consume, hooks que "
+                             "llama y store que usa cada pieza (sin inyección "
+                             "por constructor)")
         # P2.19 — only `intent=snippets` may emit code blocks.
         # Fixed bug: `architecture` mode emitted a 📦 SNIPPETS section
         # with half-bodies — some complete, others as
@@ -1703,6 +2066,25 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
     # signatures + [CUERPO NO INDEXADO] when it sees methods in the context,
     # no matter what the _intent_strict_rule says further down.
     # This order goes at the very beginning of the prompt.
+    # P11 — DI is a backend concept. On React/Vue a component receives props,
+    # reads context, calls hooks or a store: there is no constructor injection
+    # to confirm, so asking for a DEPS chunk and reporting its absence is a
+    # false gap. The rule (and the section title) follow the stack.
+    if _is_ui_stack:
+        _deps_rule = (
+            "10. COMPOSICIÓN DE UI — PROHIBIDO INVENTAR INYECCIÓN: este es un "
+            "stack de frontend (React/Vue). Los componentes y stores NO se "
+            "inyectan por constructor. Describe cómo se compone cada pieza: "
+            "props que recibe, context que consume, hooks que llama y store "
+            "que usa (nombre exacto del hook/store y su path:line si está en "
+            "el contexto). Si no hay chunk de una pieza, dilo como dependencia "
+            "no recuperada — NUNCA escribas 'INYECCIÓN NO CONFIRMADA' ni "
+            "declares un GAP de inyección."
+        )
+    else:
+        _deps_rule = (
+            "10. DEPS MANDATORIO: Si el contexto contiene chunks \"DEPS: X depends on [...]\", DEBES usarlos para resolver si la interacción entre dos servicios es DIRECTA (X inyecta Y en constructor) o INDIRECTA (X → Z → Y). Nunca inferir sin el chunk DEPS. Si el chunk DEPS no está en contexto, declara GAP explícito: \"INYECCIÓN NO CONFIRMADA — falta chunk DEPS de X\". EXCEPCIÓN 1: interfaces, enums, tipos, funciones utilitarias (*.util.ts, *.interface.ts, *.enum.ts, *.type.ts, *.helper.ts) NO son clases inyectables — nunca tienen DEPS chunk. Para ellos NO declares GAP de inyección; en su lugar describe cómo se usan (import directo, función pura, tipo de retorno). EXCEPCIÓN 2: Si el chunk DEPS ya está presente en el contexto de CUALQUIERA de las calls de esta respuesta (Ronda 1 o Ronda 2), la inyección está CONFIRMADA — PROHIBIDO declarar GAP de inyección para esa clase aunque el snippet venga de otra call."
+        )
     _no_code_directive = ""
     if intent is not None and intent != "snippets":
         _no_code_directive = (
@@ -1735,7 +2117,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
     7. MIMETISMO: No inventes. Si el RAG dice "X", tú procesas "X". Respeta nombres, tipos e inyecciones. Los snippets son el MOLDE — replica su convención exacta: idioma de variables, estructura de clase, ubicación de interfaces, manejo de errores. Si el snippet usa inglés para infraestructura y español para negocio, tú también. Si las interfaces están en /interfaces/*.interface.ts, tú también. Nunca introduzcas un patrón que no aparezca en los snippets del contexto.
     8. REGLA DE PARADA: Si detectas que la solución óptima se desvía del estándar del RAG, detente y pide confirmación.
     9. COMUNIDADES MANDATORIO: Si el contexto contiene chunks prefijados con "ARCH MAP: community_id=", DEBES extraer todos los community_id numéricos y listarlos explícitamente en la sección de COMUNIDADES. Nunca los omitas ni los menciones solo como GAP. CADA community_id aparece UNA SOLA VEZ en la tabla — hay exactamente un chunk "ARCH MAP: community_id=X" por comunidad. PROHIBIDO partir una comunidad en dos o más filas con el mismo número aunque sus MEMBERS tengan roles mixtos (ej. persistencia + servicios): describí esa comunidad en UNA fila con un rol compuesto ("Persistencia y servicios de créditos"). Si ves el mismo community_id dos veces en tu tabla, fusionálas.
-    10. DEPS MANDATORIO: Si el contexto contiene chunks "DEPS: X depends on [...]", DEBES usarlos para resolver si la interacción entre dos servicios es DIRECTA (X inyecta Y en constructor) o INDIRECTA (X → Z → Y). Nunca inferir sin el chunk DEPS. Si el chunk DEPS no está en contexto, declara GAP explícito: "INYECCIÓN NO CONFIRMADA — falta chunk DEPS de X". EXCEPCIÓN 1: interfaces, enums, tipos, funciones utilitarias (*.util.ts, *.interface.ts, *.enum.ts, *.type.ts, *.helper.ts) NO son clases inyectables — nunca tienen DEPS chunk. Para ellos NO declares GAP de inyección; en su lugar describe cómo se usan (import directo, función pura, tipo de retorno). EXCEPCIÓN 2: Si el chunk DEPS ya está presente en el contexto de CUALQUIERA de las calls de esta respuesta (Ronda 1 o Ronda 2), la inyección está CONFIRMADA — PROHIBIDO declarar GAP de inyección para esa clase aunque el snippet venga de otra call.
+    {_deps_rule}
 {_snippet_rules_block}
     13. TABLAS DB — PROHIBIDO INVENTAR: La sección 🗄️ TABLAS DB SOLO puede listar tablas que aparecen EXPLÍCITAMENTE en chunks DB_IMPACT del contexto (prefijados con "DB_IMPACT:"). PROHIBIDO inferir tablas por nombres de entidades, imports o lógica. Si no hay chunks DB_IMPACT en el contexto, omite la sección completamente o escribe: "Sin chunks DB_IMPACT en contexto — lanzar search_novus_knowledge con type_filter='db_impact'". NUNCA escribas tablas que no vengan de un chunk DB_IMPACT literal.
     12. GAPS DE FRAMEWORK PROHIBIDOS: NUNCA declares GAP para tipos, clases o funciones que provienen de librerías externas o frameworks conocidos. Ejemplos PROHIBIDOS de declarar como GAP: BadRequestException, BadGatewayException, NotFoundException (NestJS), In, Not, IsNull, DataSource, Repository (TypeORM), Injectable, Module, Controller (NestJS decorators), Promise, Observable (RxJS), cualquier import de @nestjs/*, typeorm, rxjs, class-validator, class-transformer. Solo declara GAP para símbolos definidos dentro del proyecto (src/**). Si no sabes si es del framework, asume que SÍ lo es y NO declares GAP.
@@ -2527,6 +2909,22 @@ async def _search_business_dual_query(
     return merged[:8]
 
 
+def _row_is_zero_vector(row: dict) -> bool:
+    """True for a READY-row that still has its placeholder vector.
+
+    Those rows are findable by path, exact symbol, FTS, routes and tables, but
+    they are not semantically embedded yet: they must never compete in a
+    vector search as if they were.
+    """
+    vector = row.get("vector")
+    if vector is None:
+        return False
+    try:
+        return not any(float(component) != 0.0 for component in vector)
+    except (TypeError, ValueError):
+        return False
+
+
 async def _search_lancedb(table, emb, where: str, limit: int, cache_key: str = "") -> list:
     """Vector search with an in-memory TTL cache to avoid repeated scans."""
     if cache_key:
@@ -2536,6 +2934,7 @@ async def _search_lancedb(table, emb, where: str, limit: int, cache_key: str = "
             return cached
     loop = asyncio.get_running_loop()
     result = await loop.run_in_executor(None, lambda: table.search(emb).where(where).limit(limit).to_list())
+    result = [row for row in (result or []) if not _row_is_zero_vector(row)]
     if cache_key:
         _lancedb_cache_set(cache_key, result)
     return result
@@ -2623,7 +3022,7 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
 
     """
     _esquema_block = ""
-    if intent in (None, "tables", "architecture", "snippets"):
+    if intent in (None, "tables", "architecture", "snippets", "all"):
         try:
             def _fetch_schema():
                 # DDL plus writes with literal SQL. The real statements
@@ -2647,6 +3046,13 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
                            f"OR text LIKE 'DB_FUNCTION%' OR text LIKE '%rpc=[%' "
                            f"OR (text LIKE 'DB_IMPACT%' AND (text LIKE '%WHERE=[%' "
                            f"OR text LIKE '%columns=[%')) "
+                           # P56 — migrations without an ORM entity only publish
+                           # `DB_IMPACT: <file> ops=[CREATE TABLE] tables=[...]`.
+                           # The old filter required SQL/WHERE/columns and dropped
+                           # them, so a schema made only of migrations answered
+                           # "no DB_SCHEMA" while the tables were indexed.
+                           f"OR (text LIKE 'DB_IMPACT%' AND "
+                           f"(text LIKE '%ops=[%TABLE%' OR text LIKE '%tables=[%')) "
                            f"OR text LIKE '%SQL=[%')")
                     .select(["text"]).limit(0).to_arrow().to_pylist()
                 )
@@ -2664,7 +3070,13 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
             # Only the FINAL [path]: DDL has its own brackets
             # ([PK], [NOT NULL, -> notes(id)]) and cutting at the first one
             # left the table as "COLUMNS: note_id TEXT".
+            _loc_m = re.search(r"\s*\[([^\[\]]*)\]\s*$", _crudo)
+            _loc = _loc_m.group(1).strip() if _loc_m else ""
             _txt = re.sub(r"\s*\[[^\[\]]*\]\s*$", "", _crudo).strip()
+            # P56 — a migration row carries `[path:line]`; keeping it as
+            # `@ path:line` is what makes the table followable to the DDL.
+            if _loc and re.search(r":\d+$", _loc):
+                _txt = f"{_txt} @ {_loc}"
             if _txt.startswith("DB_FUNCTION:"):
                 _mp = re.search(r"\[([^\[\]]*)\]\s*$", _crudo)
                 _pth = _mp.group(1) if _mp else ""
@@ -2683,6 +3095,12 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
         _esc = [_e for _e in _vistas_sch
                 if "SQL=[" in _e or (_e.startswith("DB_IMPACT:") and (
                     "WHERE=[" in _e or "columns=[" in _e or "rpc=[" in _e))]
+        # P56 — tables declared by a SQL migration without an ORM entity:
+        # `DB_IMPACT: ... ops=[CREATE TABLE] tables=[public.x] @ path:line`.
+        # They are schema facts, not writes, and go with the DDL.
+        _mig = [_e for _e in _vistas_sch
+                if _e.startswith("DB_IMPACT:") and "TABLE]" in _e
+                and _e not in _esc]
         # READS, separately: in a repository the `WHERE` of a SELECT is
         # the contract —`findById` excludes archived rows, `findByIdIncludingTrash`
         # does not— and that decides whether an endpoint returns 404 or 200.
@@ -2730,16 +3148,18 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
 
         _rel = _relevancia_por_consulta(consulta)
         _ddl.sort(key=_rel)
+        _mig.sort(key=_rel)
         _esc.sort(key=_rel)
         _fun.sort(key=_rel)
         _lec.sort(key=_rel)
-        if _ddl or _esc or _lec or _fun:
+        if _ddl or _mig or _esc or _lec or _fun:
             _cab_sch = f"\n\n{_CAB_ESQUEMA} (literal del índice)"
             _nota_sch = ("_DDL y sentencias SQL tal cual, para copiarlas sin "
                          "abrir el fichero. El `WHERE=` de una lectura es su "
                          "contrato: dice qué filas NO devuelve._")
             _partes_sch = [_cab_sch, _nota_sch]
             _partes_sch += [f"  {_e}" for _e in _ddl[:12]]
+            _partes_sch += [f"  {_e}" for _e in _mig[:12]]
             _partes_sch += [f"  {_e}" for _e in _esc[:14]]
             _partes_sch += [f"  {_e}" for _e in _fun[:8]]
             # V11.9.86 — reads of the tables in THIS answer first.
@@ -2749,7 +3169,7 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
             # those for `notebooks` and `tags` came in. It was indexed: the
             # trim chose badly.
             _focus_tables: set[str] = set()
-            for _e in _ddl + _esc:
+            for _e in _ddl + _mig + _esc:
                 for _m in re.finditer(r"tables?=\[([^\]]*)\]", _e):
                     _focus_tables.update(_t.strip() for _t in _m.group(1).split(",")
                                         if _t.strip())
@@ -2767,12 +3187,513 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
     return _esquema_block
 
 
+_RE_DEPS_DECL = re.compile(
+    r"(?m)^\s*DEPS:\s*([A-Za-z_$][\w$]*)\s+depends\s+on\s+\[([^\]]*)\]")
+_RE_MIGRATION_PATH = re.compile(
+    r"(?i)(?:^|/)(?:migrations?|versions)(?:/|$)|\.sql$")
+_RE_DECLARATION_PREFIX = (
+    r"^\s*(?:(?:export|async|public|private|protected|static|readonly|"
+    r"override|abstract|def|function|class|const|let|var|interface|type|"
+    r"enum)\s+)*")
+
+
+def _is_migration_path(path: str) -> bool:
+    """Migrations describe schema, never who calls a symbol."""
+    return bool(_RE_MIGRATION_PATH.search((path or '').replace("\\", "/")))
+
+
+def _symbol_word_re(symbol: str) -> re.Pattern:
+    return re.compile(r"(?<![\w$])" + re.escape(symbol) + r"(?![\w$])")
+
+
+_DEPS_QUERY_STOP = frozenset({
+    "dependencies", "dependency", "dependencias", "dependencia", "deps",
+    "callers", "caller", "calls", "call", "who", "llamadores", "llamador",
+    "quien", "quién", "llama", "usages", "usage", "usos", "uso", "of", "de",
+    "del", "for", "para", "the", "injection", "inyeccion", "inyección",
+    "inyecta", "inyectan", "depends", "on", "use", "uses",
+})
+
+
+def _deps_line_target(query: str) -> str | None:
+    """Symbol a `who calls X` / `dependencies of X` query is about.
+
+    Explicit identities win (`Class.method` → `method`), then the caller/
+    dependency phrasing. A bare identifier is not enough: the retrieval
+    query itself carries feature words.
+    """
+    match = re.search(
+        r"\b([A-Z]\w*)\.([A-Za-z_]\w*)\b", query or "")
+    if match:
+        return match.group(2)
+    match = re.search(
+        r"(?i)\b(?:who\s+calls|callers?\s+(?:of|for)|usages?\s+(?:of|for)|"
+        r"used\s+by|quien\s+llama(?:\s+a)?|quién\s+llama(?:\s+a)?|"
+        r"llamadores\s+de)\s+`?([A-Za-z_$][\w$]*"
+        r"(?:\.[A-Za-z_$][\w$]*)?)`?", query or "")
+    if not match:
+        match = re.search(
+            r"(?i)\b(?:dependencies?\s+of|depends\s+on|dependencias?\s+de|"
+            r"inyecta(?:n|do)?|injection\s+of)\s+`?([A-Za-z_$][\w$]*"
+            r"(?:\.[A-Za-z_$][\w$]*)?)`?", query or "")
+    if not match:
+        match = re.search(
+            r"`([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)`", query or "")
+    if not match:
+        # P50 — `search "deductCredits" dependencies` names the symbol first
+        # and the intent second. If only one symbol-shaped token remains after
+        # the intent vocabulary, that token is the target.
+        _tokens = [
+            _w for _w in re.findall(r"\b[A-Za-z_$][\w$]*\b", query or "")
+            if _w.lower() not in _DEPS_QUERY_STOP
+            and (re.search(r"[a-z][A-Z]", _w) or "_" in _w
+                 or _w[0].isupper())]
+        if len(_tokens) == 1:
+            return _tokens[0]
+        return None
+    return match.group(1).rsplit(".", 1)[-1]
+
+
+def _row_line_of_symbol(row: dict, symbol: str) -> int | None:
+    """Line inside a chunk where `symbol` is referenced, from its own text.
+
+    Only a `FILE: path (Line N)` header or an explicit `[path:N]` tail carries
+    a real line. A DEPS chunk has neither: returning `1` there invented a line
+    instead of deriving it from the code chunk.
+    """
+    text = row.get("text") or ""
+    header = _RE_CHUNK_HEADER.match(text)
+    if header:
+        base = int(header.group(2))
+        body = text[header.end():]
+    else:
+        tail = re.search(r"\[([^\]\s]+):(\d+)\]\s*$", text)
+        if not tail:
+            return None
+        return int(tail.group(2))
+    pattern = _symbol_word_re(symbol)
+    for offset, line in enumerate(body.splitlines()):
+        if pattern.search(line):
+            return base + offset
+    return None
+
+
+def _line_from_code_chunk(rows: list[dict], path: str,
+                          symbol: str) -> int | None:
+    """P27: a DEPS chunk has no line; the code chunk of its file does.
+
+    The exact reference line wins. When the code chunk does not repeat the
+    symbol (a constructor may be split across chunks), the chunk's own start
+    line is the closest indexed line, never an invented one.
+    """
+    pattern = _symbol_word_re(symbol)
+    fallback: int | None = None
+    for row in rows:
+        if row.get("type") != "code" or row.get("path") != path:
+            continue
+        header = _RE_CHUNK_HEADER.match(row.get("text") or "")
+        if header and fallback is None:
+            fallback = int(header.group(2))
+        line = _row_line_of_symbol(row, symbol)
+        if line is not None and pattern.search(row.get("text") or ""):
+            return line
+    return fallback
+
+
+def _line_is_reference(line: str, symbol: str) -> bool:
+    """True when a code line uses `symbol` as call, constructor, import or type.
+
+    A word that only appears inside a string or a comment is not a caller.
+    """
+    escaped = re.escape(symbol)
+    word = r"(?<![\w$])" + escaped + r"(?![\w$])"
+    if re.match(r"\s*(?:import|from|require)\b", line) and re.search(word, line):
+        return True
+    if re.search(r"\bnew\s+" + escaped + r"\b", line):
+        return True
+    if re.search(escaped + r"\s*(?:<[^>]*>)?\s*\(", line):
+        return True
+    if re.search(r"\b(?:extends|implements)\s+" + escaped + r"\b", line):
+        return True
+    if re.search(r"\bclass\s+\w+\s*\([^)]*" + escaped, line):
+        return True
+    if re.search(r"\bconstructor\s*\([^)]*" + escaped, line):
+        return True
+    if re.search(r":\s*[^,)=]*" + word, line):
+        return True
+    if re.search(r"<\s*" + escaped + r"\b", line):
+        return True
+    if re.search(escaped + r"\s*\[\]", line):
+        return True
+    return bool(re.search(r"@Inject\(\s*" + escaped, line))
+
+
+def _reference_line_for_row(row: dict, symbol: str,
+                            rows: list[dict],
+                            target_path: str | None) -> int | None:
+    """Line where this chunk references `symbol`, or None when it does not.
+
+    Only calls, constructors, imports and inherited bases count: a chunk that
+    merely shares a word with the symbol is not a caller.
+    """
+    path = row.get("path") or ""
+    if not path or _is_migration_path(path):
+        return None
+    kind = row.get("type")
+    text = row.get("text") or ""
+    pattern = _symbol_word_re(symbol)
+    if kind == "dependencies":
+        match = _RE_DEPS_DECL.search(text)
+        if not match or match.group(1) == symbol:
+            return None
+        if not pattern.search(match.group(2)):
+            return None
+        line = _row_line_of_symbol(row, symbol)
+        if line is None:
+            line = _line_from_code_chunk(rows, path, symbol)
+        return line
+    if kind == "cross_call":
+        if not pattern.search(text):
+            return None
+        line = _row_line_of_symbol(row, symbol)
+        if line is None:
+            line = _line_from_code_chunk(rows, path, symbol)
+        return line
+    if kind != "code":
+        return None
+    header = _RE_CHUNK_HEADER.match(text)
+    base = int(header.group(2)) if header else 1
+    body = text[header.end():] if header else text
+    declaration = re.compile(_RE_DECLARATION_PREFIX + re.escape(symbol) + r"\b")
+    for offset, line in enumerate(body.splitlines()):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("//", "#", "*", "/*")):
+            continue
+        if not pattern.search(line) or declaration.match(line):
+            continue
+        if not _line_is_reference(line, symbol):
+            continue
+        # A declaration of the same symbol is not a caller of itself.
+        if target_path and path == target_path and offset == 0:
+            continue
+        return base + offset
+    return None
+
+
+def _callers_block(symbol: str, rows: list[dict],
+                   path_hint: str | None = None) -> str:
+    """P27 — only chunks that reference `symbol` as call/constructor/import.
+
+    Every entry carries `path:line`; a dependency chunk without a line takes
+    the line of the code chunk that contains the reference. Migrations are
+    never callers and an unrelated DEPS chunk is never listed.
+    """
+    target_path = None
+    if path_hint:
+        wanted = path_hint.lstrip("./")
+        for row in rows:
+            path = row.get("path") or ""
+            if path.endswith(wanted) and row.get("type") in (
+                    "code", "contract", "dependencies"):
+                target_path = path
+                break
+    found: list[tuple[str, int, str, str]] = []
+    seen: set[tuple[str, int]] = set()
+    for row in rows:
+        line = _reference_line_for_row(row, symbol, rows, target_path)
+        if line is None:
+            continue
+        key = (row.get("path") or "", line)
+        if key in seen:
+            continue
+        seen.add(key)
+        evidence = ""
+        for raw in (row.get("text") or "").splitlines():
+            if _symbol_word_re(symbol).search(raw):
+                evidence = raw.strip()[:160]
+                break
+        found.append((key[0], line, row.get("type") or "code", evidence))
+    if not found:
+        return ""
+    found.sort(key=lambda item: (item[0], item[1]))
+    out = [f"### 🔗 DEPENDENCIAS (símbolo exacto `{symbol}`)",
+           ("Chunks del índice que referencian `" + symbol +
+            "` como llamada, constructor o import. Cada línea es `path:line` "
+            "literal; las migraciones no cuentan como llamadores.")]
+    for path, line, kind, evidence in found[:20]:
+        suffix = f" — `{kind}`"
+        if evidence:
+            suffix += f": `{evidence}`"
+        out.append(f"- `{path}:{line}`{suffix}")
+    if len(found) > 20:
+        out.append(f"… {len(found) - 20} referencia(s) más, omitidas por presupuesto.")
+    return "\n".join(out)
+
+
+# P54 — a prose word in Spanish is not a symbol. The callers section used to
+# accept `filtro`, `cliente`, `estado` or `notas` because they came backticked
+# in the answer or inside a drafted declaration; the answer then listed
+# callers for a word that exists in no index. Only identifiers that LOOK like
+# code (or that the index surface/contracts really publish) may be used.
+_RE_CODE_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _looks_like_code_identifier(candidate: str) -> bool:
+    """CamelCase/PascalCase, snake_case with 2+ parts, or dotted `Class.method`.
+
+    A capitalised Spanish word (`Cliente`) is not PascalCase for this check:
+    it needs a real hump (`AddNotes`, `StatusTag`) or a separator
+    (`note_add`). Lowercase plain names (`update`) are accepted only when the
+    answer's surface/contracts publish them (see `_feature_caller_symbols`).
+    """
+    _c = (candidate or "").strip().strip("`")
+    if len(_c) < 3 or not _c:
+        return False
+    if "." in _c:
+        _cls, _, _method = _c.partition(".")
+        if "." in _method or not _cls or not _method:
+            return False
+        _cls_ok = bool(re.fullmatch(r"[A-Z][A-Za-z0-9]*", _cls)
+                       and re.search(r"[a-z]", _cls))
+        _method_ok = bool(_RE_CODE_WORD.fullmatch(_method)
+                          and (re.search(r"[a-z]", _method)
+                               or _looks_like_code_identifier(_method)))
+        return _cls_ok and _method_ok
+    if "_" in _c:
+        return bool(re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+", _c))
+    if not (_RE_CODE_WORD.fullmatch(_c)
+            and re.search(r"[a-z]", _c) and re.search(r"[A-Z]", _c)):
+        return False
+    return bool(re.search(r"[a-z0-9][A-Z]", _c)
+                or len(re.findall(r"[A-Z]", _c)) >= 2)
+
+
+def _indexed_symbols_in_sources(sources) -> set[str]:
+    """Symbols the index really publishes in the answer's contracts/code.
+
+    P54 — the escape hatch for identifiers that do not carry a hump (a plain
+    `store`, an API `update`): they count only if the surface or a contract
+    chunk of this same answer names them.
+    """
+    out: set[str] = set()
+    for _label, _text in sources or ():
+        for _m in _RE_DECL.finditer(_text or ""):
+            out.add(_m.group("sym"))
+        for _m in re.finditer(
+                r"CONTRACT:\s*(?:(?:Method|Function|Interface|Struct|Enum|"
+                r"Class|Type|Component)\s+)?([A-Za-z_$][\w$]*)", _text or ""):
+            out.add(_m.group(1))
+        for _m in re.finditer(
+                r"(?m)^\s{4,}([A-Za-z_$][\w$]*)\s*(?:[<(])", _text or ""):
+            out.add(_m.group(1))
+    return out
+
+
+# P61 — a feature written as prose ("backfill de rationales degradados de
+# MLB") names no symbol, so the rescue by name had nothing to ask for and the
+# literal block ended with "no hay cuerpos" while the index had
+# `backfillRationales`. Concept terms are derived from the feature text and
+# used to select code/contract chunks; from those chunks only real declared
+# symbols are taken, never a word of the prose.
+_CONCEPT_STOPWORDS = frozenset({
+    "de", "del", "la", "las", "el", "los", "y", "o", "e", "en", "un", "una",
+    "unos", "unas", "para", "por", "con", "sin", "sobre", "entre", "al",
+    "desde", "hasta", "como", "que", "cual", "cuales", "cuando", "donde",
+    "porque", "feature", "funcionalidad", "implementar", "implementa",
+    "implementacion", "implementation", "add", "change", "update", "fix",
+    "bug", "nuevo", "nueva", "nuevos", "nuevas", "new", "old", "the", "and",
+    "for", "with", "from", "into", "about", "over", "under", "this", "that",
+    "these", "those",
+})
+
+
+def _feature_concept_terms(feature_name: str, limit: int = 6) -> list[str]:
+    """Meaningful terms of a feature text that names no code identifier.
+
+    Spanish/English plurals are folded (`rationales` -> `rationale`,
+    `degradados` -> `degradado`) so a LIKE against the indexed code also
+    reaches camelCase names (`backfillRationales`).
+    """
+    terms: list[str] = []
+    for raw in re.findall(r"[A-Za-z\u00c0-\u024f]{4,}", feature_name or ""):
+        word = (unicodedata.normalize("NFKD", raw)
+                .encode("ascii", "ignore").decode().lower())
+        if not word or word in _CONCEPT_STOPWORDS:
+            continue
+        forms = [word]
+        for suffix, replacement in (("ados", "ado"), ("adas", "ada"),
+                                    ("idos", "ido"), ("idas", "ida"),
+                                    ("es", ""), ("s", "")):
+            if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+                forms.append(word[:-len(suffix)] + replacement)
+        for form in forms:
+            if form and form not in terms:
+                terms.append(form)
+        if len(terms) >= limit:
+            break
+    return terms[:limit]
+
+
+async def _symbols_by_concept(project: str, branch: str | None,
+                              feature_name: str, limit: int = 6) -> list[str]:
+    """Real declared symbols that match the feature's concept terms (P61).
+
+    Selects code/contract chunks with a lower(text) LIKE of the terms, then
+    keeps only names declared in those chunks (contract signature or a code
+    declaration). A prose word never becomes a symbol: it has to be declared
+    by the index.
+    """
+    terms = _feature_concept_terms(feature_name)
+    if not terms or not project or not branch:
+        return []
+    if not re.fullmatch(r"[\w.\-]{1,120}", project):
+        return []
+    loop = asyncio.get_running_loop()
+    table = _get_table()
+    likes = " OR ".join(
+        f"lower(text) LIKE '%{t.replace(chr(39), '')}%'" for t in terms)
+    _where = (f"project = '{project}' AND branch = '{branch}' AND "
+              f"(type = 'code' OR type = 'contract') AND ({likes})")
+    try:
+        def _fetch():
+            return (table.search().where(_where)
+                    .select(["path", "text", "type"]).limit(80)
+                    .to_arrow().to_pylist())
+        rows = await loop.run_in_executor(None, _fetch)
+    except Exception as _e:  # noqa: BLE001 — the index may fail in many ways
+        print(f"⚠️ [Concept symbols] failed: {_e}")
+        return []
+    scores: dict[str, int] = {}
+    for row in rows or []:
+        text_value = row.get("text") or ""
+        is_contract = (row.get("type") or "") == "contract"
+        declared: list[tuple[str, int]] = []
+        for match in _RE_DECL.finditer(text_value):
+            declared.append((match.group("sym"), 1))
+        for match in re.finditer(
+                r"(?m)^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?"
+                r"(?:function|class|def)\s+([A-Za-z_$][\w$]*)", text_value):
+            declared.append((match.group(1), 2))
+        for match in re.finditer(
+                r"CONTRACT:\s*(?:(?:Method|Function|Interface|Struct|Enum|"
+                r"Class|Type|Component|Constant)\s+)?([A-Za-z_$][\w$]*)",
+                text_value):
+            declared.append((match.group(1), 2))
+        for symbol, weight in declared:
+            low = (symbol or "").lower()
+            hits = sum(1 for term in terms if term in low)
+            if not hits:
+                continue
+            value = hits * 3 + weight + (2 if is_contract else 0)
+            if value > scores.get(symbol, 0):
+                scores[symbol] = value
+    return [symbol for symbol, _ in
+            sorted(scores.items(), key=lambda item: (-item[1], item[0]))][:limit]
+
+
+# P35 — the feature's dependencies section used to be the literal DI contract
+# (`constructor`, "who injects") and never listed callers, although P27 already
+# resolves them exactly. These helpers reuse that resolver on the feature's
+# edit-point symbols. `constructor` is a keyword, never a symbol.
+def _feature_caller_symbols(feature_name: str, texts: tuple[str, ...] = (),
+                            limit: int = 4,
+                            known_symbols=None) -> list[str]:
+    """Symbols of the feature that can have callers: query + edit points.
+
+    P54 — only code-shaped identifiers, or names the index surface/contracts
+    publish (`known_symbols`). Spanish prose is never a symbol.
+    """
+    symbols: list[str] = []
+    _known = set(known_symbols or ())
+    _not_symbols = {
+        "true", "false", "null", "undefined", "string", "number", "boolean",
+        "this", "return", "const", "function", "class", "async", "await",
+        "import", "export", "default", "void", "never", "unknown", "object",
+        "array", "promise", "constructor",
+    }
+
+    def _add(candidate: str) -> None:
+        candidate = (candidate or "").strip().strip("`")
+        if (not candidate or len(candidate) < 3
+                or candidate.lower() in _KW_GENERICAS
+                or candidate.lower() in _not_symbols
+                or "/" in candidate
+                or not re.search(r"[A-Za-z]", candidate)):
+            return
+        if candidate not in _known and not _looks_like_code_identifier(
+                candidate):
+            return
+        if candidate not in symbols:
+            symbols.append(candidate)
+
+    for word in re.findall(r"[A-Za-z_]\w{2,}", feature_name or ""):
+        _add(word)
+    for text in texts:
+        if not text:
+            continue
+        for match in _RE_DECL.finditer(text):
+            _add(match.group("sym"))
+        for match in re.finditer(r"`([A-Za-z_][\w.]*)(?:\(\))?`", text):
+            _add(match.group(1))
+    return symbols[:limit]
+
+
+def _callers_section_for_symbols(symbols: list[str],
+                                 rows: list[dict]) -> str:
+    """P35/P39 — exact callers (`path:line`) per feature symbol, or its absence.
+
+    The section is NEVER empty: with no symbols to resolve it says
+    `sin símbolos de edición`, so the absence is declared instead of silently
+    omitting the dependencies section.
+    """
+    clean = [symbol for symbol in dict.fromkeys(symbols or [])
+             if symbol and symbol.lower() != "constructor"]
+    if not clean:
+        return ("sin símbolos de edición en esta feature; no hay "
+                "llamadores que listar.")
+    blocks: list[str] = []
+    missing: list[str] = []
+    for symbol in clean:
+        block = _callers_block(symbol, rows)
+        if block:
+            blocks.append(block)
+        else:
+            missing.append(symbol)
+    out = "\n\n".join(blocks)
+    if missing:
+        absence = "\n".join(
+            f"sin llamadores indexados para `{symbol}`." for symbol in missing)
+        out = (out + "\n\n" + absence) if out else absence
+    return out
+
+
+async def _feature_callers_section(project: str, branch: str | None,
+                                   symbols: list[str]) -> str:
+    """Fetch the rows the P27 resolver reads and render the feature callers."""
+    if not symbols:
+        return _callers_section_for_symbols([], [])
+    table = _get_table()
+    safe_project = project.replace("'", "''")
+    where = f"project = '{safe_project}'"
+    if branch:
+        where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
+    where += " AND type IN ('code', 'dependencies', 'cross_call')"
+    loop = asyncio.get_running_loop()
+    rows = await loop.run_in_executor(
+        None, lambda: table.search().where(where)
+        .select(["path", "text", "type"]).limit(None).to_list())
+    return _callers_section_for_symbols(symbols, rows)
+
+
 async def _exact_symbol_answer(query, intent, table, project, branch, map_only=False):
     """Resolve explicit identities from indexed contracts, never inferred neighbours."""
-    # Engram seeds are appended to the retrieval query (they bias the embedding),
-    # but they are not part of the user's explicit identity: a seeded file path
-    # must not be read as "the file this symbol lives in".
-    query = query.split(_ENGRAM_SEED_MARK, 1)[0]
+    # Engram and business-rule seeds are appended to the retrieval query (they
+    # bias the embedding), but they are not part of the user's explicit
+    # identity: a seeded file path must not be read as "the file this symbol
+    # lives in".
+    for _mark in (_ENGRAM_SEED_MARK, _BUSINESS_SEED_MARK):
+        query = query.split(_mark, 1)[0]
     qualified = re.search(r'\b([A-Z]\w*)\.([A-Za-z_]\w*)\b', query)
     cls = qualified.group(1) if qualified else None
     symbol = qualified.group(2) if qualified else None
@@ -2784,18 +3705,43 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
     if intent in ('tables', 'deps', 'urls') and not cls:
         function = re.search(r'\b([a-z_]\w*)\s+in\s+[\w./-]+\.py\b', query)
         symbol = function.group(1) if function else symbol
+    if intent == 'deps' and not symbol:
+        # P27 — `who calls parse_tip` has no class and no path hint; the exact
+        # symbol still has to be resolved before retrieval, not by similarity.
+        symbol = _deps_line_target(query)
     if intent == 'snippets' and not symbol:
         match = re.search(r'(?:snippet|body|code)\s+of\s+([A-Za-z_]\w*)', query, re.I)
         symbol = match.group(1) if match else None
     if intent == 'snippets' and re.search(r'\b(callers|usages|call\s+sites)\b', query, re.I):
         return None
-    if intent not in ('deps', 'snippets', 'architecture', 'tables', 'urls') or (intent != 'architecture' and not (cls or (symbol and path_hint))):
+    if intent not in ('deps', 'snippets', 'architecture', 'tables', 'urls'):
+        return None
+    if intent == 'deps':
+        if not (cls or symbol):
+            return None
+    elif intent != 'architecture' and not (cls or (symbol and path_hint)):
         return None
     safe_project, safe_branch = project.replace("'", "''"), branch.replace("'", "''")
     where = f"project = '{safe_project}' AND branch = '{safe_branch}'"
+    _types = "'contract', 'dependencies', 'code', 'summary', 'db_impact'"
+    if intent == 'deps':
+        # P27 — cross_call chunks are call evidence too; without them the
+        # caller list could only repeat constructor contracts.
+        _types += ", 'cross_call'"
+    if intent == 'architecture':
+        # P5 — graph chunks are the only authority on communities; without
+        # them in the row set render_architecture could only say NO_DATA.
+        _types += ", 'architecture'"
     rows = await asyncio.get_running_loop().run_in_executor(
-        None, lambda: table.search().where(where + " AND type IN ('contract', 'dependencies', 'code', 'summary', 'db_impact')")
+        None, lambda: table.search().where(where + f" AND type IN ({_types})")
         .select(["path", "text", "type", "commit_sha", "indexed_at", "branch", "project"]).limit(None).to_list())
+    _header = f"🚀 [NOVUS RAG {NOVUS_VER} | project={project} | branch={branch}]\n"
+    # P19 — the exact identities also state the freshness verdict: before, only
+    # the summarizer path emitted the badge, so the same index looked FRESH in
+    # urls/conventions and unknown in snippets/deps/architecture.
+    _fresh_all = _freshness_badge(
+        [r.get('indexed_at', '') for r in rows], project=project, branch=branch,
+        commit_sha=_first_commit(rows))
     if intent == 'architecture':
         from rag_evidence import render_architecture
         rendered = render_architecture(query, rows, map_only=map_only)
@@ -2803,32 +3749,58 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
             stale = _rama_se_movio(rows, os.getcwd(), branch, os.path.basename(os.getcwd()))
             if stale:
                 return _refuse_stale_answer([], [], query, stale)
-            return f"🚀 [NOVUS RAG {NOVUS_VER} | project={project} | branch={branch}]\n" + rendered
+            return _header + _fresh_all + rendered
         return None
+    if intent == 'deps':
+        target = cls or symbol
+        if target:
+            callers = _callers_block(target, rows, path_hint)
+            if callers:
+                stale = _rama_se_movio(rows, os.getcwd(), branch,
+                                       os.path.basename(os.getcwd()))
+                if stale:
+                    return _refuse_stale_answer([], [], query, stale)
+                return _header + _fresh_all + callers
+            query_text = f'who calls {target}'
+            return (_header + _fresh_all +
+                    '### 🔗 DEPENDENCIAS\n\n'
+                    f'sin llamadores indexados para `{target}`. '
+                    f'Lanzar: search_novus_knowledge("{query_text}", '
+                    'type_filter="dependencies")')
     paths = {r['path'] for r in rows if
              (not cls or re.search(r'\bin\s+' + re.escape(cls) + r'\b|^DEPS: ' + re.escape(cls) + r'\b', r['text']))
              and (not path_hint or r['path'].endswith(path_hint))}
+    if not paths and intent == 'urls' and cls:
+        # P4 — fallback to the controller declaration itself: the contract may
+        # not carry the `in <Class>` phrase on this branch, but its class does.
+        paths = {r['path'] for r in rows
+                 if r.get('type') in ('code', 'contract', 'dependencies')
+                 and re.search(r'\bclass\s+' + re.escape(cls) + r'\b',
+                               r.get('text') or '')}
     if not paths:
-        return f'🚀 [NOVUS RAG {NOVUS_VER} | project={project} | branch={branch}]\nNO_DATA: no se encontró la identidad exacta solicitada en los contratos; especifica clase y archivo.'
+        return _header + _fresh_all + 'NO_DATA: no se encontró la identidad exacta solicitada en los contratos; especifica clase y archivo.'
     selected = [r for r in rows if r['path'] in paths]
     stale = _rama_se_movio(selected, os.getcwd(), branch, os.path.basename(os.getcwd()))
     if stale:
         return _refuse_stale_answer([], [], query, stale)
-    header = f"🚀 [NOVUS RAG {NOVUS_VER} | project={project} | branch={branch}]\n"
-    if len(paths) > 1:
+    header = _header + _freshness_badge(
+        [r.get('indexed_at', '') for r in selected], project=project, branch=branch,
+        commit_sha=_first_commit(selected))
+    if len(paths) > 1 and intent != 'urls':
         return header + '⚠️ Símbolo ambiguo. Especifica un archivo:\n' + '\n'.join(sorted(paths))
     if intent == 'urls':
+        target = symbol or cls
         out = [header, '### 🔍 ARCHIVOS Y ENDPOINTS (literal del índice)', 'Archivos de la identidad solicitada:']
         out += [f'- `{path}`' for path in sorted(paths)]
-        target = symbol or cls
         references = [r for r in rows if r['type'] == 'code' and r['path'] not in paths
                       and re.search(r'\b' + re.escape(target) + r'\s*\(', r['text'])]
         if references:
             out.append('Referencias indexadas al símbolo (nombre coincidente; comprobar contrato antes de asumir despacho dinámico):')
             out += [f"- `{r['path']}` — `{r['text'].splitlines()[0]}` — `{r['text'].splitlines()[1] if len(r['text'].splitlines()) > 1 else ''}`" for r in references[:12]]
-        routes = [line for r in rows if r['type'] == 'contract' and r['text'].startswith('ROUTES:')
-                  for line in r['text'].splitlines() if re.search(r'\b' + re.escape(target) + r'\b', line)]
-        out += ['Rutas literales que mencionan el símbolo:'] + (routes or ['No se recuperó una ruta HTTP directa para este símbolo; no se infiere desde la convención de nombres.'])
+        routes = _routes_for_controller(target, paths, rows)
+        out += ['Rutas literales que mencionan el símbolo:'] + (
+            routes or [('No se recuperó una ruta HTTP directa para este '
+                        'símbolo; no se infiere desde la convención de nombres.')])
         return '\n'.join(out)
     if intent == 'tables' and symbol:
         impacts = [r for r in selected if r['type'] == 'db_impact'
@@ -2836,6 +3808,17 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
         bodies = [r for r in selected if r['type'] == 'code'
                   and _declared_symbol(_split_chunk(r['text'])[1]) == symbol]
         if not impacts:
+            # P28 — no DB_* row for the method, but the literal chunks of its
+            # file may name tables in prose or migrations. That is a list with
+            # a source, not NO_DATA.
+            _named = _tables_named_in_sources(
+                [(r['path'], r['text']) for r in selected])
+            if _named:
+                return (header + '### 🗄️ TABLAS DB (nombradas en la prosa '
+                        'literal)\n'
+                        + _extractive_tables_from_sources(
+                            _named,
+                            motivo="no hay DB_IMPACT del método exacto"))
             return header + '### 🗄️ TABLAS DB\nNO_DATA: no se recuperó DB_IMPACT del método exacto; no se infieren escrituras desde métodos vecinos.'
         out = [header, '### 🗄️ TABLAS DB (literal del índice)', 'Operaciones declaradas por el índice para el método pedido:']
         out += [f"`{r['path']}`\n```text\n{r['text']}\n```" for r in impacts]
@@ -2901,6 +3884,94 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
     return header + f"### 📦 SNIPPETS (literal del índice)\n\n`{row['path']}:{line}`\n```\n{body}\n```"
 
 
+async def _graph_rows_for(project: str, branch: str | None) -> list[dict]:
+    """Every `graph.json` community chunk of one project/branch.
+
+    Selection is deterministic, not similarity-based: the evaluation saw 38–650
+    graph chunks and an empty communities section because the answer relied on
+    whatever the summarizer chose to write. If the project has no graph chunks
+    the caller renders an explicit NO_DATA instead of silence.
+    """
+    if not branch:
+        return []
+    safe_project = (project or '').replace("'", "''")
+    safe_branch = (branch or '').replace("'", "''")
+    loop = asyncio.get_running_loop()
+    table = _get_table()
+
+    def _fetch():
+        return (table.search()
+                .where(f"project = '{safe_project}' AND branch = '{safe_branch}' "
+                       "AND type = 'architecture' AND path = 'graph.json'")
+                .select(["path", "text"]).limit(300).to_list())
+
+    try:
+        return await loop.run_in_executor(None, _fetch)
+    except Exception as exc:  # noqa: BLE001 — an unreadable index is not an error here
+        print(f"⚠️ [Graph communities] failed: {exc}")
+        return []
+
+
+def _routes_in_contract(text_value: str) -> list[str]:
+    """Route items declared by a `ROUTES:` contract, order preserved."""
+    body = text_value.split("|", 1)[1] if "|" in text_value else text_value
+    return [item.strip() for item in body.split(";") if item.strip()]
+
+
+_RE_HTTP_DECORATOR = re.compile(
+    r"^\s*@(Get|Post|Put|Patch|Delete|Options|Head)\(\s*(?:['\"`]([^'\"`]*)['\"`])?")
+
+
+def _routes_for_controller(target: str, paths: set[str],
+                           rows: list[dict]) -> list[str]:
+    """Routes of a controller by file identity, then by decorators as fallback.
+
+    A controller's `ROUTES:` chunk is stored under the controller file, while
+    each item names the file and line — not the class. Requiring the class name
+    inside every item is what produced "No se recuperó una ruta HTTP directa"
+    for a controller whose routes were indexed. The fallback reads the
+    `@Get/@Post` decorators from the controller's own code chunk.
+    """
+    routes: list[str] = []
+    for row in rows:
+        text = row.get('text') or ''
+        if row.get('type') != 'contract' or not text.startswith('ROUTES:'):
+            continue
+        items = _routes_in_contract(text)
+        if row.get('path') in paths:
+            routes.extend(items)
+        else:
+            routes.extend(item for item in items if target in item)
+    routes = list(dict.fromkeys(routes))
+    if routes:
+        return routes
+    base = ''
+    for row in rows:
+        if row.get('path') not in paths or row.get('type') != 'code':
+            continue
+        body = _split_chunk(row.get('text') or '')[1]
+        for match in re.finditer(r"@Controller\(\s*(?:['\"`]([^'\"`]*)['\"`])?", body):
+            base = match.group(1) or ''
+            break
+        if base:
+            break
+    for row in rows:
+        if row.get('path') not in paths or row.get('type') != 'code':
+            continue
+        start, body = _split_chunk(row.get('text') or '')
+        offset = start if isinstance(start, int) else 0
+        for index, line in enumerate(body.split('\n')):
+            match = _RE_HTTP_DECORATOR.match(line)
+            if not match:
+                continue
+            verb = match.group(1).upper()
+            sub = (match.group(2) or '').strip('/')
+            route = '/' + '/'.join(part.strip('/') for part in (base, sub) if part)
+            location = f"{row.get('path')}:{offset + index}" if offset else row.get('path')
+            routes.append(f'{verb} {route} en {location}')
+    return list(dict.fromkeys(routes))
+
+
 async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                                          projects: list[str] | None = None,
                                          map_only: bool = False,
@@ -2910,7 +3981,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                                          suppress_conventions_fastpath: bool = False,
                                          candidates: int | None = None,
                                          depth: str = "normal",
-                                         trace: dict | None = None):
+                                         trace: dict | None = None,
+                                         ui_kind: str | None = None,
+                                         prefer_paths: list[str] | None = None):
     """
     SINGLE-PROJECT flow. Multi-project queries are split into N calls to this
     inner function (one per project) from the public wrapper.
@@ -3074,8 +4147,18 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     _resolved_branch = _fallback_branch
 
         evidence_intent = intent or ('architecture' if map_only and _detect_intent(query) == 'architecture' else None)
-        if evidence_intent in ('deps', 'snippets', 'architecture', 'tables', 'urls') and (not map_only or evidence_intent == 'architecture'):
-            exact = await _exact_symbol_answer(query, evidence_intent, table, current_project, _resolved_branch, map_only=map_only)
+        # P50 — an explicit `type_filter="dependencies"` is a deps query even
+        # when no intent was supplied. The exact path derives callers from
+        # code/cross_call rows instead of letting the summarizer claim the
+        # DI chunk is missing.
+        _deps_requested = (evidence_intent == "deps"
+                           or type_filter == "dependencies")
+        _deps_target = _deps_line_target(query) if _deps_requested else None
+        if ((evidence_intent in ('deps', 'snippets', 'architecture', 'tables', 'urls')
+             and (not map_only or evidence_intent == 'architecture'))
+                or _deps_target):
+            _exact_intent = evidence_intent or "deps"
+            exact = await _exact_symbol_answer(query, _exact_intent, table, current_project, _resolved_branch, map_only=map_only)
             if exact is not None:
                 return exact
 
@@ -3165,11 +4248,37 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     _conv_doc = conv_text
                 else:
                     cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit_conv else ""
+                    fresh_badge = _freshness_badge(
+                        [r.get('indexed_at', '') for r in conv_results],
+                        project=current_project, branch=_resolved_branch,
+                        commit_sha=_first_commit(conv_results))
+                    # P8 — a chunk from an earlier run is not proof that the
+                    # current phase succeeded. If it failed, say so; a `done`
+                    # pillar leaves this answer byte-identical to the normal one.
+                    _pillar_conv = _conventions_pillar(current_project, _resolved_branch)
+                    _aviso_conv = (_conventions_unavailable_note(
+                        current_project, _resolved_branch, _pillar_conv)
+                        if _pillar_conv.get("status") == "failed" else "")
                     # V11.9.123 — the cache badge goes AFTER the header: before
                     # it was prepended and pushed the attribution out of the head
                     # of the contract (test_multi_project).
                     return (f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS FAST | project={current_project} | branch={_resolved_branch}]\n"
-                            f"{cache_badge}✅ [Sin summarizer — conventions retornadas directamente]\n\n{conv_text}")
+                            f"{cache_badge}{fresh_badge}{_aviso_conv}✅ [Sin summarizer — conventions retornadas directamente]\n\n{conv_text}")
+            elif not suppress_conventions_fastpath:
+                # No conventions chunk. Letting the summarizer improvise a
+                # catalogue produced NO_DATA next to a "FRESCO" badge with an
+                # unknown date. State the failure (or the absent artifact), the
+                # repair command and the limits of the freshness verdict here.
+                _state_conv = _read_pillar_state(current_project, _resolved_branch)
+                _pillar_conv = (_state_conv.get("pillars") or {}).get("conventions") or {}
+                _fresh_conv = _freshness_badge(
+                    [], project=current_project, branch=_resolved_branch,
+                    commit_sha=_state_conv.get("commit_sha", ""))
+                return (f"⚠️ [NOVUS RAG {NOVUS_VER} - CONVENTIONS NO INDEXADAS | "
+                        f"project={current_project} | branch={_resolved_branch}]\n"
+                        f"{_fresh_conv}{_conventions_unavailable_note(current_project, _resolved_branch, _pillar_conv)}"
+                        "NO_DATA — no hay chunk `conventions` indexado para este "
+                        "proyecto+rama; no se deducen convenciones del código.\n")
 
         # FAST PATH: business-rule queries (Pillar 6) → return the top-K
         # sections of the business docs WITHOUT going through the summarizer. Reason: business
@@ -3211,9 +4320,13 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 if _motivo_br:
                     return _refuse_stale_answer([], [], query, _motivo_br)
                 cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit_br else ""
+                fresh_badge = _freshness_badge(
+                    [r.get('indexed_at', '') for r in br_results],
+                    project=current_project, branch=_resolved_branch,
+                    commit_sha=_first_commit(br_results))
                 br_text = "\n\n---\n\n".join(r.get('text', '') for r in br_results)
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
-                        f"{cache_badge}✅ [Sin summarizer — texto exacto de los docs de negocio ({len(br_results)} secciones, L2<{_BR_DISTANCE_THRESHOLD})]\n\n"
+                        f"{cache_badge}{fresh_badge}✅ [Sin summarizer — texto exacto de los docs de negocio ({len(br_results)} secciones, L2<{_BR_DISTANCE_THRESHOLD})]\n\n"
                         f"### 🧠 BUSINESS RULES\n\n{br_text}")
             else:
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
@@ -3247,6 +4360,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             # _resolved_branch = the cwd branch (implicit single) or the indexed
             # branch of the explicitly requested project (explicit single).
             base_where = f"project = '{current_project}' AND branch = '{_resolved_branch}'"
+        # P11 — a direct `deps` query on a frontend must also speak props/
+        # context/hooks. Unknown leaves the historical answer intact.
+        if ui_kind is None and intent == "deps" and not multi_project:
+            ui_kind = await _project_ui_kind(current_project, _resolved_branch)
         type_where = f"{base_where} AND type = '{resolved_type}'" if resolved_type else base_where
         arch_where = f"{base_where} AND type = 'architecture'"
         # Always exclude architecture and conventions from vector/fts search — they come via separate channels
@@ -3319,6 +4436,14 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         if code_query:
             # Defense in depth: cached/searched rows may still carry docs.
             non_arch_chunks = filter_code_evidence(non_arch_chunks, code_query)
+        # P16 — when the business rules name this feature's files, chunks from
+        # another domain are noise even if they share generic words. Dropped
+        # only if enough related material remains (never an empty context).
+        if prefer_paths:
+            non_arch_chunks = _filter_unrelated_domain(
+                non_arch_chunks, prefer_paths, query)
+            arch_chunks = _filter_unrelated_domain(
+                arch_chunks, prefer_paths, query)
 
         # Arch-Largest-Code: for files in critical communities (boosted), replace
         # the CODE chunk that won deduplication with the largest CODE chunk of that file.
@@ -3509,6 +4634,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             "business_rule": 2,  # Pillar 6 — business doc sections
         }
 
+        _noise_query = (f"{query.split(_ENGRAM_SEED_MARK, 1)[0]} "
+                        f"{code_query or ''}")
+
         def _effective_score(res, score):
             rtype = res.get('type', 'code')
             # Tech debt Rule 500 always passes
@@ -3516,8 +4644,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 return max(score, 3)
             # Conventions: boost if score >= 2
             if rtype == 'conventions':
-                return max(score, 3) if score >= 2 else score
-            return score
+                score = max(score, 3) if score >= 2 else score
+            # P30 — measurements do not outrank the product.
+            return _score_with_noise(res.get('path', ''), score, _noise_query)
 
         def _min_score(res):
             base = MIN_SCORE_BY_TYPE.get(res.get('type', 'code'), 2)
@@ -4398,7 +5527,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             project_root = os.getcwd()
             loop = asyncio.get_running_loop()
             stale_files = await loop.run_in_executor(None, _check_stale_files, [r for r, _ in scored_results], project_root)
-            stale_badge = f"\n✅ [RAG FRESCO — conventions]\n" if not stale_files else f"\n🔴 [STALE]\n"
+            stale_badge = (_freshness_badge(
+                [r.get('indexed_at', '') for r, _ in scored_results],
+                project=current_project, branch=_resolved_branch,
+                commit_sha=_first_commit([r for r, _ in scored_results]))
+                if not stale_files else "\n🔴 [STALE]\n")
             return f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS | project={current_project}]{stale_badge}\n{cache_badge}{conv_text}"
 
         # Extract the METHOD INDEX from raw_context to inject it into the summarizer prompt
@@ -4430,12 +5563,17 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         _summary_usage: dict = {}
         if multi_project:
             # Multi: no stale-check (N repos). Summarizer only.
-            summary = await summarize_with_api_async(
-                _effective_query, raw_context, summarizer_cache_key,
-                method_index=method_index_str, map_only=map_only,
-                intent=intent, type_filter=type_filter,
-                usage=_summary_usage,
-            )
+            summary = (_extractive_all_summary(raw_context, scored_results)
+                       if (_is_extractive_mixed_query(
+                           intent, type_filter, resolved_type)
+                           and not map_only)
+                       else await summarize_with_api_async(
+                           _effective_query, raw_context,
+                           summarizer_cache_key,
+                           method_index=method_index_str, map_only=map_only,
+                           intent=intent, type_filter=type_filter,
+                           usage=_summary_usage, ui_kind=ui_kind,
+                       ))
             timestamps = [r.get('indexed_at', '') for r, _ in scored_results if r.get('indexed_at')]
             oldest = min(timestamps) if timestamps else "desconocido"
             stale_badge = (f"\n✅ [RAG MULTI-PROYECTO — {len(target_projects)} "
@@ -4465,12 +5603,17 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             if _stale_files or _unchecked_files:
                 return _refuse_stale_answer(_stale_files, _unchecked_files, query,
                                             _motivo_commit)
-            summary_task = summarize_with_api_async(
-                _effective_query, raw_context, summarizer_cache_key,
-                method_index=method_index_str, map_only=map_only,
-                intent=intent, type_filter=type_filter,
-                usage=_summary_usage,
-            )
+            _extractive_mixed = (_is_extractive_mixed_query(
+                intent, type_filter, resolved_type) and not map_only)
+            summary_task = (None if _extractive_mixed else
+                            summarize_with_api_async(
+                                _effective_query, raw_context,
+                                summarizer_cache_key,
+                                method_index=method_index_str,
+                                map_only=map_only,
+                                intent=intent, type_filter=type_filter,
+                                usage=_summary_usage, ui_kind=ui_kind,
+                            ))
 
             # P3.2 — business auto-inject: in single, for intents that
             # explore flow/architecture/system data. If there are no
@@ -4525,9 +5668,16 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     return []
                 business_task = _empty()
 
-            summary, business_chunks = await asyncio.gather(
-                summary_task, business_task,
-            )
+            if _extractive_mixed:
+                # P41 — a mixed multi-type answer is rendered from the rows,
+                # not synthesized. The model capped at 12k tokens and could
+                # still open a section with NO_DATA above its own rows.
+                summary = _extractive_all_summary(raw_context, scored_results)
+                business_chunks = []
+            else:
+                summary, business_chunks = await asyncio.gather(
+                    summary_task, business_task,
+                )
             stale_files = []  # already validated and rejected above if anything was stale
 
         # D6 — the summarizer usage is the last request that actually ran.
@@ -4625,7 +5775,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             # index date but that of the oldest chunk that came in.
             # Now it states the RANGE when there are several, which also
             # reports something real — this answer mixes chunks from two runs.
-            stale_badge = _freshness_badge(timestamps)
+            stale_badge = _freshness_badge(
+                timestamps, project=current_project, branch=_resolved_branch,
+                commit_sha=_first_commit([r for r, _ in scored_results]))
 
         _surface_contracts: list[dict] = []
         # Surface of each file, literal from the CONTRACTs in the context.
@@ -4939,7 +6091,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # a literal route declared after a parameterized one is unreachable. The
         # order is data, not an opinion, so it is attached as-is.
         _rutas_block = ""
-        if intent in (None, "urls", "architecture"):
+        # type_filter="all" also attaches them: a mixed query that shows
+        # ROUTES rows must not be told "Sin filas ROUTES" (P37).
+        if intent in (None, "urls", "architecture", "all"):
             _vistos = set()
             _bloques = []
             # The ROUTES chunks of the files in play were already brought by the
@@ -4975,6 +6129,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # with the query to launch, and those markers are what the name
         # retry below reads. Doing it afterwards left the retry blind.
         summary = _sanitize_llm_output(summary, current_project)
+        # P11 — same rule on a direct deps query: a frontend has no DI gap.
+        if ui_kind == "frontend":
+            summary = _strip_false_injection_gaps(summary)
 
         # LITERAL bodies from the context, without going through the LLM. The
         # 📦 SNIPPETS section is written by the summarizer, and measured on a test React project it returned
@@ -4985,6 +6142,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # what makes an invented body believable. The chunks are already in the
         # context: they are attached as-is and this block takes precedence.
         _cuerpos_block = ""
+        # Defined for every intent: `_rescue_model_fences` uses it even when the
+        # literal-body branch (snippets only) did not run.
+        _lit_map: dict[str, dict] = {}
         # V11.9.63 — not in MAP mode either. This block is literal CODE, which
         # is exactly what map mode exists to avoid sending. The test
         # only watched "### 📦 SNIPPETS", but V11.9.49-V11.9.58 moved the
@@ -4994,7 +6154,6 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # of the measured block) with no check noticing.
         if not map_only and intent in (None, "snippets"):
             _vistos_c, _trozos_c, _gastado_c = set(), [], 0
-            _lit_map: dict[str, dict] = {}
             for _r, _ in scored_results:
                 if _r.get("type") != "code":
                     continue
@@ -5088,7 +6247,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     "path": _piece["path"], "line": _piece["line"],
                     "text": _piece["text"]})
                 _trozos_c.append(
-                    f"`{_s_m}` @ `{_piece['path']}:{_piece['line']}`"
+                    f"`{_body_label(_s_m, _piece['text'])}` @ "
+                    f"`{_piece['path']}:{_piece['line']}`"
                     f"\n```\n{_piece['text']}\n```")
                 if _piece.get("missing") and _s_m not in _partes_vistas:
                     _partes_vistas.add(_s_m)
@@ -5097,7 +6257,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                         current_project))
             if _omitted_marked:
                 for _s_o, _p_o, _l_o in _omitted_marked:
-                    summary = _mark_omitted_not_missing(summary, _s_o, _p_o, _l_o)
+                    summary = _mark_omitted_not_missing(
+                        summary, getattr(_s_o, "requested", _s_o),
+                        _p_o, _l_o, query_symbol=_s_o)
                 _omitted_note = (
                     "\n\n_**" + str(len(_omitted_marked)) + " cuerpos omitidos "
                     "por presupuesto** (están indexados y su path:line es real — "
@@ -5120,6 +6282,47 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     + "\n\n".join(_trozos_c)
                     + _omitted_note)
 
+        # P20 — a fenced symbol the model drafted can have its literal body in the
+        # index (`search("body of X", type_filter="code")` finds it) even when it
+        # was not in this query's context. Rescue it by name BEFORE the final
+        # model-code marking, so the answer gets a pointer instead of invented code.
+        if not map_only:
+            summary, _fences_rescatados = await _rescue_model_fences(
+                summary, current_project, _lit_map, "📎 CUERPOS LITERALES",
+                query_text=query)
+            if _fences_rescatados:
+                _lit_map.update(_fences_rescatados)
+                _trozos_f = "\n\n".join(
+                    f"`{_s}` @ `{_r['path']}:{_r['line']}` ← traído por nombre "
+                    f"exacto\n```\n{_r['text']}\n```"
+                    for _s, _r in _fences_rescatados.items())
+                if _cuerpos_block:
+                    _cuerpos_block += "\n\n" + _trozos_f
+                else:
+                    _cuerpos_block = (
+                        "\n\n### 📎 CUERPOS LITERALES (literal del índice)\n"
+                        "_Byte a byte como están en el fichero. Donde 📦 SNIPPETS "
+                        "muestra `[CUERPO LITERAL → path:line]`, el código es el de "
+                        "aquí: lo escribe el índice, no el LLM._\n\n" + _trozos_f)
+        # P21 — the model may open the section with NO_DATA while the context
+        # (or the literal blocks) carries rows of that very type. Rows in,
+        # extractive text out; zero rows keeps the honest NO_DATA.
+        _resumen_fuente = "\n".join(
+            x for x in (raw_context, _esquema_block, _rutas_block,
+                        _superficie, _business_block, _conv_doc) if x)
+        summary = _replace_section_no_data(
+            summary, intent, _resumen_fuente,
+            motivo="el summarizer no devolvió esta sección")
+        # P34 — `type_filter="all"` with a mixed query (urls + tables) used to
+        # return a blanket NO_DATA although the context carried both kinds of
+        # rows. Emit the sections this answer can actually fill. P41 renders
+        # them directly, so they are already present and must not be appended
+        # a second time.
+        if intent == "all" and "### 🗄️ TABLAS DB" not in summary:
+            summary = _mixed_type_sections_from_context(
+                summary, _resumen_fuente,
+                motivo="el summarizer no devolvió las secciones pedidas")
+
         # If the literal exists, the drafted body is replaced by a
         # pointer to it. This is not "warn that it may differ": it is preventing
         # two versions of the same body in the same answer.
@@ -5136,6 +6339,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # symbol that the section below lists. We reconcile it here, in code.
         summary = _reconcile_negation(summary, query, _surface_contracts,
                                         presentes=set(_lit_map) if _cuerpos_block else set())
+        # P24 — a fence that is not backed by the index is never delivered:
+        # it becomes the pointer and the exact query that retrieves the body.
+        summary = _strip_model_code(
+            summary, _lit_map if _cuerpos_block else {}, "📎 CUERPOS LITERALES",
+            contexto=raw_context)
         cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit else ""
         # D4 — numeric, structured triage summary. `candidates` is everything
         # triage scored, `limit` what survived the score cutoff, `used` what
@@ -5161,8 +6369,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             f"reason={_tri_reason} pool={_pool_limit}"
         )
         if _triage_low:
+            _included_ids = {id(r) for r in included_chunks}
+            _dropped_results = [r for r in all_results
+                                if id(r) not in _included_ids]
             cache_badge += _triage_summary_line(
-                _tri_candidates, _tri_limit, _tri_used, _tri_reason) + "\n"
+                _tri_candidates, _tri_limit, _tri_used, _tri_reason,
+                widen=_requested_in_dropped(query, _dropped_results)) + "\n"
 
         if multi_project:
             return f"🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | type={type_label} | {_scope_header}]{stale_badge}{conflict_badge}\n{cache_badge}{summary}"
@@ -5175,6 +6387,17 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             "_Catálogo completo, extraído del código por Pillar 5. Lo de arriba "
             "lo amplía con lo propio de esta feature._\n\n" + _conv_doc
         ) if _conv_doc else ""
+        # P5 — communities come from the project's own graph chunks, rendered
+        # deterministically. The summarizer used to be the only writer of this
+        # section and left it empty despite 38–650 indexed communities.
+        _graph_block = ""
+        if (intent == "architecture" or resolved_type == "architecture") \
+                and not multi_project:
+            from rag_evidence import render_graph_communities
+            _graph_block = render_graph_communities(
+                await _graph_rows_for(current_project, _resolved_branch),
+                query=query)
+            _graph_block = "\n\n" + _graph_block
         # V11.9.110 — cap distribution, same as in `analyze_feature`.
         # The header, prose and literal bodies ARE the answer and are not
         # touched; the three literal blocks are focused and trimmed by
@@ -5183,7 +6406,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # are the whole pillar or nothing.
         _fijo = (f"🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | "
                  f"type={type_label} | {_scope_header}]{stale_badge}"
-                 f"{conflict_badge}\n{cache_badge}{summary}{_cuerpos_block}")
+                 f"{conflict_badge}\n{cache_badge}{summary}{_graph_block}{_cuerpos_block}")
         _cola = f"{_conv_block}{_business_block}"
         # V11.9.121 — in a multi query each block gets ITS SHARE of the cap,
         # not the whole cap: with two blocks of up to 40 KB and the section of
@@ -5199,6 +6422,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             _rutas_block = ""
             _superficie = ""
             _business_block = ""
+        if _rutas_block and _route_rows_are_in_text(_rutas_block, summary):
+            # P40/P21 already rendered these rows; do not duplicate the list.
+            _rutas_block = ""
         _text = _presupuesto_single(
             _fijo,
             {"esquema": _esquema_block, "rutas": _rutas_block,
@@ -5359,6 +6585,10 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: int,
         result = f"⚠️ [TIMEOUT {timeout}s] subquery a '{project}'"
     except Exception as e:
         result = f"⚠️ Error en '{project}': {e}"
+    else:
+        _sem_note = _semantic_partial_note(project)
+        if _sem_note:
+            result = _con_nota(_sem_note, result)
     return (project, result)
 
 
@@ -6105,6 +7335,14 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     _valid = [p for p in (projects or []) if p and p.strip()]
     _n = len(_valid)
 
+    # An unknown filter is a client mistake with a known answer set: say the
+    # options instead of falling through to INTENT NO DETECTADO.
+    if type_filter not in (None, "") and not _is_valid_type_filter(type_filter):
+        _dt = time.perf_counter() - _t0
+        _mcp_log(f"REJECT query='{_q_short}' dt={_dt:.2f}s "
+                 f"reason=invalid-type-filter tf={type_filter}")
+        return _invalid_type_filter_message(type_filter)
+
     # === MULTI-PROJECT = N INTERNAL SINGLES IN PARALLEL ===
     if _n >= 2:
         # Proportional timeout, capped at 2x the base. Each subquery can take
@@ -6151,13 +7389,15 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                 if _sub_intent else
                 f"💡 Si necesitas snippets de código, haz una query SINGLE al proyecto correspondiente."
             )
-            return _con_nota(_nota_intent_multi, (
+            _cached_answer = (
                 f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | CACHED ENGRAM | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_cached_mode}]\n"
                 f"⚙️ Mapa recuperado de engram (tag={_cache_tag_pre}). Sin llamar al RAG.\n"
                 f"📂 Proyectos: {_valid}\n\n"
                 f"{_cached}\n\n"
                 f"{_cached_tip}"
-            ))
+            )
+            return _con_nota(_nota_intent_multi,
+                             _cap_multi_project_answer(_cached_answer, _valid))
 
         try:
             results = await asyncio.wait_for(
@@ -6204,6 +7444,10 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                 + "".join(sections)
                 + _cross_block
             )
+            # V-f10 — the split happens where the project blocks are known,
+            # so the cap never cuts the second project out. The outer layer
+            # applies the same cap again as a last line of defence.
+            combined = _cap_multi_project_answer(combined, _valid)
 
             # === ENGRAM AUTO-SAVE (non-blocking for the caller) ===
             # We save the fresh map so the NEXT query with the same
@@ -6225,6 +7469,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                 f"   Tag: {_cache_tag_pre}\n"
                 f"═══════════════════════════════════════════════════════"
             )
+            combined = _cap_multi_project_answer(combined, _valid)
             _dt = time.perf_counter() - _t0
             _mcp_log(f"DONE  multi query='{_q_short}' dt={_dt:.1f}s len={len(combined)} projects={_n}")
             return _con_nota(_nota_intent_multi, combined)
@@ -6306,10 +7551,16 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     _mcp_log(f"INTENT query='{_q_short}' intent={_intent} type={type_filter}"
              + (f" nota={_nota_intent}" if _nota_intent else ""))
 
+    # A READY index is queryable but not semantically complete. Its answers
+    # must say so, and they must NOT be cached: the coverage moves while the
+    # background continuation runs, and a cached partial answer would keep
+    # claiming incompleteness after the index is complete.
+    _sem_note = _semantic_partial_note(_single_proj) if _single_proj else ""
     # AUTO-CACHE check: if the same query+project+type is already in engram
     # (< 7 days), return instantly.
     _loop = asyncio.get_running_loop()
-    _cached = await _engram_get_cached_map(_loop, _single_tag, _ENGRAM_CACHE_TTL_HOURS)
+    _cached = (None if _sem_note else
+               await _engram_get_cached_map(_loop, _single_tag, _ENGRAM_CACHE_TTL_HOURS))
     if _cached:
         # P2.6 — throttle: see the multi block above for rationale.
         if _CACHE_HIT_THROTTLE_MS:
@@ -6338,14 +7589,17 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         _hdr = result.split("\n")[0][:90] if result else "(vacío)"
         _mcp_log(f"DONE  query='{_q_short}' dt={_dt:.1f}s len={len(result)} hdr='{_hdr}'")
         # AUTO-SAVE in engram (P0.2: only useful answers — no errors,
-        # NO_DATA, timeouts or unknown-project messages)
-        if _is_cacheable_response(result):
+        # NO_DATA, timeouts or unknown-project messages). A partial-coverage
+        # answer is not cacheable: it describes a moving index.
+        if _is_cacheable_response(result) and not _sem_note:
             await _engram_save_map(_loop, _single_tag, result, project_hint=_single_proj)
         # The language notice goes in the header and is not cached: it asks to repeat the
         # query in the code language, it is not part of the answer.
         _nota_idioma = await _language_search_note(_single_proj, query)
         if _nota_idioma:
             result = f"{_nota_idioma}\n\n{result}"
+        if _sem_note:
+            result = _con_nota(_sem_note, result)
         return _con_nota(_nota_intent, result)
     except asyncio.TimeoutError:
         _dt = time.perf_counter() - _t0
@@ -6553,8 +7807,10 @@ _ANALYZE_FEATURE_SUBQUERIES = [
     ("architecture", "architecture of {f} flow communities modules"),
     # `who injects` and `depends on` are the intent=deps keywords. Remove the final
     # `service` (avoids collision with intent=conventions when the
-    # detector walks the keyword list by priority).
-    ("deps",         "who injects in {f} depends on constructor"),
+    # detector walks the keyword list by priority). `constructor` is gone from
+    # the template: the exact resolver read it as a symbol and emitted it as a
+    # pseudo-caller (P35).
+    ("deps",         "who injects dependency map of {f}"),
     ("snippets",     "show me the snippet of {f} core method implementation"),
     # P4.3 — the two missing sections, measured by watching a real
     # agent work: with the other five in hand it still ran `grep` on the
@@ -6576,6 +7832,12 @@ _ANALYZE_FEATURE_SUBQUERIES = [
 _ENGRAM_SEED_MARK = "\n[engram-seed]"
 _ENGRAM_SEED_INTENTS = ("architecture", "urls", "snippets")
 
+# P16 — business rules seed retrieval too. Their paths/symbols are evidence
+# from the same index: when the rules say `stores/community.ts`, retrieving
+# `backtest/mlb_*` is answering another project's domain.
+_BUSINESS_SEED_MARK = "\n[business-seed]"
+_BUSINESS_SEED_INTENTS = ("architecture", "urls", "snippets", "deps", "tables")
+
 # Visual headers per section. They use the same emojis as the legacy
 # answer so the client agent recognizes the format unchanged.
 _ANALYZE_FEATURE_HEADERS = {
@@ -6587,6 +7849,13 @@ _ANALYZE_FEATURE_HEADERS = {
     "urls":         "## 🔍 ARCHIVOS Y RUTAS",
     "tables":       "## 🗄️ TABLAS DB Y ESQUEMA",
 }
+# P11 — on a frontend stack the "dependencies" section is not DI: it is
+# props/context/hooks/store. Same subquery, same header slot, honest title.
+_ANALYZE_FEATURE_HEADERS_UI = {
+    **_ANALYZE_FEATURE_HEADERS,
+    "deps": "## 🔗 PROPS, CONTEXT, HOOKS Y STORES",
+}
+_DEPS_QUERY_UI = "props context hooks store usage of {f} component composable"
 
 
 _RE_PATH_IN_TEXT = re.compile(r"[\w.\-/]+\.(?:tsx|ts|mts|cts|jsx|js|mjs|cjs|py|go|java|rb|php|cs|kt|swift|vue|svelte|rs)\b")
@@ -6799,6 +8068,75 @@ def _declared_symbol(body: str) -> str | None:
     if m2 and m2.group(1) not in _KEYWORDS:
         return m2.group(1)
     return None
+
+
+def _body_label(symbol: str, text: str) -> str:
+    """P44 — the symbol a literal body declares, not the one around it.
+
+    A body delivered under `User` whose first line declares
+    `getTransactionHistory(...)` is mislabeled. The body is the authority on
+    its own name; `symbol` is only the fallback when the text does not declare
+    one (a fragment).
+    """
+    return _declared_symbol(text or "") or symbol
+
+
+class _OmittedBody(tuple):
+    """`(symbol, path, line)` that also remembers the prose label requested.
+
+    P47 — the manifest and its `body of` query must use the symbol the body
+    declares, while the summary marker still names the label the prose used.
+    Equality with a plain 3-tuple is preserved, so renderers and tests keep
+    reading it positionally.
+    """
+
+    def __new__(cls, symbol: str, path: str, line: str,
+                requested: str | None = None):
+        obj = super().__new__(cls, (symbol, path, line))
+        obj.requested = requested or symbol
+        return obj
+
+
+# P20 — an answer never shows model code for a symbol whose body the index has.
+# The rescue is bounded per answer: enough to cover the fences a summary drafts,
+# small enough to stay cheap and deterministic (no LLM call).
+_MAX_RESCATE_FENCES = 8
+
+
+def _fenced_symbols(text_value: str, already=(), limit: int = _MAX_RESCATE_FENCES) -> list[str]:
+    """Symbols declared in a fenced block whose body is not delivered yet.
+
+    The summarizer may draft `function name(...)` for a symbol that is in the
+    index as a CODE body but did not enter the context. `already` is the set of
+    bodies the answer already carries literally; those are not requested again.
+    Generic vocabulary and language keywords are skipped so a fragment such as
+    `if (x) {` never spends a lookup.
+
+    """
+    if not text_value:
+        return []
+    _vistos = set(already)
+    _out: list[str] = []
+    _lines = text_value.split("\n")
+    i = 0
+    while i < len(_lines):
+        if not _lines[i].lstrip().startswith("```"):
+            i += 1
+            continue
+        j = i + 1
+        while j < len(_lines) and not _lines[j].lstrip().startswith("```"):
+            j += 1
+        _body = "\n".join(_lines[i + 1:j])
+        _sym = _declared_symbol(_body)
+        if (_sym and _sym not in _vistos and _sym not in _KEYWORDS
+                and _sym.lower() not in _KW_GENERICAS
+                and re.fullmatch(r"[A-Za-z_]\w{2,}", _sym)):
+            _vistos.add(_sym)
+            _out.append(_sym)
+            if len(_out) >= limit:
+                break
+        i = j + 1
+    return _out
 
 
 async def _cuerpos_de_llamadas(project: str, usados: dict[str, dict],
@@ -7358,6 +8696,124 @@ def _body_to_pointer(txt: str, literals: dict[str, dict], destination: str,
                     _l = _l2
             _out_l.append(_l)
     return "\n".join(_out_l)
+
+
+def _fence_owner_path(lines: list[str], body: str, start: int) -> str:
+    """The file a drafted fragment belongs to, if the answer says it.
+
+    Prefers the location line the model prepends to the fence (`// a/b.ts:36`)
+    and falls back to the nearest path named above it. Never guesses.
+    """
+    for _l in body.split("\n")[:3]:
+        if _RE_LINEA_UBICACION.match(_l.strip()):
+            _m = _RE_PATH_IN_TEXT.search(_l)
+            if _m:
+                return _m.group(0)
+    for _k in range(start - 1, max(-1, start - 20), -1):
+        _m = _RE_PATH_IN_TEXT.search(lines[_k])
+        if _m:
+            return _m.group(0).strip("`,.()|")
+    return ""
+
+
+def _strip_model_code(txt: str, literals: dict[str, dict] | None = None,
+                           destination: str = "el índice",
+                           contexto: str = "") -> str:
+    """P24 — code that is not backed by the index is not emitted at all.
+
+    A warning above invented code still delivers the invented code: the agent
+    copies the fence and ignores the notice. Any fence that is not a pointer to
+    the index, an exact copy of an indexed literal, or part of a section the
+    answer declares literal, is replaced by a pointer with the exact query that
+    retrieves it. Symbols rescued earlier (P20) keep their literal; this runs
+    after that rescue.
+    """
+    if not txt:
+        return txt
+    literals = literals or {}
+    _ctx = "\n".join(
+        [contexto] + [str(v.get("text", "")) for v in literals.values()
+                      if isinstance(v, dict)])
+    lines = txt.split("\n")
+    out: list[str] = []
+    last_removed_end = -100
+
+    def _backed(body: str, index: int) -> bool:
+        return ("[CUERPO LITERAL →" in body
+                or _in_literal_region(lines, index)
+                or _fence_copied_from_context(body, _ctx))
+
+    def _emit(notice: str, body: str, start: int, end: int) -> None:
+        nonlocal last_removed_end
+        if start - last_removed_end > 2:
+            out.append("_Código no incluido: no procede del índice._")
+        _sym = _declared_symbol(body)
+        if not _sym and notice:
+            _m_sym = re.search(r"`([A-Za-z_]\w{2,})`", notice)
+            _sym = _m_sym.group(1) if _m_sym else None
+        if _sym:
+            out.append(
+                f'_cuerpo no incluido — pedir con '
+                f'search_novus_knowledge("body of {_sym}", '
+                f'type_filter="code")_')
+        else:
+            _path = _fence_owner_path(lines, body, start)
+            if _path:
+                out.append(
+                    f"_cuerpo no incluido — el fragmento pertenece a "
+                    f"`{_path}`; pedir el cuerpo del método que lo contiene "
+                    f'con search_novus_knowledge("body of <método>", '
+                    f'type_filter="code")_')
+            else:
+                out.append(
+                    "_cuerpo no incluido — fragmento sin símbolo ni fichero "
+                    "identificable; pedir el cuerpo del método que lo contiene "
+                    'con search_novus_knowledge("body of <método>", '
+                    'type_filter="code")_')
+        last_removed_end = end
+
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.lstrip().startswith("⚠️ **[CÓDIGO DEL MODELO"):
+            j = i + 1
+            while j < len(lines) and not lines[j].lstrip().startswith("```"):
+                j += 1
+            if j >= len(lines):
+                i += 1
+                continue
+            k = j + 1
+            while k < len(lines) and not lines[k].lstrip().startswith("```"):
+                k += 1
+            if k >= len(lines):
+                i += 1
+                continue
+            body = "\n".join(lines[j + 1:k])
+            if _backed(body, j):
+                i = j
+                continue
+            _emit(line, body, i, k)
+            i = k + 1
+            continue
+        if not line.lstrip().startswith("```"):
+            out.append(line)
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].lstrip().startswith("```"):
+            j += 1
+        if j >= len(lines):
+            out.append(line)
+            i += 1
+            continue
+        body = "\n".join(lines[i + 1:j])
+        if _backed(body, i) or not body.strip():
+            out.extend(lines[i:j + 1])
+            i = j + 1
+            continue
+        _emit("", body, i, j)
+        i = j + 1
+    return "\n".join(out)
 
 
 def _group_contracts(contracts: list[dict]) -> tuple[dict[str, list[str]], list[str]]:
@@ -7966,6 +9422,9 @@ def _validar_punteros(text_value: str, usados: dict[str, dict],
 _CAB_ESQUEMA = "### 🗄️ ESQUEMA, ESCRITURAS Y LECTURAS"
 _CAB_RUTAS = "### 🛣️ RUTAS EN ORDEN DE DECLARACIÓN"
 _CAB_SUPERFICIE = "### 🔏 SUPERFICIE DE LOS FICHEROS"
+# Title of the literal bodies of the technical matrix. One source for the same
+# reason as the three above: it is emitted and parsed by the body-state pass.
+_CAB_MATRIZ = "### 🧩 CUERPOS DE LOS FICHEROS DE LA MATRIZ"
 
 
 _RE_LITERAL_HEADERS = re.compile(r"\s*#{2,4}\s*.{0,4}\s*CUERPOS LITERALES")
@@ -7983,9 +9442,15 @@ _RE_LITERAL_HEADERS = re.compile(r"\s*#{2,4}\s*.{0,4}\s*CUERPOS LITERALES")
 # declared trims; do not force 30 at the cost of schema or routes". Forcing 30
 # cost a whole block, and what needed fixing was the SPLIT.
 _TOPE_ANALYZE = 40_000
-# What is reserved for prose + blocks: below this nothing is
-# trimmed from bodies, because they are not the problem.
-_MIN_BODIES = 8_000
+# P45 — at least HALF of the answer is reserved for the literal bodies of the
+# edit-point/key symbols: they are the data the agent cannot deduce, while
+# prose and literal blocks can be asked for again in one query. Everything
+# else is trimmed BEFORE the bodies, never after.
+_BODY_RESERVE_ANALYZE = _TOPE_ANALYZE // 2
+# Header, size notice, trace and the tool directive also count against the
+# cap. This margin is what prose + blocks may NOT spend, so the bodies keep
+# their whole reserve even when the answer ends up at the limit.
+_ANALYZE_EXTRA_RESERVE = 3_000
 # Caps per literal block. Measured after focus filtering on a test React project: prose
 # is 17 KB, bodies 9 KB and the four blocks 22 KB — the cap was
 # exceeded by the blocks alone. The concession order is: prose is not
@@ -8131,6 +9596,18 @@ def _foco_de_paths(textos: list[str], availables: set[str]) -> set[str]:
     return _focus
 
 
+def _route_rows_are_in_text(block_value: str, text_value: str) -> bool:
+    """P40 — are the literal route rows already rendered in the prose?
+
+    P21 may have replaced a section-opening NO_DATA with the extractive rows
+    before this block is appended. Adding the same routes again would be
+    noise, so the literal block is skipped when every row already appears.
+    """
+    _rows = [line.strip() for line in (block_value or "").split("\n")
+             if line.startswith("  ") and line.strip()]
+    return bool(_rows) and all(_row in (text_value or "") for _row in _rows)
+
+
 def _presupuesto_single(fijo: str, blocks: dict[str, str], query: str,
                         intent: str | None,
                         cap_value: int = _TOPE_ANALYZE) -> str:
@@ -8186,7 +9663,11 @@ def _presupuesto_single(fijo: str, blocks: dict[str, str], query: str,
 # ---------------------------------------------------------------------------
 _BODY_MARKER = "\n### 📎 CUERPOS LITERALES"
 _RE_BODY_UNIT = re.compile(r"(?m)^`([^`\n]+)` @ `([^`\n]+):(\d+)`")
-_RE_OMITTED_BODY = re.compile(r"(?m)^\s*`([^`\n]+)` @ `([^`\n]+):(\d+)`\s*$")
+# The omitted manifest keeps the entry line parseable by the budget code:
+# the exact query goes on the same line after an em dash, and the parser
+# tolerates that suffix instead of requiring end-of-line.
+_RE_OMITTED_BODY = re.compile(
+    r"(?m)^\s*`([^`\n]+)` @ `([^`\n]+):(\d+)`(?:\s*[—-].*)?$")
 _SECCIONES_SECUNDARIAS = (
     "## 🧠 BUSINESS RULES",
     "## 📐 CONVENTIONS",
@@ -8195,8 +9676,38 @@ _SECCIONES_SECUNDARIAS = (
     "## 🗄️ TABLAS DB Y ESQUEMA",
 )
 _CABS_BLOQUES_LIT = (_CAB_ESQUEMA, _CAB_RUTAS, _CAB_SUPERFICIE)
+# P42 — sections whose data was retrieved by the trace are MANDATORY: the
+# callers of the edit points and the literal routes. They enter before
+# optional prose and cannot be dropped by the budget; if they do not fit,
+# their rows are trimmed but the section keeps at least one `path:line` (or
+# its honest line).
+_MANDATORY_SECTION_HEADS = (
+    "## 🔗 DEPENDENCIES",
+    "## 🔗 PROPS, CONTEXT, HOOKS Y STORES",
+    f"{_CAB_RUTAS}",
+)
 # Margin for the limit notice, which is prepended and also counts.
 _NOTICE_MARGIN_ANALYZE = 700
+# Filled after the final budget pass: the number of literal bodies the answer
+# actually emits, not the number an earlier stage intended to emit.
+_LITERAL_COUNT_PLACEHOLDER = " (+0 cuerpos literales)"
+
+
+def _format_literal_count(n_emitted: int, n_omitted: int = 0) -> str:
+    """Header summary of the bodies this answer accounts for.
+
+    The total is emitted + omitted; the emitted number is explicit, so the
+    header never announces a literal block that is not in the answer.
+    """
+    total = n_emitted + n_omitted
+    if total <= 0:
+        return ""
+    if n_omitted <= 0:
+        return f" (+{total} cuerpo{'s' if total != 1 else ''} " \
+               f"literal{'es' if total != 1 else ''})"
+    return (f" (+{total} cuerpos: {n_emitted} "
+            f"{'literal' if n_emitted == 1 else 'literales'}, {n_omitted} "
+            f"omitido{'s' if n_omitted != 1 else ''} por presupuesto)")
 
 
 def _split_literal_bodies(text_value: str):
@@ -8207,12 +9718,17 @@ def _split_literal_bodies(text_value: str):
 
     """
     _i = text_value.find(_BODY_MARKER)
-    if _i == -1:
+    if _i != -1:
+        _prefijo = text_value[:_i]
+        _sec = text_value[_i + 1:]
+    elif text_value.startswith("### 📎 CUERPOS LITERALES"):
+        # The block may be the whole answer once optional prose is sacrificed.
+        _prefijo = ""
+        _sec = text_value
+    else:
         return None
-    _prefijo = text_value[:_i]
     _prefijo = _prefijo.removesuffix("\n\n---")
     _prefijo = _prefijo.rstrip("\n")
-    _sec = text_value[_i + 1:]
     _m = _RE_BODY_UNIT.search(_sec)
     if not _m:
         return (_prefijo, _sec.rstrip("\n"), [], "")
@@ -8238,9 +9754,143 @@ def _join_literal_bodies(intro: str, unit_list: list[str], tail_value: str) -> s
     return _t
 
 
+# P29 — a literal body enters WHOLE or is omitted WHOLE. Any cut made for
+# budget must land outside a fence; if the budget ends inside one, the whole
+# fence is dropped and declared with path:line + `body of <symbol>`.
+_FENCE_LINE = re.compile(r"(?m)^[ \t]*```")
+_RE_ELLIPSIS_IN_FENCE = re.compile(
+    r"(?:…|\.\.\.)\s*\d+\s*(?:más|mas|líneas|lineas|filas|bloques|"
+    r"cuerpos|files|lines)", re.IGNORECASE)
+
+
+def _fence_spans(text_value: str) -> tuple[list[tuple[int, int]], int | None]:
+    """(closed fence spans, start of an unclosed fence or None)."""
+    spans: list[tuple[int, int]] = []
+    open_at: int | None = None
+    for _m in _FENCE_LINE.finditer(text_value or ""):
+        if open_at is None:
+            open_at = _m.start()
+        else:
+            spans.append((open_at, _m.end()))
+            open_at = None
+    return spans, open_at
+
+
+def _line_start(text_value: str, position: int) -> int:
+    return text_value.rfind("\n", 0, max(0, position)) + 1
+
+
+def _safe_cut_index(text_value: str, limit: int) -> int:
+    """Largest line-boundary cut <= limit that is NOT inside a fence.
+
+    When the limit falls inside a code block, the cut moves back to the
+    opening fence line: the body is dropped whole, never split.
+    """
+    if limit >= len(text_value):
+        return len(text_value)
+    cut = text_value.rfind("\n", 0, max(1, limit))
+    if cut < 0:
+        cut = max(0, min(limit, len(text_value)))
+    spans, open_at = _fence_spans(text_value)
+    for _start, _end in spans:
+        if _start < cut < _end:
+            return _line_start(text_value, _start)
+    if open_at is not None and open_at < cut:
+        return _line_start(text_value, open_at)
+    return cut
+
+
+def _fence_descriptor(text_value: str, start: int, end: int) -> tuple[str, str, str]:
+    """(symbol, path, line) of a fenced body, or empty fields when unknown."""
+    block = text_value[start:end]
+    body = "\n".join(l for l in block.split("\n") if not l.lstrip().startswith("```"))
+    before = text_value[max(0, start - 400):start]
+    _m = None
+    for _m in _RE_BODY_UNIT.finditer(before):
+        pass
+    if _m:
+        return (_body_label(_m.group(1), body),
+                _m.group(2), _m.group(3))
+    _m = re.search(r"FILE:\s*(\S+)\s*\(Line\s+(\d+)\)", body)
+    if _m:
+        return (_declared_symbol(body) or "", _m.group(1), _m.group(2))
+    _m = re.search(r"(?m)^\s*(?://|#)\s*([\w.\-/]+):(\d+)\s*$", body)
+    if _m:
+        return (_declared_symbol(body) or "", _m.group(1), _m.group(2))
+    _m = re.search(r"`([A-Za-z_]\w{2,})`\s*@\s*`([^`]+):(\d+)`", before[-200:])
+    if _m:
+        return _m.group(1), _m.group(2), _m.group(3)
+    _path = ""
+    for _p in _RE_PATH_IN_TEXT.findall(before[-300:]):
+        _path = _p.strip("`,.()|")
+    return (_declared_symbol(body) or "", _path, "")
+
+
+def _omitted_fence_notes(text_value: str, after_index: int) -> str:
+    """Manifest lines for complete fences the cut left out.
+
+    Each entry carries `path:line` and the exact `body of <symbol>` query, the
+    same shape the 📎 omission manifest uses, so nothing disappears silently.
+    """
+    entries: list[str] = []
+    spans, _ = _fence_spans(text_value)
+    for _start, _end in spans:
+        if _start < after_index:
+            continue
+        symbol, path, line = _fence_descriptor(text_value, _start, _end)
+        if symbol and path and line:
+            entries.append(
+                f'  `{symbol}` @ `{path}:{line}` — '
+                f'search_novus_knowledge("body of {symbol}", type_filter="code")')
+        elif symbol:
+            entries.append(
+                f'  `{symbol}` — search_novus_knowledge("body of {symbol}", '
+                f'type_filter="code")')
+    if not entries:
+        return ""
+    return ("\n\n_**" + str(len(entries)) + " cuerpos omitidos por presupuesto** "
+            "(la respuesta completa no cabe en un resultado de tool). Están "
+            "indexados y su path:line es real:_\n" + "\n".join(entries))
+
+
+def _truncate_outside_fences(text_value: str, limit: int, note: str = "") -> str:
+    """Trim `text_value` to `limit` without ever cutting a fenced body."""
+    if len(text_value) <= limit:
+        return text_value
+    cut = _safe_cut_index(text_value, max(0, limit - len(note)))
+    if cut <= 0:
+        return note.lstrip("\n")
+    return text_value[:cut].rstrip() + note
+
+
+def _literal_fence_violations(text_value: str) -> list[str]:
+    """Assertion-style check: no open fence and no `… N más` inside a body."""
+    problems: list[str] = []
+    spans, open_at = _fence_spans(text_value or "")
+    if open_at is not None:
+        problems.append(f"fence abierto sin cierre en offset {open_at}")
+    for _start, _end in spans:
+        block = text_value[_start:_end]
+        for _line in block.split("\n"):
+            if _RE_ELLIPSIS_IN_FENCE.search(_line):
+                problems.append(
+                    f"elipsis de recorte dentro de un cuerpo literal: "
+                    f"{_line.strip()[:120]}")
+    return problems
+
+
+def _assert_literal_fences_intact(text_value: str) -> None:
+    """Raise AssertionError when a delivered literal fence is cut."""
+    problems = _literal_fence_violations(text_value)
+    assert not problems, "literal fences rotos: " + "; ".join(problems)
+
+
 def _trim_analyze_prose(sec: str, permitido: int) -> str:
     """Trims a prose section at a line boundary, declaring it.
 
+    P29 — the boundary is chosen OUTSIDE fences. If the budget ends inside a
+    literal body, that fence is dropped whole and listed with path:line and the
+    query that brings it.
     """
     _nota = ("\n\n_… resto de esta sección omitido por presupuesto de tamaño "
              "(la respuesta entera no cabe en un resultado de tool). Pedirla "
@@ -8251,10 +9901,11 @@ def _trim_analyze_prose(sec: str, permitido: int) -> str:
     _tope_resto = permitido - len(_cab) - len(_nota) - 1
     if _tope_resto < 80:
         return _nota.lstrip("\n")
-    _corte = _rest.rfind("\n", 0, _tope_resto)
-    if _corte < 60:
-        _corte = _tope_resto
-    return _cab + "\n" + _rest[:_corte].rstrip() + _nota
+    _corte = _safe_cut_index(_rest, _tope_resto)
+    if _corte < 60 and not _rest[:_corte].strip():
+        _corte = 0
+    _omitidos = _omitted_fence_notes(_rest, _corte)
+    return _cab + "\n" + _rest[:_corte].rstrip() + _nota + _omitidos
 
 
 def _is_secondary_section(sec: str) -> bool:
@@ -8262,13 +9913,181 @@ def _is_secondary_section(sec: str) -> bool:
     return any(_s.startswith(_h) for _h in _SECCIONES_SECUNDARIAS)
 
 
+# P52 — the callers block is part of the answer's promise: it either lists the
+# `path:line` of each caller or states the absence with an honest line. It
+# must survive every budget pass, even when the deps subquery had zero hits
+# and its section was not in `mandatory_heads`.
+_RE_CALLERS_ABSENCE = re.compile(
+    r"sin llamadores indexados para|sin símbolos de edición")
+_RE_CALLERS_ENTRY = re.compile(r"### 🔗 DEPENDENCIAS \(símbolo exacto")
+
+
+def _section_has_callers(sec: str) -> bool:
+    """Whether a section carries the callers list (or its honest absence)."""
+    return bool(_RE_CALLERS_ABSENCE.search(sec or "")
+                or _RE_CALLERS_ENTRY.search(sec or ""))
+
+
+def _is_mandatory_section(sec: str,
+                          heads: tuple[str, ...] | None = None) -> bool:
+    """P42 — a section the answer cannot afford to lose when it has data."""
+    _s = sec.lstrip()
+    # P48 — a TABLES section with rows is protected too: trimming it to an
+    # ellipsis made indexed tables look nonexistent.
+    if _s.startswith(_TABLES_SECTION_HEAD) and _table_row_anchor(sec):
+        return True
+    # P52 — callers are mandatory in every feature, whatever the trace says.
+    if _section_has_callers(sec):
+        return True
+    return any(_s.startswith(_h)
+               for _h in (heads if heads is not None
+                          else _MANDATORY_SECTION_HEADS))
+
+
+# P48 — a TABLES section never ends with zero rows when it had rows. The
+# table/schema rows are the answer; an ellipsis alone reads as "there is no
+# table here".
+_TABLES_SECTION_HEAD = "## 🗄️ TABLAS DB Y ESQUEMA"
+_TABLE_ROW_SIGNAL = re.compile(
+    r"table\s+'|DB_(?:SCHEMA|IMPACT|READ|FUNCTION)\b|tables?=\[|"
+    r"\b(?:CREATE\s+TABLE|INSERT\s+INTO|DELETE\s+FROM|UPDATE|FROM|JOIN)\s+"
+    r"[`\"']?[A-Za-z_][\w.]*", re.IGNORECASE)
+
+
+def _is_tables_section(sec: str) -> bool:
+    return sec.lstrip().startswith(_TABLES_SECTION_HEAD)
+
+
+def _row_has_path_line(line: str) -> bool:
+    return bool(_RE_PATH_IN_TEXT.search(line)
+                and re.search(r"\.(?:[A-Za-z0-9]+):\d+", line))
+
+
+def _table_row_anchor(sec: str) -> str:
+    """First complete `path:line` + table row, else the first table row."""
+    _rows = [line for line in sec.split("\n")[1:] if line.strip()]
+    _completas = [line for line in _rows
+                  if _row_has_path_line(line)
+                  and _TABLE_ROW_SIGNAL.search(line)]
+    if _completas:
+        return _completas[0]
+    _con_tabla = [line for line in _rows if _TABLE_ROW_SIGNAL.search(line)]
+    return _con_tabla[0] if _con_tabla else ""
+
+
+def _schema_row_anchor(block_value: str) -> str:
+    """First indented DB/SQL row of a literal schema block."""
+    for line in block_value.split("\n")[1:]:
+        if line.startswith("  ") and _TABLE_ROW_SIGNAL.search(line):
+            return line
+    for line in block_value.split("\n")[1:]:
+        if line.startswith("  ") and re.search(
+                r"DB_|SQL=\[|rpc=\[", line, re.IGNORECASE):
+            return line
+    return ""
+
+
+def _trim_tables_section(sec: str, permitido: int) -> str:
+    """Trim a TABLES section but always keep one row with `path:line`.
+
+    P48 — losing every row while the section still announces "… N líneas
+    más" makes the tables look nonexistent. The header, one complete table
+    row and the trim note survive even if that exceeds the requested cap by
+    one line.
+    """
+    _head, _sep, _rest = sec.partition("\n")
+    _nota = ("\n_… resto de esta sección omitido por presupuesto de tamaño; "
+             "la sección y su primera fila de tabla se conservan._")
+    _anchor = _table_row_anchor(sec)
+    _keep = _head + (("\n" + _anchor) if _anchor else "")
+    if permitido >= len(_keep) + len(_nota):
+        _extra = _rest[:max(0, permitido - len(_keep) - len(_nota))]
+        _corte = _extra.rfind("\n")
+        if _corte > 0:
+            _keep += "\n" + _extra[:_corte].rstrip()
+    return _keep.rstrip() + _nota
+
+
+def _keep_schema_row(trimmed: str, original: str) -> str:
+    """P48 — a trimmed literal schema block keeps at least one row."""
+    _anchor = _schema_row_anchor(original)
+    if not _anchor or _anchor in trimmed.split("\n"):
+        return trimmed
+    return trimmed.rstrip() + "\n" + _anchor
+
+
+def _trim_mandatory_section(sec: str, permitido: int) -> str:
+    """Trim a mandatory section's rows, keeping its header and one anchor.
+
+    P42 — a mandatory section may lose rows to the budget, never the section
+    itself: the header plus one `path:line` row (or its honest line) still
+    tells the reader the data exists and where to ask for the rest.
+
+    P48 — a TABLES section keeps a complete `path:line` + table row.
+    """
+    if _is_tables_section(sec):
+        return _trim_tables_section(sec, permitido)
+    _head, _sep, _rest = sec.partition("\n")
+    _nota = ("\n_… resto de esta sección omitido por presupuesto de tamaño; "
+             "la sección y su primer anclaje se conservan._")
+    _anchor = ""
+    _lineas = _rest.split("\n")
+    # P52 — when the section carries callers, its anchor is a caller line (or
+    # a caller `path:line`), never unrelated prose that happens to say "sin".
+    for _idx, _line in enumerate(_lineas):
+        if _RE_CALLERS_ABSENCE.search(_line):
+            _anchor = _line
+            break
+        if _RE_CALLERS_ENTRY.search(_line):
+            _anchor = _line
+            for _ref in _lineas[_idx + 1:]:
+                if _RE_PATH_IN_TEXT.search(_ref) or "sin " in _ref.lower():
+                    _anchor += "\n" + _ref
+                    break
+            break
+    if not _anchor:
+        for _line in _lineas:
+            if (_RE_PATH_IN_TEXT.search(_line)
+                    or re.search(r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)"
+                                 r"\b[^\n]*?\s/\S", _line)
+                    or "sin " in _line.lower()):
+                _anchor = _line
+                break
+    _keep = _head + (("\n" + _anchor) if _anchor else "")
+    if permitido >= len(_keep) + len(_nota):
+        _extra = _rest[:max(0, permitido - len(_keep) - len(_nota))]
+        _corte = _extra.rfind("\n")
+        if _corte > 0:
+            _keep += "\n" + _extra[:_corte].rstrip()
+    return _keep.rstrip() + _nota
+
+
+def _count_delivered_sections(text_value: str, headers: dict[str, str],
+                              intents) -> int:
+    """P42 — `sections=N/N` counts what the budget actually delivered."""
+    _seen = 0
+    for _name in intents:
+        _header = headers.get(_name, f"## {_name.upper()}")
+        if _header in (text_value or ""):
+            _seen += 1
+    return _seen
+
+
 def _is_literal_block(sec: str) -> bool:
     _s = sec.lstrip()
     return any(_s.startswith(_h) for _h in _CABS_BLOQUES_LIT)
 
 
+def _is_analyze_header_section(sec: str) -> bool:
+    """The report header (feature, branch, counts) is never trimmed away."""
+    _s = sec.lstrip()
+    return _s.startswith(("🎯 [ANALYZE_FEATURE",
+                         "⚠️ **RESPUESTA AL LÍMITE"))
+
+
 def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
-                            avisar: bool = True) -> str:
+                            avisar: bool = True,
+                            mandatory_heads: tuple[str, ...] | None = None) -> str:
     """Leaves the analyze_feature answer at <= `cap`, without splitting bodies.
 
         Concession order: (1) prose and secondary sections, (2) surface,
@@ -8277,7 +10096,13 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
         used for the intermediate trim (before adding the bodies), where a
         "answer at the limit" notice would still be false.
 
+        `mandatory_heads` are the sections whose intent had hits in the trace
+        (P42): optional prose is trimmed first and they are never dropped, only
+        their rows are trimmed while keeping one `path:line` anchor.
+
     """
+    _mand_heads = (mandatory_heads if mandatory_heads is not None
+                   else _MANDATORY_SECTION_HEADS)
     if len(text_value) <= cap_value:
         return text_value
 
@@ -8290,6 +10115,15 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
     _secciones = _prefijo.split("\n\n---\n\n") if _prefijo.strip() else []
     _trim = False
     _limite = cap_value - (_NOTICE_MARGIN_ANALYZE if avisar else 0)
+
+    # (0) DEBUG TRACE: the first thing to go. It is diagnostics, not the
+    # answer; keeping it while a body is omitted would spend the reader's
+    # budget on what nobody uses.
+    _j_traza = next((j for j, _s in enumerate(_secciones)
+                     if _s.lstrip().startswith("## 🔎 TRAZA")), None)
+    if _j_traza is not None:
+        _secciones.pop(_j_traza)
+        _trim = True
 
     def _body() -> str | None:
         if _partido is None:
@@ -8315,6 +10149,8 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
             _cands = [j for j, _s in enumerate(_secciones)
                       if j not in _agotadas
                       and not _is_literal_block(_s)
+                      and not _is_analyze_header_section(_s)
+                      and not _is_mandatory_section(_s, _mand_heads)
                       and (_is_secondary_section(_s) if _solo_secundarias
                            else not _is_secondary_section(_s))]
             if not _cands:
@@ -8323,7 +10159,9 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
             _j = _cands[0]
             _actual = len(_secciones[_j])
             _permitido = max(0, _actual - _exceso() - 100)
-            _nueva = _trim_analyze_prose(_secciones[_j], _permitido)
+            _nueva = (_trim_tables_section(_secciones[_j], _permitido)
+                      if _is_tables_section(_secciones[_j])
+                      else _trim_analyze_prose(_secciones[_j], _permitido))
             if len(_nueva) >= _actual:
                 _agotadas.add(_j)
                 continue
@@ -8346,46 +10184,136 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
                   _CABS_BLOQUES_LIT[2]: "superficie"}[_cab]
         _tope_b, _pedir_b = _TOPES_BLOQUE[_key]
         _nuevo_tope = len(_secciones[_j]) - _exceso() - 60
-        if _nuevo_tope < 400:
-            _secciones[_j] = (f"{_cab}\n_Bloque omitido entero por presupuesto "
-                              f"de tamaño. Lanzar: {_pedir_b}._")
+        _mandatory = _is_mandatory_section(_secciones[_j], _mand_heads)
+        _original_b = _secciones[_j]
+        if _nuevo_tope < 400 and not _mandatory:
+            _rec_b = (f"{_cab}\n_Bloque omitido entero por presupuesto "
+                      f"de tamaño. Lanzar: {_pedir_b}._")
+            if _key == "esquema":
+                _rec_b = _keep_schema_row(_rec_b, _original_b)
+            _secciones[_j] = _rec_b
         else:
-            _secciones[_j] = _trim_block(_secciones[_j], _nuevo_tope, _pedir_b)
+            _rec_b = _trim_block(
+                _original_b, max(400, _nuevo_tope), _pedir_b)
+            # P46 — a mandatory ROUTES block never loses every route: the
+            # header and one `VERB /route en path:line` anchor stay, even if
+            # the cap has to be exceeded by one line.
+            if _key == "rutas" and _mandatory:
+                _anchors = [_l for _l in _original_b.split("\n")
+                            if _l.startswith("  ") and " en " in _l]
+                if _anchors and not any(
+                        _l.startswith("  ") and " en " in _l
+                        for _l in _rec_b.split("\n")):
+                    _rec_b = _rec_b.rstrip() + "\n" + _anchors[0]
+            # P48 — a trimmed schema block leaves one row-level extract, not
+            # only "… N líneas más".
+            if _key == "esquema":
+                _rec_b = _keep_schema_row(_rec_b, _original_b)
+            _secciones[_j] = _rec_b
         _trim = True
+
+    # (2b) Mandatory PROSE rows: the deps/urls section keeps its header and
+    # one anchor, but its rows are trimmed BEFORE any literal body. P45 —
+    # bodies are the last thing to go, and a pinned mandatory section was
+    # what pushed them out of the measured features.
+    _agotadas_m: set[int] = set()
+    while _exceso() > 0:
+        _cands_m = [j for j, _s in enumerate(_secciones)
+                    if j not in _agotadas_m
+                    and not _is_literal_block(_s)
+                    and _is_mandatory_section(_s, _mand_heads)]
+        if not _cands_m:
+            break
+        _cands_m.sort(key=lambda j: -len(_secciones[j]))
+        _j = _cands_m[0]
+        _actual = len(_secciones[_j])
+        _permitido = max(0, _actual - _exceso() - 60)
+        _nueva = _trim_mandatory_section(_secciones[_j], _permitido)
+        if len(_nueva) >= _actual:
+            _agotadas_m.add(_j)
+            continue
+        _secciones[_j] = _nueva
+        _trim = True
+        if _permitido <= 0:
+            _agotadas_m.add(_j)
 
     # (3) Literal bodies, back to front and WHOLE. Each one that
     # leaves goes to the manifest with its symbol, its path:line and its query; its
     # pointers are degraded so nobody believes the body is attached.
+    # P53 — the TOP key body is kept when it can fit in the answer: a feature
+    # never finishes without a literal block. A body that cannot fit even
+    # beside a minimal answer is still omitted whole (P29), never cut.
     _nuevos_omitidos: list[tuple[str, str, str]] = []
-    while _exceso() > 0 and _units:
+    while _exceso() > 0 and len(_units) > 1:
         _m = _RE_BODY_UNIT.match(_units[-1])
         if _m:
             _nuevos_omitidos.insert(0, (_m.group(1), _m.group(2), _m.group(3)))
         _units.pop()
         _trim = True
+    if _exceso() > 0 and len(_units) == 1:
+        # The last unit survives only if, after a minimal prefix, it fits.
+        _cabe = (len(_intro) + len(_units[0]) + 400 <= cap_value)
+        if not _cabe:
+            _m = _RE_BODY_UNIT.match(_units[-1])
+            if _m:
+                _nuevos_omitidos.insert(
+                    0, (_m.group(1), _m.group(2), _m.group(3)))
+            _units.pop()
+            _trim = True
     if _nuevos_omitidos:
         _previos = [(m.group(1), m.group(2), m.group(3))
                     for m in _RE_OMITTED_BODY.finditer(_cola or "")]
         _todos = _previos + [o for o in _nuevos_omitidos if o not in _previos]
-        _cola = ("_**" + str(len(_todos)) + " cuerpos omitidos por presupuesto** "
-                 "(la respuesta completa no cabe en un resultado de tool; se "
-                 "priorizó por cercanía a la consulta). Están indexados y su "
-                 "path:line es real — pedirlos con search_novus_knowledge("
-                 "\"body of <símbolo>\", type_filter=\"code\"):_\n"
-                 + "\n".join(f"  `{_s}` @ `{_p}:{_l}`" for _s, _p, _l in _todos))
+        _cola = _render_omitted_manifest(_todos, delivered=len(_units))
 
-    # (4) Last resort: still over. Whole sections are sacrificed
-    # from the end (without touching fences) until it fits.
+    # (4) Last resort: still over. Optional sections are sacrificed from the
+    # end (without touching fences); when only mandatory ones remain, their
+    # rows are trimmed but the section and one anchor stay.
     while _exceso() > 0 and _secciones:
-        _j = max(range(len(_secciones)), key=lambda j: len(_secciones[j]))
-        _nueva = _trim_analyze_prose(_secciones[_j], 0)
+        _cand = [j for j, _s in enumerate(_secciones)
+                 if not _is_mandatory_section(_s, _mand_heads)
+                 and not _is_analyze_header_section(_s)]
+        _mandatory_only = not _cand
+        if _mandatory_only:
+            _cand = [j for j, _s in enumerate(_secciones)
+                     if _is_mandatory_section(_s, _mand_heads)
+                     and not _is_analyze_header_section(_s)]
+        if not _cand:
+            break
+        _j = max(_cand, key=lambda j: len(_secciones[j]))
+        if _mandatory_only:
+            _permitido = max(0, len(_secciones[_j]) - _exceso() - 60)
+            _nueva = _trim_mandatory_section(_secciones[_j], _permitido)
+        else:
+            _nueva = (_trim_tables_section(_secciones[_j], 0)
+                      if _is_tables_section(_secciones[_j])
+                      else _trim_analyze_prose(_secciones[_j], 0))
         if len(_nueva) < len(_secciones[_j]):
             _secciones[_j] = _nueva
-        elif len(_secciones) > 1:
+        elif not _mandatory_only and not _is_analyze_header_section(
+                _secciones[_j]):
+            # P53 — an optional prose section may be sacrificed entirely when
+            # that is what keeps the top literal body in the answer.
             _secciones.pop(_j)
         else:
             break
         _trim = True
+
+    # (3b) P53 — the protected body stays only if step (4) actually made
+    # room for it. If even a minimal answer cannot hold it, it is omitted
+    # whole and declared in the manifest, never cut in half.
+    if _exceso() > 0 and _units:
+        while _exceso() > 0 and _units:
+            _m = _RE_BODY_UNIT.match(_units[-1])
+            if _m:
+                _nuevos_omitidos.insert(
+                    0, (_m.group(1), _m.group(2), _m.group(3)))
+            _units.pop()
+            _trim = True
+        _previos = [(m.group(1), m.group(2), m.group(3))
+                    for m in _RE_OMITTED_BODY.finditer(_cola or "")]
+        _todos = _previos + [o for o in _nuevos_omitidos if o not in _previos]
+        _cola = _render_omitted_manifest(_todos, delivered=len(_units))
 
     _output = "\n\n---\n\n".join(_secciones)
     _c = _body()
@@ -8397,14 +10325,35 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
         _output = _clean_promises(_output)
 
     if _trim and len(_output) > cap_value:
-        # Safety cut at a line boundary, outside fences.
-        _corte = _output.rfind("\n", 0, cap_value - 80)
+        # Safety cut at a line boundary, outside fences; any whole fence left
+        # out is declared with path:line + body query (P29).
+        _corte = _safe_cut_index(_output, max(1, cap_value - 80))
         if _corte > 0:
-            _output = _output[:_corte].rstrip() + "\n"
+            _omitidos_corte = _omitted_fence_notes(_output, _corte)
+            _cortado = _output[:_corte].rstrip()
+            # P48 — the hard cut must not leave a TABLES section (or a
+            # literal schema block) with zero rows.
+            if _is_tables_section(_cortado):
+                _fila = _table_row_anchor(_output)
+                if _fila and _fila not in _cortado.split("\n"):
+                    _cortado += "\n" + _fila
+            if _CAB_ESQUEMA in _cortado:
+                _fila_esquema = _schema_row_anchor(_output)
+                if (_fila_esquema
+                        and _fila_esquema not in _cortado.split("\n")):
+                    _cortado += "\n" + _fila_esquema
+            _output = (_cortado + "\n" + _omitidos_corte
+                       if _omitidos_corte
+                       else _cortado + "\n")
 
     if avisar and _trim:
         _mcp_log(f"ANALYZE_TOPE recortado_a={len(_output)} tope={cap_value} "
                  f"cuerpos_omitidos={len(_nuevos_omitidos)}")
+        # A trim inside a trim used to stack the same notice two or three
+        # times, and each copy spent the budget it was announcing. One notice.
+        _output = re.sub(
+            r"(?m)^⚠️ \*\*RESPUESTA AL LÍMITE DE TAMAÑO\*\*[^\n]*\n\n?", "",
+            _output)
         _notice = _aviso_al_limite(len(_output))
         _sobra = len(_notice) + len(_output) - cap_value
         if _sobra > 0 and _output:
@@ -8413,6 +10362,359 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
                 _output = _output[:_corte].rstrip() + "\n"
         _output = _notice + _output
     return _output
+
+
+def _render_body_unit(symbol: str, row: dict) -> str:
+    """One full literal unit (`symbol` @ `path:line` + whole fence).
+
+    P52/P53 — one renderer for the appendix and for the post-budget guard, so
+    a reinstated body is byte-identical to the one the assembly produced.
+    """
+    _nota_hom = (f" _(mismo nombre también en: "
+                 f"{', '.join(row['otros'])})_" if row.get("otros") else "")
+    _nota_salto = (" _(traído porque lo llama otro cuerpo de esta "
+                   "respuesta)_" if row.get("_por_llamada") else "")
+    return (f"`{_body_label(symbol, row.get('text') or '')}` @ "
+            f"`{row.get('path')}:{row.get('line')}`{_nota_hom}{_nota_salto}\n"
+            f"```\n{row.get('text') or ''}\n```")
+
+
+def _literal_block_text(units: list[str],
+                        omitted: list[tuple[str, str, str]]) -> str:
+    """The 📎 block with its whole bodies and the omission manifest.
+
+    P53 — with zero units it still emits the header and an honest line, so a
+    feature never ends without `📎 CUERPOS LITERALES`.
+    """
+    _intro = (
+        "### 📎 CUERPOS LITERALES (literal del índice)\n"
+        "_Byte a byte como están en el fichero. Donde la respuesta muestra "
+        "`[CUERPO LITERAL → path:line]`, el código es el de aquí: lo escribe "
+        "el índice, no el LLM._")
+    if units:
+        _cuerpo = "\n\n".join(units)
+    elif omitted:
+        _cuerpo = ("_No hay cuerpos literales recuperables para esta feature; "
+                   "cada símbolo con ubicación conocida se declara abajo._")
+    else:
+        _cuerpo = ("_sin cuerpos literales recuperables: el índice no devolvió "
+                   "ninguno para esta feature._")
+    _cola = _render_omitted_manifest(omitted, delivered=len(units))
+    return _intro + "\n\n" + _cuerpo + (("\n\n" + _cola) if _cola else "")
+
+
+def _insert_before_trace(text_value: str, block: str) -> str:
+    """Append a mandatory block before the debug trace, or at the end."""
+    _sep = "\n\n---\n\n"
+    _m = re.search(r"(?m)^## 🔎 TRAZA", text_value)
+    if _m:
+        return (text_value[:_m.start()].rstrip() + _sep + block
+                + "\n\n" + text_value[_m.start():])
+    return text_value.rstrip() + _sep + block
+
+
+def _strip_literal_block(text_value: str) -> str:
+    """Removes the 📎 block (used when it must be rebuilt)."""
+    _i = text_value.find(_BODY_MARKER)
+    if _i == -1:
+        if not text_value.startswith("### 📎 CUERPOS LITERALES"):
+            return text_value
+        _i = 0
+    _j = len(text_value)
+    for _corte in ("\n## ", "\n### ", "\n---"):
+        _k = text_value.find(_corte, _i + len(_BODY_MARKER))
+        if _k != -1:
+            _j = min(_j, _k)
+    return (text_value[:_i] + text_value[_j:]).rstrip()
+
+
+def _make_room_for_tail(text_value: str, need: int, cap_value: int,
+                        mandatory_heads: tuple[str, ...] | None = None) -> str:
+    """Trims optional prose/tables so `need` extra chars fit under the cap.
+
+    P52/P53 — callers and the literal block are mandatory, so when one of them
+    has to be (re)inserted the space comes from optional sections first, never
+    from the block itself.
+    """
+    _mand = (mandatory_heads if mandatory_heads is not None
+             else _MANDATORY_SECTION_HEADS)
+    _secciones = text_value.split("\n\n---\n\n")
+
+    def _total() -> int:
+        return sum(len(_s) for _s in _secciones) + 5 * max(
+            0, len(_secciones) - 1)
+
+    def _trim(seccion: str, permitido: int) -> str:
+        if _is_tables_section(seccion):
+            return _trim_tables_section(seccion, permitido)
+        if _is_mandatory_section(seccion, _mand):
+            return _trim_mandatory_section(seccion, permitido)
+        return _trim_analyze_prose(seccion, permitido)
+
+    # P58 — the first pass spends optional sections. The second and third
+    # passes make room when the answer is already at the cap and every
+    # remaining section is mandatory: rows are trimmed down to their anchor
+    # and a literal appendix down to its header + first row. The section
+    # never disappears; the code body that must be reinstated is the one
+    # that stays whole.
+    for _kind in ("optional", "mandatory", "literal"):
+        _agotadas: set[int] = set()
+        while _total() + need > cap_value and len(_agotadas) < len(_secciones):
+            _exceso = _total() + need - cap_value
+            _cands = []
+            for _j, _s in enumerate(_secciones):
+                if _j in _agotadas or _BODY_MARKER in _s:
+                    continue
+                if _is_analyze_header_section(_s):
+                    continue
+                if _kind == "optional":
+                    if (_is_literal_block(_s) or _is_mandatory_section(_s, _mand)):
+                        continue
+                elif _kind == "mandatory":
+                    if (_is_literal_block(_s)
+                            or not _is_mandatory_section(_s, _mand)):
+                        continue
+                elif not _is_literal_block(_s):
+                    continue
+                _cands.append(_j)
+            if not _cands:
+                break
+            _j = max(_cands, key=lambda j: len(_secciones[j]))
+            _actual = len(_secciones[_j])
+            _permitido = max(0, _actual - _exceso - 60)
+            _nueva = _trim(_secciones[_j], _permitido)
+            if len(_nueva) >= _actual:
+                if _kind == "optional":
+                    # An optional section that cannot be trimmed is dropped:
+                    # it is the only thing between the cap and a real body.
+                    _secciones.pop(_j)
+                    continue
+                _agotadas.add(_j)
+                continue
+            _secciones[_j] = _nueva
+    return "\n\n---\n\n".join(_secciones)
+
+
+def _clip_block_to(block_value: str, max_chars: int) -> str:
+    """Keeps the block header and as many whole lines as fit."""
+    if len(block_value) <= max_chars:
+        return block_value
+    _lines = block_value.split("\n")
+    _out = [_lines[0]] if _lines else []
+    _used = len(_out[0]) + 1 if _out else 0
+    for _line in _lines[1:]:
+        if _used + len(_line) + 1 > max_chars:
+            break
+        _out.append(_line)
+        _used += len(_line) + 1
+    if len(_out) == 1:
+        _out.append("_Sin espacio para el cuerpo; el path:line y la consulta "
+                    "están en la respuesta._")
+    return "\n".join(_out)
+
+
+def _place_mandatory_block(text_value: str, block: str, cap_value: int,
+                           mandatory_heads: tuple[str, ...] | None = None
+                           ) -> str:
+    """Makes room (optional prose/tables first) and inserts `block`."""
+    _need = len(block) + 8
+    _trimmed = _make_room_for_tail(
+        text_value, _need, cap_value, mandatory_heads)
+    _avail = cap_value - len(_trimmed) - 8
+    if len(block) > _avail:
+        block = _clip_block_to(block, max(0, _avail))
+    return _insert_before_trace(_trimmed, block)
+
+
+def _ensure_feature_callers(text_value: str, callers_text: str,
+                            cap_value: int,
+                            mandatory_heads: tuple[str, ...] | None = None,
+                            ) -> str:
+    """P52 — a feature answer never ends without its callers block.
+
+    The block may have lost the budget because its deps subquery had zero
+    hits, so here it is reinserted into a mandatory head and the room comes
+    from optional prose.
+    """
+    if not callers_text or _section_has_callers(text_value):
+        return text_value
+    _block = "## 🔗 DEPENDENCIES\n\n" + callers_text
+    _need = len(_block) + 8
+    _trimmed = _make_room_for_tail(
+        text_value, _need, cap_value, mandatory_heads)
+    _avail = cap_value - len(_trimmed) - 8
+    if len(_block) > _avail:
+        _block = _trim_mandatory_section(_block, max(120, _avail))
+    return _insert_before_trace(_trimmed, _block)
+
+
+_RE_FEATURE_ROUTE_ROW = re.compile(
+    r"(?m)^\s*(?:[-*|]\s*)?`?(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)"
+    r"\b[^\n]*?\s/\S")
+
+
+def _ensure_feature_routes_note(text_value: str,
+                                cap_value: int | None = None,
+                                mandatory_heads: tuple[str, ...] | None = None,
+                                ) -> str:
+    """P57 — every feature answer states what it knows about routes.
+
+    The rows (`VERB /path`) or the honest `sin rutas indexadas` note. This is
+    applied where the final text is assembled, not in one branch: a feature
+    without a routes section used to stay silent, which reads as "there are no
+    routes" — a different and unsupported claim.
+    """
+    if not text_value:
+        return text_value
+    if _RE_FEATURE_ROUTE_ROW.search(text_value):
+        return text_value
+    if "sin rutas" in text_value.lower() or "no se recuperó una ruta" in text_value.lower():
+        return text_value
+    _nota = "_sin rutas indexadas para esta feature._"
+    if _CAB_RUTAS in text_value:
+        _pos = text_value.find(_CAB_RUTAS)
+        _line_end = text_value.find("\n", _pos)
+        if _line_end == -1:
+            return text_value.rstrip() + "\n\n" + _nota
+        return (text_value[:_line_end] + "\n\n" + _nota
+                + text_value[_line_end:])
+    _block = f"{_CAB_RUTAS}\n\n{_nota}"
+    if cap_value is None:
+        return _insert_before_trace(text_value, _block)
+    return _place_mandatory_block(
+        text_value, _block, cap_value, mandatory_heads)
+
+
+def _feature_answer_symbols(text_value: str, symbols: list[str] | None = None,
+                            known: set[str] | None = None,
+                            limit: int = 8) -> list[str]:
+    """P55 — the code-shaped symbols the answer really names.
+
+    Surface signatures and contract names come first (they are the index's own
+    words), then the symbols the feature/edit points already selected, then
+    backticked identifiers. Spanish prose and file names never enter: the same
+    shape rule that governs callers (P54) applies here.
+    """
+    _known = set(known or ()) | set(symbols or ())
+    _tablas = _table_column_names_in_text(text_value or "")
+    out: list[str] = []
+
+    def _add(candidate: str) -> None:
+        _c = (candidate or "").strip().strip("`")
+        if (not _c or len(_c) < 3 or _c in out
+                or _c.lower() in _KW_GENERICAS
+                or "/" in _c
+                or _is_table_or_column_symbol(_c, _tablas)):
+            return
+        if _c not in _known and not _looks_like_code_identifier(_c):
+            return
+        out.append(_c)
+
+    for _m in re.finditer(
+            r"(?m)^\s{4,}([A-Za-z_$][\w$]*)\s*[<(]", text_value or ""):
+        _add(_m.group(1))
+    for _s in symbols or ():
+        if _s and re.search(r"`" + re.escape(_s) + r"`", text_value or ""):
+            _add(_s)
+    for _m in re.finditer(r"`([A-Za-z_][\w.]*)`", text_value or ""):
+        _add(_m.group(1))
+    return out[:limit]
+
+
+def _feature_location_entries(text_value: str, symbols: list[str],
+                              hints: dict[str, list[str]] | None = None,
+                              limit: int = 8) -> list[tuple[str, str, str]]:
+    """`path:line` entries for symbols with no rescued body (P53 fallback)."""
+    _tablas = _table_column_names_in_text(text_value or "")
+    _out: list[tuple[str, str, str]] = []
+    for _s in symbols:
+        if _is_table_or_column_symbol(_s, _tablas):
+            continue
+        _where = None
+        _m = re.search(r"`" + re.escape(_s) + r"`", text_value or "")
+        if _m:
+            _win = (text_value or "")[max(0, _m.start() - 240):_m.start() + 240]
+            _where = re.search(r"([\w./-]+\.\w+):(\d+)", _win)
+        if not _where:
+            for _p in (hints or {}).get(_s, []):
+                _where = re.search(re.escape(_p) + r":(\d+)", text_value or "")
+                if _where:
+                    _where = (_p, _where.group(1))  # type: ignore[assignment]
+                    break
+        if _where:
+            if isinstance(_where, tuple):
+                _out.append((_s, _where[0], _where[1]))
+            else:
+                _out.append((_s, _where.group(1), _where.group(2)))
+        if len(_out) >= limit:
+            break
+    return _out
+
+
+def _ensure_feature_literal_block(text_value: str, expected: dict[str, dict],
+                                  cap_value: int,
+                                  mandatory_heads: tuple[str, ...] | None = None,
+                                  ordered: list[str] | None = None,
+                                  fallback_entries: list[tuple[str, str, str]]
+                                  | None = None) -> str:
+    """P53 — a feature answer never ends without 📎 CUERPOS LITERALES.
+
+    If the block survived with at least one whole body it is left untouched.
+    If the final cap dropped it (or left only the manifest), the top key body
+    is reinstated whole plus the omission manifest, making room from optional
+    prose. With no retrievable body the block still states the honest
+    `path:line` + query of what is missing.
+    """
+    _has_block = _BODY_MARKER in text_value
+    if _has_block and _emitted_literal_bodies(text_value):
+        return text_value
+    _base = _strip_literal_block(text_value) if _has_block else text_value
+    _tablas = _table_column_names_in_text(text_value)
+    _prev_omitted = [e for e in _omitted_manifest_entries(text_value)
+                     if not _is_table_or_column_symbol(e[0], _tablas)]
+    _order = [s for s in dict.fromkeys(
+        list(ordered or []) + list((expected or {}).keys()))
+        if not _is_table_or_column_symbol(s, _tablas)]
+    _fallback = [e for e in (fallback_entries or [])
+                 if not _is_table_or_column_symbol(e[0], _tablas)]
+    _entries: list[tuple[str, str, str]] = []
+    _units_avail: list[tuple[str, dict]] = []
+    for _s in _order:
+        _r = (expected or {}).get(_s)
+        if not isinstance(_r, dict):
+            continue
+        _p = str(_r.get("path") or "")
+        _l = str(_r.get("line") or "")
+        if not (_p and _l):
+            continue
+        _entries.append((_body_label(_s, _r.get("text") or ""), _p, _l))
+        # P55 — an entry is a BODY only if the index gave its text. A
+        # path:line without a body stays in the omission manifest; rendering
+        # an empty fence would announce a literal that does not exist.
+        if (_r.get("text") or "").strip():
+            _units_avail.append((_s, _r))
+    _prev = [e for e in _prev_omitted if e not in _entries]
+    if not _units_avail:
+        # P55 — a known path:line with no body is an omission with its query,
+        # not an empty fence and not a silently dropped entry.
+        _omitted_sin_cuerpo = list(dict.fromkeys(
+            list(_entries) + list(_prev) + list(_fallback)))
+        _block = _literal_block_text([], _omitted_sin_cuerpo)
+        return _place_mandatory_block(
+            _base, _block, cap_value, mandatory_heads)
+    # At least the top key body, WHOLE, plus the manifest of the rest.
+    _units = [_render_body_unit(_s, _r) for _s, _r in _units_avail[:1]]
+    _omitted = list(_entries[1:]) + _prev
+    _block = _literal_block_text(_units, _omitted)
+    _need = len(_block) + 8
+    _trimmed = _make_room_for_tail(
+        _base, _need, cap_value, mandatory_heads)
+    if len(_trimmed) + _need <= cap_value:
+        return _insert_before_trace(_trimmed, _block)
+    # Not even a minimal answer can hold the body: omit it whole and declare
+    # every entry with its path:line and query.
+    _block = _literal_block_text([], list(_entries) + _prev)
+    return _place_mandatory_block(_base, _block, cap_value, mandatory_heads)
 
 
 def _filter_surface(block_value: str, focus_value: set[str]) -> str:
@@ -8499,22 +10801,26 @@ def _degrade_omitted_pointers(text_value: str,
 
 
 def _mark_omitted_not_missing(text: str, symbol: str, path: str,
-                              line: str) -> str:
+                              line: str, query_symbol: str | None = None) -> str:
     """A body that did not fit is indexed, not missing: say which.
 
     The rescue found it (`path:line` is real), but the section budget left it
     out. Leaving `CUERPO NO INDEXADO` there would send the agent to the
     filesystem for a body that `body of` returns in one call.
+
+    P47 — `symbol` is the label the prose marker used; `query_symbol` is the
+    symbol the body declares and therefore the one the recovery query names.
     """
     if not path:
         return text
+    _query = query_symbol or symbol
     pattern = re.compile(
         r"\[CUERPO NO INDEXADO[^\n]*?body of " + re.escape(symbol)
         + r"[^\n]*\]")
     return pattern.sub(
         f"[CUERPO OMITIDO POR PRESUPUESTO — está indexado en {path}:{line}, "
         f"pero NO va en esta respuesta. Lanzar: "
-        f"search_novus_knowledge(\"body of {symbol}\", type_filter=\"code\")]",
+        f"search_novus_knowledge(\"body of {_query}\", type_filter=\"code\")]",
         text)
 
 
@@ -8546,6 +10852,333 @@ def _clean_promises(text_value: str) -> str:
                         f"Lanzar: {_q})_", _l)
         _out.append(_l)
     return "\n".join(_out)
+
+
+# ---------------------------------------------------------------------------
+# ONE TRUTH PER BODY (P1/P2/P10)
+#
+# The macro used to decide "this body exists" in several places: each
+# subquery wrote its own marker, the macro rescue added another, the budget
+# degraded a third, and the final sweep appended a fourth. The measured
+# result was `NO_DATA` followed by "CUERPO DISPONIBLE", `CÓDIGO DEL MODELO`
+# followed by "SÍ está en CUERPOS LITERALES", and a header announcing a
+# literal block that the budget had already dropped.
+#
+# The fix is one state table per symbol, built from what the answer ACTUALLY
+# emits (literal units and the omission manifest), and every marker rendered
+# from that table. No marker may contradict it and no correction is stacked.
+# ---------------------------------------------------------------------------
+_RE_GENERATED_BODY_MARK = re.compile(
+    r"(?:✅|⚠️) \*\*\[(?:CORRECCIÓN|CUERPO DISPONIBLE|DESMENTIDO POR EL ÍNDICE)"
+    r"[^\]]*\]\*\*")
+# Anything that claims a body is present or absent. Used to locate where the
+# generated claim starts so the line can be rewritten instead of appended to.
+_RE_ANY_BODY_MARK = re.compile(
+    r"✅ \*\*\[CORRECCIÓN|✅ \*\*\[CUERPO DISPONIBLE|"
+    r"⚠️ \*\*\[DESMENTIDO POR EL ÍNDICE|"
+    r"\[CUERPO (?:LITERAL →|NO (?:RECUPERADO|INDEXADO|DISPONIBLE)|"
+    r"OMITIDO POR PRESUPUESTO)|"
+    r"CUERPO NO (?:RECUPERADO|INDEXADO|DISPONIBLE)|NO_DATA", re.IGNORECASE)
+_RE_BODY_NEGATIVE = re.compile(
+    r"CUERPO NO (?:RECUPERADO|INDEXADO|DISPONIBLE)|NO_DATA|"
+    r"DESMENTIDO POR EL ÍNDICE", re.IGNORECASE)
+_RE_BODY_POSITIVE = re.compile(
+    r"CUERPO DISPONIBLE|\[CUERPO LITERAL →|"
+    r"SÍ está indexado — su cuerpo literal|CORRECCIÓN", re.IGNORECASE)
+_RE_MANIFEST_BLOCK = re.compile(
+    r"(?ms)^_\*\*\d+ cuerpos omitidos[^\n]*\n(?:^  [^\n]*\n?)*")
+_RE_MATRIX_BODY_UNIT = re.compile(r"(?m)^`([^`\n]+):(\d+)`\s*$")
+
+
+def _emitted_literal_bodies(text_value: str) -> dict[str, tuple[str, str]]:
+    """symbol -> (path, line) for bodies actually present in the 📎 block.
+
+    This is the only source of "delivered": a symbol that was rescued but
+    did not survive the budget is not delivered, whatever the prose says.
+    """
+    out: dict[str, tuple[str, str]] = {}
+    partido = _split_literal_bodies(text_value)
+    if not partido:
+        return out
+    for unit in partido[2]:
+        _m = _RE_BODY_UNIT.match(unit.lstrip("\n"))
+        if _m:
+            out.setdefault(_m.group(1), (_m.group(2), _m.group(3)))
+    return out
+
+
+def _literal_body_count(text_value: str) -> int:
+    """How many literal bodies the answer really emits.
+
+    Counts the 📎 units and the technical-matrix bodies. The header announces
+    exactly this number, so a block that the budget dropped can never be
+    announced.
+    """
+    n = len(_emitted_literal_bodies(text_value))
+    i = text_value.find(_CAB_MATRIZ)
+    if i != -1:
+        _sec = text_value[i + len(_CAB_MATRIZ):]
+        _fin = re.search(r"(?m)^#{2,3} |^---\s*$", _sec)
+        if _fin:
+            _sec = _sec[: _fin.start()]
+        n += len(_RE_MATRIX_BODY_UNIT.findall(_sec))
+    return n
+
+
+def _omitted_manifest_entries(text_value: str) -> list[tuple[str, str, str]]:
+    """Entries of the omission manifest, de-duplicated and in order.
+
+    P59 — table/column names are never omissions: a `body of <tabla>` query
+    cannot return a body, so those entries are dropped here as well.
+    """
+    _m = re.search(r"(?m)^_\*\*\d+ cuerpos omitidos", text_value)
+    if not _m:
+        return []
+    _tablas = _table_column_names_in_text(text_value)
+    out: list[tuple[str, str, str]] = []
+    for _e in _RE_OMITTED_BODY.finditer(text_value[_m.start():]):
+        _t = (_e.group(1), _e.group(2), _e.group(3))
+        if _t not in out and not _is_table_or_column_symbol(_t[0], _tablas):
+            out.append(_t)
+    return out
+
+
+def _render_omitted_manifest(entries: list[tuple[str, str, str]],
+                             delivered: int | None = None) -> str:
+    if not entries:
+        return ""
+    _split = (f"{delivered} entregado{'s' if delivered != 1 else ''} en "
+              f"📎 CUERPOS LITERALES, " if delivered else "")
+    return (
+        f"_**{len(entries)} cuerpos omitidos por presupuesto** "
+        f"({_split}la respuesta completa no cabe en un resultado de tool; se "
+        "priorizó por cercanía a la consulta). Están indexados y su path:line "
+        "es real — cada uno se pide con su consulta:_\n"
+        + "\n".join(
+            f'  `{_s}` @ `{_p}:{_l}` — '
+            f'search_novus_knowledge("body of {_s}", type_filter="code")'
+            for _s, _p, _l in entries))
+
+
+def _rebuild_omitted_manifest(text_value: str,
+                              entries: list[tuple[str, str, str]]) -> str:
+    """Replaces the manifest with the canonical one built from the state table.
+
+    `path:line` and the exact `body of <symbol>` query travel per entry: a
+    body that did not fit is recoverable in one call, not a dead end.
+    """
+    sin_previo = _RE_MANIFEST_BLOCK.sub("", text_value).rstrip()
+    _delivered = len(_emitted_literal_bodies(sin_previo))
+    bloque = _render_omitted_manifest(entries, delivered=_delivered)
+    if not bloque:
+        return sin_previo
+    i = sin_previo.find(_BODY_MARKER)
+    if i == -1:
+        return sin_previo + "\n\n" + bloque
+    j = sin_previo.find("\n\n---", i)
+    if j == -1:
+        return sin_previo + "\n\n" + bloque
+    return sin_previo[:j].rstrip() + "\n\n" + bloque + sin_previo[j:]
+
+
+def _literal_fence_symbols(text_value: str) -> set[str]:
+    """Symbols declared inside fences of sections titled "(literal del índice)".
+
+    A body can also arrive in the technical-matrix block, which has no
+    `symbol @ path:line` unit. Without this, the state table would declare it
+    omitted while the code is actually printed two sections below.
+    """
+    out: set[str] = set()
+    en_literal = False
+    en_fence = False
+    buffer: list[str] = []
+    for line_value in text_value.split("\n"):
+        if line_value.startswith("#"):
+            en_literal = (bool(_RE_LITERAL_HEADERS.match(line_value))
+                          or line_value.startswith(_CAB_MATRIZ)
+                          or "literal del índice" in line_value)
+            continue
+        if not en_literal:
+            continue
+        if line_value.lstrip().startswith("```"):
+            if en_fence:
+                _sym = _declared_symbol("\n".join(buffer))
+                if _sym:
+                    out.add(_sym)
+                buffer = []
+            en_fence = not en_fence
+            continue
+        if en_fence:
+            buffer.append(line_value)
+    return out
+
+
+def _body_truth_states(text_value: str,
+                       expected: dict[str, dict] | None = None,
+                       ) -> dict[str, tuple[str, str, str]]:
+    """symbol -> ("indexed"|"omitted", path, line), decided once.
+
+    Delivered bodies come from the literal block itself; everything else the
+    macro intended to include is either in the manifest or declared omitted
+    here, so a rescued body can never disappear in silence.
+    """
+    states: dict[str, tuple[str, str, str]] = {}
+    for _s, (_p, _l) in _emitted_literal_bodies(text_value).items():
+        states[_s] = ("indexed", _p, _l)
+    for _s, _p, _l in _omitted_manifest_entries(text_value):
+        states.setdefault(_s, ("omitted", _p, _l))
+    _en_fences = _literal_fence_symbols(text_value)
+    for _s, _r in (expected or {}).items():
+        if _s in states or not isinstance(_r, dict):
+            continue
+        _p = str(_r.get("path") or "")
+        _l = str(_r.get("line") or "")
+        if not (_p and _l):
+            continue
+        _kind = "indexed" if _s in _en_fences else "omitted"
+        states[_s] = (_kind, _p, _l)
+    return states
+
+
+def _symbols_in_line(line_value: str,
+                     candidates: dict | None = None) -> list[str]:
+    """Identifiers on the line that the state table knows about."""
+    _names = set(re.findall(r"`([A-Za-z_$][\w$]*)", line_value))
+    _names |= set(re.findall(
+        r"(?<![0-9A-Za-z_$`])([A-Za-z_$][\w$]{2,})(?![0-9A-Za-z_$])",
+        line_value))
+    if candidates is None:
+        return [n for n in _names if re.search(r"[a-z][A-Z]", n) or "_" in n]
+    return [s for s in candidates if s in _names]
+
+
+def _canonical_body_marker(symbols: list[str],
+                           states: dict[str, tuple[str, str, str]]) -> str:
+    """One marker per (symbol, state), rendered from the state table only."""
+    _parts: list[str] = []
+    for _s in symbols:
+        _kind, _p, _l = states[_s]
+        if _kind == "indexed":
+            _verb = "está" if len(symbols) == 1 else "están"
+            _parts.append(
+                f"✅ **[CUERPO DISPONIBLE: `{_s}` {_verb} al final de esta "
+                "respuesta, en 📎 CUERPOS LITERALES]**")
+        elif _kind == "omitted":
+            _parts.append(
+                f"[CUERPO OMITIDO POR PRESUPUESTO — `{_s}` está indexado en "
+                f"{_p}:{_l} y NO va en esta respuesta. Lanzar: "
+                f'search_novus_knowledge("body of {_s}", type_filter="code")]')
+        else:
+            _parts.append(
+                f"[CUERPO NO RECUPERADO — `{_s}` no está en el índice. Lanzar: "
+                f'search_novus_knowledge("body of {_s}", type_filter="code")]')
+    return " ".join(_parts)
+
+
+def _apply_body_truth(text_value: str,
+                      states: dict[str, tuple[str, str, str]]) -> str:
+    """Rewrites every body claim from the state table, once.
+
+    Lines inside literal blocks and fences are facts, not claims, and are left
+    untouched. Generated markers are removed first; when the line asserted
+    something the table contradicts, only the assertion (from its marker on)
+    is replaced.
+    """
+    out: list[str] = []
+    en_fence = False
+    en_literal = False
+    for line_value in text_value.split("\n"):
+        if line_value.lstrip().startswith("```"):
+            en_fence = not en_fence
+            out.append(line_value)
+            continue
+        if en_fence:
+            out.append(line_value)
+            continue
+        if line_value.startswith("#"):
+            en_literal = (bool(_RE_LITERAL_HEADERS.match(line_value))
+                          or line_value.startswith(_CAB_MATRIZ))
+            out.append(line_value)
+            continue
+        if en_literal:
+            out.append(line_value)
+            continue
+        _known = _symbols_in_line(line_value, states)
+        _clean = _RE_GENERATED_BODY_MARK.sub("", line_value).rstrip()
+        if not _known:
+            out.append(_clean)
+            continue
+        _claim = bool(_RE_BODY_NEGATIVE.search(line_value)
+                      or _RE_BODY_POSITIVE.search(line_value))
+        if not _claim:
+            out.append(_clean)
+            continue
+        _m = _RE_ANY_BODY_MARK.search(line_value)
+        _prefix = line_value[:_m.start()].rstrip(" \t—:-") if _m else _clean
+        _marker = _canonical_body_marker(_known, states)
+        if _prefix.startswith("|") and _prefix.count("|") >= 2:
+            # A table row: keep it a row (a loose marker breaks the table).
+            out.append(_prefix.rstrip() + " " + _marker.replace("|", "\\|")
+                       + " |")
+        else:
+            out.append((_prefix + " " + _marker).strip())
+    return "\n".join(out)
+
+
+def _resolve_model_code_notices(
+        text_value: str,
+        states: dict[str, tuple[str, str, str]]) -> str:
+    """A symbol whose literal body is delivered cannot also be model code.
+
+    When a "CÓDIGO DEL MODELO" notice names a symbol whose body is in the
+    appendix, the notice and its fence are replaced by the pointer to that
+    body: the agent must copy the index code, not the drafted one.
+    """
+    lines = text_value.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line_value = lines[i]
+        if not line_value.lstrip().startswith("⚠️ **[CÓDIGO DEL MODELO"):
+            out.append(line_value)
+            i += 1
+            continue
+        _delivered = [s for s in states if states[s][0] == "indexed"
+                      and f"`{s}`" in line_value]
+        if not _delivered:
+            out.append(line_value)
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].lstrip().startswith("```"):
+            j += 1
+        k = j + 1
+        while k < len(lines) and not lines[k].lstrip().startswith("```"):
+            k += 1
+        if k >= len(lines):
+            out.append(line_value)
+            i += 1
+            continue
+        _s = _delivered[0]
+        _p, _l = states[_s][1], states[_s][2]
+        out.append(f"[CUERPO LITERAL → {_p}:{_l}, código en "
+                   "📎 CUERPOS LITERALES]")
+        i = k + 1
+    return "\n".join(out)
+
+
+def _finalize_body_states(text_value: str,
+                          expected: dict[str, dict] | None = None) -> str:
+    """The single pass that turns the state table into the delivered answer."""
+    _states = _body_truth_states(text_value, expected)
+    _text = _apply_body_truth(text_value, _states)
+    _text = _resolve_model_code_notices(_text, _states)
+    _entries = [(s, p, l) for s, (kind, p, l) in _states.items()
+                if kind == "omitted"]
+    _text = _rebuild_omitted_manifest(_text, _entries)
+    # P24 — no model-generated fence leaves this function. Backed fences keep
+    # their literal region; every other one is replaced by a pointer + query.
+    return _strip_model_code(_text)
 
 
 def _clarify_client_routes(text_value: str, n_rutas: int) -> str:
@@ -8721,34 +11354,668 @@ def _filter_schema(block_value: str, prosa: str) -> str:
               f"type_filter=\"db_impact\")._")
 
 
+# P28 — tables can be named by the business rules, a migration or the prose
+# without any DB_* row in this answer. That is not NO_DATA: it is an
+# extractive list with its source. Only when nothing anywhere names a table
+# does the section stay empty.
+_TABLE_SQL_STOP = frozenset({
+    # P37 — prose stopwords. `from each item` is not `FROM each`: the SQL
+    # shape alone is not enough, the identifier has to be table-shaped.
+    "each", "every", "all", "any", "the", "for", "from", "where", "set",
+    "values", "table", "schema", "data", "select", "into", "join",
+    "left", "right", "inner", "outer", "cross", "lateral", "only",
+    "this", "that", "cual", "donde", "como", "para", "with", "as", "on",
+})
+_TABLE_NAME_PATTERNS = (
+    re.compile(r"\btable\s+'([A-Za-z_][\w.]*)'", re.IGNORECASE),
+    re.compile(r'\btable\s+"([A-Za-z_][\w.]*)"', re.IGNORECASE),
+    re.compile(r"\bCREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+"
+               r"[`\"']?([A-Za-z_][\w.]*)", re.IGNORECASE),
+    re.compile(r"\bINSERT\s+INTO\s+[`\"']?([A-Za-z_][\w.]*)", re.IGNORECASE),
+    re.compile(r"\bINTO\s+[`\"']?([A-Za-z_][\w.]*)(?!\s*\()", re.IGNORECASE),
+    re.compile(r"\bUPDATE\s+[`\"']?([A-Za-z_][\w.]*)(?!\s*\()", re.IGNORECASE),
+    re.compile(r"\bDELETE\s+FROM\s+[`\"']?([A-Za-z_][\w.]*)", re.IGNORECASE),
+    re.compile(r"\bFROM\s+[`\"']?([A-Za-z_][\w.]*)(?!\s*\()", re.IGNORECASE),
+    re.compile(r"\bJOIN\s+[`\"']?([A-Za-z_][\w.]*)(?!\s*\()", re.IGNORECASE),
+    re.compile(r"\bTABLE\s+[`\"']?([A-Za-z_][\w.]*)\b(?!\s*\()", re.IGNORECASE),
+    # `DB_SCHEMA: table 'x'` is covered above; `DB_SCHEMA: x` and
+    # `DB_SCHEMA_ALTER: x` are the short index forms.
+    re.compile(r"\bDB_SCHEMA(?:_ALTER)?\s*:\s*[`\"']?([A-Za-z_][\w.]*)",
+               re.IGNORECASE),
+)
+
+# P59 — a table or a column is not a code symbol. The literal rescue used to
+# treat `tg_picks`, `job_runs` or `sofascore_event_id` as symbols because they
+# are snake_case and came backticked in a migration/DDL row; the answer then
+# promised `body of tg_picks`, a query that can never return a body.
+# A column definition is `name <sql type>` at the start of its line.
+_RE_COLUMN_DEF = re.compile(
+    r"(?m)^\s*[`\"']?([A-Za-z_][\w]*)[`\"']?\s+"
+    r"(?:uuid|text|varchar|character|integer|int|int4|int8|bigint|smallint|"
+    r"boolean|bool|timestamp|timestamptz|date|time|jsonb|json|serial|"
+    r"bigserial|numeric|decimal|real|double|float)\b",
+    re.IGNORECASE)
+
+
+def _table_column_names_in_text(text_value: str) -> set[str]:
+    """Identifiers the answer uses as TABLE or COLUMN names (P59).
+
+    Only literal contexts count: SQL DDL/DML, `DB_SCHEMA`/`DB_IMPACT` rows,
+    `tables=[...]`/`columns=[...]` lists and column definitions with a SQL
+    type. They are excluded from the literal rescue, so no omission manifest
+    ever advertises a `body of <tabla>` that cannot exist.
+    """
+    if not text_value:
+        return set()
+    out: set[str] = set()
+
+    def _add(name: str) -> None:
+        name = (name or "").strip("`\"'")
+        if not name:
+            return
+        out.add(name)
+        out.add(name.rsplit(".", 1)[-1])
+
+    for pattern in _TABLE_NAME_PATTERNS:
+        for _m in pattern.finditer(text_value):
+            _add(_m.group(1))
+    for _m in re.finditer(r"\b(?:tables|columns)\s*=\s*\[([^\]]*)\]",
+                          text_value, re.IGNORECASE):
+        for name in re.findall(r"[`\"']?([A-Za-z_][\w.]*)[`\"']?",
+                               _m.group(1)):
+            _add(name)
+    for line in text_value.splitlines():
+        if not re.search(r"\bDB_(?:SCHEMA|IMPACT|SCHEMA_ALTER|MAP)\b", line,
+                         re.IGNORECASE):
+            continue
+        # Only table-shaped words: a CamelCase token on the same row is the
+        # code that reads/writes the table, not the table itself.
+        for name in re.findall(r"[A-Za-z_][\w.]*", line):
+            if name == name.lower() and name.lower() not in _TABLE_SQL_STOP:
+                _add(name)
+    for _m in _RE_COLUMN_DEF.finditer(text_value):
+        _add(_m.group(1))
+    return out
+
+
+def _is_table_or_column_symbol(candidate: str,
+                               table_names: set[str] | None) -> bool:
+    """True when `candidate` names a table/column instead of a code symbol."""
+    _c = (candidate or "").strip().strip("`")
+    if not _c:
+        return False
+    _base = _c.rsplit(".", 1)[-1]
+    if table_names and (_c in table_names or _base in table_names):
+        return True
+    return _base.lower() in _TABLE_SQL_STOP
+
+
+def _table_source_label(text_value: str, position: int) -> str:
+    """Nearest `path:line` or `FILE: path (Line N)` before a table mention."""
+    before = text_value[:position]
+    _m = None
+    for _m in re.finditer(r"FILE:\s*(\S+)\s*\(Line\s+(\d+)\)", before):
+        pass
+    if _m:
+        return f"{_m.group(1)}:{_m.group(2)}"
+    _m = None
+    for _m in re.finditer(
+            r"(?<![\w./-])([\w./-]+\.(?:py|ts|tsx|js|jsx|sql|php|go|java|rb|"
+            r"mjs|cjs)):(\d+)", before):
+        pass
+    if _m:
+        return f"{_m.group(1)}:{_m.group(2)}"
+    return ""
+
+
+def _tables_named_in_sources(
+        sources: list[tuple[str, str]], limit: int = 16,
+) -> list[tuple[str, str]]:
+    """(table, source) pairs named by business rules, migrations or prose.
+
+    Deterministic and extractive: only literal mentions, never inferred from
+    entity names. `source` is the nearest `path:line` or the section label.
+    """
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for label, text_value in sources:
+        if not text_value:
+            continue
+        for pattern in _TABLE_NAME_PATTERNS:
+            for _m in pattern.finditer(text_value):
+                table = (_m.group(1) or "").strip("`\"'")
+                if not table or table.count(".") > 1:
+                    continue
+                base = table.rsplit(".", 1)[-1].lower()
+                if len(base) < 2 or base in _TABLE_SQL_STOP:
+                    continue
+                source = _table_source_label(text_value, _m.start()) or label
+                entry = (table, source)
+                if entry in seen:
+                    continue
+                seen.add(entry)
+                out.append(entry)
+                if len(out) >= limit:
+                    return out
+    return out
+
+
+def _extractive_tables_from_sources(
+        entries: list[tuple[str, str]], motivo: str = "") -> str:
+    """Extractive tables section from literal mentions, with their source."""
+    if not entries:
+        return ""
+    motivo = (motivo or "").replace("NO_DATA", "respuesta vacía")
+    head = ("_Resumen extractivo del índice, sin prosa del modelo"
+            + (f" ({motivo})" if motivo else "")
+            + ": no hay filas DB_* para esta feature, pero el contexto nombra "
+              f"{len(entries)} tabla(s) en reglas de negocio, migraciones o "
+              "prosa. La fuente va en cada línea; no se infieren tablas._")
+    return head + "\n" + "\n".join(
+        f"- `{table}` — `{source}`" for table, source in entries[:16])
+
+
+def _replace_opening_no_data(text_value: str, body: str) -> str:
+    """Replace only the first NO_DATA line, keeping any literal block below."""
+    if not text_value or not body:
+        return text_value
+    lines = text_value.split("\n")
+    for i, line in enumerate(lines):
+        if line.strip().lstrip(">*- ").strip().startswith("NO_DATA"):
+            lines[i] = body
+            return "\n".join(lines)
+    return text_value
+
+
+def _tables_section_from_context(text_value: str,
+                                 sources: list[tuple[str, str]],
+                                 motivo: str = "") -> str:
+    """P28 — a NO_DATA tables section backed by named tables becomes a list.
+
+    Zero table mentions anywhere return the text untouched, so a genuinely
+    empty section still says NO_DATA.
+    """
+    entries = _tables_named_in_sources(sources)
+    if not entries:
+        return text_value
+    body = _extractive_tables_from_sources(entries, motivo=motivo)
+    if not text_value:
+        return body
+    return _replace_opening_no_data(text_value, body)
+
+
+# P34 — in a feature the tables/urls sections used to be NO_DATA even when the
+# matrix, the business rules or the snippets of THE SAME ANSWER carried
+# DB_SCHEMA/DB_IMPACT/migration rows or ROUTES rows. Reusing them is exact and
+# free: same answer, no second retrieval.
+_DB_SECTION_ROW = re.compile(
+    r"(?m)^[ \t]*(?:DB_SCHEMA(?:_ALTER)?|DB_IMPACT|DB_READ|DB_FUNCTION)"
+    r"\s*:[^\n]*")
+_ROUTE_SECTION_ROW = re.compile(
+    r"(?m)^[ \t]*(?:[-*|]\s*)?`?(?:ROUTES?|ENDPOINTS?)\s*`?\s*:[^\n]*|"
+    r"^[ \t]*(?:[-*|]\s*)?`?"
+    r"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b[^\n]*?\s/\S[^\n]*")
+
+
+def _answer_rows_with_sources(
+        sources: list[tuple[str, str]], pattern: re.Pattern,
+        limit: int = 24) -> list[tuple[str, str]]:
+    """(row, source) pairs from any part of the answer, deduplicated.
+
+    `source` is the nearest `path:line` / `FILE: path (Line N)` before the row,
+    or the section label when the answer does not carry one.
+    """
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for label, text_value in sources:
+        if not text_value:
+            continue
+        for match in pattern.finditer(text_value):
+            row = match.group(0).strip()
+            if not row:
+                continue
+            source = _table_source_label(text_value, match.start()) or label
+            entry = (row, source)
+            if entry in seen:
+                continue
+            seen.add(entry)
+            out.append(entry)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def _extractive_rows_with_sources(entries: list[tuple[str, str]],
+                                  motivo: str = "") -> str:
+    """Extractive section from literal answer rows, each with its source."""
+    _motivo = (motivo or "").replace("NO_DATA", "respuesta vacía")
+    head = ("_Resumen extractivo del índice, sin prosa del modelo"
+            + (f" ({_motivo})" if _motivo else "")
+            + f": el contexto ya trae {len(entries)} fila(s) de este tipo; "
+              "se listan tal cual, con su fuente._")
+    return head + "\n" + "\n".join(
+        f"- `{source}` — `{row}`" if source else f"- `{row}`"
+        for row, source in entries[:16])
+
+
+def _tables_section_from_answer(text_value: str,
+                                sources: list[tuple[str, str]],
+                                motivo: str = "") -> str:
+    """P34 — tables section from DB_* rows already present in the answer.
+
+    DB_SCHEMA/DB_IMPACT/DB_READ/DB_FUNCTION rows win (they are the schema
+    truth); migrations and prose naming tables are the P28 fallback. With no
+    row anywhere the input is returned untouched.
+    """
+    entries = _answer_rows_with_sources(sources, _DB_SECTION_ROW)
+    if entries:
+        body = _extractive_rows_with_sources(entries, motivo=motivo)
+        return body if not text_value else _replace_opening_no_data(
+            text_value, body)
+    return _tables_section_from_context(text_value, sources, motivo=motivo)
+
+
+def _urls_section_from_answer(text_value: str,
+                              sources: list[tuple[str, str]],
+                              motivo: str = "") -> str:
+    """P34 — urls section from ROUTES/endpoint rows already in the answer."""
+    entries = _answer_rows_with_sources(sources, _ROUTE_SECTION_ROW)
+    if not entries:
+        return text_value
+    body = _extractive_rows_with_sources(entries, motivo=motivo)
+    return body if not text_value else _replace_opening_no_data(
+        text_value, body)
+
+
+# P38 — when the `urls` subquery comes back empty for a feature, the routes
+# are still in the code chunks of the same answer. These patterns read the
+# declarations literally; nothing is inferred from naming conventions.
+_FILE_BLOCK_RE = re.compile(
+    r"(?m)^FILE:\s*(\S+)\s*\(Line\s+(\d+)\)\s*$")
+_CONTROLLER_PREFIX_RE = re.compile(
+    r"@Controller\(\s*(?:['\"`]([^'\"`]*)['\"`]"
+    r"|\{[^}]*\bpath\s*:\s*['\"`]([^'\"`]*)['\"`])")
+_CODE_ROUTE_PATTERNS = (
+    # Flask / FastAPI style: @app.route('/x', methods=['GET', 'POST']) or
+    # @app.get('/x')
+    (re.compile(r"@[\w.]+\s*\.\s*(route|get|post|put|patch|delete)"
+                r"\s*\(\s*['\"]([^'\"]+)['\"]"
+                r"(?:\s*,\s*methods\s*=\s*\[([^\]]*)\])?"), "flask"),
+    # NestJS: @Get(':id')
+    (re.compile(r"@(Get|Post|Put|Patch|Delete|Head|Options)"
+                r"\(\s*['\"`]?([^'\"`)\n]*)['\"`]?\s*\)"), "nest"),
+    # Express / Fastify / Koa: app.get('/x', ...)
+    (re.compile(r"\b(?:app|router|server|fastify|instance)\s*\.\s*"
+                r"(get|post|put|patch|delete|head|options)\s*\(\s*"
+                r"['\"`]([^'\"`]+)['\"`]"), "http"),
+)
+
+
+def _join_route_path(prefix: str, path: str) -> str:
+    parts = [part.strip("/") for part in (prefix, path) if part.strip("/")]
+    return "/" + "/".join(parts) if parts else "/"
+
+
+def _routes_from_code_chunks(
+        sources: list[tuple[str, str]],
+        limit: int = 24) -> list[tuple[str, str, str]]:
+    """(path:line, 'VERB /route') pairs declared literally in code chunks."""
+    out: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for label, text_value in sources:
+        if not text_value:
+            continue
+        headers = list(_FILE_BLOCK_RE.finditer(text_value))
+        blocks: list[tuple[str, str, int | None, bool]] = []
+        if headers:
+            for index, header in enumerate(headers):
+                end = (headers[index + 1].start()
+                       if index + 1 < len(headers) else len(text_value))
+                body = text_value[header.end():end].removeprefix("\n")
+                blocks.append((header.group(1), body, int(header.group(2)),
+                               True))
+        else:
+            blocks.append(("", text_value, None, False))
+        for path_value, body, base_line, has_header in blocks:
+            prefix_match = list(_CONTROLLER_PREFIX_RE.finditer(body))
+            for pattern, kind in _CODE_ROUTE_PATTERNS:
+                for match in pattern.finditer(body):
+                    if match.start() < 0:
+                        continue
+                    if kind == "flask":
+                        verb = match.group(1).lower()
+                        route = match.group(2)
+                        methods = match.group(3)
+                        if verb == "route":
+                            verbs = (re.findall(r"[A-Za-z]+", methods or "")
+                                     or ["GET"])
+                        else:
+                            verbs = [verb.upper()]
+                        prefix = ""
+                    elif kind == "nest":
+                        verbs = [match.group(1).upper()]
+                        route = (match.group(2) or "").strip()
+                        prefix = ""
+                        for ctrl in prefix_match:
+                            if ctrl.start() < match.start():
+                                prefix = ctrl.group(1) or ctrl.group(2) or ""
+                    else:
+                        verbs = [match.group(1).upper()]
+                        route = match.group(2)
+                        prefix = ""
+                    site = _join_route_path(prefix, route)
+                    if has_header:
+                        line = (base_line or 1) + body[:match.start()].count("\n")
+                        location = f"{path_value}:{line}"
+                    else:
+                        location = (_table_source_label(text_value,
+                                                        match.start())
+                                    or label)
+                        if not location:
+                            line = text_value[:match.start()].count("\n") + 1
+                            location = f"línea {line}"
+                    for verb in verbs:
+                        entry = (location, f"{verb.upper()} {site}")
+                        key = (entry[0], entry[1])
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        out.append(entry)
+                        if len(out) >= limit:
+                            return out
+    return out
+
+
+def _routes_fallback_section(sources: list[tuple[str, str]],
+                             motivo: str = "") -> str:
+    """P38 — routes from code chunks, or one honest line when there are none."""
+    entries = _routes_from_code_chunks(sources)
+    if not entries:
+        return ("_Sin rutas HTTP en los chunks de código de esta respuesta: "
+                "se buscaron `@Get/@Post/@Put/@Patch/@Delete`, `app.get(...)` "
+                "y `@app.route(...)`. No se infieren desde nombres de "
+                "controladores ni convenciones._")
+    motivo = (motivo or "").replace("NO_DATA", "respuesta vacía")
+    head = ("_Rutas derivadas de las declaraciones literales del código ya "
+            "presente en la respuesta (la subquery de urls no devolvió filas"
+            + (f": {motivo}" if motivo else "") + "). Cada línea es "
+            "`path:line`; no se infieren rutas._")
+    return head + "\n" + "\n".join(
+        f"- `{location}` — `{route}`" for location, route in entries[:16])
+
+
+# P46 — a feature whose edit point is a controller/router always carries its
+# ROUTES section, even when the `urls` subquery brings no rows: the routes are
+# declared literally in the code chunks of the same answer (P38).
+_RE_CONTROLLER_ROUTE_PATH = re.compile(
+    r"(?:\.controller\.[A-Za-z0-9]+$"
+    r"|(?:^|/)(?:routes?|router)(?:[./]|$)"
+    r"|(?:^|/)main\.py$)", re.IGNORECASE)
+
+
+def _is_controller_router_path(path: str) -> bool:
+    """Whether an edit-point path is a controller/router by its file name."""
+    return bool(_RE_CONTROLLER_ROUTE_PATH.search((path or "").strip()))
+
+
+def _paths_in_feature_sources(prose_texts: tuple[str, ...],
+                              sources: list[tuple[str, str]],
+                              blocks: dict[str, str] | None = None
+                              ) -> list[str]:
+    """Every path named anywhere in the answer, not only by its prose.
+
+    P49 — a service feature can still have a controller in the same module;
+    the controller path only appears in a code chunk or the surface block, and
+    reading just the rendered prose missed it.
+    """
+    out: list[str] = []
+    _seen: set[str] = set()
+
+    def _add(path_value: str) -> None:
+        _path = (path_value or "").strip("`,.()|")
+        if _path and _path not in _seen:
+            _seen.add(_path)
+            out.append(_path)
+
+    for text in prose_texts:
+        for _p in _RE_PATH_IN_TEXT.findall(text or ""):
+            _add(_p)
+    for _label, text in sources:
+        for _p in _RE_PATH_IN_TEXT.findall(text or ""):
+            _add(_p)
+    for _text in (blocks or {}).values():
+        for _p in _RE_PATH_IN_TEXT.findall(_text or ""):
+            _add(_p)
+    return out
+
+
+def _module_controller_paths(edit_paths: list[str],
+                             all_paths: list[str]) -> list[str]:
+    """Controller paths of the feature's module or already in the answer.
+
+    P49 — "same directory/module" is enough: a service in
+    `src/modules/credits/` with a `credits.controller.ts` beside it has HTTP
+    routes even when the edit point is the service. A controller path present
+    anywhere in the answer also makes ROUTES mandatory.
+    """
+    _controllers = [p for p in all_paths if _is_controller_router_path(p)]
+    _edit_dirs = {p.rpartition("/")[0] for p in edit_paths if "/" in p}
+    for path_value in all_paths:
+        if not _is_controller_router_path(path_value):
+            continue
+        if path_value.rpartition("/")[0] in _edit_dirs:
+            _controllers.append(path_value)
+    # Any controller path in the answer counts (the task's second condition),
+    # but keep the order stable and de-duplicated.
+    return list(dict.fromkeys(
+        [p for p in all_paths if _is_controller_router_path(p)]
+        + _controllers))
+
+
+# P51 — the bodies of the feature, not of whatever module the retrieval
+# happened to bring. These symbols come from the edit-point files themselves.
+_RE_EDIT_POINT_SYMBOL_FILE = re.compile(
+    r"\.(?:controller|service|repository|repo|resolver|handler|usecase)\."
+    r"[A-Za-z0-9]+$", re.IGNORECASE)
+
+
+def _declared_symbols_in_sources(sources: list[tuple[str, str]],
+                                 focus_paths: list[str],
+                                 limit: int = 12) -> list[str]:
+    """Symbols declared in code chunks whose file is an edit point."""
+    _focus = {p.strip("`,.()|") for p in focus_paths if p}
+    out: list[str] = []
+    for _label, text_value in sources:
+        if not text_value or not _focus:
+            continue
+        headers = list(_FILE_BLOCK_RE.finditer(text_value))
+        blocks: list[tuple[str, str]] = []
+        if headers:
+            for index, header in enumerate(headers):
+                end = (headers[index + 1].start()
+                       if index + 1 < len(headers) else len(text_value))
+                blocks.append((header.group(1),
+                               text_value[header.end():end]))
+        else:
+            blocks.append(("", text_value))
+        for path_value, body in blocks:
+            if path_value not in _focus and not any(
+                    path_value.endswith("/" + f.lstrip("./")) for f in _focus):
+                continue
+            for match in _RE_DECL.finditer(body):
+                symbol = match.group("sym")
+                if (symbol and symbol not in _KEYWORDS
+                        and symbol.lower() not in _KW_GENERICAS
+                        and symbol not in out):
+                    out.append(symbol)
+                    if len(out) >= limit:
+                        return out
+    return out
+
+
+
+
+def _routes_literal_block(sources: list[tuple[str, str]]) -> str:
+    """A `### 🛣️ RUTAS...` literal block from route declarations in code.
+
+    Same data P38 extracts for the urls section, rendered in the shape the
+    literal block has: one indented `VERB /route en path:line` per entry, so
+    the block filters, trims and counts like any other route block.
+    """
+    entries = _routes_from_code_chunks(sources)
+    if not entries:
+        return ""
+    return (f"\n{_CAB_RUTAS}\n"
+            "_Rutas derivadas de las declaraciones literales del código de "
+            "esta respuesta (la subquery de urls no trajo el bloque). Cada "
+            "línea es `path:line`; no se infieren rutas._\n"
+            + "\n".join(f"  {route} en {location}"
+                        for location, route in entries[:16]))
+
+
+def _mixed_type_sections_from_context(text_value: str,
+                                      source: str,
+                                      motivo: str = "") -> str:
+    """P34 — `type_filter="all"` with a mixed query renders each type.
+
+    A blanket NO_DATA hid both sections even when the context carried
+    DB_SCHEMA and ROUTES rows. Both headers are emitted; a type without rows
+    says so in its own line instead of speaking for the other one.
+    """
+    sources = [("contexto", source)] if source else []
+    db_rows = _answer_rows_with_sources(sources, _DB_SECTION_ROW)
+    url_entries = _answer_rows_with_sources(sources, _ROUTE_SECTION_ROW)
+    named_tables = [] if db_rows else _tables_named_in_sources(sources)
+    if not db_rows and not named_tables and not url_entries:
+        return text_value
+    _motivo = (motivo or "").replace("NO_DATA", "respuesta vacía")
+    if db_rows:
+        tables_body = _extractive_rows_with_sources(db_rows, motivo=_motivo)
+    elif named_tables:
+        tables_body = _extractive_tables_from_sources(
+            named_tables, motivo=_motivo)
+    else:
+        tables_body = ("_Sin filas DB_* ni tablas nombradas en el contexto: "
+                       "este tipo no tiene datos._")
+    if url_entries:
+        urls_body = _extractive_rows_with_sources(url_entries, motivo=_motivo)
+    else:
+        urls_body = ("_Sin filas ROUTES ni endpoints en el contexto: "
+                     "este tipo no tiene datos._")
+    block = ("### 🗄️ TABLAS DB\n\n" + tables_body + "\n\n"
+             "### 🔍 ARCHIVOS Y RUTAS\n\n" + urls_body)
+    if re.sub(r"^[^A-Za-z]+", "", text_value or "").startswith("NO_DATA"):
+        return _replace_opening_no_data(text_value, block)
+    return (text_value.rstrip() + "\n\n" + block) if text_value else block
+
+
+def _is_extractive_mixed_query(intent: str | None,
+                               type_filter: str | None,
+                               resolved_type: str | None) -> bool:
+    """P41 — does this answer ask for several types at once?
+
+    `type_filter="all"` is the explicit free search: every section is the
+    answer, so there is no single section to synthesize and the model only
+    adds a 12k-token cap plus the chance of a blanket NO_DATA. A query with
+    no resolved type is the same shape (mixed retrieval).
+    """
+    if type_filter == "all" or intent == "all":
+        return True
+    return (intent is None and resolved_type is None
+            and type_filter in (None, "auto", "all"))
+
+
+def _extractive_all_summary(raw_context: str, scored_results: list) -> str:
+    """P41 — render a mixed multi-type answer from the rows, without an LLM.
+
+    Tables and routes are listed literally with their source; code chunks
+    become `symbol` @ `path:line` pointers. Nothing is synthesized, so the
+    answer cannot be cut at 12k tokens and cannot deny rows it carries.
+    """
+    _texts = [raw_context or ""]
+    for _row, _score in scored_results or []:
+        _texts.append((_row or {}).get("text") or "")
+    _source = "\n".join(_t for _t in _texts if _t)
+    _block = _mixed_type_sections_from_context(
+        "", _source,
+        motivo="type_filter=all: respuesta extractiva, sin LLM")
+    _parts = [_block] if _block else []
+
+    _lines: list[str] = []
+    _seen: set[tuple[str, object]] = set()
+    for _row, _score in scored_results or []:
+        _row = _row or {}
+        if _row.get("type") != "code":
+            continue
+        _line, _body = _split_chunk(_row.get("text") or "")
+        _path = _row.get("path") or ""
+        if not _path or (_path, _line) in _seen:
+            continue
+        _seen.add((_path, _line))
+        _sym = _body_label("", _body)
+        _lines.append(f"- `{_sym}` @ `{_path}:{_line}`" if _sym
+                      else f"- `{_path}:{_line}`")
+        if len(_lines) >= 16:
+            break
+    if _lines:
+        _parts.append("### 📌 PUNTEROS DE CÓDIGO (literal del índice)\n\n"
+                      + "\n".join(_lines))
+    if not _parts:
+        return ("_La búsqueda libre no trajo filas DB_*, rutas ni punteros de "
+                "código en el contexto; no se inventan secciones._")
+    _cab = ("_Respuesta extractiva: `type_filter=all` se renderiza de las "
+            "filas del índice, sin prosa del modelo._")
+    return _cab + "\n\n" + "\n\n".join(_parts)
+
+
 def _body_order(usados: dict[str, dict], query: list[str],
                       gaps: list[str], render: list[str],
                       nombrados: set[str] | None = None,
-                      desmienten: set[str] | None = None) -> list[str]:
+                      desmienten: set[str] | None = None,
+                      feature_symbols: set[str] | None = None,
+                      edit_paths: set[str] | None = None) -> list[str]:
     """The keys of `usados` ordered by proximity to the query.
 
         The budget spends in this order, so what does not fit comes last.
-        1. symbols named by the query itself — that is what was asked;
-        2. gaps: prose points at them and PROMISES the literal;
-        3. drafted ones: prose already shows an LLM body and this one
+        1. symbols named by the feature/query itself — that is what was asked;
+        2. symbols declared in the feature's edit-point files (controller,
+           service, repository of the module);
+        3. gaps: prose points at them and PROMISES the literal;
+        4. drafted ones: prose already shows an LLM body and this one
            replaces it — without it you read invented code;
-        4. what prose NAMES: if the report mentions `fetchNotes` twice
+        5. what prose NAMES: if the report mentions `fetchNotes` twice
            as the only client→server link of the filter, its body comes before
            anything nobody has mentioned;
-        5. the call neighbor (it also has its own reserve);
-        6. what a contradiction dragged in. V11.9.91 — this used to be distributed
+        6. the call neighbor (it also has its own reserve);
+        7. what a contradiction dragged in. V11.9.91 — this used to be distributed
            the other way around: four toast bodies came in (useToast, toastReducer,
            ToastProvider, ToastContainer, ~60 lines unrelated to the feature)
            brought by a contradiction, and `fetchNotes` was left among the omitted.
            A body nobody asked for cannot displace the one the prose cites.
 
+        P51 — bodies from an unrelated module must not take the reserve.
     """
     nombrados = nombrados or set()
     desmienten = desmienten or set()
+    feature_symbols = feature_symbols or set()
+    edit_paths = edit_paths or set()
+
+    def _in_edit_file(_k: str) -> bool:
+        _path = (usados[_k].get("path") or "").replace("\\", "/")
+        return bool(_path and any(
+            _path == p or _path.endswith("/" + p.lstrip("./"))
+            for p in edit_paths))
 
     def _range(_k: str) -> int:
         _base = _k.split(" (")[0]
-        # FIRST OF ALL: the body that disproves a prose denial.
+        # P51 — the feature's own symbols and its edit-point files come first,
+        # before any body an unrelated module dragged in.
+        if _base in feature_symbols or any(
+                _base.lower() == _q.lower() for _q in query):
+            return 0
+        if _in_edit_file(_k):
+            return 1
+        # Then the body that disproves a prose denial.
         # If the answer says "the body of `findAll` is not indexed" and we
         # have it, that body is not an extra — it is the proof that the
         # statement above is false. Without it the report keeps the denial
@@ -8756,20 +12023,18 @@ def _body_order(usados: dict[str, dict], query: list[str],
         # Measured: `findAll` fell out of the appendix and prose denied it FOUR
         # times in the same answer.
         if _base in desmienten:
-            return -1
-        if usados[_k].get("_por_desmentido"):
-            return 6
-        if any(_base.lower() == _q.lower() for _q in query):
-            return 0
-        if _base in gaps:
-            return 1
-        if _base in render:
             return 2
-        if _base in nombrados:
+        if usados[_k].get("_por_desmentido"):
+            return 8
+        if _base in gaps:
             return 3
-        if usados[_k].get("_por_llamada"):
+        if _base in render:
+            return 4
+        if _base in nombrados:
             return 5
-        return 4
+        if usados[_k].get("_por_llamada"):
+            return 7
+        return 6
     return sorted(usados.keys(), key=lambda _k: (_range(_k), 0))
 
 
@@ -8825,6 +12090,20 @@ async def _has_conventions(project: str, branch: str | None) -> bool:
         return await loop.run_in_executor(None, _count)
     except (OSError, AttributeError, ValueError, RuntimeError):
         return True
+
+
+def _subquery_has_conventions(result: str) -> bool:
+    """Whether the conventions subquery served the indexed catalogue.
+
+    P17 — single source: `analyze_feature` used to ask the index separately
+    (`_has_conventions`) while the section came from the subquery itself. A
+    branch or timing difference made the report say "no conventions document"
+    next to a real catalogue. The verdict is now read from the answer that is
+    rendered: only the fast path proves the artifact exists. A section the
+    summarizer deduced from code is not the document and still gets the note.
+    """
+    raw = result or ""
+    return "CONVENTIONS FAST" in raw or "CONVENTIONS |" in raw
 
 
 async def _duenos_de(project: str, branch: str | None,
@@ -9419,6 +12698,48 @@ async def _rescue_bodies(project: str, symbols: list[str],
     return _res
 
 
+async def _rescue_model_fences(text_value: str, project: str, literals: dict,
+                               destination: str, query_text: str = "",
+                               hints: dict[str, list[str]] | None = None,
+                               presupuesto: int = 4000
+                               ) -> tuple[str, dict[str, dict]]:
+    """P20 — rescue the body of every symbol the model fenced by name.
+
+    If the index has that symbol as a CODE body, the fence is replaced by the
+    same pointer `_body_to_pointer` emits for bodies already in `literals`.
+    Bounded to `_MAX_RESCATE_FENCES` names, skips bodies already delivered and
+    does not call the LLM.
+
+    Returns `(new_text, delivered)` where `delivered` only contains the bodies
+    whose pointer actually landed. If rescue finds nothing, the text is returned
+    untouched and the caller keeps the honest model-code warning.
+    """
+    if not text_value or not project:
+        return text_value, {}
+    _syms = _fenced_symbols(text_value, already=set(literals))
+    if not _syms:
+        return text_value, {}
+    _rescatados = await _rescue_bodies(
+        project, _syms[:_MAX_RESCATE_FENCES], presupuesto=presupuesto,
+        hints=hints, query_text=query_text)
+    _nuevos = {_s: _r for _s, _r in _rescatados.items()
+               if _s not in literals and _r.get("text")}
+    if not _nuevos:
+        return text_value, {}
+    _merged = dict(literals)
+    _merged.update(_nuevos)
+    _nuevo_texto = _body_to_pointer(
+        text_value, _merged, destination,
+        contexto=_regiones_literales(text_value))
+    _entregados = {
+        _s: _r for _s, _r in _nuevos.items()
+        if f"{_r.get('path', '')}:{_r.get('line', '')}, código en" in _nuevo_texto
+    }
+    if not _entregados:
+        return text_value, {}
+    return _nuevo_texto, _entregados
+
+
 async def _rescue_marked_bodies(project: str, summary: str, query: str,
                                 presupuesto: int = 6000,
                                 rescue_budget: int = 12000,
@@ -9483,12 +12804,278 @@ async def _rescue_marked_bodies(project: str, summary: str, query: str,
         # literal block would leave every pointer promising code that is not
         # there. The rest is declared as omitted.
         if pieces and spent + size > presupuesto:
-            omitted.append((_symbol, row.get("path", ""),
-                            str(row.get("line", ""))))
+            # P47 — the manifest entry and its `body of` query use the symbol
+            # the body declares, not the prose label that requested it.
+            omitted.append(_OmittedBody(
+                _body_label(_symbol, row.get("text") or ""),
+                row.get("path", ""), str(row.get("line", "")),
+                requested=_symbol))
             continue
         spent += size
         pieces.append({"symbol": _symbol, **row})
     return pieces, omitted
+
+
+# ── P3: tests to update, by the project's own naming convention ─────────────
+# Test files are light `contract` chunks since P18 (full relative path +
+# describe/it or pytest titles). Feature answers never listed them, so an agent
+# had to guess which spec to update. These helpers only REPORT what the index
+# has: a path with no indexed test says so once, and nothing is invented.
+_TEST_SOURCE_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py")
+_TEST_DIR_NAMES = {"test", "tests", "__tests__", "spec", "e2e"}
+# P23 — a basename like `index.spec.tsx` says nothing about the edited file.
+# It may only be attached when it sits next to that exact path (same directory),
+# never because some other folder has an `index`.
+_GENERIC_TEST_STEMS = {
+    "index", "main", "app", "mod", "types", "constants", "utils", "helpers",
+    "common", "service", "controller", "module", "config", "setup", "styles",
+}
+_EXPORTED_SYMBOL_RE = re.compile(
+    r"\bexport\s+(?:async\s+)?(?:default\s+)?"
+    r"(?:function|const|let|var|class|interface|type|enum)\s+"
+    r"([A-Za-z_$][\w$]*)")
+_CONTRACT_SYMBOL_RE = re.compile(
+    r"\b(?:Method|FUNCTION|Function|METHOD|Constant|Class|Enum|Type)\s+"
+    r"([A-Za-z_$][\w$]*)")
+
+
+def _test_candidates_for(path: str) -> list[str]:
+    """Files a project's convention would name for `path`, same directory first."""
+    normalized = (path or '').replace("\\", "/")
+    directory, _, name = normalized.rpartition("/")
+    stem, ext = os.path.splitext(name)
+    ext = ext.lower()
+    candidates: list[str] = []
+    if ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+        suffixes = {".ts", ".tsx"} if ext in (".ts", ".tsx") else {".js", ".jsx"}
+        for test_ext in sorted(suffixes):
+            for kind in (".spec", ".test"):
+                file_name = f"{stem}{kind}{test_ext}"
+                candidates.append(f"{directory}/{file_name}" if directory else file_name)
+    elif ext == ".py":
+        for file_name in (f"test_{stem}.py", f"{stem}_test.py"):
+            candidates.append(f"{directory}/{file_name}" if directory else file_name)
+    return list(dict.fromkeys(candidates))
+
+
+def _looks_like_test_path(path: str) -> bool:
+    name = os.path.basename((path or '').replace("\\", "/")).lower()
+    return (name.endswith((".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx",
+                           ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
+                           "_test.py"))
+            or (name.startswith("test_") and name.endswith(".py")))
+
+
+def _test_titles_from_text(text_value: str) -> list[str]:
+    match = re.search(r'(?m)^TESTS:\s*(.+)$', text_value or '')
+    if not match:
+        return []
+    raw = match.group(1).strip()
+    if not raw or raw.lower().startswith('sin casos'):
+        return []
+    return [title.strip() for title in raw.split('|') if title.strip()]
+
+
+def _symbols_by_path_from_rows(
+    paths: list[str],
+    source_rows: list[dict] | None,
+) -> dict[str, set[str]]:
+    """Exported/declared symbols each edited path has, from indexed chunks."""
+    wanted = set(paths)
+    symbols: dict[str, set[str]] = {}
+    for row in source_rows or []:
+        path = row.get("path") or ""
+        if path not in wanted:
+            continue
+        text = row.get("text") or ""
+        found = set(_EXPORTED_SYMBOL_RE.findall(text))
+        found |= set(_CONTRACT_SYMBOL_RE.findall(text))
+        if found:
+            symbols.setdefault(path, set()).update(found)
+    return symbols
+
+
+def _test_dir_sibling(test_path: str, candidate_names: set[str]) -> bool:
+    """A same-basename test inside a test directory (e.g. tests/test_x.py).
+
+    Generic stems are excluded: `index.spec.tsx` under `withdrawals/` is not
+    evidence for a client `index.tsx`.
+    """
+    basename = test_path.rsplit('/', 1)[-1]
+    if basename not in candidate_names:
+        return False
+    stem = os.path.splitext(basename)[0]
+    for suffix in (".spec", ".test", ".e2e-spec"):
+        if stem.endswith(suffix):
+            stem = stem[:-len(suffix)]
+            break
+    if not stem or stem.lower() in _GENERIC_TEST_STEMS:
+        return False
+    return any(part.lower() in _TEST_DIR_NAMES
+               for part in test_path.split('/')[:-1])
+
+
+def _titles_mention_symbol(titles: list[str], symbol: str) -> bool:
+    pattern = re.compile(r"(?<![\w$])" + re.escape(symbol) + r"(?![\w$])")
+    return any(pattern.search(title) for title in titles)
+
+
+# Directory components that say nothing about the module. A test may live at
+# the repository root (`test/`) or next to the source; only the meaningful
+# folder names are part of the convention.
+_TEST_DIR_TOKEN_NOISE = {
+    "src", "app", "apps", "lib", "libs", "packages", "pkg", "source",
+    "test", "tests", "__tests__", "spec", "e2e",
+}
+
+
+def _dir_token_test_basenames(path: str) -> set[str]:
+    """Test basenames that carry the module's directory, e.g. P26.
+
+    `apps/ai-engine/app/community/parser.py` is tested by
+    `test_community_parser.py`: the last meaningful directory token prefixes
+    the module name. Up to three trailing tokens are tried, never a bare
+    `test_parser.py` (that is the exact-basename rule, handled separately).
+    """
+    normalized = (path or '').replace("\\", "/")
+    directory, _, name = normalized.rpartition("/")
+    stem, ext = os.path.splitext(name)
+    if ext.lower() != ".py" or not stem:
+        return set()
+    tokens = [part for part in directory.split("/")
+              if re.fullmatch(r"[A-Za-z_]\w*", part)
+              and part.lower() not in _TEST_DIR_TOKEN_NOISE]
+    names: set[str] = set()
+    for size in range(1, min(3, len(tokens)) + 1):
+        prefix = "_".join(tokens[-size:])
+        names.add(f"test_{prefix}_{stem}.py")
+        names.add(f"{prefix}_{stem}_test.py")
+    return names
+
+
+def _tests_block_from_rows(
+    paths: list[str],
+    test_rows: list[dict],
+    source_rows: list[dict] | None = None,
+    symbols_by_path: dict[str, set[str]] | None = None,
+    feature: str = "",
+) -> str:
+    """`Tests a actualizar` block for the edit points, from indexed test chunks.
+
+    P23/P26 association, in order: exact convention basename in the same
+    directory; same basename inside a real test directory (never a generic
+    `index`); a test whose basename carries the module's directory tokens
+    (`test_community_parser.py` for `community/parser.py`); finally a test
+    title that names a symbol exported by the edited path.
+    P30 — tests under `backtest/` or `research/` go last unless the feature is
+    about them: they measure, they are not the product's suite.
+    """
+    paths = [p for p in dict.fromkeys(paths) if p and not _looks_like_test_path(p)]
+    if not paths:
+        return ""
+    indexed = {row.get('path', ''): row for row in test_rows if row.get('path')}
+    symbols = dict(symbols_by_path or {})
+    for path, found in _symbols_by_path_from_rows(paths, source_rows).items():
+        symbols.setdefault(path, set()).update(found)
+    _noise_allowed = _feature_mentions_noise_domain(feature)
+    lines = ['### 🧪 Tests a actualizar',
+             ('_Ficheros de test indexados que la convención de nombres asocia a '
+              'cada punto de edición (mismo nombre y directorio primero; después '
+              'el nombre del test con los directorios del módulo, y títulos que '
+              'nombran un símbolo exportado). Títulos literales del índice; si '
+              'no hay ninguno se dice, no se inventa._')]
+    for path in paths:
+        candidates = _test_candidates_for(path)
+        wanted = set(candidates)
+        names = {candidate.rsplit('/', 1)[-1] for candidate in candidates}
+        dir_names = _dir_token_test_basenames(path)
+        path_symbols = symbols.get(path, set())
+        matches = []
+        for test_path, row in indexed.items():
+            titles = _test_titles_from_text(row.get('text') or '')
+            _noise = 0 if (_noise_allowed
+                           or not _is_noise_domain_path(test_path)) else 8
+            basename = test_path.rsplit('/', 1)[-1]
+            if test_path in wanted:
+                matches.append((0 + _noise, test_path, row, titles))
+            elif _test_dir_sibling(test_path, names):
+                matches.append((1 + _noise, test_path, row, titles))
+            elif basename in dir_names:
+                matches.append((2 + _noise, test_path, row, titles))
+            elif any(_titles_mention_symbol(titles, symbol)
+                     for symbol in path_symbols):
+                matches.append((3 + _noise, test_path, row, titles))
+        lines.append(f'- `{path}`')
+        if not matches:
+            lines.append(f'  - sin tests indexados para `{path}`')
+            continue
+        for _, test_path, row, titles in sorted(matches)[:6]:
+            suffix = (' — ' + ' · '.join(f'`{title}`' for title in titles[:8])
+                      if titles else '')
+            lines.append(f'  - `{test_path}`{suffix}')
+    return '\n'.join(lines)
+
+
+async def _test_rows_for(project: str, branch: str | None) -> list[dict]:
+    """Light test chunks (`type='contract'`) for one project/branch."""
+    if not branch:
+        return []
+    safe_project = (project or '').replace("'", "''")
+    safe_branch = (branch or '').replace("'", "''")
+    patterns = ("%.spec.ts", "%.spec.tsx", "%.spec.js", "%.spec.jsx",
+                "%.test.ts", "%.test.tsx", "%.test.js", "%.test.jsx",
+                "test_%.py", "%_test.py")
+    likes = " OR ".join(f"path LIKE '{pattern}'" for pattern in patterns)
+    loop = asyncio.get_running_loop()
+    table = _get_table()
+
+    def _fetch():
+        return (table.search()
+                .where(f"project = '{safe_project}' AND branch = '{safe_branch}' "
+                       f"AND type = 'contract' AND ({likes})")
+                .select(["path", "text"]).limit(5000).to_list())
+
+    try:
+        return await loop.run_in_executor(None, _fetch)
+    except Exception as exc:  # noqa: BLE001 — an unreadable index is not an error here
+        print(f"⚠️ [Tests to update] failed: {exc}")
+        return []
+
+
+async def _source_rows_for(project: str, branch: str | None,
+                           paths: list[str]) -> list[dict]:
+    """Contract chunks of the edited paths (they carry exported symbols)."""
+    if not branch or not paths:
+        return []
+    safe_project = (project or '').replace("'", "''")
+    safe_branch = (branch or '').replace("'", "''")
+    quoted = ", ".join("'" + p.replace("'", "''") + "'"
+                       for p in list(dict.fromkeys(paths))[:12])
+    loop = asyncio.get_running_loop()
+    table = _get_table()
+
+    def _fetch():
+        return (table.search()
+                .where(f"project = '{safe_project}' AND branch = '{safe_branch}' "
+                       f"AND type = 'contract' AND path IN ({quoted})")
+                .select(["path", "text"]).limit(5000).to_list())
+
+    try:
+        return await loop.run_in_executor(None, _fetch)
+    except Exception as exc:  # noqa: BLE001 — an unreadable index is not an error here
+        print(f"⚠️ [Tests to update] symbol lookup failed: {exc}")
+        return []
+
+
+async def _tests_to_update(project: str, branch: str | None,
+                           paths: list[str], feature: str = "") -> str:
+    """Render the block, or "" when there are no edit points to check."""
+    if not paths:
+        return ""
+    test_rows = await _test_rows_for(project, branch)
+    source_rows = await _source_rows_for(project, branch, paths)
+    return _tests_block_from_rows(paths, test_rows, source_rows=source_rows,
+                                  feature=feature)
 
 
 async def _literal_bodies(project: str, paths: list[str],
@@ -9557,7 +13144,7 @@ async def _literal_bodies(project: str, paths: list[str],
                  "(están indexados): " + ", ".join(f"`{_p}`" for _p in _fuera[:8])
                  + ". Lanzar: search_novus_knowledge(\"code of <fichero>\", "
                    "type_filter=\"code\")._")
-    return ("\n\n### 🧩 CUERPOS DE LOS FICHEROS DE LA MATRIZ (literal del índice)\n"
+    return ("\n\n" + _CAB_MATRIZ + " (literal del índice)\n"
             "_Todo fichero que la MATRIZ TÉCNICA nombra tiene cuerpo aquí si "
             "SNIPPETS no lo trajo: la matriz dice dónde se toca, y para tocarlo "
             "hace falta el código, no la firma._\n"
@@ -9619,16 +13206,22 @@ def _compact_implementation_context(feature_context: str) -> str:
     for parte in partes:
         if len(parte) > _IMPLEMENTATION_SUBSECTION_CAP:
             cab = parte.split("\n", 1)[0].strip()
-            corte = parte.rfind("\n", 0, _IMPLEMENTATION_SUBSECTION_CAP)
-            parte = (parte[:corte if corte > 0 else _IMPLEMENTATION_SUBSECTION_CAP].rstrip()
-                     + f"\n_… sección `{cab}` recortada para la guía ({len(parte) // 1000} KB). "
-                     "Entera con `analyze_feature` sobre la misma tarea._\n")
+            _nota = (f"\n_… sección `{cab}` recortada para la guía "
+                     f"({len(parte) // 1000} KB). Entera con `analyze_feature` "
+                     "sobre la misma tarea._\n")
+            _corte = _safe_cut_index(parte, _IMPLEMENTATION_SUBSECTION_CAP
+                                     - len(_nota))
+            _omitidos = _omitted_fence_notes(parte, _corte)
+            parte = parte[:_corte].rstrip() + _nota + _omitidos
         output_value.append(parte)
     out = "".join(output_value)
     if len(out) > _IMPLEMENTATION_CONTEXT_CAP:
-        corte = out.rfind("\n", 0, _IMPLEMENTATION_CONTEXT_CAP)
-        out = (out[:corte].rstrip() + "\n\n_… resto del contexto de feature recortado para la guía; "
-               "entero con `analyze_feature`._\n")
+        _nota_total = ("\n\n_… resto del contexto de feature recortado para la "
+                       "guía; entero con `analyze_feature`._\n")
+        _corte = _safe_cut_index(out, _IMPLEMENTATION_CONTEXT_CAP
+                                 - len(_nota_total))
+        _omitidos = _omitted_fence_notes(out, _corte)
+        out = out[:_corte].rstrip() + _nota_total + _omitidos
     if n_modelo:
         out += (f"\n_Se quitaron {n_modelo} bloque(s) de código escrito por el modelo: la guía "
                 "solo cita código del índice (`ruta:línea`)._\n")
@@ -9855,6 +13448,366 @@ def _compact_cross_project_section(
             "\n\n_… sección compactada por presupuesto; pide un endpoint concreto._"
         )
     return compacted
+
+
+_RE_CROSS_CALL_FULL = re.compile(
+    r"CROSS_CALL:\s+(\S+)\s+(\S+)\s+FROM\s+(\S+)"
+    r"(?:\s+TO\s+(\S+))?(?:\s+\[([^\]]+)\])?")
+_RE_ROUTE_LOCATED = re.compile(
+    r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|ALL) (/\S*) en (\S+?):(\d+)")
+
+
+def _normalize_cross_path(path: str) -> str:
+    path = re.sub(r"\{[^}]*\}|:[A-Za-z_$][\w$]*|\*", "{id}", path.split("?")[0])
+    return path.rstrip("/") or "/"
+
+
+_CROSS_TERM_STOPWORDS = frozenset({
+    "a", "an", "and", "api", "add", "change", "create", "delete",
+    "edit", "feature", "field", "for", "from", "get", "how", "implement",
+    "implementation", "in", "into", "of", "on", "project", "response",
+    "return", "route", "task", "the", "to", "update", "with", "backend",
+    "frontend", "service", "contract",
+})
+
+_CROSS_MAX_CANDIDATES = 8
+
+_EDIT_PATH_STOPWORDS = frozenset({
+    "src", "app", "lib", "libs", "components", "component", "pages", "page",
+    "views", "view", "services", "service", "controllers", "controller",
+    "modules", "module", "utils", "util", "helpers", "helper", "shared",
+    "common", "core", "server", "client", "api", "index", "main", "types",
+    "type", "interfaces", "interface", "constants", "constant", "config",
+    "styles", "style",
+})
+
+
+# P25 — the feature is often worded in Spanish while the paths, routes and
+# config files are in English (`retiros` vs `withdrawals`). This map is used ONLY
+# for matching/retrieval; it never changes a term that reaches the answer.
+# Plural and accented spellings are explicit so both forms retrieve the same
+# domain (the tokenizer folds accents, but direct callers do not).
+_ES_EN_DOMAIN: dict[str, str] = {
+    "retiro": "withdrawal",
+    "retiros": "withdrawals",
+    "cobro": "collect",
+    "cobros": "collects",
+    "cliente": "customer",
+    "nota": "note",
+    "pago": "payment",
+    "saldo": "balance",
+    "credito": "credit",
+    "crédito": "credit",
+    "consumible": "consumable",
+    "torneo": "tournament",
+    "lista": "list",
+    "pista": "track",
+    "cuenta": "account",
+    "usuario": "user",
+    "jugador": "player",
+    "partido": "match",
+    "equipo": "team",
+}
+_EN_ES_DOMAIN = {_en: _es for _es, _en in _ES_EN_DOMAIN.items()}
+
+# F8 — cap on the extra terms added to a retrieval query. The map is small and
+# fixed; the cap only guarantees the query cannot grow with a long feature.
+_RETRIEVAL_TERM_LIMIT = 8
+
+
+def _cross_domain_terms(terms: set[str]) -> set[str]:
+    """Add the other language's token for every known domain word."""
+    out = set(terms)
+    for term in list(terms):
+        _other = _ES_EN_DOMAIN.get(term) or _EN_ES_DOMAIN.get(term)
+        if not _other:
+            continue
+        out.add(_other)
+        out.add(_other[:-1] if _other.endswith("s") and len(_other) > 3
+                else _other)
+    return out
+
+
+def _retrieval_domain_terms(feature: str) -> list[str]:
+    """Extra English spellings to ADD to a retrieval query, never to an answer.
+
+    Only Spanish→English is applied here: an English feature already names its
+    indexed paths, and must keep its query byte for byte. The original words
+    stay in the query too. Sorted and capped, so the same feature always
+    produces the same terms and a feature without domain words produces none.
+    No model call, no index access.
+    """
+    source = _cross_split_terms(feature) - _CROSS_TERM_STOPWORDS
+    extra: set[str] = set()
+    for term in source:
+        other = _ES_EN_DOMAIN.get(term)
+        if not other:
+            continue
+        extra.add(other)
+        extra.add(other[:-1] if other.endswith("s") and len(other) > 3
+                  else other)
+    return sorted(t for t in extra - source if len(t) >= 4)[:_RETRIEVAL_TERM_LIMIT]
+
+
+def _rank_edit_paths_by_domain(paths: list[str], feature: str,
+                               limit: int = 12) -> list[str]:
+    """Put edit-point paths whose name carries a translated domain term first.
+
+    `retiros` and `withdrawals` then select the same paths, while a feature
+    with no domain term keeps the paths exactly as the sections supplied them.
+    Ties keep the original order; paths themselves are never rewritten.
+    """
+    extra = _retrieval_domain_terms(feature)
+    if not paths:
+        return paths[:limit]
+    _noise_allowed = _feature_mentions_noise_domain(feature)
+    ranked = []
+    for index, path in enumerate(paths):
+        tokens = _path_domain_tokens(path) | _cross_split_terms(path)
+        _noise = 0 if (_noise_allowed or not _is_noise_domain_path(path)) else 1
+        ranked.append((_noise, -len(set(extra) & tokens) if extra else 0,
+                       index, path))
+    ranked.sort()
+    return [path for *_, path in ranked[:limit]]
+
+
+def _cross_split_terms(value: str) -> set[str]:
+    """Lowercase word tokens, camelCase split and naive singularisation.
+
+    Accents are folded first: `crédito` and `credito` are the same domain word,
+    and `[a-z0-9]+` would otherwise split the accented form in two.
+    """
+    normalized = unicodedata.normalize("NFKD", value or "")
+    normalized = "".join(c for c in normalized if not unicodedata.combining(c))
+    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", normalized)
+    tokens = set(re.findall(r"[a-z0-9]+", normalized.lower()))
+    tokens |= {
+        token[:-1] if token.endswith("s") and len(token) > 3 else token
+        for token in tokens
+    }
+    return tokens
+
+
+def _cross_feature_terms(feature_name: str) -> set[str]:
+    """Feature words that can name an endpoint, a route or a caller."""
+    without_paths = re.sub(
+        r"(?<!\w)(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]+(?=\b|$)",
+        " ",
+        feature_name or "",
+    )
+    terms = _cross_split_terms(without_paths) - _CROSS_TERM_STOPWORDS
+    if "management" in terms:
+        terms.add("manage")
+    return _cross_domain_terms(terms)
+
+
+def _cross_edit_path_terms(paths: list[str] | None) -> set[str]:
+    """Domain words carried by the paths already selected as edit points."""
+    terms: set[str] = set()
+    for path in paths or []:
+        stem = os.path.splitext(os.path.basename(path.replace("\\", "/")))[0]
+        terms |= _cross_split_terms(stem)
+    return _cross_domain_terms(terms - _CROSS_TERM_STOPWORDS - _EDIT_PATH_STOPWORDS)
+
+
+def _cross_candidate_score(
+    call: dict,
+    route: dict,
+    feature_terms: set[str],
+    edit_terms: set[str],
+) -> tuple[int, set[str]]:
+    """Rank one call↔route pair by feature terms and edit-point paths.
+
+    The route side (path and gateway config file) weighs more than the caller
+    name: the endpoint that serves the feature is what must appear first.
+    """
+    call_path_terms = _cross_split_terms(call["path"])
+    route_path_terms = _cross_split_terms(route["path"])
+    route_file_terms = _cross_split_terms(route["file"])
+    edge_terms = _cross_split_terms(
+        f"{call['caller']} {call['destination']}")
+    score = 0
+    matched: set[str] = set()
+    for term in feature_terms:
+        if term in call_path_terms or term in route_path_terms:
+            score += 8
+            matched.add(term)
+        elif term in route_file_terms:
+            score += 5
+            matched.add(term)
+        elif term in edge_terms:
+            score += 2
+            matched.add(term)
+    for term in edit_terms:
+        if term in call_path_terms or term in route_path_terms:
+            score += 11
+            matched.add(term)
+        elif term in route_file_terms:
+            score += 9
+            matched.add(term)
+        elif term in edge_terms:
+            score += 5
+            matched.add(term)
+    return score, matched
+
+
+async def _analyze_cross_project_calls(
+    projects: list[str],
+    feature_name: str,
+    edit_paths: list[str] | None = None,
+) -> str:
+    """P12/P22 — compact frontend → gateway map for `analyze_feature`.
+
+    Uses the same `cross_call` and `ROUTES:` chunks as the multi-project map,
+    but emits only the pairs that belong to THIS feature: candidates are ranked
+    by the feature terms and by the paths already selected as edit points, and
+    at most eight are emitted, most relevant first. When none of them matches,
+    it says `sin llamada específica para esta feature` instead of padding the
+    answer with the same generic list on every feature.
+    """
+    names = list(dict.fromkeys(p for p in projects if p))
+    if len(names) < 2:
+        return ""
+    left, right = names[0], names[1]
+    heading = "### 🔗 CROSS-PROJECT CALLS"
+    try:
+        table = _get_table()
+        loop = asyncio.get_running_loop()
+        branches = {}
+        for name in (left, right):
+            branches[name] = await _latest_branch(name)
+        scope = " OR ".join(
+            (f"(project = '{p}' AND branch = '{b}')" if b else f"(project = '{p}')")
+            for p, b in branches.items())
+
+        def _fetch(clause: str):
+            return table.search().where(f"({scope}) AND {clause}").limit(
+                100000).select(["project", "path", "text"]).to_list()
+
+        cross_rows = await loop.run_in_executor(
+            None, _fetch, "type = 'cross_call'")
+        route_rows = await loop.run_in_executor(
+            None, _fetch, "type = 'contract' AND text LIKE 'ROUTES:%'")
+    except Exception:  # noqa: BLE001 - no index/cross evidence, not an error
+        return ""
+
+    calls = []
+    for row in cross_rows:
+        match = _RE_CROSS_CALL_FULL.search(row.get("text", ""))
+        if not match:
+            continue
+        verb, path, caller, destination, location = match.groups()
+        source = (location or row.get("path") or "").strip()
+        if not source:
+            continue
+        calls.append({
+            "project": row.get("project", ""),
+            "verb": verb.upper(),
+            "path": path,
+            "caller": caller,
+            "destination": destination or "",
+            "source": source,
+        })
+    routes = []
+    for row in route_rows:
+        for verb, path, file, line in _RE_ROUTE_LOCATED.findall(
+                row.get("text", "")):
+            routes.append({
+                "project": row.get("project", ""),
+                "verb": verb.upper(),
+                "path": path,
+                "file": file,
+                "line": line,
+            })
+    if not calls or not routes:
+        return (
+            f"{heading}\n\nSin evidencia indexada de una llamada HTTP entre "
+            f"`{left}` y `{right}`: no se recuperó ningún chunk `cross_call` "
+            "emparejado con una ruta del otro proyecto. Esto no demuestra que "
+            "no exista (configuración no indexada, llamadas dinámicas o "
+            "servicios no indexados)."
+        )
+
+    feature_terms = _cross_feature_terms(feature_name)
+    edit_terms = _cross_edit_path_terms(edit_paths)
+
+    matches = []
+    seen = set()
+    for call in calls:
+        call_path = _normalize_cross_path(call["path"])
+        for route in routes:
+            if route["project"] == call["project"]:
+                continue
+            route_path = _normalize_cross_path(route["path"])
+            same = (call_path == route_path or call_path.endswith(route_path)
+                    or route_path.endswith(call_path))
+            if not same or route["verb"] not in (call["verb"], "ALL"):
+                continue
+            key = (call["project"], call["verb"], call_path,
+                   call["source"], route["project"], route["file"], route["line"])
+            if key in seen:
+                continue
+            seen.add(key)
+            score, matched = _cross_candidate_score(
+                call, route, feature_terms, edit_terms)
+            matches.append((score, matched, call, route))
+
+    if not matches:
+        return (
+            f"{heading}\n\nSin evidencia cruzada para esta feature entre "
+            f"`{left}` y `{right}`: hay llamadas y rutas indexadas, pero "
+            "ninguna coincide en verbo y camino. Revisa las rutas con "
+            "`search_novus_knowledge(..., type_filter=\"urls\")` en cada "
+            "proyecto o indexa la configuración del gateway."
+        )
+
+    # P22 — only a candidate tied to the feature (its words or its edit-point
+    # files) is worth emitting. The rest is the same generic list on every
+    # feature and reads as if it were evidence about this one.
+    specific = [item for item in matches if item[1]]
+    if not specific:
+        return (
+            f"{heading}\n\nsin llamada específica para esta feature entre "
+            f"`{left}` y `{right}`: hay {len(matches)} pares llamada↔ruta "
+            "indexados, pero ninguno coincide con los términos de la feature "
+            f"({', '.join(sorted(feature_terms)) or 'sin términos útiles'}) ni "
+            "con los ficheros de edición. No se rellena con llamadas "
+            "genéricas; pide la ruta concreta o indexa la configuración del "
+            "gateway si falta."
+        )
+
+    # Most relevant first; ties resolved deterministically by route and call.
+    # A candidate that only matches a generic word shared with the top one
+    # (e.g. `list`) is the boilerplate this section used to repeat on every
+    # feature: keep the ones near the best score, not the whole matched set.
+    top_score = max(item[0] for item in specific)
+    specific = [item for item in specific if item[0] >= top_score * 0.6]
+    specific.sort(key=lambda item: (
+        -item[0], item[2]["verb"], item[2]["path"], item[2]["source"],
+        item[2]["project"], item[3]["file"], item[3]["line"]))
+    shown = specific[:_CROSS_MAX_CANDIDATES]
+
+    lines = [
+        heading + " (frontend → gateway)",
+        "",
+        ("_`←` = llamada del frontend con su fichero:línea. `↔` = ruta que la "
+         "atiende en el gateway, en su configuración/controlador. Ordenadas por "
+         "relevancia para esta feature: primero sus términos y sus ficheros de "
+         "edición._"),
+        "",
+    ]
+    for _score, _matched, call, route in shown:
+        lines.append(
+            f"- `{call['verb']} {call['path']}` ← `{call['caller']}()` @ "
+            f"`{call['source']}`")
+        lines.append(
+            f"  ↔ `{route['project']}`: `{route['file']}:{route['line']}` "
+            f"(`{route['verb']} {route['path']}`)")
+    if len(specific) > len(shown):
+        lines.append(
+            f"_… {len(specific) - len(shown)} llamadas también relacionadas con "
+            "la feature, omitidas para no diluir las más relevantes._")
+    return "\n".join(lines)
 
 
 async def _implementation_cross_project_context(
@@ -10312,9 +14265,13 @@ async def analyze_implementation_task(
         feature_context = ("_De `analyze_feature` solo se conservan sus bloques literales; la prosa del "
                            "modelo se omite (lo verificado va arriba)._\n\n" + "".join(_keep)) if _keep else ""
     if _secciones and len(feature_context) > 12000:
-        _c = feature_context.rfind("\n", 0, 12000)
-        feature_context = (feature_context[:_c].rstrip() + "\n\n_… contexto de feature recortado: lo "
-                           "esencial está arriba, literal; entero con `analyze_feature`._\n")
+        _nota_ctx = ("\n\n_… contexto de feature recortado: lo "
+                     "esencial está arriba, literal; entero con "
+                     "`analyze_feature`._\n")
+        _corte = _safe_cut_index(feature_context, 12000 - len(_nota_ctx))
+        _omitidos_ctx = _omitted_fence_notes(feature_context, _corte)
+        feature_context = (feature_context[:_corte].rstrip() + _nota_ctx
+                           + _omitidos_ctx)
 
     # Tests come from the index, literally: each source file registers its
     # sibling tests and cases at sync time (TESTS: contract). Before, we launched
@@ -10614,21 +14571,374 @@ def _implementation_gap_queries(project: str) -> str:
     )
 
 
+# One cap for every tool response. It used to be 16 KB here and 40 KB in
+# analyze_feature, so the same answer could be cut twice, at different points,
+# depending on which path built it. There is now ONE hard cap, applied at the
+# outermost layer (`_with_directive`) and reused by the compact and multi
+# builders.
+_COMPACT_LIMIT = _TOPE_ANALYZE
+
+# Debug/telemetry lines are the first thing sacrificed: they cost space and
+# are written for the log, not for the agent reading the answer. Only lines
+# OUTSIDE a literal fence are touched.
+_RE_DEBUG_LINE = re.compile(
+    r"(?m)^(?:\[?(?:DEBUG|TRACE|TRIAGE_STATS|ANALYZE_TOPE|RECV|DONE|INTENT|"
+    r"REJECT|TIMEOUT|ERROR|WARN|INDEXED_PROJECTS|NEAREST|UNKNOWN_PROJECT)\b"
+    r"|⚡ \[Embed Cache HIT).*$")
+_RE_TRACE_HEADING = re.compile(
+    r"(?m)^(#{2,4})\s+.*(?:TRAZA|TRACE|TELEMETR[IÍ]A|TELEMETRY|DEBUG)\b.*$",
+    re.IGNORECASE)
+_RE_TOP_HEADING = re.compile(r"(?m)^(#{1,4})\s+")
+
+
+def _strip_debug_noise(text_value: str) -> str:
+    """Removes log lines and a trailing trace/debug section, outside fences."""
+    if not text_value:
+        return text_value
+    out: list[str] = []
+    in_fence = False
+    skipping = False
+    skip_level = 0
+    for line in text_value.split("\n"):
+        if skipping:
+            _h = _RE_TOP_HEADING.match(line)
+            if _h and len(_h.group(1)) <= skip_level:
+                skipping = False
+            else:
+                # A fence inside the trace section goes with it: emitting the
+                # opening line and dropping the body would leave it open.
+                continue
+        if _FENCE_LINE.match(line):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        if not in_fence:
+            _trace = _RE_TRACE_HEADING.match(line)
+            if _trace:
+                skipping = True
+                skip_level = len(_trace.group(1))
+                continue
+            if _RE_DEBUG_LINE.match(line):
+                continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def _optional_span(text_value: str, heading: str) -> tuple[int, int] | None:
+    """Span of an optional top-level section, from its heading to the next."""
+    start = text_value.find(heading)
+    if start == -1:
+        return None
+    level = len(heading) - len(heading.lstrip("#"))
+    pos = start + len(heading)
+    for _m in _RE_TOP_HEADING.finditer(text_value, pos):
+        if len(_m.group(1)) <= level:
+            return start, _m.start()
+    return start, len(text_value)
+
+
+def _drop_optional_sections(text_value: str, cap_value: int) -> str:
+    """Sacrifices optional sections (largest first) while the answer is over."""
+    out = text_value
+    while len(out) > cap_value:
+        spans = []
+        for heading in _SECCIONES_SECUNDARIAS:
+            span = _optional_span(out, heading)
+            if span:
+                spans.append((span[1] - span[0], span, heading))
+        if not spans:
+            break
+        _, (start, end), _ = max(spans, key=lambda s: s[0])
+        out = out[:start] + out[end:]
+    return out
+
+
+def _limit_manifest(manifest: str, max_chars: int) -> str:
+    """Keeps the manifest header and as many recoverable items as fit."""
+    if len(manifest) <= max_chars:
+        return manifest
+    lines = manifest.split("\n")
+    out = [lines[0]] if lines else []
+    used = len(out[0]) + 1 if out else 0
+    for line in lines[1:]:
+        if used + len(line) + 1 > max_chars:
+            break
+        out.append(line)
+        used += len(line) + 1
+    return "\n".join(out) if out else manifest[:max_chars]
+
+
+def _utf8_len(text_value: str) -> int:
+    """Bytes of a string as UTF-8; the MCP cap is a byte budget (P36)."""
+    return len((text_value or "").encode("utf-8"))
+
+
+def _byte_fit_chars(text_value: str, max_bytes: int) -> int:
+    """Largest prefix length (in chars) whose UTF-8 encoding fits `max_bytes`."""
+    used = 0
+    for index, char in enumerate(text_value):
+        used += len(char.encode("utf-8"))
+        if used > max_bytes:
+            return index
+    return len(text_value)
+
+
+def _cap_tool_response(text: str, cap_value: int | None = None) -> str:
+    """Hard cap in BYTES, measured on the delivered text (P36).
+
+    The character-based cap could let an accented answer cross 40,000 B on
+    the wire. The trim itself stays char-based (fences, manifests and line
+    boundaries are expressed in chars), so the budget is converted to chars
+    and tightened until the UTF-8 length fits.
+    """
+    cap = cap_value if cap_value is not None else _TOPE_ANALYZE
+    if not text:
+        return text
+    if len(text) <= cap and _utf8_len(text) <= cap:
+        return text
+    cap_chars = min(cap, _byte_fit_chars(text, cap))
+    out = _cap_tool_response_chars(text, cap_chars)
+    for _ in range(6):
+        excess = _utf8_len(out) - cap
+        if excess <= 0:
+            break
+        cap_chars = max(1, cap_chars - excess - 8)
+        out = _cap_tool_response_chars(text, cap_chars)
+    if _utf8_len(out) > cap:
+        # Last resort, still outside fences and at a line boundary.
+        _limit = _byte_fit_chars(out, cap)
+        out = out[:max(0, _safe_cut_index(out, _limit))].rstrip()
+        while out and _utf8_len(out) > cap:
+            out = out[:_byte_fit_chars(out, cap)].rstrip()
+    return out
+
+
+def _cap_tool_response_chars(text: str, cap_value: int | None = None) -> str:
+    """Character-based core of the cap; `_cap_tool_response` adds bytes.
+
+    Concession order: (1) debug/telemetry noise, (2) optional sections,
+    (3) prose. Literal fences are never split: a cut that would land inside
+    one moves back to the opening fence and the omitted bodies are declared
+    with `path:line` plus the exact query that brings them. The measurement
+    is on the whole text (headers and telemetry included), not on a payload.
+    """
+    cap = cap_value if cap_value is not None else _TOPE_ANALYZE
+    if not text or len(text) <= cap:
+        return text
+
+    out = _strip_debug_noise(text)
+    if len(out) <= cap:
+        return out
+
+    out = _drop_optional_sections(out, cap)
+    if len(out) <= cap:
+        return out
+
+    # `len(text)` is the pre-trim answer: announcing it as the delivered size
+    # measured 149 KB on a 13.8 KB response. Deliver the real number and say
+    # how much the original was.
+    header = (f"⚠️ **Respuesta acotada** ({{delivered}} KB entregados de "
+              f"{len(text) // 1000} KB; un resultado de tool no puede llevarla "
+              "entera). Lo que falta está en el índice, no en un fichero "
+              "local: se pide con las consultas de abajo.\n\n")
+    sep = "\n\n---\n\n"
+    # First pass: cut at a safe boundary and build the manifest from what
+    # actually stays out. The manifest is bounded so it cannot spend the
+    # budget it announces.
+    _cut = _safe_cut_index(out, max(1, cap - len(header) - 600))
+    omitted = out[_cut:]
+    manifest = _limit_manifest(
+        _compact_recovery_manifest(omitted) + _omitted_fence_notes(out, _cut),
+        max(200, min(cap // 4, cap - len(header) - 200)))
+    result = header + out[:_cut].rstrip() + sep + manifest
+    if len(result) > cap:
+        room = cap - len(header) - len(manifest) - len(sep) - 2
+        _cut2 = _safe_cut_index(out, max(0, room))
+        if _cut2 > 0:
+            omitted = out[_cut2:]
+            manifest = _limit_manifest(
+                _compact_recovery_manifest(omitted)
+                + _omitted_fence_notes(out, _cut2),
+                max(120, cap - len(header) - 200))
+            result = header + out[:_cut2].rstrip() + sep + manifest
+    if len(result) > cap:
+        # Last resort, still outside fences and at a line boundary.
+        result = _truncate_outside_fences(result, cap)
+    result = result.replace("{delivered}", str(len(result) // 1000), 1)
+    return result
+
+
 def _compact_mcp_answer(text: str) -> str:
-    """Keep large reports below client limits and preserve the uncut output."""
-    if len(text) <= 16_000:
+    """Backwards-compatible name for the single hard cap.
+
+    A MCP client cannot read `/var/folders/...`, so the answer keeps a
+    bounded prefix and ships a manifest with the exact queries that bring the
+    rest from the index, which is the only source the client can reach.
+    """
+    return _cap_tool_response(text, _COMPACT_LIMIT)
+
+
+_MULTI_HEADER_RE = re.compile(r"(?m)^═+\n📂 PROYECTO: (.+?)\n═+\n")
+_MULTI_TAIL_RE = re.compile(r"(?m)^(?=🌉 CROSS-PROJECT CALLS|═+\n💾 )")
+
+
+def _multi_shares(sizes: list[int], budget: int) -> list[int]:
+    """Splits the project budget so EVERY project keeps at least 30%.
+
+    With two or three projects the floor is 30% and the rest is distributed
+    proportionally to each block's size. With more projects 30% each would not
+    add up, so the floor is 1/N instead (still guarantees a block per project).
+    """
+    n = len(sizes)
+    if n == 0 or budget <= 0:
+        return [0] * n
+    fraction = 0.30 if n <= 3 else 1.0 / n
+    floor = budget * fraction
+    extra = max(0.0, budget - floor * n)
+    total = sum(sizes) or 1
+    return [int(floor + extra * (size / total)) for size in sizes]
+
+
+def _cap_multi_project_answer(text: str, projects: list[str],
+                              cap_value: int | None = None) -> str:
+    """Caps a multi-project answer WITHOUT losing a project.
+
+    The budget is split proportionally with a 30% floor per project, so both
+    blocks always appear. A block that gets trimmed keeps its
+    `📂 PROYECTO:` header and ends with the exact query that brings it whole;
+    a project that cannot fit at all is named in the manifest as omitted.
+    """
+    cap = cap_value if cap_value is not None else _TOPE_ANALYZE
+    if not text or len(text) <= cap:
         return text
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="novus-rag-",
-                                         suffix=".md", delete=False) as report:
-            report.write(text)
-    except OSError:
+
+    text = _strip_debug_noise(text)
+    if len(text) <= cap:
         return text
-    cut = text.rfind("\n", 0, 14_000)
-    if cut < 7_000:
-        cut = 14_000
-    return (f"⚠️ **Respuesta compacta** · Archivo completo: `{report.name}`\n\n"
-            f"{text[:cut]}\n\n… Continúa en el archivo completo señalado arriba.")
+
+    matches = list(_MULTI_HEADER_RE.finditer(text))
+    if not matches:
+        return _cap_tool_response(text, cap)
+
+    names = [m.group(1).strip() for m in matches]
+    tail_match = _MULTI_TAIL_RE.search(text, matches[-1].end())
+    tail_start = tail_match.start() if tail_match else len(text)
+    preamble = text[:matches[0].start()]
+    tail = text[tail_start:]
+
+    n = len(matches)
+    reserve = 320 + 200 * n
+    preamble_budget = max(700, cap // 5)
+    tail_budget = max(700, cap // 5)
+    project_budget = cap - preamble_budget - tail_budget - reserve
+    if project_budget < 400 * n:
+        # Tiny cap: keep every header and declare what was omitted.
+        preamble_budget = max(200, cap // 6)
+        tail_budget = max(100, cap // 10)
+        project_budget = max(120 * n, cap - preamble_budget - tail_budget
+                             - reserve)
+
+    preamble = _truncate_outside_fences(
+        preamble, preamble_budget,
+        "\n_… cabecera acotada por presupuesto de tamaño._")
+    tail = _truncate_outside_fences(
+        tail, tail_budget,
+        "\n_… cola de la respuesta acotada por presupuesto de tamaño._")
+
+    bodies: list[str] = []
+    for i, m in enumerate(matches):
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < n else tail_start
+        bodies.append(text[start:end])
+
+    shares = _multi_shares([len(b) for b in bodies], project_budget)
+    rendered: list[str] = []
+    trimmed: list[tuple[str, str]] = []
+    for i, (m, body) in enumerate(zip(matches, bodies)):
+        header = text[m.start():m.end()]
+        share = shares[i]
+        if share < 500:
+            rendered.append(
+                header + f"_Bloque de `{names[i]}` omitido por presupuesto. "
+                f"Pedilo con search_novus_knowledge(\"<query>\", "
+                f"projects=[\"{names[i]}\"])._\n")
+            trimmed.append((names[i], "omitido entero"))
+            continue
+        note = (f"\n\n_… bloque de `{names[i]}` acotado por presupuesto. "
+                f"Pedilo entero con search_novus_knowledge(\"<query>\", "
+                f"projects=[\"{names[i]}\"])._")
+        new_body = _truncate_outside_fences(body, share, note)
+        if len(new_body) < len(body):
+            trimmed.append((names[i], "acotado"))
+        rendered.append(header + new_body)
+
+    manifest = ""
+    if trimmed:
+        items = "\n".join(
+            f'  proyecto «{name}» ({why}) — search_novus_knowledge('
+            f'"architecture of <tema>", projects=["{name}"])'
+            for name, why in trimmed)
+        manifest = ("\n\n### 🔁 CÓMO PEDIR LO QUE NO ENTRA\n" + items)
+
+    out = preamble + "".join(rendered) + tail + manifest
+    if len(out) > cap:
+        # Keep at least the project headers: trim only the last body/manifest.
+        body_room = cap - len(preamble) - len(tail) - len(manifest)
+        shares = _multi_shares([len(b) for b in bodies], max(0, body_room))
+        rendered = []
+        for i, (m, body) in enumerate(zip(matches, bodies)):
+            header = text[m.start():m.end()]
+            note = (f"\n\n_… bloque de `{names[i]}` acotado por presupuesto. "
+                    f"Pedilo con search_novus_knowledge(\"<query>\", "
+                    f"projects=[\"{names[i]}\"])._")
+            rendered.append(header + _truncate_outside_fences(
+                body, max(200, shares[i]), note))
+        out = preamble + "".join(rendered) + tail + manifest
+    if len(out) > cap:
+        out = _truncate_outside_fences(out, cap)
+    return out
+
+
+def _compact_recovery_manifest(omitted: str) -> str:
+    """Exact queries for everything the bounded prefix left out.
+
+    Bodies keep their `path:line` and their `body of <symbol>` query; files
+    and whole sections get a query too, so no line is a dead end.
+    """
+    items: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for _m in re.finditer(r"(?m)^`([^`\n]+)` @ `([^`\n]+):(\d+)`", omitted):
+        _s, _p, _l = _m.group(1), _m.group(2), _m.group(3)
+        if ("body", _s) in seen:
+            continue
+        seen.add(("body", _s))
+        items.append(
+            f'  `{_s}` @ `{_p}:{_l}` — search_novus_knowledge("body of {_s}", '
+            'type_filter="code")')
+    for _m in re.finditer(r"(?m)^`([^`\n]+):(\d+)`", omitted):
+        _p, _l = _m.group(1), _m.group(2)
+        if ("file", _p) in seen:
+            continue
+        seen.add(("file", _p))
+        items.append(
+            f'  `{_p}:{_l}` — search_novus_knowledge("code of {_p}", '
+            'type_filter="code")')
+    for _m in re.finditer(r"(?m)^#{2,3} (.+)$", omitted):
+        _title = _m.group(1).strip()
+        if "TRAZA" in _title.upper():
+            continue
+        _key = ("section", _title)
+        if _key in seen:
+            continue
+        seen.add(_key)
+        items.append(
+            f'  sección «{_title}» — search_novus_knowledge("{_title}", '
+            'type_filter="auto")')
+    if not items:
+        items.append('  search_novus_knowledge("<símbolo o fichero exacto>", '
+                     'type_filter="code")')
+    return ("### 🔁 CÓMO PEDIR LO QUE NO ENTRA\n"
+            + "\n".join(items[:40]))
 
 
 def _build_guide(body_value: str, state_value: str, memory: str, cache: str = "") -> str:
@@ -10778,18 +15088,289 @@ async def _engram_seeds(project: str, feature: str,
     return paths[:8], titles
 
 
+def _seed_terms_from_business_text(text: str) -> tuple[list[str], list[str]]:
+    """Paths and symbols a business-rule chunk names, in index order.
+
+    Both are evidence from the document, not an inference: only path-shaped
+    tokens and backticked identifiers leave this function.
+    """
+    paths: list[str] = []
+    for raw in _RE_PATH_IN_TEXT.findall(text or ""):
+        path = re.sub(r"^[`(\[{<]+|[`)\]}>,.;]+$", "", raw)
+        # Drop URL/comment prefixes that are not indexed paths.
+        if path.startswith(("http://", "https://", "@")):
+            continue
+        if path and path not in paths:
+            paths.append(path)
+    symbols: list[str] = []
+    for raw in re.findall(r"`([A-Za-z_$][\w$./-]{2,})`", text or ""):
+        token = raw.strip("./")
+        if not token or token in symbols:
+            continue
+        # A backticked path is a path, not a symbol.
+        if any(c in token for c in "/\\") or "." in token:
+            continue
+        if re.search(r"[A-Za-z]", token) and (
+                re.search(r"[a-z][A-Z]", token) or "_" in token
+                or (token[:1].isupper() and len(token) >= 4)):
+            symbols.append(token)
+    return paths[:8], symbols[:8]
+
+
+async def _business_rule_seeds(project: str, feature: str,
+                               branch: str | None) -> tuple[list[str], list[str]]:
+    """(paths, symbols) named by the business rules of this feature.
+
+    The document is authoritative: when it says the feature lives in
+    `stores/community.ts` and `VersusPanel.vue`, those paths become retrieval
+    seeds. Ranking is a token overlap with the feature (no LLM): deterministic,
+    and a rule that shares nothing does not seed anything.
+    """
+    try:
+        import novus_memory as _mem
+        tokens = _mem._tokens(feature) if hasattr(_mem, "_tokens") else set()
+    except Exception:  # noqa: BLE001 - no Engram helper: local tokenizer
+        tokens = set()
+    if not tokens:
+        tokens = {t for t in re.findall(r"[a-z0-9áéíóúüñ]{4,}", (feature or "").lower())}
+    if not tokens:
+        return [], []
+    try:
+        table = _get_table()
+        safe_project = project.replace("'", "''")
+        where = f"project = '{safe_project}' AND type = 'business_rule'"
+        if branch:
+            where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
+        rows = await _fts_lancedb(table, feature, where, 12)
+        if not rows:
+            rows = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: table.search().where(where).limit(120)
+                .select(["path", "text"]).to_list())
+    except Exception:  # noqa: BLE001 - no business rules means no seeds
+        return [], []
+
+    def _overlap(row: dict) -> int:
+        words = set(re.findall(
+            r"[a-z0-9áéíóúüñ]{4,}", (row.get("text") or "").lower()))
+        return len(tokens & words)
+
+    ranked = sorted(
+        (row for row in rows if row.get("text")),
+        key=lambda row: (-_overlap(row), len(row.get("text") or "")))
+    selected = [row for row in ranked[:5] if _overlap(row) > 0]
+    if not selected:
+        return [], []
+    text = "\n".join(row.get("text") or "" for row in selected)
+    paths, symbols = _seed_terms_from_business_text(text)
+    return paths, symbols
+
+
 def _expand_with_seeds(intent_name: str, query: str,
-                       paths: list[str], titles: list[str]) -> str:
-    """Append Engram hints to a retrieval query; never changes it without seeds."""
-    if not paths and not titles:
-        return query
+                       paths: list[str], titles: list[str],
+                       rule_paths: list[str] | None = None,
+                       rule_symbols: list[str] | None = None) -> str:
+    """Append memory/business hints to a query; never changes it without seeds."""
+    extra = ""
     terms: list[str] = []
     if intent_name in _ENGRAM_SEED_INTENTS:
         terms.extend(paths)
     terms.extend(titles)
-    if not terms:
-        return query
-    return query + _ENGRAM_SEED_MARK + " " + " ".join(terms)
+    if terms:
+        extra += _ENGRAM_SEED_MARK + " " + " ".join(terms)
+    rule_terms: list[str] = []
+    if intent_name in _BUSINESS_SEED_INTENTS:
+        rule_terms.extend(rule_paths or [])
+        rule_terms.extend(rule_symbols or [])
+    if rule_terms:
+        # Deduplicate while preserving the rules' order.
+        extra += _BUSINESS_SEED_MARK + " " + " ".join(dict.fromkeys(rule_terms))
+    return query + extra if extra else query
+
+
+# P33 — the business fast path answers by embedding similarity. On a feature it
+# often crosses the L2 threshold and returns NO_DATA even when the project has
+# indexed rules, and the macro then OMITTED the section: silence where the truth
+# was "no rule matches this feature" or "there are no rules at all". The
+# fallback below is extractive (no LLM): it reads the `business_rule` chunks
+# that mention the feature and says the absence once when there is none.
+def _business_row_tokens(row: dict) -> set[str]:
+    return set(re.findall(r"[a-z0-9áéíóúüñ]{4,}",
+                          (row.get("text") or "").lower()))
+
+
+def _business_rows_for_feature(rows: list[dict], feature: str,
+                               limit: int = 5) -> list[dict]:
+    """Rule chunks ranked by token overlap with the feature (deterministic)."""
+    tokens = {t for t in re.findall(r"[a-z0-9áéíóúüñ]{4,}",
+                                    (feature or "").lower())}
+    if not tokens:
+        return []
+    ranked = sorted(
+        (row for row in rows if row.get("text")),
+        key=lambda row: (-len(tokens & _business_row_tokens(row)),
+                         len(row.get("text") or "")))
+    return [row for row in ranked[:limit]
+            if len(tokens & _business_row_tokens(row)) > 0]
+
+
+def _business_source_label(row: dict) -> str:
+    """`path:line` of a business chunk, or its path when no header carries a line."""
+    text = row.get("text") or ""
+    path = row.get("path") or ""
+    header = _RE_CHUNK_HEADER.match(text)
+    if header:
+        return f"{path or header.group(1)}:{header.group(2)}"
+    return path
+
+
+def _business_section_from_rows(rows: list[dict], feature: str,
+                                motivo: str = "") -> str:
+    """Extractive business section: exact rule text + `path:line`, never invented.
+
+    Zero rows say the absence ONCE. Rows that do not mention the feature are
+    not shown as if they answered it: the count and the absence are declared.
+    """
+    _motivo = (motivo or "").replace("NO_DATA", "respuesta vacía")
+    selected = _business_rows_for_feature(rows, feature)
+    if selected:
+        head = ("_Resumen extractivo de reglas de negocio indexadas"
+                + (f" ({_motivo})" if _motivo else "")
+                + ": texto exacto del documento, sin prosa del modelo._")
+        items = []
+        for row in selected:
+            source = _business_source_label(row)
+            body = (row.get("text") or "").strip()
+            items.append(f"- `{source}`\n  {body}" if source
+                         else f"- {body}")
+        return head + "\n" + "\n".join(items)
+    if rows:
+        return ("_Sin reglas de negocio indexadas para esta feature"
+                f" ({len(rows)} regla(s) en el proyecto, ninguna menciona la "
+                "consulta)._")
+    return ("_Sin reglas de negocio indexadas en este proyecto "
+            "(`business_rule`): no hay nada que citar._")
+
+
+async def _business_rules_for_feature(project: str, branch: str | None,
+                                      feature: str) -> list[dict]:
+    """Indexed `business_rule` chunks, FTS first and full scan as fallback."""
+    table = _get_table()
+    safe_project = project.replace("'", "''")
+    where = f"project = '{safe_project}' AND type = 'business_rule'"
+    if branch:
+        where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
+    rows = await _fts_lancedb(table, feature, where, 24)
+    if rows:
+        return rows
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        None, lambda: table.search().where(where).limit(200)
+        .select(["path", "text"]).to_list())
+
+
+async def _business_section_fallback(project: str, branch: str | None,
+                                     feature: str, motivo: str = "") -> str:
+    """P33 — a section for a business fast path that returned nothing.
+
+    It never returns an empty string: either real rules with `path:line` or the
+    single honest line "sin reglas de negocio indexadas".
+    """
+    try:
+        rows = await _business_rules_for_feature(project, branch, feature)
+    except Exception:  # noqa: BLE001 - unreadable index is not "no rules"
+        return ("_⚠️ No se pudo leer el índice de reglas de negocio; no se "
+                "afirma que no existan._")
+    return _business_section_from_rows(rows, feature, motivo=motivo)
+
+
+# Paths that name a layer, not a domain: they cannot decide whether a chunk
+# belongs to the feature (every project has src/, components/, stores/).
+_DOMAIN_GENERIC_SEGMENTS = {
+    "src", "app", "apps", "lib", "libs", "packages", "package", "components",
+    "component", "stores", "store", "state", "pages", "page", "views", "view",
+    "services", "service", "core", "shared", "common", "utils", "util",
+    "helpers", "helper", "types", "type", "api", "apis", "config", "configs",
+    "modules", "module", "controllers", "controller", "repositories", "index",
+    "main", "server", "client", "backend", "frontend", "public", "assets",
+    "tests", "test", "spec", "dist", "build", "node_modules",
+}
+
+
+def _path_domain_tokens(path: str) -> set[str]:
+    """Meaningful tokens of a path: its directories and file stem."""
+    tokens: set[str] = set()
+    for part in re.split(r"[/\\]+", (path or "").lower()):
+        stem = re.sub(r"\.[a-z0-9]+$", "", part)
+        for token in re.split(r"[-_.\s]+", stem):
+            if len(token) >= 4 and token not in _DOMAIN_GENERIC_SEGMENTS:
+                tokens.add(token)
+    return tokens
+
+
+# P30 — backtests and research notebooks measure the product; they are not the
+# product. Unless the feature ASKS about them, their paths are down-ranked in
+# retrieval and in test association (deterministic, no LLM). The measured
+# failure: a consensus feature returned `backtest/mlb_*` chunks.
+_NOISE_DOMAIN_SEGMENTS = frozenset({"backtest", "backtests", "research"})
+_NOISE_FEATURE_RX = re.compile(
+    r"(?i)\b(?:back[\s_-]?tests?|back[\s_-]?testing|research|"
+    r"investigaci[oó]n|investigacion)\b")
+
+
+def _is_noise_domain_path(path: str) -> bool:
+    """True for a path that lives under `backtest/` or `research/`."""
+    segments = {s.lower() for s in re.split(r"[/\\]+", path or "") if s}
+    return bool(segments & _NOISE_DOMAIN_SEGMENTS)
+
+
+def _feature_mentions_noise_domain(feature: str) -> bool:
+    """True when the feature explicitly asks about backtests or research."""
+    return bool(_NOISE_FEATURE_RX.search(feature or ""))
+
+
+def _noise_domain_penalty(path: str, feature: str) -> int:
+    """Score penalty for a noise-domain path, 0 when the feature is about it."""
+    if _feature_mentions_noise_domain(feature):
+        return 0
+    return 2 if _is_noise_domain_path(path) else 0
+
+
+def _score_with_noise(path: str, score: int, feature: str) -> int:
+    """P30 — apply the noise-domain penalty to a retrieval score."""
+    return score - _noise_domain_penalty(path, feature)
+
+
+def _filter_unrelated_domain(chunks: list[dict], seed_paths: list[str],
+                             query: str, min_related: int = 3) -> list[dict]:
+    """Drop chunks of another domain once the business rules name this one.
+
+    Only acts when there ARE seeds and enough related material remains: a narrow
+    filter that removes everything would be worse than the noise. Chunks whose
+    path shares no token with the seeds nor with the query are the ones that
+    produced MLB backtests for a consensus feature.
+    """
+    if not chunks or not seed_paths:
+        return chunks
+    seed_tokens: set[str] = set()
+    for path in seed_paths:
+        seed_tokens |= _path_domain_tokens(path)
+    query_tokens = {t for t in re.findall(
+        r"[a-z0-9áéíóúüñ]{4,}", (query or "").lower())}
+    related: list[dict] = []
+    unrelated: list[dict] = []
+    for chunk in chunks:
+        ctype = chunk.get("type", "code")
+        if ctype in ("business_rule", "conventions", "cross_call", "documentation"):
+            related.append(chunk)
+            continue
+        tokens = _path_domain_tokens(chunk.get("path", ""))
+        if tokens & seed_tokens or tokens & query_tokens:
+            related.append(chunk)
+        else:
+            unrelated.append(chunk)
+    if len(related) < min_related:
+        return chunks
+    return related
 
 
 @mcp.tool()
@@ -11123,6 +15704,87 @@ async def review_change(paths: list[str] | str, project: str | None = None,
 _ANALYZE_FEATURE_CACHE: dict[str, str] = {}
 _ANALYZE_FEATURE_CACHE_MAX = 64
 
+# P11 — DI only where DI exists. A frontend component has no constructor
+# injection: asking the index for a DEPS chunk and declaring its absence is a
+# false GAP. These helpers decide the kind of stack once per project/branch.
+_UI_KIND_CACHE: dict[tuple[str, str], str] = {}
+_FRONTEND_EXTS = (".vue", ".svelte", ".jsx", ".tsx")
+# `.service.ts` is NOT here: React/Vue projects use it for API clients too.
+_DI_ONLY_NAMES = (".component.ts", ".controller.ts", ".module.ts",
+                  ".php", ".blade.php")
+
+
+def _ui_kind_from_paths(paths: list[str]) -> str:
+    """Classify indexed paths as `frontend`, `di` or `other` (never guesses)."""
+    low = [p.lower() for p in (paths or []) if p]
+    if not low:
+        return "unknown"
+    # Laravel/Symfony: PHP files, even when the repo also ships a compiled
+    # frontend bundle under public/.
+    if any(p.endswith((".php", ".blade.php")) for p in low):
+        return "di"
+    # Angular components/services and NestJS classes share the .ts suffix;
+    # their naming is what tells them apart from a plain TS library. Checked
+    # before frontend so a backend with a stray .tsx is not reclassified.
+    if any(p.endswith(_DI_ONLY_NAMES) for p in low):
+        return "di"
+    if any(p.endswith(_FRONTEND_EXTS) for p in low):
+        return "frontend"
+    return "other"
+
+
+async def _project_ui_kind(project: str, branch: str | None) -> str:
+    """`frontend` / `di` / `other` for this indexed project (cached, fails soft).
+
+    Counts by extension instead of sampling rows: on a 20k-chunk monorepo a
+    `limit(2000)` sample can miss every `.vue` file. A missing index only means
+    `unknown`, never a fabricated verdict.
+    """
+    key = (project, branch or "")
+    if key in _UI_KIND_CACHE:
+        return _UI_KIND_CACHE[key]
+    kind = "unknown"
+    try:
+        table = _get_table()
+        safe_project = project.replace("'", "''")
+        base = f"project = '{safe_project}'"
+        if branch:
+            base += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
+        for kind_name, clause in (
+            ("di", "path LIKE '%.php'"),
+            ("di", ("(path LIKE '%.component.ts' OR path LIKE '%.controller.ts' "
+                    "OR path LIKE '%.module.ts')")),
+            ("frontend", ("(path LIKE '%.vue' OR path LIKE '%.svelte' "
+                          "OR path LIKE '%.jsx' OR path LIKE '%.tsx')")),
+        ):
+            try:
+                if table.count_rows(f"{base} AND {clause}") > 0:
+                    kind = kind_name
+                    break
+            except Exception:  # noqa: BLE001,S112 - one probe failing does not decide
+                continue
+    except Exception:  # noqa: BLE001 - no table means unknown, not a verdict
+        kind = "unknown"
+    _UI_KIND_CACHE[key] = kind
+    return kind
+
+
+_RE_FALSE_INJECTION_GAP = re.compile(
+    r"INYECCI[ÓO]N NO CONFIRMADA(?:\s*[—–-]\s*falta chunk DEPS de)?\s*",
+    re.IGNORECASE)
+
+
+def _strip_false_injection_gaps(text: str) -> str:
+    """Rewrite a DI gap into the real frontend composition (P11).
+
+    Applied only on stacks without DI. It keeps the sentence around the
+    marker (the symbol it was talking about) and replaces the verdict.
+    """
+    if not text:
+        return text
+    return _RE_FALSE_INJECTION_GAP.sub(
+        "dependencia resuelta por props/context/hooks/store", text)
+
 
 def _analyze_cache_dataset_version(project: str) -> str:
     """Dataset version of the index, or the index stamp when it is not exposed.
@@ -11140,7 +15802,8 @@ def _analyze_cache_dataset_version(project: str) -> str:
 
 
 def _analyze_cache_key(feature_name: str, project: str,
-                       branch: str | None, dataset_version: str) -> str:
+                       branch: str | None, dataset_version: str,
+                       extra: str = "") -> str:
     """Same feature + same project + same branch + same index = same report."""
     base = "\x1f".join([
         re.sub(r"\s+", " ", feature_name or "").strip().lower(),
@@ -11149,6 +15812,7 @@ def _analyze_cache_key(feature_name: str, project: str,
         dataset_version,
         NOVUS_VER,
         str(_language_output()),
+        extra,
     ])
     return hashlib.sha256(base.encode()).hexdigest()[:32]
 
@@ -11189,7 +15853,10 @@ async def analyze_feature(feature_name: str,
         feature_name: the feature in natural language: a domain ("inventory",
             "payments"), a main class ("InventoryService") or a flow
             ("password reset flow").
-        projects: optional; omitted → current directory; 1 name → that project.
+        projects: optional; omitted → current directory; 1 name → that project;
+            2 names (max) → the first builds the report and a compact
+            `CROSS-PROJECT CALLS` section maps its HTTP calls to the second
+            project's gateway routes.
 
     Returns:
         A markdown report with one section per angle. Sections with NO_DATA are
@@ -11206,13 +15873,19 @@ async def analyze_feature(feature_name: str,
 
     _valid = [p for p in (projects or []) if p and p.strip()]
     _record_telemetry("analyze_feature", _valid[0] if _valid else os.path.basename(os.getcwd()))
-    if len(_valid) >= 2:
+    if len(_valid) > 2:
         return (
-            "⚠️ analyze_feature no soporta multi-proyecto (todavía).\n"
+            "⚠️ analyze_feature admite como máximo 2 proyectos "
+            "(por ejemplo `projects=[\"front\", \"gateway\"]`).\n"
             f"Recibiste projects={_valid} ({len(_valid)} proyectos).\n"
-            "Llamá la macro UNA vez por proyecto, o usá search_novus_knowledge "
-            "con projects=[...] para un MAPA arquitectónico cross-project."
+            "Para más de dos, usá search_novus_knowledge con projects=[...] "
+            "para el MAPA arquitectónico cross-project."
         )
+    # P12 — two projects mean frontend + gateway: the report is still built for
+    # the first one (byte-identical single) and a compact cross-call section is
+    # appended at the end from the indexed cross_call/ROUTES chunks.
+    _cross_projects = _valid[:2] if len(_valid) == 2 else []
+    _valid = _valid[:1]
 
     _project_hint = _valid[0] if _valid else os.path.basename(os.getcwd())
     _projects_arg = _valid if _valid else None
@@ -11226,7 +15899,8 @@ async def analyze_feature(feature_name: str,
     # a repeated call inside the same MCP process costs a dict lookup.
     _cache_version = _analyze_cache_dataset_version(_project_hint)
     _cache_key = _analyze_cache_key(
-        feature_name, _project_hint, _scope_branch, _cache_version)
+        feature_name, _project_hint, _scope_branch, _cache_version,
+        extra=",".join(_cross_projects))
     _cached = _analyze_cache_get(_cache_key)
     if _cached is not None:
         _mcp_log(
@@ -11242,6 +15916,19 @@ async def analyze_feature(feature_name: str,
             None, lambda: _get_table().search().where(_scope_where).select(['path', 'text']).limit(None).to_list())
         _feature_scope = resolve_feature_scope(feature_name, _scope_rows) or feature_name
 
+    # F8 — retrieval-only scope. Spanish domain words also query their English
+    # spellings; an English feature keeps its query as-is. `_feature_scope`
+    # itself is unchanged for notices, cache keys and emitted text.
+    _retrieval_scope = _feature_scope
+    _retrieval_terms = _retrieval_domain_terms(_feature_scope)
+    if _retrieval_terms:
+        _retrieval_scope = f"{_feature_scope} {' '.join(_retrieval_terms)}"
+
+    # P11 — the stack decides whether the dependency section is DI or UI
+    # composition. Cached per project/branch; unknown means "keep the old
+    # behaviour", never a fabricated answer.
+    _ui_kind = await _project_ui_kind(_project_hint, _scope_branch)
+
     # D5 — what Engram remembers about this feature biases the retrieval before
     # any subquery is launched. The hint is only an extra term in the query;
     # memory text never becomes part of the answer as if it were code.
@@ -11249,6 +15936,14 @@ async def analyze_feature(feature_name: str,
         _project_hint, feature_name, _scope_branch)
     if _seed_paths or _seed_titles:
         _mcp_log(f"ENGRAM_SEEDS files={len(_seed_paths)} terms={len(_seed_titles)}")
+
+    # P16 — business rules for the feature name its real files. Those paths
+    # seed the retrieval (like Engram) and down-rank chunks from other domains.
+    _rule_paths, _rule_symbols = await _business_rule_seeds(
+        _project_hint, feature_name, _scope_branch)
+    if _rule_paths or _rule_symbols:
+        _mcp_log(f"BUSINESS_SEEDS files={len(_rule_paths)} "
+                 f"symbols={len(_rule_symbols)}")
 
     # Language: if the query comes in a different language from the code and NONE of
     # its words is in the index, do not spend 7 subqueries on generic
@@ -11284,8 +15979,12 @@ async def analyze_feature(feature_name: str,
         # We do not use _run_single because we want the direct result without
         # the (project, result) wrap — we already know the project here.
         async def _one(intent_name: str, query_template: str):
-            q = _expand_with_seeds(intent_name, query_template.format(f=_feature_scope),
-                                   _seed_paths, _seed_titles)
+            if intent_name == "deps" and _ui_kind == "frontend":
+                query_template = _DEPS_QUERY_UI
+            q = _expand_with_seeds(intent_name, query_template.format(f=_retrieval_scope),
+                                   _seed_paths, _seed_titles,
+                                   rule_paths=_rule_paths,
+                                   rule_symbols=_rule_symbols)
             # D6 — one compact trace entry per subquery.
             trace: dict = {
                 "intent": intent_name,
@@ -11309,6 +16008,8 @@ async def analyze_feature(feature_name: str,
                         # generated selection must not erase project-wide rules.
                         suppress_conventions_fastpath=False,
                         trace=trace,
+                        ui_kind=_ui_kind,
+                        prefer_paths=_rule_paths or None,
                     ),
                     timeout=int(os.getenv("NOVUS_RAG_QUERY_TIMEOUT", "90")),
                 )
@@ -11376,10 +16077,28 @@ async def analyze_feature(feature_name: str,
                    f"\n{_CAB_RUTAS}",
                    f"\n{_CAB_SUPERFICIE}")
         _por_intent: dict[str, str] = {}
-        _conv_indexadas = await _has_conventions(
-            _project_hint, await _latest_branch(_project_hint))
+        # P28 — every subquery answer can name a table in prose or in a
+        # migration line. The tables section is allowed to use them when it has
+        # no DB_* rows of its own, instead of saying NO_DATA.
+        _table_sources = [(name, raw or "") for name, raw, _ in results]
+        # P54 — symbols the index really publishes in this answer's contracts,
+        # code and surface: the only plain lowercase names allowed as callers.
+        _known_symbols = _indexed_symbols_in_sources(_table_sources)
+        # P17 — the conventions verdict comes from the same subquery answer that
+        # is rendered below, not from a second count on a possibly different
+        # branch. If the fast path built the catalogue, it exists; if the
+        # subquery brought NO_DATA, the note is truthful.
+        _conv_raw = next((raw for name, raw, _ in results
+                          if name == "conventions"), "")
+        _conv_indexadas = _subquery_has_conventions(_conv_raw)
+        _headers = (_ANALYZE_FEATURE_HEADERS_UI
+                    if _ui_kind == "frontend" else _ANALYZE_FEATURE_HEADERS)
         for intent_name, raw, _trace in results:
             cleaned = _strip_subquery_envelope(raw or "")
+            # P11 — a React/Vue answer must not carry a DI verdict, even if the
+            # model wrote it from the old template.
+            if _ui_kind == "frontend":
+                cleaned = _strip_false_injection_gaps(cleaned)
             # V11.9.61 — it was `"NO_DATA" in cleaned[:200]`, and it dropped the ENTIRE
             # section if that string appeared anywhere in the first 200
             # chars. Haiku 5.5 declares gaps field by field ("Tablas
@@ -11407,6 +16126,72 @@ async def analyze_feature(feature_name: str,
                     (intent_name, "timeout 90s"
                      if "TIMEOUT" in cleaned[:20] else cleaned[:120]))
                 continue
+            if _cabeza.startswith("NO_DATA"):
+                # P21 — rows of this section's own type in the subquery answer
+                # (DB_SCHEMA in the literal block, ROUTES, code fences) make the
+                # NO_DATA false. Replace only that opening NoData; the literal
+                # blocks below stay and are extracted as usual.
+                cleaned = _replace_section_no_data(
+                    cleaned, intent_name, raw or cleaned,
+                    motivo="el summarizer devolvió NO_DATA")
+                _cabeza = re.sub(r"^[^A-Za-z]+", "", cleaned)[:40]
+                # P33 — the business fast path can return NO_DATA for a feature
+                # even when the project has indexed rules. Run the extractive
+                # fallback before omitting the section: rules with `path:line`,
+                # or the single honest line "sin reglas de negocio indexadas".
+                if intent_name == "business" and _cabeza.startswith("NO_DATA"):
+                    _business_fallback = await _business_section_fallback(
+                        _project_hint, _scope_branch, _feature_scope,
+                        motivo="el fast path de negocio no devolvió reglas")
+                    cleaned = (_business_fallback if not cleaned else
+                               _replace_opening_no_data(
+                                   cleaned, _business_fallback))
+                    _cabeza = re.sub(r"^[^A-Za-z]+", "", cleaned)[:40]
+                # P28/P34 — still NO_DATA for tables: reuse the DB_* rows,
+                # migrations and table names already present in the answer
+                # (matrix, business, snippets) with their `path:line`.
+                if intent_name == "tables" and _cabeza.startswith("NO_DATA"):
+                    cleaned = _tables_section_from_answer(
+                        cleaned, _table_sources,
+                        motivo="el summarizer devolvió NO_DATA")
+                    _cabeza = re.sub(r"^[^A-Za-z]+", "", cleaned)[:40]
+                # P34 — same for urls: ROUTES/endpoint rows already in the
+                # answer are the section, not a reason to say NO_DATA.
+                if intent_name == "urls" and _cabeza.startswith("NO_DATA"):
+                    cleaned = _urls_section_from_answer(
+                        cleaned, _table_sources,
+                        motivo="el summarizer devolvió NO_DATA")
+                    _cabeza = re.sub(r"^[^A-Za-z]+", "", cleaned)[:40]
+                    # P38 — an empty urls subquery does not mean there are no
+                    # routes: they are declared in the code chunks of this
+                    # same answer (`@Get`, `app.get`, `@app.route`).
+                    if _cabeza.startswith("NO_DATA"):
+                        cleaned = _routes_fallback_section(
+                            _table_sources,
+                            motivo="la subquery de urls no devolvió filas")
+                        _cabeza = re.sub(r"^[^A-Za-z]+", "", cleaned)[:40]
+            if not cleaned or _cabeza.startswith("NO_DATA"):
+                # P33/P34 — an empty or still-empty section can have its rows
+                # in the rest of the same answer. Never omit while they exist.
+                if intent_name == "business":
+                    cleaned = await _business_section_fallback(
+                        _project_hint, _scope_branch, _feature_scope,
+                        motivo="la subquery de negocio no devolvió texto")
+                elif intent_name == "tables":
+                    cleaned = _tables_section_from_answer(
+                        "", _table_sources,
+                        motivo="la subquery de tablas no devolvió texto")
+                elif intent_name == "urls":
+                    cleaned = _urls_section_from_answer(
+                        "", _table_sources,
+                        motivo="la subquery de urls no devolvió texto")
+                    if not cleaned or re.sub(
+                            r"^[^A-Za-z]+", "", cleaned)[:40].startswith(
+                                "NO_DATA"):
+                        cleaned = _routes_fallback_section(
+                            _table_sources,
+                            motivo="la subquery de urls no devolvió filas")
+                _cabeza = re.sub(r"^[^A-Za-z]+", "", cleaned)[:40]
             if not cleaned or _cabeza.startswith("NO_DATA"):
                 sections_skipped.append(intent_name)
                 continue
@@ -11461,7 +16246,9 @@ async def analyze_feature(feature_name: str,
                         if _extra:
                             _bloques_unicos[_marker] = _prev + "\n" + "\n".join(_extra)
                     cleaned = (cleaned[:_i] + cleaned[_j:]).rstrip()
-            header = _ANALYZE_FEATURE_HEADERS.get(intent_name, f"## {intent_name.upper()}")
+            _headers = (_ANALYZE_FEATURE_HEADERS_UI
+                        if _ui_kind == "frontend" else _ANALYZE_FEATURE_HEADERS)
+            header = _headers.get(intent_name, f"## {intent_name.upper()}")
             if intent_name == "conventions" and not _conv_indexadas:
                 # Without the Pillar 5 document this section has nothing
                 # authoritative to lean on, so the model DEDUCES it from the
@@ -11480,6 +16267,103 @@ async def analyze_feature(feature_name: str,
                     + cleaned)
             _por_intent[intent_name] = cleaned
             sections_rendered.append(f"{header}\n\n{cleaned}")
+        # P35/P39 — the dependencies section of a feature must list the callers
+        # of its edit-point symbols, resolved exactly by P27, and it must ALWAYS
+        # exist: with no callers it says `sin llamadores indexados para X`;
+        # with no edit-point symbols it says `sin símbolos de edición`. The old
+        # subquery only repeated the DI contract and could even emit
+        # `constructor` as a pseudo-caller.
+        _caller_symbols = _feature_caller_symbols(
+            feature_name,
+            (_por_intent.get("snippets", ""),
+             _por_intent.get("architecture", "")),
+            known_symbols=_known_symbols)
+        try:
+            _callers_text = await _feature_callers_section(
+                _project_hint, _scope_branch, _caller_symbols)
+        except Exception:  # noqa: BLE001 - an unreadable index is not a caller list
+            _callers_text = (
+                "\n".join(f"sin llamadores indexados para `{symbol}`."
+                          for symbol in _caller_symbols)
+                if _caller_symbols
+                else "sin símbolos de edición en esta feature; no hay "
+                     "llamadores que listar.")
+        if not _callers_text:
+            _callers_text = (
+                "\n".join(f"sin llamadores indexados para `{symbol}`."
+                          for symbol in _caller_symbols)
+                if _caller_symbols
+                else "sin símbolos de edición en esta feature; no hay "
+                     "llamadores que listar.")
+        _deps_header = _headers.get("deps", "## 🔗 DEPENDENCIES")
+        _replaced_deps = False
+        for _i, _section in enumerate(sections_rendered):
+            if _section.startswith(_deps_header):
+                # P39 — the callers block is ADDED to the deps section, never
+                # a replacement: the DI/props answer and the caller absence are
+                # two facts, and dropping the former was a regression.
+                sections_rendered[_i] = f"{_section.rstrip()}\n\n{_callers_text}"
+                _replaced_deps = True
+                break
+        if not _replaced_deps:
+            sections_rendered.append(
+                f"{_deps_header}\n\n{_callers_text}")
+            sections_skipped = [name for name in sections_skipped
+                                if name != "deps"]
+        _por_intent["deps"] = (
+            (_por_intent.get("deps", "") + "\n" + _callers_text).strip())
+        # P46 — edit-point paths decide whether ROUTES is mandatory. A
+        # controller/router edit point means the answer WILL show the routes,
+        # derived from code (P38) when the `urls` subquery brings none.
+        _edit_paths: list[str] = []
+        for _sec_name in ("architecture", "snippets", "urls"):
+            for _cand in _RE_PATH_IN_TEXT.findall(_por_intent.get(_sec_name, "")):
+                _cand = _cand.strip("`,.()|")
+                if _cand and _cand not in _edit_paths:
+                    _edit_paths.append(_cand)
+        # P49 — the controller can live in the same module as a service edit
+        # point, or appear only in a code chunk/surface block. Scan the whole
+        # answer, not just the rendered prose.
+        _all_feature_paths = _paths_in_feature_sources(
+            tuple(_por_intent.values()), _table_sources, _bloques_unicos)
+        _controller_paths = _module_controller_paths(
+            _edit_paths, _all_feature_paths)
+        # P42 — mandatory sections are those whose intent had hits in the
+        # trace, plus the routes of a controller edit point (P46). Computed
+        # here, before any budget pass, so the same heads govern every trim.
+        _mandatory_feature_heads: tuple[str, ...] = tuple(dict.fromkeys(
+            _headers.get("deps", "## 🔗 DEPENDENCIES") if _n == "deps"
+            else _CAB_RUTAS
+            for _n, _raw_r, _tr_m in results
+            if (_tr_m or {}).get("hits") and _n in ("deps", "urls")))
+        # P52 — the deps head carries the callers block and it is mandatory in
+        # EVERY feature, even when the deps subquery had zero hits (the
+        # callers are resolved by name, not by that subquery).
+        _mandatory_feature_heads = tuple(dict.fromkeys(
+            _mandatory_feature_heads
+            + (_headers.get("deps", "## 🔗 DEPENDENCIES"),)))
+        if _controller_paths:
+            _mandatory_feature_heads = tuple(dict.fromkeys(
+                _mandatory_feature_heads + (_CAB_RUTAS,)))
+        if (_controller_paths
+                and f"\n{_CAB_RUTAS}" not in _bloques_unicos):
+            _sources_rutas = list(_table_sources) + [
+                (_n, _por_intent.get(_n, ""))
+                for _n in ("architecture", "snippets", "urls")
+                if _por_intent.get(_n)]
+            _rutas_derivadas = _routes_literal_block(_sources_rutas)
+            if _rutas_derivadas:
+                _bloques_unicos[f"\n{_CAB_RUTAS}"] = _rutas_derivadas
+        # A feature must SAY what it knows about routes: the rows or an
+        # explicit note. Silence reads as "there are no routes", which is a
+        # different claim (measured: leaderboard feature emitted neither).
+        _rutas_txt = (_bloques_unicos.get(f"\n{_CAB_RUTAS}", "")
+                      + _por_intent.get("urls", ""))
+        if (not re.search(r"(?m)^\s*(GET|POST|PUT|PATCH|DELETE)\s+/", _rutas_txt)
+                and "sin rutas" not in _rutas_txt):
+            _bloques_unicos[f"\n{_CAB_RUTAS}"] = (
+                (_bloques_unicos.get(f"\n{_CAB_RUTAS}", "") + "\n"
+                 "_sin rutas indexadas para esta feature._").strip())
         if _bloques_unicos:
             # Literal blocks are filtered by the files and tables that
             # PROSE names. Without this they are most of the weight of the
@@ -11525,7 +16409,8 @@ async def analyze_feature(feature_name: str,
                                           ("superficie", _CAB_SUPERFICIE))
                         if _bloques_unicos.get(f"\n{_c}")]
             _suma_topes = sum(_TOPES_BLOQUE[_k][0] for _k in _vivos_b) or 1
-            _disp_b = _TOPE_ANALYZE - _prosa_len - _MIN_BODIES - 3_000
+            _disp_b = (_TOPE_ANALYZE - _prosa_len - _BODY_RESERVE_ANALYZE
+                       - _ANALYZE_EXTRA_RESERVE)
             _factor_b = max(0.0, min(1.0, _disp_b / _suma_topes))
             for _key, _cab in (("esquema", _CAB_ESQUEMA),
                                  ("rutas", _CAB_RUTAS),
@@ -11535,6 +16420,9 @@ async def analyze_feature(feature_name: str,
                     _tope_b, _pedir_b = _TOPES_BLOQUE[_key]
                     _tope_b = max(1_200, int(_tope_b * _factor_b))
                     _rec = _trim_block(_b, _tope_b, _pedir_b)
+                    if _key == "esquema":
+                        # P48 — even a capped schema block keeps one row.
+                        _rec = _keep_schema_row(_rec, _b)
                     if _key == "rutas" and _rec != _b:
                         # If the cap cut, the query's routes are fished back out:
                         # their absence reads as nonexistence.
@@ -11579,11 +16467,15 @@ async def analyze_feature(feature_name: str,
             # blocks, minus the reserve for CUERPOS LITERALES — they go
             # first in priority: these are matrix files, those are
             # the symbols of the query.
-            _resto_tope = (_TOPE_ANALYZE - _MIN_BODIES
+            # The matrix bodies are an appendix, not the feature's edit
+            # points: they may use only what the 50% reserve leaves over,
+            # never the reserve itself.
+            _resto_tope = (_TOPE_ANALYZE - _BODY_RESERVE_ANALYZE
+                           - _ANALYZE_EXTRA_RESERVE
                            - sum(len(_s) for _s in sections_rendered))
             _bodies_block = await _literal_bodies(
                 _project_hint, _missing,
-                presupuesto=max(1_500, min(6_000, _resto_tope)))
+                presupuesto=max(0, min(1_500, _resto_tope)))
             if _bodies_block:
                 sections_rendered.append(_bodies_block)
 
@@ -11601,9 +16493,11 @@ async def analyze_feature(feature_name: str,
         # V11.9.86 — `sections=8/7` was confusing: the 7 are the subqueries, and the
         # eighth is the merged literals block, which is not a subquery.
         # What actually answered is counted and blocks are counted apart.
-        _n_secciones = len(_por_intent)
-        _n_bloques = len(sections_rendered) - _n_secciones
+        # P42 — count the sections this answer actually carries, not the
+        # subqueries that answered before the budget.
         _text = "\n\n---\n\n".join(sections_rendered)
+        _n_secciones = _count_delivered_sections(_text, _headers, _por_intent)
+        _n_bloques = len(sections_rendered) - _n_secciones
 
         # The 📎 block already carried by the snippets subquery (single path) is
         # discarded: the macro rescues by name EVERY symbol the answer
@@ -11624,6 +16518,47 @@ async def analyze_feature(feature_name: str,
         _simb_huecos = list(dict.fromkeys(
             re.findall(r"\[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge\(\"body of (\w+)",
                        _text)))
+        # P51 — the feature's key bodies come from the symbols the feature
+        # names and from the edit-point files (controller/service/repository
+        # of the module). They are rescued BEFORE the rest, so an unrelated
+        # module body cannot take the 50% reserved cupo.
+        # P51 — symbols the feature/query itself names are the first priority.
+        _simb_query = [_w for _w in re.findall(r"[A-Za-z_]\w{3,}", feature_name)
+                       if (re.search(r"[a-z][A-Z]", _w) or "_" in _w)
+                       and _w.lower() not in _KW_GENERICAS][:6]
+        _simb_feature = _feature_caller_symbols(
+            feature_name,
+            tuple(_por_intent.get(_n, "")
+                  for _n in ("architecture", "snippets", "urls")),
+            limit=8, known_symbols=_known_symbols)
+        _edit_dirs = {p.rpartition("/")[0] for p in _edit_paths if "/" in p}
+        _focus_edit_paths = [
+            p for p in _all_feature_paths
+            if p in _edit_paths
+            or (p.rpartition("/")[0] in _edit_dirs
+                and _RE_EDIT_POINT_SYMBOL_FILE.search(p))]
+        _simb_edit = _declared_symbols_in_sources(
+            _table_sources, _focus_edit_paths, limit=12)
+        # P61 — a feature with no code identifier ("backfill de rationales
+        # degradados de MLB") gave the rescue nothing to ask for, even though
+        # the index had `backfillRationales`. The concept terms select the
+        # chunks and their declared symbols enter the key set, so their bodies
+        # are rescued like any named symbol.
+        _simb_concepto = (
+            await _symbols_by_concept(
+                _project_hint, _scope_branch, feature_name, limit=6)
+            if not _simb_query else [])
+        _simb_clave = list(dict.fromkeys(
+            _simb_feature + _simb_edit + _simb_query + _simb_concepto))
+        # P45 — symbols whose invented fence `_strip_model_code` already
+        # replaced with `_cuerpo no incluido — pedir con ...`. That marker
+        # does NOT mean "missing from the index": the subquery simply did not
+        # have the body in its context. They are rescued by name exactly like
+        # a `[CUERPO NO INDEXADO]` gap, so an indexed symbol never keeps the
+        # `Código no incluido` notice.
+        _simb_no_incluido = list(dict.fromkeys(
+            re.findall(r"_cuerpo no incluido — pedir con "
+                       r"search_novus_knowledge\(\"body of (\w+)", _text)))
         # Symbols with a drafted body: the declaration inside a fence.
         _simb_render = []
         for _m in _RE_DECL.finditer(_text):
@@ -11644,9 +16579,6 @@ async def analyze_feature(feature_name: str,
         # query". If the agent asks about something and the answer declares it
         # absent, that must be proved or disproved, not left to whether the
         # model managed to write it in backticks on that line.
-        _simb_query = [_w for _w in re.findall(r"[A-Za-z_]\w{3,}", feature_name)
-                       if (re.search(r"[a-z][A-Z]", _w) or "_" in _w)
-                       and _w.lower() not in _KW_GENERICAS][:6]
         _simb_negados = list(dict.fromkeys(_simb_negados + _simb_query))
         # ORDER IS BUDGET. `_rescue_bodies` spends a character cap
         # walking this list, and what does not fit drops out without
@@ -11680,8 +16612,8 @@ async def analyze_feature(feature_name: str,
                                               _m.group(1))
                          if _s.lower() not in _KW_GENERICAS]
         _todos_simb = list(dict.fromkeys(
-            _simb_huecos + _simb_render + _simb_apuntados
-            + _simb_titular + _simb_negados))[:20]
+            _simb_clave + _simb_huecos + _simb_no_incluido + _simb_render
+            + _simb_apuntados + _simb_titular + _simb_negados))[:24]
         # Path hint per symbol: the file the answer itself
         # wrote next to it (`@ src/server/notes.repo.ts`, `// path`). Without
         # it, a homonym like `emptyTrash` —which lives both in the server
@@ -11717,7 +16649,8 @@ async def analyze_feature(feature_name: str,
         # new in V11.9.73 and the cap was still sized for the
         # old ones, so the last to enter pushed the previous one out.
         _rescatados = (await _rescue_bodies(_project_hint, _todos_simb,
-                                            presupuesto=12000, hints=_hints,
+                                            presupuesto=_BODY_RESERVE_ANALYZE,
+                                            hints=_hints,
                                             query_text=feature_name)
                        if _todos_simb else {})
         # V11.9.96 — SECOND PASS ONLY FOR NEGATED ONES. The V11.9.93
@@ -11735,6 +16668,13 @@ async def analyze_feature(feature_name: str,
                 hints=_hints, query_text=feature_name))
 
         _usados: dict[str, dict] = {}
+        # P51 — the key symbols are delivered first; their bodies were rescued
+        # ahead of the rest and enter `_usados` even if no prose marker named
+        # them.
+        for _s in _simb_clave:
+            _r = _rescatados.get(_s)
+            if _r:
+                _usados.setdefault(_s, _r)
         # Negated ones that WERE in the index: their body is attached even
         # if prose does not point at them, because prose says they do not exist.
         _pruebas: dict[str, str] = {}
@@ -11826,9 +16766,38 @@ async def analyze_feature(feature_name: str,
                     f"[CUERPO NO RECUPERADO (reintento por nombre fallido) — "
                     f"Lanzar: search_novus_knowledge(\"body of {_s}")
 
+        # P45 — a `_cuerpo no incluido` marker whose body the index HAS is
+        # replaced by the same pointer as any other literal. The generic
+        # `_Código no incluido` line above it goes with it: keeping it would
+        # tell the agent the body is absent while the body is delivered.
+        for _s in _simb_no_incluido:
+            _r = _rescatados.get(_s)
+            if not _r or not _r.get("path"):
+                continue
+            _usados.setdefault(_s, _r)
+            _ptr = (f"[CUERPO LITERAL → {_r['path']}:{_r['line']}, "
+                    f"código en 📎 CUERPOS LITERALES]")
+            _rx_sin = re.compile(
+                r"(?:_Código no incluido: no procede del índice\._\n)?"
+                r"_cuerpo no incluido — pedir con search_novus_knowledge\("
+                r"\"body of " + re.escape(_s) + r"\"[^\n]*?\)_")
+            _text = _rx_sin.sub(_ptr, _text)
+
         for _s in _simb_apuntados:
             if _s in _rescatados and _s not in _usados:
                 _usados[_s] = _rescatados[_s]
+        # P20 — fences the model wrote for a symbol whose body the index has but
+        # the ordered rescue above did not bring (budget or a shape `_RE_DECL`
+        # does not parse). Rescue by name before the final model-code marking,
+        # bounded to 8 symbols and with no LLM call.
+        _text, _fences_rescatados = await _rescue_model_fences(
+            _text, _project_hint, _usados, "📎 CUERPOS LITERALES",
+            query_text=feature_name, hints=_hints)
+        for _s, _r in _fences_rescatados.items():
+            _rescatados.setdefault(_s, _r)
+            _usados.setdefault(_s, _r)
+            if _s not in _simb_render:
+                _simb_render.append(_s)
         _lit_render = {_s: _rescatados[_s] for _s in _simb_render if _s in _rescatados}
         if _lit_render:
             _antes = _text
@@ -11841,6 +16810,11 @@ async def analyze_feature(feature_name: str,
                 if f"{_r['path']}:{_r['line']}, código en" in _text:
                     _usados[_s] = _r
 
+        # P59 — a table or a column is not a code symbol: the literal
+        # block must not advertise `body of <tabla>` queries.
+        _tablas_resp = _table_column_names_in_text(_text)
+        _usados = {_k: _v for _k, _v in _usados.items()
+                   if not _is_table_or_column_symbol(_k, _tablas_resp)}
         if _usados:
             # V11.9.73 — reconcile sections BEFORE attaching literals.
             # Each subquery honestly reports ITS context ("setReminder no
@@ -11895,9 +16869,16 @@ async def analyze_feature(feature_name: str,
             # prose alone exceeds the cap (49 KB measured with a 40 KB cap)
             # there is no room for bodies and the notice arrived late. Here
             # prose and surface are trimmed, never a literal body.
+            # P42 — only the sections whose subquery actually had hits are
+            # mandatory. A deps/urls section with zero hits still has its
+            # honest line, but it does not spend the budget a real body needs.
             _text = _ajustar_analyze_a_tope(
-                _text, _TOPE_ANALYZE - _MIN_BODIES - 1_500, avisar=False)
-            _presupuesto_c = max(_MIN_BODIES, _TOPE_ANALYZE - len(_text))
+                _text,
+                _TOPE_ANALYZE - _BODY_RESERVE_ANALYZE - _ANALYZE_EXTRA_RESERVE,
+                avisar=False, mandatory_heads=_mandatory_feature_heads)
+            _presupuesto_c = max(
+                _BODY_RESERVE_ANALYZE,
+                _TOPE_ANALYZE - _ANALYZE_EXTRA_RESERVE - len(_text))
             # HOP RESERVE. Call neighbors go last in
             # priority, and with a tight budget they all dropped: measured,
             # `findById` —the body `_cuerpos_de_llamadas` brings
@@ -11919,7 +16900,9 @@ async def analyze_feature(feature_name: str,
                            if "cuerpo literal" in _p}
             for _s in _body_order(_usados, _simb_query,
                                         _simb_huecos, _simb_render,
-                                        _nombrados_prosa, _desmienten):
+                                        _nombrados_prosa, _desmienten,
+                                        feature_symbols=set(_simb_clave),
+                                        edit_paths=set(_focus_edit_paths)):
                 _r = _usados[_s]
                 # One neighbor spends from the whole budget; the others from what
                 # remains after the reserve.
@@ -11929,7 +16912,8 @@ async def analyze_feature(feature_name: str,
                              f"{', '.join(_r['otros'])})_" if _r.get("otros") else "")
                 _nota_salto = (" _(traído porque lo llama otro cuerpo de esta "
                                "respuesta)_" if _r.get("_por_llamada") else "")
-                _trozo = (f"`{_s}` @ `{_r['path']}:{_r['line']}`{_nota_hom}"
+                _trozo = (f"`{_body_label(_s, _r['text'])}` @ "
+                          f"`{_r['path']}:{_r['line']}`{_nota_hom}"
                           f"{_nota_salto}\n```\n{_r['text']}\n```")
                 # The first always enters: an empty literals block for
                 # budget reasons is worse than one that goes over by a body.
@@ -11937,7 +16921,12 @@ async def analyze_feature(feature_name: str,
                 # the denial stands alone, which is worse than going over the cap.
                 if (_trozos and _gastado_c + len(_trozo) > _tope_aqui
                         and _s.split(" (")[0] not in _desmienten):
-                    _omitidos.append((_s.split(" (")[0], _r.get("path", ""),
+                    # P47 — the omitted entry and its body query carry the
+                    # symbol the body declares (same rule as the delivered
+                    # header).
+                    _omitidos.append((_body_label(_s.split(" (")[0],
+                                                  _r.get("text") or ""),
+                                      _r.get("path", ""),
                                       str(_r.get("line", ""))))
                     continue
                 _gastado_c += len(_trozo)
@@ -11969,6 +16958,26 @@ async def analyze_feature(feature_name: str,
                        "muestra `[CUERPO LITERAL → path:line]`, el código es el de "
                        "aquí: lo escribe el índice, no el LLM._\n\n"
                        + "\n\n".join(_trozos) + _cola)
+        # P55 — the answer NAMES its symbols (surface, contracts, edit points).
+        # If the ordered rescue did not bring a top body —budget, or a shape
+        # `_RE_DECL` does not parse— retry by name HERE, before the final
+        # assembly. Without it the 📎 block was all omissions while the index
+        # had the body: a manifest is not a literal. Bodies found now enter
+        # `_usados` (and `_rescatados`) so both the first and the final
+        # `_ensure_feature_literal_block` can render them whole.
+        if _project_hint:
+            _nombrados_resp = _feature_answer_symbols(
+                _text, _simb_clave, known=_known_symbols, limit=6)
+            _faltan_cuerpo = [_s for _s in _nombrados_resp
+                              if _s not in _usados]
+            if _faltan_cuerpo:
+                _por_nombre = await _rescue_bodies(
+                    _project_hint, _faltan_cuerpo, presupuesto=4000,
+                    hints=_hints, query_text=feature_name)
+                for _s_n, _r_n in _por_nombre.items():
+                    if _r_n.get("text") and _r_n.get("path"):
+                        _usados.setdefault(_s_n, _r_n)
+                        _rescatados.setdefault(_s_n, _r_n)
         # OUTSIDE the `if _usados`: an invented pointer can also appear
         # when no literal was attached, and then there is NOTHING to
         # back it. That is exactly the case where it deceives most.
@@ -11985,6 +16994,35 @@ async def analyze_feature(feature_name: str,
                 _apuntados_vivos[:8])
             _fantasmas = {_s for _s in _apuntados_vivos[:8] if _s not in _estan}
         _text = _validar_punteros(_text, _usados, _fantasmas)
+        # P3 — after the edit points are known, name the tests that the
+        # project's own convention associates with each path. Only indexed
+        # test chunks; a path without one is stated once, never guessed.
+        _tests_focus: list[str] = []
+        for _sec_name in ("architecture", "snippets", "urls"):
+            for _candidate in _RE_PATH_IN_TEXT.findall(_por_intent.get(_sec_name, "")):
+                _candidate = _candidate.strip("`,.()|")
+                if (_candidate and _candidate not in _tests_focus
+                        and _candidate != "graph.json"):
+                    _tests_focus.append(_candidate)
+        # F8 — the edit points from architecture/snippets/urls decide which
+        # files the cross builder sees: rank translated domain paths first so
+        # `retiros` selects `withdrawals` files instead of the first domain in
+        # the sections. Paths are only reordered, never rewritten.
+        # P30 — when the feature is not about backtests/research, their edit
+        # points are not associated with its tests either.
+        if not _feature_mentions_noise_domain(feature_name):
+            _tests_focus = [p for p in _tests_focus
+                            if not _is_noise_domain_path(p)]
+        _tests_focus = _rank_edit_paths_by_domain(
+            _tests_focus, feature_name, limit=12)
+        if _tests_focus:
+            _tests_block = await _tests_to_update(
+                _project_hint,
+                _scope_branch or await _latest_branch(_project_hint),
+                _tests_focus,
+                feature=feature_name)
+            if _tests_block:
+                _text = _text.rstrip() + "\n\n---\n\n" + _tests_block
         # The last step, when everything that goes in is decided: no
         # promise of "you already have it" without its body behind.
         _text = _clean_promises(_text)
@@ -11994,8 +17032,44 @@ async def analyze_feature(feature_name: str,
         # bodies (or omitted and listed with their query). The notice
         # goes on the FIRST line and counts inside the cap; a body is never
         # split in half.
-        _text = _ajustar_analyze_a_tope(_text, _TOPE_ANALYZE)
+        _text = _ajustar_analyze_a_tope(
+            _text, _TOPE_ANALYZE,
+            mandatory_heads=_mandatory_feature_heads)
+        # P1/P2/P10 — one truth per body, after the budget has decided what
+        # actually fits. The manifest is rebuilt from that state, so every
+        # body is either emitted literally or declared with path:line + query.
+        _text = _finalize_body_states(_text, _usados)
+        if len(_text) > _TOPE_ANALYZE:
+            _text = _ajustar_analyze_a_tope(
+                _text, _TOPE_ANALYZE,
+                mandatory_heads=_mandatory_feature_heads)
+            _text = _finalize_body_states(_text, _usados)
+        # P52/P53 — the final budget can still drop the callers block or the
+        # whole 📎 block. Both are mandatory, so they are reinstated here (room
+        # comes from optional prose) and each one states its absence honestly
+        # when the index has nothing.
+        _text = _ensure_feature_callers(
+            _text, _callers_text, _TOPE_ANALYZE,
+            mandatory_heads=_mandatory_feature_heads)
+        _ord_cuerpos = (_body_order(
+            _usados, _simb_query, _simb_huecos, _simb_render,
+            set(re.findall(r"`([A-Za-z_]\w{2,})`", _text)), set(),
+            feature_symbols=set(_simb_clave),
+            edit_paths=set(_focus_edit_paths)) if _usados else [])
+        _text = _ensure_feature_literal_block(
+            _text, _usados, _TOPE_ANALYZE,
+            mandatory_heads=_mandatory_feature_heads,
+            ordered=_ord_cuerpos,
+            fallback_entries=_feature_location_entries(
+                _text, _simb_clave, _hints))
+        if len(_text) > _TOPE_ANALYZE:
+            _text = _ajustar_analyze_a_tope(
+                _text, _TOPE_ANALYZE,
+                mandatory_heads=_mandatory_feature_heads)
         sections_rendered = [_text]
+        # The header announces the bodies the answer really emits, never the
+        # blocks an earlier stage hoped to emit.
+        _n_bloques = _literal_body_count(_text)
 
         _dt = time.perf_counter() - _t0
         _mcp_log(
@@ -12111,11 +17185,17 @@ async def analyze_feature(feature_name: str,
 
         _mem_af = (await _memoria_de_tarea([_project_hint], feature_name)
                    if _i18n._PROFUNDIDAD.get() <= 1 else "")
+        # P12 — frontend + gateway: one compact section from the indexed
+        # cross-call chunks. Absent in every single-project call.
+        _cross_block = ""
+        if _cross_projects:
+            _cross_block = await _analyze_cross_project_calls(
+                _cross_projects, feature_name, _tests_focus)
         _respuesta_final = (
             f"🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}"
             f"{_cab_idx} | "
             f"feature='{feature_name}' | sections={_n_secciones}/{len(results)}"
-            f"{f' (+{_n_bloques} bloque literal)' if _n_bloques else ''} | "
+            f"{_LITERAL_COUNT_PLACEHOLDER} | "
             f"dt={_dt:.1f}s]{_notice}\n"
             f"⚙️ {len(_ANALYZE_FEATURE_SUBQUERIES)} subqueries en paralelo (business + conventions + architecture + deps + snippets + tables + urls).{skipped_note}\n"
             # Engram's memory only when called directly: inside analyze_implementation_task the
@@ -12123,14 +17203,76 @@ async def analyze_feature(feature_name: str,
             + (f"\n{_mem_af}" if _mem_af else "")
             + "\n---\n\n"
             + "\n\n---\n\n".join(sections_rendered)
+            + (f"\n\n---\n\n{_cross_block}" if _cross_block else "")
             + _traza
         )
         # The header, freshness notice and memory also count: the
         # cap is for the RESPONSE, not only the sections. Besides, the
         # tool wrapper adds TOOL_DIRECTIVE afterwards; its space is reserved here
         # so the text delivered to the client really fits.
+        _final_cap = _TOPE_ANALYZE - _utf8_len(TOOL_DIRECTIVE)
+        # P58 — the guard below must see the text as the client receives it,
+        # after the BYTE cap (accents and emojis made a 39.5 KB char answer
+        # cross 40 KB on the wire). This is the same cap the wrapper applies.
         _final = _ajustar_analyze_a_tope(
-            _respuesta_final, _TOPE_ANALYZE - len(TOOL_DIRECTIVE))
+            _respuesta_final, _final_cap,
+            mandatory_heads=_mandatory_feature_heads)
+        # The budget can still drop a whole body here; the state table is
+        # applied again so no section contradicts what was finally delivered,
+        # and the header count is substituted from the delivered text itself.
+        _final = _finalize_body_states(_final, _usados)
+        _final = _cap_tool_response(_final, _final_cap)
+        _final = _finalize_body_states(_final, _usados)
+        # Leave a small byte margin for the guard's own insertions: it trims
+        # prose/tables, never the body, so the body is what always fits.
+        _guard_cap = max(1, _final_cap - 400)
+        # P52/P53 — same mandatory guarantee on the response that includes the
+        # header, freshness notice and trace, which also spend the cap.
+        _final = _ensure_feature_callers(
+            _final, _callers_text, _guard_cap,
+            mandatory_heads=_mandatory_feature_heads)
+        _final = _ensure_feature_literal_block(
+            _final, _usados, _guard_cap,
+            mandatory_heads=_mandatory_feature_heads,
+            ordered=_ord_cuerpos,
+            fallback_entries=_feature_location_entries(
+                _final, _simb_clave, _hints))
+        # P57 — the routes note is emitted by the final assembly itself, so
+        # no earlier branch (with or without a routes section) can omit it.
+        _final = _ensure_feature_routes_note(
+            _final, _guard_cap,
+            mandatory_heads=_mandatory_feature_heads)
+        # P58 — a final byte pass after the guard: if it still crossed the
+        # limit (or a later caller trimmed it), the literal block is rebuilt
+        # again on the ALREADY capped text instead of being lost with the tail.
+        if _utf8_len(_final) > _final_cap:
+            _final = _cap_tool_response(_final, _final_cap)
+            _final = _finalize_body_states(_final, _usados)
+            _final = _ensure_feature_literal_block(
+                _final, _usados, _guard_cap,
+                mandatory_heads=_mandatory_feature_heads,
+                ordered=_ord_cuerpos,
+                fallback_entries=_feature_location_entries(
+                    _final, _simb_clave, _hints))
+            _final = _ensure_feature_routes_note(
+                _final, _guard_cap,
+                mandatory_heads=_mandatory_feature_heads)
+        _final = _final.replace(
+            _LITERAL_COUNT_PLACEHOLDER,
+            _format_literal_count(_literal_body_count(_final),
+                                  len(_omitted_manifest_entries(_final))), 1)
+        # P42 — the header says what the budget delivered, not what it intended:
+        # a dropped section cannot keep `sections=7/7`.
+        _n_entregadas = _count_delivered_sections(_final, _headers, _por_intent)
+        _final = re.sub(r"(sections=)\d+(/\d+)",
+                        rf"\g<1>{_n_entregadas}\g<2>", _final, count=1)
+        if _ui_kind == "frontend":
+            _final = _strip_false_injection_gaps(_final)
+        # P29 — assertion-style guard: no literal fence ends open and no
+        # `… N más` line lives inside a body. Off in normal runs (a diagnosis
+        # should not take down the tool), on for regression tests.
+        if os.getenv("NOVUS_RAG_ASSERT_LITERALS") == "1":
+            _assert_literal_fences_intact(_final)
         # A degraded report (subqueries that never answered) is not cached:
         # the next call must be able to rebuild it.
         if not sections_fallidas:

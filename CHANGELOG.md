@@ -236,6 +236,21 @@ All notable changes to this project are documented here. The format follows
   usage recorder, so the report showed `hits=0 finish=-` and could not be told apart from "nothing
   found". They now carry `finish=fast_path`/`cache` and the hit count derived from the answer.
 
+## [11.9.205] — 2026-12-03
+
+- Deterministic evaluation suite (`bench/eval_rag.py`): 12 objective probes per project, no LLM
+  judge, baseline JSON. It refuses to score an index that is not COMPLETE, so READY rows cannot
+  produce false results.
+- Answer assembly overhaul from the 30-probe evaluation: one truth per body, byte cap that reserves
+  the directive, section-level truth (no `NO_DATA` when rows exist), mandatory callers/routes,
+  at least one whole literal body, real code symbols (never table names), migration lines, bodies by
+  concept when the feature names no symbol, and no model-generated code ever delivered.
+- Indexing: `sync --force` now really re-chunks (it cleared a JSON that stopped being the source of
+  truth), READY/COMPLETE milestones with visible semantic coverage, `backtest/**` excluded by
+  default, deterministic community chunks, graph off the critical path.
+- Preflight exclusions: `sync` recommends noise directories BEFORE indexing and
+  `novus-rag config --exclude <path>` applies them idempotently (never automatic).
+
 ## [1.0.0] — Planned
 
 First public release.

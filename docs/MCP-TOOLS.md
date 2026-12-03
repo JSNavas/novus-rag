@@ -2,8 +2,8 @@
 
 # 🧠 MCP tools
 
-The server's twelve tools (`analyze_implementation_task`, `analyze_feature`, `review_change`,
-`search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`,
+The server's thirteen tools (`analyze_implementation_task`, `analyze_feature`, `review_change`,
+`verify_task`, `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`,
 `register_plan`, `update_subtask`, `plan_status`; the last three in [ORCHESTRATION.md](ORCHESTRATION.md)), their answer
 modes, the intent catalog and the tests that protect them.
 
@@ -185,6 +185,19 @@ failed review blocks the subtask in the memory.
 
 The same patterns appear as **"✍️ How to name what you create"** in `analyze_implementation_task`
 and in the conventions of `analyze_feature`, so the agent names things right before writing them.
+
+## `verify_task(ticket, checks=None, project=None)` — the done gate
+
+Defines and runs the task's executable probe. Define it when the task OPENS with
+`checks=[{kind, run, expect}]` (command/query + expected marker); the first run must FAIL. Later
+calls rerun the same probe and return PASS / FAIL / BLOCKED. Kinds: `command` (exit 0 + marker),
+`index` (RAG query answer), `answer` (feature answer with no model code or critical error),
+`approval` (a human only — never a fake PASS). For frontend, verify behaviour (test, loader,
+action, state), not pixels. After `MAX_INTENTOS` failures the ticket is `blocked` and returns to
+the planner. `review_change(paths, ticket)` runs the probe with the static review, and
+`update_subtask(status="done")` requires a passing probe or an explicit `reason` waiver.
+Passing tests are not enough: the original symptom must be gone. There is no `novus-rag verify`
+CLI command — use `novus-rag task` for the guide and this tool for the probe.
 
 ## `remember(...)` and `project_memory(...)` — the project memory
 

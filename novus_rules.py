@@ -149,6 +149,18 @@ movió sin reindexar. Mientras responda, es la fuente de verdad —ni editar sin
 commitear ni trabajar en otra rama lo desfasan (el badge te dice cuál es el
 caso).
 
+## 7. Definición de hecho: pasa la sonda
+Una tarea está terminada solo cuando su sonda pasa: `verify_task(ticket)` devuelve PASS.
+La sonda se define al ABRIR la tarea: query/command + marcador esperado, guardados con
+`verify_task(ticket, checks=[...])`; la primera ejecución debe FALLAR (línea base).
+`review_change(paths, ticket)` corre la revisión estática Y la sonda; si falla, arregla y
+repite LA MISMA sonda. `update_subtask(status="done")` se rechaza sin sonda que pase
+(salvo un `reason` explícito: no había nada que cambiar).
+Tipos: `command`, `index`, `answer`, `approval` (humana: nunca un PASS falso). En frontend
+verifica comportamiento (test/loader/action/state), no píxeles. Al superar `MAX_INTENTOS`
+la tarea queda `blocked` y vuelve al planificador. No basta con que pasen los tests:
+tiene que desaparecer el síntoma original.
+
 Esto es el núcleo. El contrato completo está en `novus_rag_contract()`.
 """
 

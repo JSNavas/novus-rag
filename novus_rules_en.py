@@ -96,6 +96,18 @@ the missing query. You do not decide freshness: the index describes the committe
 RAG refuses to answer if that branch moved without re-indexing. While it answers, it is the source
 of truth (the badge tells you which case you are in).
 
+## 7. Definition of Done: the probe passes
+A task is done only when its probe passes: `verify_task(ticket)` returns PASS.
+Define the probe when the task OPENS: query/command + expected marker, stored with
+`verify_task(ticket, checks=[...])`; the first run must FAIL (baseline).
+`review_change(paths, ticket)` runs the static review AND the probe; if it fails, fix and rerun
+the SAME probe. `update_subtask(status="done")` is refused without a passing probe (or an
+explicit `reason` waiver: nothing had to change).
+Probe kinds: `command`, `index`, `answer`, `approval` (human; never a fake PASS). For frontend,
+verify behaviour (test/loader/action/state), not pixels. When `MAX_INTENTOS` is exceeded the task
+goes `blocked` and returns to the planner. Tests passing is not enough: the original symptom
+must be gone.
+
 This is the core. The full contract is in `novus_rag_contract()`.
 """
 

@@ -13,8 +13,8 @@ project directory, on the branch you want to index.
 | `novus-rag sync [project]` | Full index. Default is progressive: the structural index is queryable in about a minute (READY) and the embeddings plus LLM phases continue in the background until COMPLETE. `--wait` waits for them; `--force` reindexes from zero; `--no-hints` silences the exclusion recommendations. |
 | `novus-rag update` | Incremental: only the files that changed (needs an initial sync). Also writes the hooks into the repo, so an agent with another HOME is reviewed and re-indexes. |
 | `novus-rag ask "<question>" [-p a,b]` | Free questions about the project answered with the index + the LLM, in the language of the question ("what is this project about", "how does X work"): it cites the file paths it used and says when the context is not enough. |
-| `novus-rag task "<task>" -p a,b` | The same query an agent makes over MCP (`analyze_implementation_task`), from the terminal: where to change the code for a task and what else can break. |
-| `novus-rag review [files] [--staged]` | The check the pre-commit runs: the project's compiler/linter and its own naming pattern, only on changed lines. Exit 1 blocks (unless `[review] mode = "warn"`). |
+| `novus-rag task "<task>" -p a,b` | The same query an agent makes over MCP (`analyze_implementation_task`), from the terminal: where to change the code for a task and what else can break. The executable done-probe is MCP-only: `verify_task(ticket)` (there is no `novus-rag verify` command). |
+| `novus-rag review [files] [--staged]` | The check the pre-commit runs: the project's compiler/linter and its own naming pattern, only on changed lines. Exit 1 blocks (unless `[review] mode = "warn"`). The MCP `review_change(paths, ticket=...)` also runs the task probe; the CLI has no `--ticket`. |
 | `novus-rag memory [show [query]]` | The project memory (Engram): tasks by state, decisions, your conventions, relations. Also `memory add <task|decision|convention|relation> <title> [--status --until --why --rule --detail --files]`, `memory done task <title>`, `memory forget <kind> <title>`. A contradicting rule or a near-duplicate title is refused; `--replace` keeps the new one. |
 | `novus-rag hooks install|status|uninstall|repo` | The global git hooks (pre-commit review, post-merge re-index and task closing); `repo` writes them into this repo too. |
 | `novus-rag review-checks` | Every review check, on or off for this project, and your own rules. |
@@ -30,6 +30,13 @@ project directory, on the branch you want to index.
 | `novus-rag init` | **Interactive wizard**: language, LLM provider, keys (hidden; stored in `~/.novus-rag/.env`, mode 600), embeddings and workspace. Without an interactive terminal (or with `--defaults`) it writes the commented template. |
 | `novus-rag config [show]` / `get s.key` / `set s.key value` / `--exclude <path>` / `--remove <path>` | Read or change a single value, e.g. `novus-rag config set output.language es`; the exclude flags write `[index] exclude` in the project's `.novus-rag.toml`. |
 | `novus-rag list` | Projects, branches, chunks and dates in the active database. |
+
+## MCP tools for verification
+
+| MCP tool | What it does |
+|---|---|
+| `verify_task(ticket, checks=None)` | The executable done-probe. Define it when the task opens with `checks=[{kind, run, expect}]` (the first run must fail); later calls return PASS/FAIL/BLOCKED. No `novus-rag verify` CLI command exists. |
+| `review_change(paths, ticket=...)` | Static review plus the task's probe: if it fails, fix and rerun the same probe. The CLI `review` has no `--ticket`. |
 
 ## Maintenance
 

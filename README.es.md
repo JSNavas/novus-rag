@@ -32,6 +32,12 @@ El agente edita solo las rutas confirmadas. Después, `review_change` ejecuta el
 del proyecto y comprueba el patrón de nombres, seguridad y operación; además lista otros llamadores
 y los tests que no se tocaron.
 
+**Hecho significa que pasa la sonda.** Al abrir una tarea, el agente define una sonda ejecutable (un
+comando o consulta más un marcador esperado) con `verify_task(ticket, checks=[...])`; su primera
+ejecución debe fallar. Tras editar, `review_change(paths, ticket)` corre la revisión estática y la
+misma sonda, y `verify_task(ticket)` debe devolver PASS antes de `update_subtask(status="done")` —
+los tests en verde no bastan.
+
 ## Inicio rápido
 
 **PyPI, sin clonar — ejecuta solo la línea de tu cliente:**

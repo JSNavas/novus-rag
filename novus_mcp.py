@@ -20,6 +20,7 @@ from openai import AsyncOpenAI
 
 import i18n as _i18n
 import novus_config
+import novus_probes as _probes
 from body_parts import aviso_partes_faltantes, parte_de, unir_partes
 
 # NOTE: internal code names, comments and log messages are in English, but the
@@ -136,6 +137,21 @@ def _record_telemetry(tool: str, project=None) -> None:
     try:
         if _telemetry is not None:
             _telemetry.record(tool, project=project, kind="mcp_tool")
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
+def _record_probe_telemetry(name: str, project, ticket: str, passed: bool | None = None) -> None:
+    """P68 — probe_run/probe_block counters with the ticket and outcome as detail.
+
+    Best effort on purpose: telemetry never fails a gate.
+    """
+    try:
+        if _telemetry is None:
+            return
+        outcome = "" if passed is None else (": passed" if passed else ": blocked")
+        _telemetry.record(name, project=project, kind="mcp_tool",
+                          detail=f"{ticket}{outcome}")
     except Exception:  # noqa: BLE001, S110
         pass
 
@@ -15789,9 +15805,15 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
     """Updates one subtask of a plan: status (pending | in_progress | done | blocked | cancelled),
     the thread that runs it, the model that answered and the commit. The planner sets in_progress,
     thread and model when it launches a sub-agent; the executor sets done with its commit, or with
-    `reason` when nothing had to change (it already existed)."""
+    `reason` when nothing had to change (it already existed). `done` requires the ticket's probe to
+    pass; without a probe, `reason` is the explicit waiver."""
     import orchestrator as _orq
     proj = project or os.path.basename(os.getcwd())
+    if status == "done":
+        blocked = _probe_done_gate(proj, ticket, reason)
+        if blocked:
+            _record_probe_telemetry("probe_block", proj, ticket, False)
+            return blocked
     try:
         await asyncio.get_running_loop().run_in_executor(
             None, lambda: _orq.actualizar(proj, ticket, status=status, thread=thread or "",
@@ -15861,6 +15883,216 @@ def _name_block(project: str) -> str:
     return ("\n\n### ✍️ Cómo nombrar lo que crees (patrón medido en su propio código)\n"
             + "\n".join(line_values)
             + "\n- Cada método nuevo sigue este patrón; `review_change` lo comprueba y señala el que no.\n")
+
+
+# ── P11 — task probes ──────────────────────────────────────────────────────
+def _probe_index_version(project: str, branch: str | None = None) -> str:
+    """Fingerprint of the index a probe was baselined against.
+
+    `project + branch + newest indexed_at`, with the project stamp as fallback
+    when the branch has no rows yet. A reindex moves it, so an old probe is
+    declared stale instead of judging the new index with old expectations.
+    """
+    branch = branch if branch is not None else _get_current_branch()
+    stamp = ""
+    try:
+        table = _get_table()
+        safe = project.replace("'", "''")
+        where = f"project = '{safe}'"
+        if branch:
+            where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
+        rows = (table.search().select(["indexed_at"]).where(where)
+                .limit(0).to_arrow().to_pylist())
+        stamp = max((str(r.get("indexed_at") or "") for r in rows), default="")
+    except Exception:  # noqa: BLE001 - no index means no stamp, never a crash
+        stamp = ""
+    if not stamp:
+        try:
+            stamp = f"stamp:{_index_stamp([project])}"
+        except Exception:  # noqa: BLE001 - the fallback is best effort
+            stamp = ""
+    return f"{project}:{branch or ''}:{stamp}"
+
+
+def _probe_is_stale(probe: dict, project: str) -> tuple[bool, str]:
+    """Whether the index moved since the probe was baselined, plus its current version."""
+    saved = str(probe.get("index_version") or "")
+    current = _probe_index_version(project)
+    return (bool(saved) and saved != current), current
+
+
+def _probe_check_runner(project: str, loop):
+    """Sync runner used by `novus_probes.run_probe` inside a worker thread.
+
+    `index` checks call `search_novus_knowledge`; `answer` checks call
+    `analyze_feature`. The coroutines run on the caller's loop through
+    `run_coroutine_threadsafe`, so no new event loop is created.
+    """
+    def runner(check: dict) -> str:
+        kind = check.get("kind")
+        timeout = int(check.get("timeout") or 300)
+        if kind == "index":
+            coro = search_novus_knowledge(check.get("run") or "",
+                                          type_filter=check.get("type_filter") or "auto")
+        elif kind == "answer":
+            coro = analyze_feature(check.get("run") or "", projects=[project])
+        else:
+            return ""
+        return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=timeout)
+    return runner
+
+
+async def _run_probe_bridge(project: str, probe: dict) -> dict:
+    """Run a probe without blocking the event loop while the shell commands run."""
+    loop = asyncio.get_running_loop()
+    runner = _probe_check_runner(project, loop)
+    return await loop.run_in_executor(
+        None, lambda: _probes.run_probe(project, probe, runner))
+
+
+def _probe_evidence_lines(evidence: list[dict]) -> list[str]:
+    return [f"- {'✅' if e.get('ok') else '❌'} `{e.get('kind', '')}`: {e.get('reason', '')}"
+            for e in evidence or []]
+
+
+def _probe_mark_blocked(project: str, ticket: str, why: str) -> None:
+    """Send the subtask back to the planner when the plan knows this ticket."""
+    try:
+        import orchestrator as _orq
+        _orq.actualizar(project, ticket, status="blocked", why=why)
+    except Exception:  # noqa: BLE001,S110 - a probe outside a plan has no subtask to update
+        pass
+
+
+def _probe_outcome(result: dict | None) -> str:
+    """Short label of the last probe run, for gates that only need to explain it."""
+    if not result:
+        return "nunca ejecutada"
+    outcome = "PASS" if result.get("passed") else ("BLOCKED" if result.get("blocked") else "FAIL")
+    at = str(result.get("at") or "").strip()
+    return f"{outcome} {at}".strip()
+
+
+def _probe_done_gate(project: str, ticket: str, reason: str | None) -> str:
+    """P66 — the text that blocks `status="done"`, or '' when the probe allows it.
+
+    A ticket is done only with a passing probe. Without a probe the caller may
+    waive it with `reason` (e.g. "no verifiable").
+    """
+    probe = _probes.load_probe(project, ticket)
+    if probe is None:
+        if reason and str(reason).strip():
+            return ""
+        return ("⛔ BLOCKED — no se marcó `" + ticket + "` como done — sin sonda: define una con "
+                "verify_task(ticket, checks=...) o pasa reason.")
+    stale, current = _probe_is_stale(probe, project)
+    result = probe.get("last_result") or {}
+    if result.get("passed") is True and not stale:
+        return ""
+    evidence = list(result.get("evidence") or [])
+    if stale:
+        evidence.insert(0, {"kind": "index", "ok": False,
+                            "reason": f"index changed: {probe.get('index_version')} -> {current}"})
+    if not evidence:
+        evidence = [{"kind": "probe", "ok": False, "reason": "the probe never ran"}]
+    return ("⛔ BLOCKED — no se marcó `" + ticket + "` como done: la sonda no pasa "
+            f"(última: {_probe_outcome(result)}).\n\n"
+            + "\n".join(_probe_evidence_lines(evidence))
+            + f"\n\nSiguiente: `verify_task(\"{ticket}\", project=\"{project}\")`.")
+
+
+@mcp.tool()
+@_with_directive
+@_i18n.in_language
+@_doc_language
+async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
+                      project: str | None = None) -> str:
+    """Verifies a ticket against its executable PROBE before anyone calls it done.
+
+    A probe is a baseline of checks stored per project/ticket. Each check has a
+    `kind` and its own `run`/`expect`:
+      - `command`: a shell command must exit 0 and, when `expect` is given, print it.
+      - `index`: a RAG query whose answer must contain `expect` (text or `path:line`).
+      - `answer`: an `analyze_feature` answer with no `CÓDIGO DEL MODELO`, no
+        `Error Crítico`, at most 40,000 bytes and containing `expect`.
+      - `approval`: always fails until a human approves; it never passes by itself.
+
+    First call with `checks` stores the baseline and says the first run must
+    FAIL (a probe is not evidence by itself). Later calls run it and record the
+    result. After `orchestrator.MAX_INTENTOS` failed runs the ticket is BLOCKED
+    and must return to the planner. A reindex marks the probe stale.
+    """
+    import novus_probes as _p
+
+    proj = project or os.path.basename(os.getcwd())
+    _record_telemetry("verify_task", proj)
+    title = str(checks.get("title") or "") if isinstance(checks, dict) else ""
+    probe = _p.load_probe(proj, ticket)
+
+    if probe is None or (checks and _probe_is_stale(probe, proj)[0]):
+        if not checks:
+            if probe is None:
+                return (f"⚠️ El ticket `{ticket}` no tiene sonda. Define una con "
+                        f"`verify_task(\"{ticket}\", checks=[{{kind, run, expect}}])`; "
+                        "sin sonda nadie puede declararlo terminado.")
+            stale, current = _probe_is_stale(probe, proj)
+            return (f"⛔ SONDA OBSOLETA para `{ticket}`: el índice cambió "
+                    f"(`{probe.get('index_version')}` → `{current}`). "
+                    "Vuelve a definirla con `checks` para basarla en el índice actual.")
+        try:
+            failed = _p.new_probe(proj, ticket, checks, title=title,
+                                  index_version=_probe_index_version(proj))
+        except ValueError as exc:
+            return f"⚠️ Sonda no creada para `{ticket}`: {exc}"
+        _p.save_probe(proj, failed)
+        kinds = ", ".join(c["kind"] for c in failed["checks"])
+        return (f"✅ Sonda creada para `{ticket}` ({kinds}). La primera ejecución debe FALLAR: "
+                "una sonda sin ejecutar no demuestra nada. Vuelve a llamar a "
+                f"`verify_task(\"{ticket}\")` cuando el trabajo esté hecho.")
+
+    checks_list = probe.get("checks") or []
+    if not checks_list:
+        return (f"⚠️ La sonda de `{ticket}` no tiene comprobaciones. Redefínela con "
+                "`verify_task(ticket, checks=[...])`.")
+
+    stale, current = _probe_is_stale(probe, proj)
+    if stale:
+        _p.record_result(proj, ticket, {
+            "passed": False, "blocked": True, "stale": True,
+            "evidence": [{"kind": "index", "ok": False,
+                          "reason": f"index changed: {probe.get('index_version')} -> {current}"}],
+        })
+        _record_probe_telemetry("probe_block", proj, ticket, False)
+        return (f"⛔ BLOCKED — SONDA OBSOLETA para `{ticket}`: el índice cambió "
+                f"(`{probe.get('index_version')}` → `{current}`). Vuelve a definirla con "
+                "`checks`; no se ejecuta contra un índice distinto al que la basó.")
+
+    result = await _run_probe_bridge(proj, probe)
+    n = int(probe.get("attempts") or 0) + 1
+    try:
+        import orchestrator as _orq
+        max_attempts = _orq.MAX_INTENTOS
+    except Exception:  # noqa: BLE001 - the limit has a safe default
+        max_attempts = 3
+    blocked = (not result.get("passed")) and n >= max_attempts
+    recorded = dict(result)
+    recorded["blocked"] = blocked
+    _p.record_result(proj, ticket, recorded)
+    _record_probe_telemetry("probe_run", proj, ticket, bool(result.get("passed")))
+    if blocked:
+        _record_probe_telemetry("probe_block", proj, ticket, False)
+
+    header = (f"# Sonda — {ticket} ({proj})\n\n"
+              f"_{len(checks_list)} comprobación(es), intento {n}/{max_attempts}._\n\n")
+    body = "\n".join(_probe_evidence_lines(result.get("evidence") or [])) + "\n"
+    if result.get("passed"):
+        return header + "✅ **PASS** — la sonda pasa; el ticket puede darse por terminado.\n\n" + body
+    if blocked:
+        _probe_mark_blocked(proj, ticket, f"sonda fallida tras {n} intentos")
+        return (header + "⛔ **BLOCKED** — límite de intentos alcanzado "
+                f"({n}/{max_attempts}). Devuelve la subtarea al planificador con esta evidencia; "
+                "no sigas editando.\n\n" + body)
+    return (header + "❌ **FAIL** — la sonda no pasa; el ticket NO está terminado.\n\n" + body)
 
 
 @mcp.tool()
@@ -15963,12 +16195,36 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         verif.append(await verify_file(abs_p))
     text_value = (cab + "## Compilación / linter\n\n" + "\n".join(v.strip() for v in verif)
              + "\n\n## Patrón y reglas del proyecto\n\n" + "\n".join(hallazgos) + "\n")
+    # P11 — the probe is the last gate: a ticket is not done while its probe fails.
+    sonda_fallo = False
+    if _ticket:
+        _probe = _probes.load_probe(proj, _ticket)
+        if _probe and _probe.get("checks"):
+            try:
+                _res = await _run_probe_bridge(proj, _probe)
+            except Exception as _e:  # noqa: BLE001 - a probe that cannot run is a failed probe
+                _res = {"passed": False, "evidence": [
+                    {"kind": "probe", "ok": False, "reason": f"error: {_e}"}]}
+            _probes.record_result(proj, _ticket, _res)
+            text_value += "\n## Sonda de la tarea\n\n"
+            if _res.get("passed"):
+                text_value += "✅ SONDA OK\n" + "\n".join(
+                    _probe_evidence_lines(_res.get("evidence") or [])) + "\n"
+            else:
+                sonda_fallo = True
+                text_value += ("❌ SONDA FALLIDA\n"
+                               + "\n".join(_probe_evidence_lines(_res.get("evidence") or []))
+                               + "\n\n⛔ La tarea no puede darse por terminada hasta que la sonda pase.\n")
+        else:
+            text_value += ("\n_sin sonda: define una con "
+                           "`verify_task(ticket, checks=...)`._\n")
     # A limit, so a model that cannot fix something does not loop forever spending quota.
     try:
         import hashlib
 
         import orchestrator as _orq
-        fallo = any(h.startswith("- ❌") for h in hallazgos) or any("VERIFY_FAILED" in v for v in verif)
+        fallo = (any(h.startswith("- ❌") for h in hallazgos)
+                 or any("VERIFY_FAILED" in v for v in verif) or sonda_fallo)
         clave = _ticket or hashlib.sha256("|".join(sorted(archivos)).encode()).hexdigest()[:16]
         n = _orq.contar_intento(f"{proj}:{clave}", fallo)
         if fallo and n >= _orq.MAX_INTENTOS:

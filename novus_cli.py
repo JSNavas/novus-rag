@@ -986,6 +986,64 @@ def _lineas_anadidas(raiz: str, staged: bool) -> dict[str, set[int]]:
     return res
 
 
+def _staged_paths(raiz: str) -> list[str]:
+    """Paths staged for the commit (added/copied/modified/renamed, never deleted)."""
+    out = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+        cwd=raiz, capture_output=True, text=True, check=False).stdout
+    return [x.strip() for x in out.splitlines() if x.strip()]
+
+
+def _task_probe(probes, project: str, title: str) -> dict | None:
+    """The probe of a memory task: its full title, or the ticket before the colon."""
+    candidates = [title]
+    prefix = title.split(":", 1)[0].strip()
+    if prefix and prefix != title:
+        candidates.append(prefix)
+    for key in candidates:
+        probe = probes.load_probe(project, key)
+        if probe is not None:
+            return probe
+    return None
+
+
+def _probe_last_label(result: dict) -> str:
+    """Short label of the last probe run ('nunca ejecutada' when there is none)."""
+    if not result:
+        return "nunca ejecutada"
+    outcome = "PASS" if result.get("passed") else ("BLOCKED" if result.get("blocked") else "FAIL")
+    at = str(result.get("at") or "").strip()
+    return f"{outcome} {at}".strip()
+
+
+def _probe_gate_findings(raiz: str, proyecto: str, paths: list[str]) -> list[str]:
+    """P67 — staged files of an open task whose probe has no passing result.
+
+    Never blocks a project without a probe store, nor a commit no task touches.
+    """
+    import novus_probes as probes
+    if not paths:
+        return []
+    store = os.path.dirname(probes.probe_path(proyecto, "_"))
+    if not os.path.isdir(store):
+        return []
+    try:
+        import novus_memory as memory
+        linked = [e for e, _touched in memory.from_files(proyecto, paths)
+                  if e.get("kind") == "task"]
+    except Exception:  # noqa: BLE001 - memory or index unavailable: nothing to gate
+        return []
+    findings = []
+    for task in linked:
+        title = str(task.get("title") or "")
+        probe = _task_probe(probes, proyecto, title)
+        result = (probe or {}).get("last_result") or {}
+        if result.get("passed") is True:
+            continue
+        findings.append(f"- ❌ Falta verify de la sonda '{title}' (última: {_probe_last_label(result)})")
+    return findings
+
+
 def _error_lines(salida: str) -> set[int]:
     """Line numbers a compiler/linter reports (ruff/tsc/eslint/phpstan/mypy formats)."""
     lineas = set()
@@ -1056,12 +1114,14 @@ def cmd_review(a) -> int:
     os.chdir(raiz)
     nuevas = _lineas_anadidas(raiz, a.staged)
     ficheros = list(a.paths) or [f for f in nuevas if f.endswith(_CODE_EXT) and os.path.exists(f)]
+    sonda_pendiente = (_probe_gate_findings(raiz, proyecto, _staged_paths(raiz))
+                       if a.staged else [])
     if a.staged:
         try:
             telemetry.record("staged_review", project=proyecto, kind="fs")
         except (ImportError, OSError, ValueError, TypeError) as e:
             print(f"⚠️ telemetría: no se pudo registrar staged_review: {e}", file=sys.stderr)
-    if not ficheros:
+    if not ficheros and not sonda_pendiente:
         return 0
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         import novus_mcp
@@ -1088,7 +1148,7 @@ def cmd_review(a) -> int:
                 return any(int(tramo.group(1)) <= c <= int(tramo.group(2)) for c in nuevas.get(m.group(1), set()))
             return int(m.group(2)) in nuevas.get(m.group(1), set())
         return True
-    bloquean = [h for h in hallazgos if h.startswith("- ❌") and update_in(h)]
+    bloquean = [h for h in hallazgos if h.startswith("- ❌") and update_in(h)] + sonda_pendiente
     info = [h for h in hallazgos if not h.startswith("- ❌") and update_in(h) and not h.startswith("- ✅")]
     fallos, previos = [], []
     for f, v in zip(ficheros, verif, strict=False):
@@ -1111,6 +1171,13 @@ def cmd_review(a) -> int:
         out.append("✅ OK: compilador y patrones del proyecto.")
     print(i18n.traducir("\n".join(out), lang))
     if (bloquean or fallos) and modo != "warn":
+        if sonda_pendiente:
+            for finding in sonda_pendiente:
+                try:
+                    telemetry.record("probe_block", project=proyecto, kind="mcp_tool",
+                                     detail=finding.removeprefix("- ❌ ").strip())
+                except (ImportError, OSError, ValueError, TypeError):
+                    pass
         print(i18n.traducir("\n⛔ Commit bloqueado por NOVUS RAG. Corrige lo de arriba (cada ❌ trae el nombre "
                             "a usar). Emergencia: git commit --no-verify", lang))
         return 1

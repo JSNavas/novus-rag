@@ -260,6 +260,17 @@ All notable changes to this project are documented here. The format follows
   `config --exclude/--remove` documented in README, COMMANDS, INSTALL, OPERATIONS and ARCHITECTURE
   (EN/ES with parity).
 
+## [11.9.207] — 2026-12-03
+
+- Phase 11: tasks carry an executable probe (`command` / `index` / `answer` / `approval`).
+  `verify_task(ticket, checks=...)` creates it (the first run must fail), runs it, records the
+  evidence and enforces the attempt limit. `review_change(paths, ticket=...)` runs the static review
+  and the probe with a single verdict. `update_subtask(status="done")` is blocked without a passing
+  probe (or an explicit `reason` waiver), and the pre-commit blocks when staged files belong to an
+  open task whose probe has not passed. Telemetry records `probe_run` / `probe_block`.
+- The contract (EN/ES) now states the definition of done and the probe rules, including frontend
+  probes that verify behaviour rather than pixels.
+
 ## [1.0.0] — Planned
 
 First public release.

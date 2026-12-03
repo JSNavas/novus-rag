@@ -1,0 +1,221 @@
+"""Task probes: the executable condition a ticket must satisfy to be called done.
+
+A probe is a JSON file per project/ticket with an ordered list of checks. It is
+pure Python (no MCP, no index access): the caller supplies the raw output of an
+`index`/`answer` check through a runner, so every kind is testable offline.
+
+Checks:
+  command   shell command must exit 0 and, when `expect` is set, print it
+  index     the RAG answer must contain `expect` (a text or a `path:line`)
+  answer    an analyze_feature answer: no model code, no critical error,
+            at most 40,000 bytes and the expected marker
+  approval  never passes: it always asks for human approval
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+from datetime import UTC, datetime
+
+KINDS = ("command", "index", "answer", "approval")
+ANSWER_MAX_BYTES = 40_000
+ANSWER_FORBIDDEN = ("CÓDIGO DEL MODELO", "Error Crítico")
+DEFAULT_TIMEOUT = 120
+
+PROBES_ROOT = os.path.expanduser("~/.novus-rag/state/probes")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _clean(value: str) -> str:
+    """One path component, never a traversal: the probe lives under PROBES_ROOT."""
+    name = re.sub(r"[^\w.\-]+", "_", str(value or "").strip())
+    name = name.strip("._")
+    return name or "unnamed"
+
+
+def probe_path(project: str, ticket: str) -> str:
+    """`~/.novus-rag/state/probes/<project>/<ticket>.json`."""
+    return os.path.join(PROBES_ROOT, _clean(project), _clean(ticket) + ".json")
+
+
+def normalize_checks(checks) -> list[dict]:
+    """Accept a list of checks or `{checks: [...], title}`; validate every kind."""
+    if isinstance(checks, dict):
+        checks = checks.get("checks")
+    if not checks:
+        raise ValueError("a probe needs at least one check")
+    out = []
+    for raw in checks:
+        if not isinstance(raw, dict):
+            raise TypeError(f"check is not an object: {raw!r}")
+        kind = str(raw.get("kind") or "").strip().lower()
+        if kind not in KINDS:
+            raise ValueError(f"unknown check kind {kind!r}; valid: {', '.join(KINDS)}")
+        run = str(raw.get("run") or "").strip()
+        if kind != "approval" and not run:
+            raise ValueError(f"check {kind!r} needs 'run'")
+        check = {"kind": kind, "run": run, "expect": str(raw.get("expect") or "")}
+        if raw.get("timeout"):
+            check["timeout"] = int(raw["timeout"])
+        out.append(check)
+    return out
+
+
+def new_probe(project: str, ticket: str, checks, title: str = "",
+              index_version: str = "") -> dict:
+    """The baseline probe, with the exact schema stored on disk."""
+    return {
+        "ticket": ticket,
+        "project": project,
+        "title": title or ticket,
+        "checks": normalize_checks(checks),
+        "index_version": index_version or "",
+        "created_at": _now(),
+        "attempts": 0,
+        "last_result": None,
+    }
+
+
+def save_probe(project: str, probe: dict) -> str:
+    """Write the probe atomically and return its path."""
+    path = probe_path(project, probe.get("ticket", ""))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".probe-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(probe, fh, ensure_ascii=False, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def load_probe(project: str, ticket: str) -> dict | None:
+    """The stored probe, or None when this ticket has no baseline yet."""
+    try:
+        with open(probe_path(project, ticket), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    data.setdefault("attempts", 0)
+    data.setdefault("last_result", None)
+    data.setdefault("checks", [])
+    return data
+
+
+def record_result(project: str, ticket: str, result: dict) -> dict:
+    """Store the last run and count one more attempt. Returns the updated probe."""
+    probe = load_probe(project, ticket)
+    if probe is None:
+        raise FileNotFoundError(probe_path(project, ticket))
+    probe["attempts"] = int(probe.get("attempts") or 0) + 1
+    entry = dict(result or {})
+    entry.setdefault("evidence", [])
+    entry["at"] = _now()
+    entry["attempt"] = probe["attempts"]
+    probe["last_result"] = entry
+    save_probe(project, probe)
+    return probe
+
+
+def attempts(project: str, ticket: str) -> int:
+    """How many times this probe has been run."""
+    probe = load_probe(project, ticket)
+    return int(probe.get("attempts") or 0) if probe else 0
+
+
+def _evidence(check: dict, ok: bool, reason: str) -> dict:
+    return {"kind": check.get("kind", ""), "ok": bool(ok), "reason": reason}
+
+
+def _run_command(check: dict) -> dict:
+    run = check["run"]
+    expect = check.get("expect") or ""
+    timeout = int(check.get("timeout") or DEFAULT_TIMEOUT)
+    try:
+        done = subprocess.run(run, shell=True, capture_output=True, text=True,
+                              timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return _evidence(check, False, f"timeout after {timeout}s")
+    except OSError as exc:
+        return _evidence(check, False, f"could not run: {exc}")
+    if done.returncode != 0:
+        return _evidence(check, False, f"exit {done.returncode} (expected 0)")
+    if expect:
+        output = (done.stdout or "") + (done.stderr or "")
+        if expect not in output:
+            return _evidence(check, False, f"missing marker {expect!r}")
+    return _evidence(check, True, "exit 0" + (" and expected marker" if expect else ""))
+
+
+def _run_index(check: dict, raw: str) -> dict:
+    expect = check.get("expect") or ""
+    if not (raw or "").strip():
+        return _evidence(check, False, "empty answer")
+    if expect and expect not in raw:
+        return _evidence(check, False, f"missing marker {expect!r}")
+    return _evidence(check, True, f"answer contains {expect!r}" if expect else "answer received")
+
+
+def _run_answer(check: dict, raw: str) -> dict:
+    text = raw or ""
+    size = len(text.encode("utf-8"))
+    limit = int(check.get("max_bytes") or ANSWER_MAX_BYTES)
+    if size > limit:
+        return _evidence(check, False, f"answer is {size} bytes (max {limit})")
+    for marker in ANSWER_FORBIDDEN:
+        if marker in text:
+            return _evidence(check, False, f"answer contains forbidden marker {marker!r}")
+    expect = check.get("expect") or ""
+    if expect and expect not in text:
+        return _evidence(check, False, f"missing marker {expect!r}")
+    return _evidence(check, True, f"answer {size} bytes and clean")
+
+
+def run_probe(project: str, probe: dict, runner=None) -> dict:
+    """Run the checks in order; stop at the first failure.
+
+    `runner(check)` returns the RAW text for `index`/`answer` checks. `command`
+    and `approval` are executed here, so a probe made only of them needs no
+    runner. Returns `{"passed": bool, "evidence": [{kind, ok, reason}]}`.
+    """
+    evidence = []
+    for check in probe.get("checks") or []:
+        kind = check.get("kind")
+        if kind == "command":
+            item = _run_command(check)
+        elif kind == "approval":
+            item = _evidence(check, False, "requires human approval")
+        elif kind in ("index", "answer"):
+            if runner is None:
+                item = _evidence(check, False, f"no runner for a {kind} check")
+            else:
+                try:
+                    raw = runner(check)
+                except Exception as exc:  # noqa: BLE001 - a runner failure is a failed check
+                    item = _evidence(check, False, f"runner error: {exc}")
+                else:
+                    if isinstance(raw, dict):
+                        raw = raw.get("output") or raw.get("text") or ""
+                    raw = "" if raw is None else str(raw)
+                    item = (_run_index(check, raw) if kind == "index"
+                            else _run_answer(check, raw))
+        else:
+            item = _evidence(check, False, f"unknown check kind {kind!r}")
+        evidence.append(item)
+        if not item["ok"]:
+            return {"passed": False, "evidence": evidence}
+    return {"passed": True, "evidence": evidence}

@@ -114,9 +114,13 @@ def reset() -> bool:
         return False
 
 
-def record(name, project=None, kind="tool", project_dir=None, timestamp=None) -> bool:
+def record(name, project=None, kind="tool", project_dir=None, timestamp=None, detail=None) -> bool:
     """Records a call to the RAG (`kind` tool/mcp/mcp_tool) or a filesystem
-    signal (`kind` fs/fs_event/filesystem). Does nothing when disabled."""
+    signal (`kind` fs/fs_event/filesystem). Does nothing when disabled.
+
+    `detail` keeps the last context of the event (e.g. `P66-A: passed`) without
+    changing the counters that the summary reads.
+    """
     if not enabled(project_dir):
         return False
     ts = timestamp or _now()
@@ -131,6 +135,9 @@ def record(name, project=None, kind="tool", project_dir=None, timestamp=None) ->
     pe = projects.setdefault(proj, {"count": 0, "last": None})
     pe["count"] = int(pe.get("count") or 0) + 1
     pe["last"] = ts
+    if detail:
+        entry["last_detail"] = str(detail)
+        pe["last_detail"] = str(detail)
     return save(data)
 
 

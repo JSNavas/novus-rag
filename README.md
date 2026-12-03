@@ -32,6 +32,12 @@ The agent edits only the confirmed paths. After editing, `review_change` runs th
 or linter and checks the naming pattern, security and operations; it lists other callers and the
 tests that were not touched.
 
+**Done means the probe passes.** When a task opens, the agent defines an executable probe (a command
+or query plus an expected marker) with `verify_task(ticket, checks=[...])`; its first run must fail.
+After editing, `review_change(paths, ticket)` runs the static review and the same probe, and
+`verify_task(ticket)` must return PASS before `update_subtask(status="done")` — passing tests alone
+are not enough.
+
 ## Quickstart
 
 **PyPI, no clone — run only your client's line:**

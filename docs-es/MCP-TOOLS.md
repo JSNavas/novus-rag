@@ -2,8 +2,8 @@
 
 # 🧠 Tools del MCP
 
-Las doce herramientas del servidor (`analyze_implementation_task`, `analyze_feature`,
-`review_change`, `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`,
+Las trece herramientas del servidor (`analyze_implementation_task`, `analyze_feature`,
+`review_change`, `verify_task`, `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`,
 `forget`, `project_memory`, `register_plan`, `update_subtask`, `plan_status`; las tres últimas en
 [ORCHESTRATION.md](ORCHESTRATION.md)),
 sus modos de respuesta, el catálogo de intents y los tests que las protegen.
@@ -190,6 +190,19 @@ subagente y la tercera revisión fallida bloquea la subtarea en la memoria.
 Los mismos patrones salen como **"✍️ Cómo nombrar lo que crees"** en
 `analyze_implementation_task` y en las convenciones de `analyze_feature`, para que el agente nombre
 bien antes de escribir.
+
+## `verify_task(ticket, checks=None, project=None)` — la puerta de "hecho"
+
+Define y ejecuta la sonda ejecutable de la tarea. Se define al ABRIR la tarea con
+`checks=[{kind, run, expect}]` (comando/consulta + marcador esperado); la primera ejecución debe
+FALLAR. Las siguientes repiten la misma sonda y devuelven PASS / FAIL / BLOCKED. Tipos: `command`
+(salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta de feature sin
+código del modelo ni error crítico), `approval` (solo una persona: nunca un PASS falso). En frontend
+verifica comportamiento (test, loader, action, state), no píxeles. Tras `MAX_INTENTOS` fallos la
+tarea queda `blocked` y vuelve al planificador. `review_change(paths, ticket)` corre la sonda junto
+con la revisión estática, y `update_subtask(status="done")` exige una sonda que pase o un `reason`
+explícito. Los tests en verde no bastan: tiene que desaparecer el síntoma original. No existe el
+comando CLI `novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
 
 ## `remember(...)` y `project_memory(...)` — la memoria del proyecto
 

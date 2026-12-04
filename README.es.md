@@ -146,9 +146,11 @@ Son mediciones sobre las tareas demo del propio repositorio, no una promesa univ
 | Feature de registro de actividad: 11 ficheros, compilada, revisada y fusionada, con un modelo pequeño | 0 $ en esa ejecución |
 | Modelos pequeños que alcanzaron la calidad de un modelo grande en las mismas tareas | los 7 |
 
-Los modelos gratuitos de esas ejecuciones (`beam-free`, `hy4-flash-free`) ya no los sirve OpenCode
-Go. El default actual, `hy4-flash`, se factura por token o cuota del plan; los embeddings locales
-siguen siendo gratis. Método y condiciones: [docs-es/BENCHMARK.md](docs-es/BENCHMARK.md).
+Los modelos gratuitos de esas ejecuciones (`beam-free`, `hy4-flash-free`) los sirve OpenCode en su
+ruta free (`/zen/v1`), no OpenCode Go; `beam-free` en concreto fue retirado (HTTP 410). El default es
+free primero: `hy4-flash-free` y después el de pago `hy4-flash`. La capa gratuita es un único cubo
+por máquina, así que la cadena lleva un solo modelo free; los embeddings locales siguen siendo
+gratis. Método y condiciones: [docs-es/BENCHMARK.md](docs-es/BENCHMARK.md).
 
 ## Avanzado
 

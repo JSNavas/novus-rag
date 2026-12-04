@@ -7,8 +7,9 @@ tarea, el mismo modelo, el mismo proyecto, ejecutada dos veces** — una con NOV
 RAG y otra sin él. La única variable es si el agente puede leer la memoria del
 proyecto.
 
-> **Actualización 2026-12-01:** `beam-free` fue deprecado por OpenCode; el modelo por defecto es
-> ahora `hy4-flash`. La ejecución histórica de abajo usó `beam-free` y se conserva tal cual.
+> **Actualización 2026-12-04:** los modelos free se sirven en `/zen/v1` (no en OpenCode Go); el
+> default es ahora gratis primero, `hy4-flash-free` y después el de pago `hy4-flash`. La ejecución
+> histórica de abajo usó `beam-free` y se conserva tal cual.
 
 ## Escenario
 

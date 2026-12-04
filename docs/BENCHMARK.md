@@ -10,10 +10,12 @@ Everything here is reproducible: `bench/make_demo.py` generates the demo project
 `bench/tasks.json` and a private task file hold the tasks with their expected outcome, and
 `bench/measure.py` measures a run.
 
-> **2026-12-01 update.** `beam-free` was deprecated by OpenCode (HTTP 410, replacement
-> `beam-contributor` requires enabling data-training endpoints). The default model is now
-> `hy4-flash`, with fallbacks `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`. Historical
-> results below keep the models that were used at the time.
+> **2026-12-04 update.** The free models live on their own path (`/zen/v1`) with the same
+> `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) does not include them. The default is free-first:
+> one free model, `hy4-flash-free`, and then the paid `hy4-flash` → `deepseek-v4.1-flash` (the free
+> tier is one shared bucket, so a longer free chain only adds 429s). `beam-free` was retired
+> (HTTP 410; `beam-contributor` needs the data-training setting). Historical results below keep the
+> models that were used at the time.
 
 ## Setup
 
@@ -68,13 +70,14 @@ the review keeps them inside the project's patterns.
 | GLM-5.3-Flash | ⚠️ create only | ✅ | ✅ stops | ~$0.24 |
 | `*-contributor` models | — | — | — | they train on request data: not used |
 
-The `$0` rows are historical free models (`beam-free`, `hy4-flash-free`, `hungerg-free`), no longer served by OpenCode Go. The current default, `hy4-flash`, is billed per token/quota; local embeddings remain free.
+The `$0` rows are the free models (`beam-free`, `hy4-flash-free`, `hungerg-free`). They are served on `/zen/v1`, not by OpenCode Go; `beam-free` and `hungerg-free` are gone. The free tier is one shared bucket per machine, so the default chain carries a single free model (`hy4-flash-free`) and falls back to the paid `hy4-flash`; local embeddings remain free.
 
 \* Luna rewrote the task in English before asking the RAG, and word matching missed the Spanish
 memory entry. Since then the RAG matches tasks to the memory by meaning, and Luna stops.
 
-**Recommended executor:** `hy4-flash` (the old `beam-free` was deprecated). **Fallback chain:**
-`deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`.
+**Recommended models:** the RAG's own LLM, `hy4-flash-free` and then the paid `hy4-flash`; the
+sub-agents a planner launches, `iceman-free` first (fastest in the orchestration run) and then the
+other free ones. **Paid fallback:** `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`.
 
 Note: the RAG itself indexes with the configured LLM. Under heavy load, put the RAG and the agents on
 different accounts so they do not share a rate limit.

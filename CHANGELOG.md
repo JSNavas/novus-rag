@@ -374,6 +374,19 @@ All notable changes to this project are documented here. The format follows
   component/route/action test, a mocked fetch, an `index` assertion or an `approval` for purely
   visual changes. Snapshots remain optional evidence, never the PASS criterion.
 
+## [11.9.219] — 2026-12-04
+
+- OpenCode free models are routed to their own endpoint: `*-free` goes to `/zen/v1` and the Go
+  models stay on `/zen/go/v1`, both with the same `OPENCODE_API_KEY_N`. Before, every model used
+  `/zen/go/v1` and the free ones answered `400 isn't included in OpenCode Go`.
+- The free tier is one bucket per machine, not per account and not per model (measured: six
+  credentials — three API keys and three OAuth logins from separate accounts — and four free models,
+  all with the same `429 FreeUsageLimitError` and the same `Retry-After`). On the first
+  `FreeUsageLimitError` every free entry is paused for 1 h and the chain goes straight to the paid
+  fallback, instead of burning one 429 per key and model.
+- INSTALL and OPERATIONS document the free/Go split, the single bucket and the OAuth boundary; the
+  recommended `[llm]` is one free model plus the paid fallback.
+
 ## [1.0.0] — Planned
 
 First public release.

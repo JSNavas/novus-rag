@@ -103,14 +103,17 @@ subtarea, el rol ejecutor.
 [executors]
 mode = "multi"          # o "solo"
 max_parallel = 3
-primary  = ["opencode-go/hy4-flash"]
-fallback = ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+primary  = ["opencode/iceman-free"]
+fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/seaglass-alpha-free",
+            "opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
 ```
 
 Los nombres son genéricos (`proveedor/modelo`), nunca una cuenta ni una instancia de un cliente. El
 planificador los traduce a lo que tenga tu cliente y, con varias cuentas de un mismo proveedor,
 reparte los subagentes entre ellas. Sin `[executors]`, el planificador trabaja solo. La cadena por
-defecto es la medida en [BENCHMARK.md](BENCHMARK.md). Para el propio planificador también basta un
+defecto es la medida en [BENCHMARK.md](BENCHMARK.md): el ejecutor free más rápido primero (iceman
+ganó la prueba de orquestación), luego los demás free, y los de pago solo al final. Esos subagentes
+van por el cliente, así que consumen su cubo free OAuth, no las claves API del RAG. Para el propio planificador también basta un
 modelo pequeño: glm-5.3-flash planificó como glm-5.3 por unas 40 veces menos (Resultado 5). El
 asistente pregunta cuántos van a la vez; súbelo o bájalo con
 `novus-rag config set executors.max_parallel N` — en cuentas free, más de 3-4 a la vez compra 429 y

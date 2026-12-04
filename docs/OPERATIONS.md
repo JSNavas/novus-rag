@@ -206,30 +206,45 @@ an environment variable with the same name wins over the `.env`.
 
 ```bash
 export NOVUS_LLM_PROVIDER="opencode"
-export NOVUS_LLM_MODEL="opencode_go/hy4-flash"                      # primary
-export NOVUS_LLM_FALLBACK_MODELS="opencode_go/deepseek-v4.1-flash,opencode_go/glm-5.3-flash,opencode_go/gpt-6-luna"
+export NOVUS_LLM_MODEL="opencode/hy4-flash-free"                    # one free model
+export NOVUS_LLM_FALLBACK_MODELS="opencode-go/hy4-flash,opencode-go/deepseek-v4.1-flash"
 export NOVUS_LLM_PRIMARY_TIMEOUT="60"                               # per attempt
+# Endpoints (rarely needed): free models on /zen/v1, Go models on /zen/go/v1
+export NOVUS_OPENCODE_FREE_URL="https://opencode.ai/zen/v1/chat/completions"
+export NOVUS_OPENCODE_URL="https://opencode.ai/zen/go/v1/chat/completions"
 ```
 
+Free models (`opencode/*-free`) are served on `/zen/v1`; OpenCode Go (`opencode-go/*`) on
+`/zen/go/v1`, with the same keys. `llm.py` picks the path per model.
+
 **Fallback order: model × key.** With 2 accounts:
-`hy4-flash#1 → hy4-flash#2 → deepseek-v4.1-flash#1 → deepseek-v4.1-flash#2 → glm#1… → luna#1…`. Each attempt has its
-own deadline and the first valid answer is returned as soon as it arrives. Depending on the error,
-that key/model is paused:
+`hy4-flash-free#1 → #2 → hy4-flash#1 → #2 → deepseek#1…`. Each attempt has its own deadline and the
+first valid answer is returned as soon as it arrives. Depending on the error, that key/model is
+paused:
 
 | OpenCode error | Meaning | Pause |
 |---|---|---|
 | 429 `rate_limit_error` | too many requests per minute | **20 s**; if the whole chain is in that state, it **waits and retries** instead of giving up |
+| 429 `FreeUsageLimitError` | the machine's free bucket is used up | 1 h, **for every free entry** (one 429 is enough: the bucket is shared) |
 | 429 `GoUsageLimitError` | the account's weekly/monthly quota is used up | 1 h |
 | 401 / 403 | invalid or revoked key | 1 h |
 | no answer in time | slow or down model | 5 min |
+
+**The free quota is one bucket per machine.** It is not per account and not per model: several free
+models and several accounts return the same `429 FreeUsageLimitError` with the same `Retry-After`
+(measured 2026-12-04 with six credentials: three API keys and three OAuth logins from separate
+accounts). Do not build a long free chain expecting more quota; keep one free model plus the paid
+fallback. The client's OAuth sessions have a separate bucket and are not available to the RAG.
 
 **Parallelism.** In OpenCode mode the indexer runs at most **6** calls at once
 (`NOVUS_OPENCODE_MAX_PARALLEL`). With 24, the account throttled the burst with rate-limit 429s and
 the sync aborted.
 
-**Cost.** `hy4-flash`, `deepseek-v4.1-flash`, `glm-5.3-flash` and `gpt-6-luna` are billed per token;
-`beam-free` was deprecated by OpenCode (HTTP 410, use `beam-contributor` with the data-training
-setting enabled). The primary is `hy4-flash` because it answered consistently in the planner benchmark.
+**Cost.** `opencode/*-free` costs nothing (one shared bucket); `hy4-flash`, `deepseek-v4.1-flash`,
+`glm-5.3-flash` and `gpt-6-luna` are billed per token. `beam-free` was deprecated by OpenCode
+(HTTP 410; use `beam-contributor` with the data-training setting enabled). The free primary is
+`hy4-flash-free` because it answered consistently in the planner benchmark and it is the model the
+RAG uses to write its guides.
 
 **Which account and model are answering.** Every hop of the chain is logged (to stderr):
 

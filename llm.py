@@ -162,7 +162,21 @@ def _anthropic(base_url: str) -> "AsyncAnthropic":
 # (weekly GoUsageLimitError) fcc blocked the whole provider for ~50 min and
 # K2, which answered in <1 s, was never used.
 _OPENCODE_URL = os.getenv("NOVUS_OPENCODE_URL", "https://opencode.ai/zen/go/v1/chat/completions")
+# The free models (*-free) are NOT in OpenCode Go: they answer on /zen/v1 with the
+# same OPENCODE_API_KEY_N keys. A chain that mixes free and paid has to send each
+# entry to its own path; the account rotation (model x key) is the same for both.
+_OPENCODE_FREE_URL = os.getenv("NOVUS_OPENCODE_FREE_URL", "https://opencode.ai/zen/v1/chat/completions")
 _OPENCODE_SESSION = f"novus-rag-{os.getpid()}"
+
+
+def _opencode_url(model: str) -> str:
+    """Endpoint for one model: /zen/v1 for the free ones, /zen/go/v1 for Go.
+
+    NOTE: the name is kept short because the tests and llm.py call it.
+    """
+    if model.endswith("-free") or "-free-" in model:
+        return os.getenv("NOVUS_OPENCODE_FREE_URL", _OPENCODE_FREE_URL)
+    return os.getenv("NOVUS_OPENCODE_URL", _OPENCODE_URL)
 
 
 def _read_project_env() -> dict[str, str]:
@@ -254,7 +268,7 @@ async def _complete_opencode(spec: str, prompt: str, system: str | None,
     messages = ([{"role": "system", "content": system}] if system else []) + \
         [{"role": "user", "content": prompt}]
     req = urllib.request.Request(
-        _OPENCODE_URL,
+        _opencode_url(model),
         data=json.dumps({"model": model, "max_tokens": max_tokens, "messages": messages}).encode(),
         headers={"Authorization": f"Bearer {keys[idx]}", "Content-Type": "application/json",
                  "User-Agent": "novus-rag", "x-opencode-session": _OPENCODE_SESSION})
@@ -542,7 +556,10 @@ async def complete(
                     break
             if None in alive and time.time() < _num_env("NOVUS_LLM_PRIMARY_RETRY_AFTER", 0):
                 alive = [m for m in alive if m is not None] or alive
+            free_out = False
             for i, model in enumerate(alive):
+                if free_out and model and model.split(":", 1)[-1].partition("#")[0].endswith("-free"):
+                    continue
                 left = end - time.monotonic()
                 if left <= 0:
                     break
@@ -556,7 +573,16 @@ async def complete(
                     last_error = e
                     _txt = str(e) or "no answer in time"
                     errors[model or ""] = _txt
-                    if ("UsageLimit" in _txt or "usage limit" in _txt.lower()
+                    if "FreeUsageLimit" in _txt:
+                        # The free tier is ONE bucket for the whole machine: when one
+                        # account runs out, the other keys and the other free models
+                        # are out too. Pause every free entry and go straight to the
+                        # paid ones, instead of burning one 429 per key and model.
+                        free_out = True
+                        for spec in models:
+                            if spec and spec.split(":", 1)[-1].partition("#")[0].endswith("-free"):
+                                _retry_at[spec] = time.monotonic() + 3600
+                    elif ("UsageLimit" in _txt or "usage limit" in _txt.lower()
                             or "HTTP 401" in _txt or "HTTP 403" in _txt):
                         # Quota used up or invalid/revoked key: it does not come back in minutes.
                         _retry_at[model or ""] = time.monotonic() + 3600

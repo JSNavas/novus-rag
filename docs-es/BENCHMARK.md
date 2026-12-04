@@ -11,10 +11,12 @@ Todo es reproducible: `bench/make_demo.py` genera los proyectos demo, `bench/tas
 un fichero de tareas privado tienen las tareas con su resultado esperado, y `bench/measure.py` mide una
 ejecución.
 
-> **Actualización 2026-12-01.** `beam-free` fue deprecado por OpenCode (HTTP 410; su reemplazo
-> `beam-contributor` exige activar endpoints que entrenan con datos). El modelo por defecto es ahora
-> `hy4-flash`, con respaldos `deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`. Los resultados
-> históricos conservan los modelos usados en cada momento.
+> **Actualización 2026-12-04.** Los modelos free viven en su propia ruta (`/zen/v1`) con las mismas
+> `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) no los incluye. El default es gratis primero: un
+> modelo free, `hy4-flash-free`, y después los de pago `hy4-flash` → `deepseek-v4.1-flash` (la capa
+> free es un único cubo compartido, así que una cadena free más larga solo añade 429). `beam-free`
+> fue retirado (HTTP 410; `beam-contributor` exige el ajuste de datos de entrenamiento). Los
+> resultados históricos conservan los modelos usados en cada momento.
 
 ## Montaje
 
@@ -71,16 +73,19 @@ misma calidad**, y la revisión los mantiene dentro de los patrones del proyecto
 | GLM-5.3-Flash | ⚠️ solo al crear | ✅ | ✅ se detiene | ~0,24 $ |
 | modelos `*-contributor` | — | — | — | entrenan con los datos enviados: no se usaron |
 
-Las filas de `$0` son modelos gratuitos históricos (`beam-free`, `hy4-flash-free`, `hungerg-free`),
-que OpenCode Go ya no sirve. El default actual, `hy4-flash`, se factura por token/cuota; los
-embeddings locales siguen siendo gratis.
+Las filas de `$0` son los modelos gratuitos (`beam-free`, `hy4-flash-free`, `hungerg-free`). Se
+sirven en `/zen/v1`, no en OpenCode Go; `beam-free` y `hungerg-free` ya no existen. La capa free es
+un único cubo compartido por máquina, así que la cadena por defecto lleva un solo modelo free
+(`hy4-flash-free`) y cae al de pago `hy4-flash`; los embeddings locales siguen siendo gratis.
 
 \* Luna reescribió la tarea en inglés antes de consultar al RAG, y la comparación por palabras no
 encontró la entrada de la memoria, que estaba en español. Desde entonces el RAG compara las tareas
 con la memoria por significado, y Luna se detiene.
 
-**Ejecutor recomendado:** `hy4-flash` (el antiguo `beam-free` fue deprecado). **Cadena de respaldo:**
-`deepseek-v4.1-flash` → `glm-5.3-flash` → `gpt-6-luna`.
+**Modelos recomendados:** el LLM del propio RAG, `hy4-flash-free` y después el de pago
+`hy4-flash`; los subagentes que lanza un planificador, `iceman-free` primero (el más rápido en la
+prueba de orquestación) y luego los demás free. **Respaldo de pago:** `deepseek-v4.1-flash` →
+`glm-5.3-flash` → `gpt-6-luna`.
 
 Ojo: el propio RAG indexa con el modelo configurado. Con mucha carga, pon el RAG y los agentes en
 cuentas distintas para que no compartan el límite de peticiones.

@@ -145,9 +145,11 @@ These are measurements on the repository's own demo tasks, not a universal claim
 | Activity-log feature: 11 files, compiled, reviewed, merged, by a small model | $0 in that run |
 | Small models reaching big-model quality on the same tasks | all 7 |
 
-The free models used in those runs (`beam-free`, `hy4-flash-free`) are no longer served by OpenCode
-Go. The current default, `hy4-flash`, is billed by token or plan quota; local embeddings remain free.
-Method and conditions: [docs/BENCHMARK.md](docs/BENCHMARK.md).
+The free models used in those runs (`beam-free`, `hy4-flash-free`) are served by OpenCode on its
+free path (`/zen/v1`), not by OpenCode Go; `beam-free` itself was retired (HTTP 410). The default is
+free-first: `hy4-flash-free` and then the paid `hy4-flash`. The free tier is a single bucket per
+machine, so the chain carries one free model; local embeddings remain free. Method and conditions:
+[docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ## Advanced
 

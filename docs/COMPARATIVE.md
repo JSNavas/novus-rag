@@ -6,8 +6,9 @@ This page shows the single most useful comparison for a skeptical reader: **the 
 task, the same model, the same project, run twice** — once with NOVUS RAG and once
 without it. The only variable is whether the agent can read the project memory.
 
-> **2026-12-01 update:** `beam-free` was deprecated by OpenCode; the default model is now
-> `hy4-flash`. The historical run below used `beam-free` and is kept as-is.
+> **2026-12-04 update:** the free models are served on `/zen/v1` (not by OpenCode Go); the default
+> is now free-first, `hy4-flash-free` and then the paid `hy4-flash`. The historical run below used
+> `beam-free` and is kept as-is.
 
 ## Scenario
 

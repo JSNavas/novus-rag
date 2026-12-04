@@ -1,4 +1,6 @@
-import os as _os, sys as _sys
+import os as _os
+import sys as _sys
+
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
     _os.path.abspath(__file__))))  # repo root: the tests live in test/
 import asyncio
@@ -497,6 +499,43 @@ def test_opencode_direct_model_chain_per_key(monkeypatch, tmp_path):
     assert calls == ["opencode:deepseek-v4.1-flash#2"]  # the used-up ones stay paused
 
 
+def test_opencode_free_models_use_the_free_endpoint(monkeypatch):
+    """A free model goes to /zen/v1; a Go one stays on /zen/go/v1 (same keys)."""
+    monkeypatch.delenv("NOVUS_OPENCODE_URL", raising=False)
+    monkeypatch.delenv("NOVUS_OPENCODE_FREE_URL", raising=False)
+    assert llm._opencode_url("deepseek-v4.1-flash-free") == "https://opencode.ai/zen/v1/chat/completions"
+    assert llm._opencode_url("seaglass-alpha-free") == "https://opencode.ai/zen/v1/chat/completions"
+    assert llm._opencode_url("hy4-flash") == "https://opencode.ai/zen/go/v1/chat/completions"
+    monkeypatch.setenv("NOVUS_OPENCODE_FREE_URL", "http://free.local/v1/chat/completions")
+    assert llm._opencode_url("hy4-flash-free") == "http://free.local/v1/chat/completions"
+
+
+def test_free_usage_limit_pauses_the_whole_free_bucket(monkeypatch, tmp_path):
+    """One 429 FreeUsageLimit skips every free entry (same bucket) and goes to paid."""
+    monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
+    monkeypatch.setenv("NOVUS_LLM_MODEL", "opencode/hy4-flash-free")
+    monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODELS", "opencode/seaglass-alpha-free,opencode-go/hy4-flash")
+    for k in ("OPENCODE_API_KEY", "OPENCODE_API_KEY_2", "OPENCODE_API_KEY_3"):
+        monkeypatch.delenv(k, raising=False)
+    env = tmp_path / ".env"
+    env.write_text('OPENCODE_API_KEY=k1\nOPENCODE_API_KEY_2=k2\nOPENCODE_API_KEY_3=k3\n')
+    monkeypatch.setattr(novus_config, "ENV_FILE", str(env))
+    monkeypatch.setattr(novus_config, "REPO_ENV_FILE", str(env))
+    llm._retry_at.clear()
+    calls = []
+    async def fake(spec, prompt, system, tokens, timeout):
+        calls.append(spec)
+        if spec != "opencode:hy4-flash#1":
+            raise llm.LLMUnavailableError("OpenCode free: HTTP 429 FreeUsageLimitError")
+        return llm.Completion("OK", "stop", 1)
+    monkeypatch.setattr(llm, "_complete_opencode", fake)
+    r = asyncio.run(llm.complete("t", timeout=5, openrouter=None, openrouter_model=""))
+    assert r.text == "OK"
+    # free#1 fails, the other 2 keys and seaglass-free are skipped, paid answers
+    assert calls == ["opencode:hy4-flash-free#1", "opencode:hy4-flash#1"]
+    llm._retry_at.clear()
+
+
 def test_opencode_without_keys_warns(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
@@ -559,7 +598,6 @@ def test_429_rate_limit_waits_and_retries(monkeypatch, tmp_path):
         await real_sleep(0)
     monkeypatch.setattr(llm.asyncio, "sleep", no_sleep)
     # With a single key and a rate 429, it does not give up: it waits and retries.
-    orig = llm._retry_at
     async def run():
         return await llm.complete("t", timeout=60, openrouter=None, openrouter_model="")
     r = asyncio.run(run())
@@ -577,7 +615,8 @@ def test_rate_only_message_does_not_mention_quota():
 
 def test_llm_never_writes_to_stdout():
     """The MCP speaks JSON-RPC over stdout: a notice from llm.py there corrupts the client protocol."""
-    import ast, pathlib
+    import ast
+    import pathlib
     tree = ast.parse(pathlib.Path(__file__).parent.parent.joinpath("llm.py").read_text())
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "print":

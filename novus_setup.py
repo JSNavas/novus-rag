@@ -21,7 +21,7 @@ T = {
     "es": {
         "hola": "🧠 NOVUS RAG — configuración inicial (Enter = valor entre corchetes)",
         "existe": "Ya existe {f}. ¿Reconfigurar? Se guarda una copia .bak (s/N)",
-        "llm": "¿Qué usas para los modelos?\n  1) OpenCode Go (por defecto)\n  2) OpenRouter (clave API)\n  3) Claude (suscripción vía Clauxy/FCC, o clave API)\n  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)\n  5) Otro endpoint (URL)\nElige",
+        "llm": "¿Qué usas para los modelos?\n  1) OpenCode (gratis primero)\n  2) OpenRouter (clave API)\n  3) Claude (suscripción vía Clauxy/FCC, o clave API)\n  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)\n  5) Otro endpoint (URL)\nElige",
         "via": "¿Cómo te conectas?\n  1) Suscripción a través de un endpoint local (Clauxy, FCC…)\n  2) Clave API\nElige",
         "url": "URL del endpoint",
         "url_api": "¿Qué formato habla ese endpoint?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nElige",
@@ -29,7 +29,7 @@ T = {
         "ant_key": "Clave de Anthropic NOVUS_LLM_API_KEY (no se muestra)",
         "oai_key": "Clave de OpenAI NOVUS_LLM_API_KEY (no se muestra; también sirve para los embeddings)",
         "url_key": "Clave del endpoint, si la pide (Enter = ninguna; no se muestra)",
-        "oc_keys": "¿Cuántas cuentas de OpenCode Go tienes? (el orden es el orden de respaldo)",
+        "oc_keys": "¿Cuántas cuentas de OpenCode tienes? (el orden es el orden de respaldo)",
         "oc_key": "Clave OPENCODE_API_KEY_{n} — se crea en OpenCode: Settings → Account → Personal API keys (no se muestra)",
         "or_key": "Clave de OpenRouter NOVUS_OPENROUTER_KEY (no se muestra)",
         "proxy_url": "URL del proxy",
@@ -58,7 +58,7 @@ T = {
     "en": {
         "hola": "🧠 NOVUS RAG — initial setup (Enter = value in brackets)",
         "existe": "{f} already exists. Reconfigure? A .bak copy is kept (y/N)",
-        "llm": "What do you use for models?\n  1) OpenCode Go (default)\n  2) OpenRouter (API key)\n  3) Claude (subscription via Clauxy/FCC, or API key)\n  4) OpenAI / Codex (subscription via Clauxy/FCC, or API key)\n  5) Another endpoint (URL)\nChoose",
+        "llm": "What do you use for models?\n  1) OpenCode (free first)\n  2) OpenRouter (API key)\n  3) Claude (subscription via Clauxy/FCC, or API key)\n  4) OpenAI / Codex (subscription via Clauxy/FCC, or API key)\n  5) Another endpoint (URL)\nChoose",
         "via": "How do you connect?\n  1) Subscription through a local endpoint (Clauxy, FCC…)\n  2) API key\nChoose",
         "url": "Endpoint URL",
         "url_api": "Which format does that endpoint speak?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nChoose",
@@ -66,7 +66,7 @@ T = {
         "ant_key": "Anthropic key NOVUS_LLM_API_KEY (hidden)",
         "oai_key": "OpenAI key NOVUS_LLM_API_KEY (hidden; also used for embeddings)",
         "url_key": "Endpoint key, if it needs one (Enter = none; hidden)",
-        "oc_keys": "How many OpenCode Go accounts do you have? (order = fallback order)",
+        "oc_keys": "How many OpenCode accounts do you have? (order = fallback order)",
         "oc_key": "OPENCODE_API_KEY_{n} key — create it in OpenCode: Settings → Account → Personal API keys (hidden)",
         "or_key": "OpenRouter key NOVUS_OPENROUTER_KEY (hidden)",
         "proxy_url": "Proxy URL",
@@ -162,8 +162,11 @@ def save_secrets(new: dict[str, str]) -> None:
 # resolves them to whatever accounts the user has when it launches the sub-agents.
 _EXECUTORS = {
     "1": {"max_parallel": 3,
-          "primary": ["opencode-go/hy4-flash"],
-          "fallback": ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]},
+          "primary": ["opencode/iceman-free"],
+          "fallback": ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free",
+                       "opencode/seaglass-alpha-free", "opencode-go/hy4-flash",
+                       "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash",
+                       "opencode-go/gpt-6-luna"]},
     "3": {"max_parallel": 3, "primary": ["claude/sonnet", "claude/haiku"], "fallback": []},
     "4": {"max_parallel": 3, "primary": ["openai/gpt-6-luna"], "fallback": []},
 }
@@ -223,13 +226,12 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
     profile = _current_profile(p_llm)
     llm = preguntar(t["llm"], profile)
     cloud_emb: dict = {}          # where text-embedding-3-small comes from in this profile
-    if llm == "1":                                    # OpenCode Go (default)
+    if llm == "1":                                    # OpenCode (default)
         data["llm"] = {**{k: v for k, v in p_llm.items() if k not in ("base_url", "api")}, "provider": "opencode"}
         if profile != "1":
-            data["llm"]["model"] = "opencode_go/hy4-flash"
-            data["llm"]["fallback_models"] = ["opencode_go/deepseek-v4.1-flash",
-                                              "opencode_go/glm-5.3-flash",
-                                              "opencode_go/gpt-6-luna"]
+            data["llm"]["model"] = "opencode/hy4-flash-free"
+            data["llm"]["fallback_models"] = ["opencode-go/hy4-flash",
+                                              "opencode-go/deepseek-v4.1-flash"]
         have = len([k for k in existing if k.startswith("OPENCODE_API_KEY")])
         n = int(preguntar(t["oc_keys"], str(have or 1)) or 1)
         for i in range(1, max(1, n) + 1):

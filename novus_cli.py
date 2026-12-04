@@ -594,19 +594,20 @@ dim = 768
 # model = "openai/text-embedding-3-small" # cloud via OpenRouter (remove base_url and dim)
 
 [llm]
-provider = "opencode"                     # OpenCode Go (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
-model = "opencode_go/hy4-flash"
-fallback_models = ["opencode_go/deepseek-v4.1-flash", "opencode_go/glm-5.3-flash", "opencode_go/gpt-6-luna"]
+provider = "opencode"                     # OpenCode (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
+model = "opencode/hy4-flash-free"         # free first; the free tier is ONE bucket per machine
+fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
 # provider = ""  base_url = "http://127.0.0.1:4000"   # or one URL: FCC, LiteLLM, Ollama, OpenAI...
 # api = "anthropic"                                   # what that URL speaks: "anthropic" | "openai"
 # Without provider: defaults to "opencode". "openrouter" or "endpoint" (base_url) for paid.
-# beam-free was deprecated by OpenCode (HTTP 410); hy4-flash is the default now.
+# *-free models answer on /zen/v1 and Go ones on /zen/go/v1, with the same keys.
 # KEYS never go in this file: environment or ~/.novus-rag/.env.
 
 [executors]                         # sub-agents a planner may run (generic provider/model names)
 max_parallel = 3
-primary  = ["opencode-go/hy4-flash"]
-fallback = ["opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+primary  = ["opencode/iceman-free"]
+fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/seaglass-alpha-free",
+            "opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
 
 [mcp]
 transport = "stdio"

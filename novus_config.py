@@ -73,14 +73,13 @@ DEFAULTS = {
             "age_warn_days": 3},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
-    # Default profile (docs/README/INSTALL): OpenCode with hy4-flash —beam-free
-    # was deprecated by the provider— and local nomic on Ollama. OpenRouter/base_url stays
-    # as an option of the wizard.
+    # Default profile (docs/README/INSTALL): OpenCode free-first plus local nomic on
+    # Ollama. The free tier is ONE bucket per machine, so the chain carries a single
+    # free model and then the paid ones; OpenRouter/base_url stays as an option of the wizard.
     "embeddings": {"model": "nomic-embed-text",
                    "base_url": "http://localhost:11434/v1", "dim": 768},
-    "llm": {"provider": "opencode", "model": "opencode_go/hy4-flash",
-            "fallback_models": ["opencode_go/deepseek-v4.1-flash", "opencode_go/glm-5.3-flash",
-                                "opencode_go/gpt-6-luna"]},
+    "llm": {"provider": "opencode", "model": "opencode/hy4-flash-free",
+            "fallback_models": ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]},
 }
 
 

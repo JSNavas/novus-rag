@@ -49,7 +49,7 @@ def test_generic_index_spec_is_still_never_attached_by_a_dir_token():
     )
 
     assert "withdrawals/index.spec.tsx" not in block
-    assert "sin tests indexados para `src/clients/index.tsx`" in block
+    assert "el proyecto sí tiene 1 fichero(s) de test indexados" in block
 
 
 # ---------------------------------------------------------------- P27

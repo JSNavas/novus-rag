@@ -1461,7 +1461,18 @@ def conventions_por_mayoria(d: dict) -> list[str]:
     valid = [p for p in dtos if re.search(r"@Is[A-Z]\w*\(", fuentes[p])]
     if dtos:
         reglas.append(f"- **DTOs:** {len(valid)} de {len(dtos)} con class-validator. Regla: todo DTO de entrada valida "
-                      "con decoradores `@Is*` y documenta con `@ApiProperty`.")
+                      "con decoradores `@Is*`.")
+    # P9-B: Swagger is measured on EVERY indexed file, not assumed from a DTO sample.
+    swagger = [p for p, t in fuentes.items()
+               if re.search(r"@Api(?:Property|Operation|Response|Body|Tags?|Param|Query|Header|BearerAuth)\w*\b"
+                            r"|@nestjs/swagger", t)]
+    if swagger:
+        reglas.append(f"- **Swagger:** sí — {len(swagger)} fichero(s) usan decoradores o `@nestjs/swagger` "
+                      f"(p. ej. `{swagger[0]}`). Regla: documentar DTOs/endpoints nuevos con "
+                      "`@ApiProperty`/`@ApiOperation`.")
+    else:
+        reglas.append("- **Swagger:** no se detectó `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger` en ningún "
+                      "fichero indexado; no añadir decoradores Swagger si el proyecto no los usa.")
     reglas += _nombres(d)
     return reglas
 

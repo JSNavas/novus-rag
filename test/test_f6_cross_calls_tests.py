@@ -187,11 +187,12 @@ def test_test_titles_naming_an_exported_symbol_are_used():
     assert "sin tests indexados" not in block
 
 
-def test_missing_test_is_declared_only_after_basename_and_symbols_fail():
+def test_module_test_is_declared_by_name_when_siblings_and_symbols_fail():
     block = M._tests_block_from_rows(
         ["src/export/export.service.ts"],
         [_test_row("test/export.e2e-spec.ts", "unrelated title")],
     )
 
-    assert "sin tests indexados para `src/export/export.service.ts`" in block
-    assert "test/export.e2e-spec.ts" not in block
+    assert "tests del módulo por nombre" in block
+    assert "test/export.e2e-spec.ts" in block
+    assert "sin tests indexados" not in block

@@ -358,6 +358,14 @@ All notable changes to this project are documented here. The format follows
   deducted credits in a transaction and was being planned as new work. Executors are not blocked:
   after the user confirms, the ticket builds the guide as before.
 
+## [11.9.217] — 2026-12-04
+
+- Honest test gaps: before saying "no tests indexed", look for tests of the same module by name
+  (including e2e/Cypress and `.mjs` patterns); if the project has a suite but no test is associated
+  with the edit point, say that instead of implying there is no coverage.
+- Swagger is measured on every indexed file and reported as yes/no with the files that use
+  `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger`; the DTO rule no longer assumes `@ApiProperty`.
+
 ## [1.0.0] — Planned
 
 First public release.

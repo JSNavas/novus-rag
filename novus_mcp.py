@@ -13278,6 +13278,26 @@ _TEST_DIR_TOKEN_NOISE = {
     "src", "app", "apps", "lib", "libs", "packages", "pkg", "source",
     "test", "tests", "__tests__", "spec", "e2e",
 }
+_TEST_MODULE_NOISE = {
+    "index", "main", "utils", "helpers", "types", "constants", "config",
+    "common", "shared", "core", "modules", "services", "controllers",
+    "repositories", "models", "schemas", "components", "pages",
+}
+
+
+def _module_tokens(path: str) -> set[str]:
+    """Directory/module tokens of an edit point, to find its tests by name."""
+    parts = [p for p in (path or "").replace("\\", "/").split("/") if p]
+    if not parts:
+        return set()
+    stem = os.path.splitext(parts[-1])[0]
+    stem = re.sub(r"[._-](?:service|controller|repository|repo|dto|routes?|page|"
+                  r"component|modal|schema|model|helper|utils)$", "", stem, flags=re.I)
+    names = {stem, *parts[:-1]}
+    clean = {re.sub(r"[^A-Za-z0-9]", "", name).lower() for name in names}
+    return {name for name in clean
+            if len(name) >= 4 and name not in _TEST_DIR_TOKEN_NOISE
+            and name not in _TEST_MODULE_NOISE}
 
 
 def _dir_token_test_basenames(path: str) -> set[str]:
@@ -13358,7 +13378,21 @@ def _tests_block_from_rows(
                 matches.append((3 + _noise, test_path, row, titles))
         lines.append(f'- `{path}`')
         if not matches:
-            lines.append(f'  - sin tests indexados para `{path}`')
+            # P9-A: a project with a suite is not a symbol without tests. Before saying
+            # "no tests", look for tests of the same module by name; if the suite exists
+            # but none is associated, say that instead of implying there is no coverage.
+            tokens = _module_tokens(path)
+            by_module = sorted(
+                tp for tp in indexed
+                if any(tok in tp.rsplit("/", 1)[-1].lower() for tok in tokens))
+            if by_module:
+                lines.append("  - sin test hermano; tests del módulo por nombre: "
+                             + ", ".join(f'`{tp}`' for tp in by_module[:3]))
+            elif indexed:
+                lines.append(f'  - sin test asociado a `{path}` por nombre; el proyecto sí tiene '
+                             f'{len(indexed)} fichero(s) de test indexados — revisa si cubren este flujo')
+            else:
+                lines.append(f'  - sin tests indexados para `{path}`')
             continue
         for _, test_path, row, titles in sorted(matches)[:6]:
             suffix = (' — ' + ' · '.join(f'`{title}`' for title in titles[:8])
@@ -13375,6 +13409,8 @@ async def _test_rows_for(project: str, branch: str | None) -> list[dict]:
     safe_branch = (branch or '').replace("'", "''")
     patterns = ("%.spec.ts", "%.spec.tsx", "%.spec.js", "%.spec.jsx",
                 "%.test.ts", "%.test.tsx", "%.test.js", "%.test.jsx",
+                "%.test.mjs", "%.spec.mjs", "%e2e-spec.ts", "%e2e-spec.tsx",
+                "%e2e-spec.js", "%e2e-spec.jsx", "%.cy.ts", "%.cy.tsx",
                 "test_%.py", "%_test.py")
     likes = " OR ".join(f"path LIKE '{pattern}'" for pattern in patterns)
     loop = asyncio.get_running_loop()

@@ -201,7 +201,11 @@ Defines and runs the task's executable probe. Define it when the task OPENS with
 calls rerun the same probe and return PASS / FAIL / BLOCKED. Kinds: `command` (exit 0 + marker),
 `index` (RAG query answer), `answer` (feature answer with no model code or critical error),
 `approval` (a human only — never a fake PASS). For frontend, verify behaviour (test, loader,
-action, state), not pixels. After `MAX_INTENTOS` failures the ticket is `blocked` and returns to
+action, state), not pixels: `verify_task` **rejects** a frontend probe that uses a snapshot/pixel
+comparison (`toMatchSnapshot`, `toHaveScreenshot`, `--update-snapshots`, image-snapshot libraries)
+or that only has build/lint; it accepts a component/route/action test, a mocked fetch, an `index`
+assertion or an `approval` for purely visual changes. Snapshots remain optional evidence, never the
+PASS criterion. After `MAX_INTENTOS` failures the ticket is `blocked` and returns to
 the planner. `review_change(paths, ticket)` runs the probe with the static review, and
 `update_subtask(status="done")` requires a passing probe or an explicit `reason` waiver.
 Passing tests are not enough: the original symptom must be gone. There is no `novus-rag verify`

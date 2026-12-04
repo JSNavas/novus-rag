@@ -161,7 +161,8 @@ La sonda se define al ABRIR la tarea: query/command + marcador esperado, guardad
 repite LA MISMA sonda. `update_subtask(status="done")` se rechaza sin sonda que pase
 (salvo un `reason` explícito: no había nada que cambiar).
 Tipos: `command`, `index`, `answer`, `approval` (humana: nunca un PASS falso). En frontend
-verifica comportamiento (test/loader/action/state), no píxeles. Al superar `MAX_INTENTOS`
+verifica comportamiento (test/loader/action/state), no píxeles: una sonda de frontend con
+snapshot/pixel o solo build/lint se rechaza. Al superar `MAX_INTENTOS`
 la tarea queda `blocked` y vuelve al planificador. No basta con que pasen los tests:
 tiene que desaparecer el síntoma original.
 

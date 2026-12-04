@@ -206,7 +206,12 @@ Define y ejecuta la sonda ejecutable de la tarea. Se define al ABRIR la tarea co
 FALLAR. Las siguientes repiten la misma sonda y devuelven PASS / FAIL / BLOCKED. Tipos: `command`
 (salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta de feature sin
 código del modelo ni error crítico), `approval` (solo una persona: nunca un PASS falso). En frontend
-verifica comportamiento (test, loader, action, state), no píxeles. Tras `MAX_INTENTOS` fallos la
+verifica comportamiento (test, loader, action, state), no píxeles: `verify_task` **rechaza** una
+sonda de frontend que use snapshot/pixel (`toMatchSnapshot`, `toHaveScreenshot`,
+`--update-snapshots`, librerías image-snapshot) o que solo tenga build/lint; acepta un test de
+componente/route/action, un fetch mockeado, una aserción `index` o un `approval` para cambios
+puramente visuales. Un snapshot sigue siendo evidencia opcional, nunca el criterio PASS. Tras
+`MAX_INTENTOS` fallos la
 tarea queda `blocked` y vuelve al planificador. `review_change(paths, ticket)` corre la sonda junto
 con la revisión estática, y `update_subtask(status="done")` exige una sonda que pase o un `reason`
 explícito. Los tests en verde no bastan: tiene que desaparecer el síntoma original. No existe el

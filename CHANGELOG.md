@@ -366,6 +366,14 @@ All notable changes to this project are documented here. The format follows
 - Swagger is measured on every indexed file and reported as yes/no with the files that use
   `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger`; the DTO rule no longer assumes `@ApiProperty`.
 
+## [11.9.218] — 2026-12-04
+
+- Phase 11 frontend probes are enforced, not just documented: `verify_task` rejects a frontend
+  probe that uses a snapshot/pixel comparison (`toMatchSnapshot`, `toHaveScreenshot`,
+  `--update-snapshots`, image-snapshot libraries) or that only has build/lint. It accepts a
+  component/route/action test, a mocked fetch, an `index` assertion or an `approval` for purely
+  visual changes. Snapshots remain optional evidence, never the PASS criterion.
+
 ## [1.0.0] — Planned
 
 First public release.

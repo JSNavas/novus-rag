@@ -107,7 +107,8 @@ Define the probe when the task OPENS: query/command + expected marker, stored wi
 the SAME probe. `update_subtask(status="done")` is refused without a passing probe (or an
 explicit `reason` waiver: nothing had to change).
 Probe kinds: `command`, `index`, `answer`, `approval` (human; never a fake PASS). For frontend,
-verify behaviour (test/loader/action/state), not pixels. When `MAX_INTENTOS` is exceeded the task
+verify behaviour (test/loader/action/state), not pixels: a frontend probe with a snapshot/pixel
+comparison or only build/lint is rejected. When `MAX_INTENTOS` is exceeded the task
 goes `blocked` and returns to the planner. Tests passing is not enough: the original symptom
 must be gone.
 

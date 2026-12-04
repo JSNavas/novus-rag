@@ -16194,6 +16194,54 @@ def _probe_done_gate(project: str, ticket: str, reason: str | None) -> str:
             + f"\n\nSiguiente: `verify_task(\"{ticket}\", project=\"{project}\")`.")
 
 
+_FRONTEND_SNAPSHOT_RX = re.compile(
+    r"toMatch(?:Inline)?Snapshot|toHaveScreenshot|--update-?snapshots?|"
+    r"jest-image-snapshot|cypress-image-snapshot|pixelmatch|looks-same|resemble|percy", re.I)
+_FRONTEND_BEHAVIOUR_RX = re.compile(
+    r"\b(?:vitest|jest|playwright|cypress|testing-library|node\s+--test|"
+    r"npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+test|tsx\s+-e|ts-node\s+-e)\b", re.I)
+
+
+async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict]) -> str | None:
+    """Phase 11: a frontend probe verifies behaviour, never a snapshot or a build alone."""
+    try:
+        branch = await _latest_branch(project)
+        ui = await _project_ui_kind(project, branch)
+    except Exception:
+        ui = ""
+    files = ""
+    try:
+        import orchestrator as _orq
+        entry = _orq._entrada(project, ticket) or {}
+        files = str(entry.get("files") or "")
+    except Exception:
+        pass
+    frontend = (ui == "frontend") or bool(
+        re.search(r"\.(?:tsx|jsx|vue|svelte|css|scss|sass|less)\b", files))
+    if not frontend:
+        return None
+    for check in checks:
+        if not isinstance(check, dict) or check.get("kind") != "command":
+            continue
+        run = str(check.get("run") or "")
+        if _FRONTEND_SNAPSHOT_RX.search(run):
+            return (f"⛔ Sonda de frontend rechazada para `{ticket}`: la comprobación usa una "
+                    "comparación visual/snapshot. En frontend la sonda debe verificar "
+                    "comportamiento (test de componente/route/action, fetch mockeado o "
+                    "aserción de índice); un snapshot puede ser evidencia, nunca el criterio PASS.")
+    behavioural = any(
+        (c.get("kind") in ("index", "answer", "approval"))
+        or (c.get("kind") == "command" and _FRONTEND_BEHAVIOUR_RX.search(str(c.get("run") or "")))
+        for c in checks if isinstance(c, dict)
+    )
+    if not behavioural:
+        return (f"⛔ Sonda de frontend rechazada para `{ticket}`: solo hay build/lint, que no "
+                "verifican comportamiento. Añade un test de componente/route/action, un fetch "
+                "mockeado o una comprobación `index` (componente/hook con path:line y su padre). "
+                "Para un cambio puramente visual, usa `approval` y que lo confirme una persona.")
+    return None
+
+
 @mcp.tool()
 @_with_directive
 @_i18n.in_language
@@ -16233,6 +16281,10 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
                     f"(`{probe.get('index_version')}` → `{current}`). "
                     "Vuelve a definirla con `checks` para basarla en el índice actual.")
         try:
+            _checks_list = checks if isinstance(checks, list) else [checks]
+            _frontend_problem = await _frontend_probe_problem(proj, ticket, _checks_list)
+            if _frontend_problem:
+                return _frontend_problem
             failed = _p.new_probe(proj, ticket, checks, title=title,
                                   index_version=_probe_index_version(proj))
         except ValueError as exc:

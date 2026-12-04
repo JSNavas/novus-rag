@@ -401,6 +401,14 @@ All notable changes to this project are documented here. The format follows
   the user and the user reindexes. A planner spent 9 minutes waiting on a needless
   sync of an already indexed project.
 
+## [11.9.221] — 2026-12-04
+
+- The generated OpenCode MCP entry now pins `protocol: "legacy"`. OpenCode 2.4
+  defaults to `auto`, probes `server/discover` (MCP 2026-07-28) and closes the
+  stdio server when the installed Python SDK (1.27) does not implement it: that
+  was the `MCP server process exited` seen mid-task. The legacy handshake is what
+  the SDK actually speaks.
+
 ## [1.0.0] — Planned
 
 First public release.

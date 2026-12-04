@@ -567,7 +567,7 @@ def cmd_mcp_config(a) -> int:
     elif cli == "opencode":
         extra = "".join(f" --env {k}={v}" for k, v in env.items())
         print(f"opencode mcp add --global{extra} novus-rag -- {py} -u {srv}\n")
-        srv_cfg = {"type": "local", "command": [py, "-u", srv], **({"environment": env} if env else {})}
+        srv_cfg = {"type": "local", "protocol": "legacy", "command": [py, "-u", srv], **({"environment": env} if env else {})}
         print(json.dumps({"mcp": {"servers": {"novus-rag": srv_cfg}}}, indent=2))
     elif cli in _JSON_MCP:
         print(f"# {_JSON_MCP[cli]}", file=sys.stderr)

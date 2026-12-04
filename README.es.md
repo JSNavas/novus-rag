@@ -11,6 +11,21 @@ agente qué debe modificar y qué puede romperse; con la memoria opcional de Eng
 decisiones y tareas pendientes de sesiones anteriores. README en inglés: [README.md](README.md).
 Empieza por el [Inicio rápido](#inicio-rápido).
 
+## Demos
+
+<p align="center">
+  <img src="docs/img/demo.gif" alt="De una tarea a los lugares exactos que hay que cambiar, en una llamada" width="900">
+</p>
+
+*De una tarea a los lugares exactos que hay que cambiar, en una llamada.*
+
+<p align="center">
+  <img src="docs/img/before-after.gif" alt="Sin el RAG el agente implementa una tarea aplazada; con NOVUS RAG se detiene antes de escribir una línea" width="900">
+</p>
+
+*La misma tarea, el mismo modelo pequeño: sin el RAG implementa una tarea que la memoria del proyecto
+había aplazado; con el RAG se detiene antes de escribir una línea. [Transcripciones](docs/COMPARATIVE.md).*
+
 ## Ejemplo ilustrativo
 
 Pide “modifica la política de cancelación de pedidos”. NOVUS devuelve los métodos implicados, sus

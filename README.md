@@ -11,21 +11,6 @@ what to change and what can break; with the optional Engram memory it also recov
 pending tasks from earlier sessions. Spanish README: [README.es.md](README.es.md). Start with the
 [Quickstart](#quickstart).
 
-## Demos
-
-<p align="center">
-  <img src="docs/img/demo.gif" alt="From a task to the exact places to change, in one call" width="900">
-</p>
-
-*From a task to the exact places to change, in one call.*
-
-<p align="center">
-  <img src="docs/img/before-after.gif" alt="Without the RAG the agent implements a postponed task; with NOVUS RAG it stops before writing a line" width="900">
-</p>
-
-*Same task, same small model: without the RAG it implements a task the project memory had postponed;
-with the RAG it stops before writing a line. [Transcripts](docs/COMPARATIVE.md).*
-
 ## Illustrative example
 
 Ask “modify the order cancellation policy”. NOVUS RAG returns the methods involved, their callers and

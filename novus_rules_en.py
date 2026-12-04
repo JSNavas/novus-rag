@@ -35,7 +35,10 @@ omitted for budget`), run THAT query. Do not fall back to the filesystem.
   the review and the project's commit style): hand it AS IS, do not write your own. Then
   `update_subtask` and `plan_status`. Whoever has a
   ticket is an EXECUTOR: does its part, commits on its branch and NEVER launches agents or merges
-  into the main branch.
+  into the main branch. If `analyze_implementation_task(role="planner")` answers "possible existing
+  implementation", do NOT plan or touch code: ask the user whether that is it or something
+  additional; if additional, call again with the missing part as the new task. An explicit role
+  wins over a ticket in the text.
 - `review_change([paths])` — MANDATORY after editing, before declaring anything done. ONE call
   checks: the project's compiler/linter (VERIFY_OK/FAILED/SKIP per file), the project's naming
   pattern (language, verb first or last, the verb it uses for each action), majority rules (`any`,

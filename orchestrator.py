@@ -42,13 +42,14 @@ def ticket_of(text: str) -> str | None:
 
 
 def rol(text: str, explicito: str | None = None) -> str:
-    """planner | executor. Explicit wins; a ticket is always an executor; a question or a request
-    for a plan is a planner; a concrete task to implement is an executor; when in doubt, executor
-    (the safe side: it never launches agents)."""
-    if ticket_of(text):
-        return "executor"
+    """planner | executor. The explicit role wins (a planner asking about a ticket is still the
+    planner); without it, a ticket is always an executor; a question or a request for a plan is a
+    planner; a concrete task to implement is an executor; when in doubt, executor (the safe side:
+    it never launches agents)."""
     if explicito in ("planner", "executor"):
         return explicito
+    if ticket_of(text):
+        return "executor"
     if _RX_EJECUTOR.search(text or ""):
         return "executor"
     if _RX_PLANNER.search(text or ""):
@@ -263,7 +264,12 @@ def politica(rol_: str, text: str = "") -> str:
 def _next_plan(project: str) -> int:
     n = 0
     for e in memory.read(project):
-        m = re.match(r"P(\d+)\b", e.get("title", ""))
+        # The PLAN field is the truth for plans and their subtasks. A task that merely
+        # starts with "P10 — …" (a test, a note) used to bump the counter to 11: only a
+        # title that IS a plan ("P3: …") is a fallback for older entries without PLAN.
+        m = re.match(r"P(\d+)\b", str(e.get("plan") or ""))
+        if not m:
+            m = re.match(r"^P(\d+):", e.get("title", ""))
         if m:
             n = max(n, int(m.group(1)))
     return n + 1
@@ -279,6 +285,41 @@ def register_plan(project: str, titulo: str, task: str, subtasks: list[dict]) ->
     titulo = re.sub(r"^\s*P\d+\s*:\s*", "", titulo)
     for st in subtasks:
         st["title"] = re.sub(r"^\s*P\d+-[A-Z]+\s*:\s*", "", st.get("title", ""))
+    # The planner writes depends_on with the ids it has in mind (often the ones it
+    # invented while drafting: "P10-A"). The tickets that get saved are P1-A, P1-B…
+    # so the brief told the executor to wait for a ticket that would never exist.
+    # Remap by the letter the old id carries, by an explicit id, or by 1-based position.
+    asignados = [f"{plan}-{chr(65 + i)}" for i in range(len(subtasks))]
+    alias: dict[str, str] = {}
+
+    def _letra_a_indice(letra: str) -> int | None:
+        n = 0
+        for ch in letra:
+            if not ("A" <= ch <= "Z"):
+                return None
+            n = n * 26 + (ord(ch) - 64)
+        return n - 1
+
+    for i, st in enumerate(subtasks):
+        for key in ("id", "ticket", "key"):
+            if st.get(key):
+                alias.setdefault(str(st[key]).strip(), asignados[i])
+        for dep in st.get("depends_on") or []:
+            ref = str(dep).strip()
+            if ref.isdigit():
+                idx = int(ref) - 1
+                if 0 <= idx < len(asignados):
+                    alias.setdefault(ref, asignados[idx])
+                continue
+            m = re.fullmatch(r"P\d+-([A-Z]+)", ref)
+            if m:
+                idx = _letra_a_indice(m.group(1))
+                if idx is not None and 0 <= idx < len(asignados):
+                    alias.setdefault(ref, asignados[idx])
+    for st in subtasks:
+        if st.get("depends_on"):
+            st["depends_on"] = [alias.get(str(dep).strip(), str(dep).strip())
+                                for dep in st["depends_on"]]
     memory.save(project, "task", f"{plan}: {titulo}", task, replace=True, status="in_progress",
                     plan=plan)
     tickets = []
@@ -307,7 +348,7 @@ _B = {
                 "caché):\n   `analyze_implementation_task(\"{q}\", projects=[\"{proj}\"], role=\"executor\")`\n   "
                 "Trae dónde vive cada cosa, los cuerpos que vas a cambiar y las reglas del proyecto: lee del disco "
                 "solo las líneas que vas a editar, justo antes de editarlas.",
-        "modelo": "Lánzame con el modelo **`{m}`** (primer modelo de la cadena configurada). Si falla, relanza con el siguiente de la cadena; **si omites el modelo, heredarás el del planificador**.",
+        "modelo": "El planificador te lanzó con el modelo **`{m}`** (el primero de la cadena configurada). Si ese modelo falla, te relanzará con el siguiente de la cadena.",
         "parte": "Tu parte: **{titulo}**.{det}{f} Nada más.",
         "ya": ("El planificador ya hizo estas consultas al RAG para tu parte: repetidas con el mismo texto salen "
                "de caché, al instante. Úsalas, o cualquier otra consulta, SOLO si tu guía no trae lo que necesitas:"
@@ -331,7 +372,7 @@ _B = {
                 "already cached):\n   `analyze_implementation_task(\"{q}\", projects=[\"{proj}\"], role=\"executor\")`\n   "
                 "It brings where each thing lives, the bodies you will change and the project's rules: read from "
                 "disk only the lines you will edit, right before editing them.",
-        "modelo": "Launch me with model **`{m}`** (first model of the configured chain). If it fails, relaunch with the next one in the chain; **if you leave the model out, you inherit the planner's model**.",
+        "modelo": "The planner launched you with model **`{m}`** (first in the configured chain). If that model fails, it will relaunch you with the next one in the chain.",
         "parte": "Your part: **{titulo}**.{det}{f} Nothing else.",
         "ya": ("The planner already ran these RAG queries for your part: repeated with the same text they come "
                "from the cache, at once. Use them, or any other query, ONLY if your guide lacks what you need:"
@@ -394,12 +435,20 @@ def query_for(ticket: str, st: dict) -> str:
 
 
 def _rag_call(x) -> str:
-    """A query the planner ran, written as the exact call (text or {query, type_filter})."""
+    """A query the planner ran, written as the exact call.
+
+    Accepts the text, a {query, type_filter} dict, or a call the planner already wrote:
+    planners paste `search_novus_knowledge(...)` as-is, and wrapping it again produced
+    `search_novus_knowledge("search_novus_knowledge(...)")` in the brief.
+    """
     if isinstance(x, dict):
         q = str(x.get("query", "")).replace('"', "'")
         tf = x.get("type_filter")
         return f'search_novus_knowledge("{q}"' + (f', type_filter="{tf}"' if tf and tf != "auto" else "") + ")"
-    return f'search_novus_knowledge("{str(x).replace(chr(34), chr(39))}")'
+    txt = str(x).strip()
+    if txt.startswith("search_novus_knowledge("):
+        return txt
+    return f'search_novus_knowledge("{txt.replace(chr(34), chr(39))}")'
 
 
 def brief_for(project: str, plan: str, ticket: str, st: dict) -> str:

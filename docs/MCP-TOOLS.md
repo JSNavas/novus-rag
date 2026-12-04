@@ -7,7 +7,7 @@ The server's thirteen tools (`analyze_implementation_task`, `analyze_feature`, `
 `register_plan`, `update_subtask`, `plan_status`; the last three in [ORCHESTRATION.md](ORCHESTRATION.md)), their answer
 modes, the intent catalog and the tests that protect them.
 
-## `analyze_implementation_task(task, projects=None)` — from a real task to a change plan
+## `analyze_implementation_task(task, projects=None, role=None)` — from a real task to a change plan
 
 Takes the ticket text as written. Returns, in this order:
 
@@ -31,8 +31,16 @@ Takes the ticket text as written. Returns, in this order:
 ```python
 analyze_implementation_task(
     "Apply a 25% discount to frequent customers' orders for 24 hours",
-    projects=["orders-api", "orders-cache-api", "admin-cms-api"])
+    projects=["orders-api", "orders-cache-api", "admin-cms-api"], role="planner")
 ```
+
+**Planner: existing implementation.** With `role="planner"` (or a question/plan request) and an
+implementation task, the tool first checks whether a domain method already implements it. If its
+name carries at least two of the task's salient terms and its body covers three plus a
+transaction/call/SQL, it returns the symbol, the literal evidence and the question *"is this what
+you wanted or something additional?"* — no guide. Show it to the user; if it is additional, call the
+tool again with the missing part as the new task. With `role="executor"` the guide is always built,
+because the ticket is already approved. An explicit `role` wins over a ticket in the text.
 
 **Cached guide.** The same task text on the same projects and the same index returns the same guide
 at once (`⚡ Guide from cache … 0 LLM calls`), for any agent: the cache is on disk, shared by every

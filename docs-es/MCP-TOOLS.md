@@ -8,7 +8,7 @@ Las trece herramientas del servidor (`analyze_implementation_task`, `analyze_fea
 [ORCHESTRATION.md](ORCHESTRATION.md)),
 sus modos de respuesta, el catálogo de intents y los tests que las protegen.
 
-## `analyze_implementation_task(task, projects=None)` — de la tarea real al plan de cambio
+## `analyze_implementation_task(task, projects=None, role=None)` — de la tarea real al plan de cambio
 
 Recibe el texto del ticket tal cual. Devuelve, en este orden:
 
@@ -32,8 +32,16 @@ Recibe el texto del ticket tal cual. Devuelve, en este orden:
 ```python
 analyze_implementation_task(
     "Aplicar un 25% de descuento a los pedidos de clientes frecuentes durante 24 h",
-    projects=["orders-api", "orders-cache-api", "admin-cms-api"])
+    projects=["orders-api", "orders-cache-api", "admin-cms-api"], role="planner")
 ```
+
+**Planificador: implementación existente.** Con `role="planner"` (o una pregunta/petición de plan) y
+una petición de implementación, la tool comprueba antes si un método de dominio ya la implementa. Si
+su nombre cubre al menos dos términos de la tarea y su cuerpo tres más una transacción/llamada/SQL,
+**no** construye la guía: devuelve el símbolo, la evidencia literal y la pregunta *«¿es esto lo que
+querías o algo adicional?»*. Enséñasela al usuario; si es adicional, vuelve a llamar con la parte que
+falta como tarea nueva. Con `role="executor"` la guía se construye siempre, porque el ticket ya está
+aprobado. El rol explícito manda sobre un ticket en el texto.
 
 **Guía en caché.** El mismo texto de tarea sobre los mismos proyectos y el mismo índice devuelve la
 misma guía al instante (`⚡ Guía desde caché … 0 llamadas al LLM`), para cualquier agente: la caché

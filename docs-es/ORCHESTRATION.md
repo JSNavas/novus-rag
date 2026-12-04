@@ -12,12 +12,17 @@ Code, OpenCode…).
 1. **Le das a tu agente una tarea o una pregunta** ("planifica esto", "¿cómo añadimos…?").
 2. **Consulta al RAG.** `analyze_implementation_task(task, role="planner")` devuelve la guía
    completa, más las reglas del planificador y tu configuración `[executors]`.
+   Si un método de dominio ya implementa la tarea, la respuesta es el símbolo, su evidencia literal
+   y la pregunta *«¿es esto lo que querías o algo adicional?»* en vez de la guía: enséñasela al
+   usuario y espera.
 3. **Te enseña el plan.** Hasta que lo apruebes no escribe nada: ni código, ni commits, ni memoria.
 4. **Aísla cada subtarea (su propia copia y rama, como lo haga su cliente), deja cada copia lista
    para compilar (una copia nueva trae el código, no `node_modules` ni `vendor`) y registra el plan.**
    `register_plan(title, task, subtasks)` recibe, por subtarea, `title`, `detail`, `files`,
    `workdir`, `branch`, `depends_on` y `queries` (las consultas al RAG que el planificador ya hizo y
-   le sirven a esa subtarea). Guarda el plan en la memoria del proyecto y devuelve, por
+   le sirven a esa subtarea). Los ids de `depends_on` se remapean a los tickets del propio plan, y el
+   número de plan ignora títulos de tareas que solo parecen planes (`P10 — …`). Guarda el plan en la
+   memoria del proyecto y devuelve, por
    subtarea, su ticket (`P7-A`, `P7-B`…) y su **encargo**, escrito por el RAG:
    - dónde trabajar, y la parte y los ficheros de la subtarea;
    - la llamada a la guía de **esa subtarea**, que se está preparando en caché en ese momento,

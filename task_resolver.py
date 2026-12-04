@@ -150,6 +150,19 @@ _GENERIC_VERBS = {"calcular", "conectar", "modificar",
                      "eliminar", "limpiar", "configurar", "desplegar", "usar",
                      "save", "cargar", "filtro", "filtrar", "boton", "servicio", "endpoints", "faltantes"}
 
+# Words that name the SHAPE of the work, not a concept of the task. Mapped to symbols they
+# filled "Dónde vive cada concepto" with lines like "botón → NotebookView, NoteTaskList…"
+# (measured on notas2 P10). They still score retrieval; they just do not get a glossary line.
+_CONCEPT_NOISE = {
+    "src", "tsx", "ts", "jsx", "js", "props", "void", "boolean", "string", "number",
+    "array", "interface", "type", "componente", "componentes", "estado", "estados",
+    "valor", "valores", "lista", "listas", "cliente", "clientes", "funcion", "funciones",
+    "metodo", "metodos", "clase", "clases", "fichero", "ficheros", "archivo", "archivos",
+    "codigo", "run", "build", "default", "ejemplo", "aparecen", "actual", "resto",
+    "todas", "vaciar", "null", "get", "server", "repo", "and", "where", "check",
+    "coalesce", "select", "join", "mide", "nada", "resuelve",
+}
+
 _TECH = {
     "postgres": r"typeorm|\bpg\b|postgres|DataSource",
     "reader/writer": r"replication|slaves|readerHost|DB_READ|replica",
@@ -1773,11 +1786,21 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
     # 1. Where each concept lives (H13/H16)
     glos, ausentes = [], []
     for base, variantes in res["terms"].items():
-        hits = [c for p in res["orden"] for c in pp[p]["cands"][:40] if base in c["hits"]]
+        if base in _CONCEPT_NOISE:
+            continue
+        raw = [c for p in res["orden"] for c in pp[p]["cands"][:40] if base in c["hits"]]
+        # A concept is not "where the code lives" when its only hits are SQL plumbing
+        # (`check`, `coalesce`, `and`) or a migration that merely mentions the word: on
+        # VIGIA every task word pointed at `supabase/migrations` (`round`, `count`, `when`).
+        hits = [c for c in raw
+                if str(c.get("name", "")).split(".")[-1] not in _CONCEPT_NOISE
+                and "/migrations/" not in str(c.get("path", "")).replace("\\", "/")
+                and not str(c.get("path", "")).lower().endswith(".sql")]
         hits.sort(key=lambda c: -c["score"])
         tablas = [tb for p in res["orden"] for tb, v in pp[p]["tablas"].items() if base in v["hits"]]
         if not hits and not tablas:
-            ausentes.append(base)
+            if not raw:
+                ausentes.append(base)
             continue
         partes = [f"`{c['name']}` ({c['project']}, `{ref(c)}`)" for c in hits[:3]]
         rts = [(p, r) for p in res["orden"][:2] for r in datos[p].get("rutas") or []
@@ -1801,9 +1824,10 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
     if ausentes:
         glos.append("- Sin rastro en el código (lógica nueva o palabra de la descripción): "
                     + ", ".join(f"*{a}*" for a in ausentes))
-    out.append("## 🧭 Dónde vive cada concepto de la tarea (literal del índice)\n\n"
-               "_Usa estos nombres: el código está en inglés y lo nuevo sigue el vocabulario existente._\n\n"
-               + "\n".join(glos))
+    if glos:
+        out.append("## 🧭 Dónde vive cada concepto de la tarea (literal del índice)\n\n"
+                   "_Usa estos nombres: el código está en inglés y lo nuevo sigue el vocabulario existente._\n\n"
+                   + "\n".join(glos))
 
     # 2. Which projects to touch (H13/H21), with their role BY EVIDENCE (H15)
     filas = []

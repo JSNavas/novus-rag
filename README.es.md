@@ -38,6 +38,11 @@ ejecución debe fallar. Tras editar, `review_change(paths, ticket)` corre la rev
 misma sonda, y `verify_task(ticket)` debe devolver PASS antes de `update_subtask(status="done")` —
 los tests en verde no bastan.
 
+**Antes de planificar, comprueba si ya existe.** Con `role="planner"`, si un método de dominio ya
+implementa la tarea, `analyze_implementation_task` no arma el plan de 9 puntos: devuelve el símbolo,
+la evidencia literal y la pregunta *«¿es esto lo que querías o algo adicional?»*. El agente te
+pregunta antes de escribir nada.
+
 ## Inicio rápido
 
 **PyPI, sin clonar — ejecuta solo la línea de tu cliente:**

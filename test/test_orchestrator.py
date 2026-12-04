@@ -44,8 +44,12 @@ def test_role_from_the_text_and_explicit():
     assert orchestrator.rol("Trabaja SOLO dentro de /x. Tarea: añade Y. Crea una rama, implementa…") == "executor"
     assert orchestrator.rol("Eres el ejecutor de la subtarea P3-B") == "executor"
     assert orchestrator.rol("¿Cómo lo hago?", explicito="executor") == "executor"
-    # a ticket always means executor, whatever the caller says
-    assert orchestrator.rol("P2-A: cómo hago la ruta?", explicito="planner") == "executor"
+    # WITHOUT an explicit role, a ticket means executor (the safe side).
+    assert orchestrator.rol("P2-A: implementa la ruta") == "executor"
+    # The explicit role wins: a planner that mentions a ticket while planning is still the
+    # planner (measured: role="planner" on a P10-A/P10-B plan came back as executor).
+    assert orchestrator.rol("P2-A: cómo hago la ruta?", explicito="planner") == "planner"
+    assert orchestrator.rol("P2-A: implementa la ruta", explicito="executor") == "executor"
     assert orchestrator.rol("Añadir un botón al gestor") == "executor"          # doubt: the safe side
 
 
@@ -106,6 +110,32 @@ def test_plan_tickets_states_and_summary(engram):
     assert orchestrator.register_plan("notas", "Otro", "x", [{"title": "y"}])["plan"] == "P2"
 
 
+def test_a_task_title_that_looks_like_a_plan_does_not_bump_the_number(engram):
+    """A remembered task called "P10 — Prueba…" made the next real plan P11."""
+    memory.save("notas", "task", "P10 — Prueba de agentes", "no es un plan")
+    r = orchestrator.register_plan("notas", "Primero", "x", [{"title": "y"}])
+    assert r["plan"] == "P1"
+
+
+def test_plan_remaps_depends_on_to_its_own_tickets(engram):
+    """The planner writes depends_on with the ids it drafted ("P10-A"); the saved tickets are
+    P1-A… and the brief told the executor to wait for a ticket that would never exist."""
+    r = orchestrator.register_plan("remap", "Limpiar filtros", "x", [
+        {"title": "Componente", "files": ["a.tsx"]},
+        {"title": "Integración", "files": ["b.tsx"], "depends_on": ["P10-A"]},
+        {"title": "Pruebas", "files": ["c.tsx"], "depends_on": ["2"]}])
+    assert "P1-A" in r["tickets"][1]["brief"] and "P10-A" not in r["tickets"][1]["brief"]
+    assert "P1-B" in r["tickets"][2]["brief"]
+    # the memory records the same remapped dependency
+    e = orchestrator._entrada("remap", "P1-B")
+    assert "P1-A" in (e.get("why") or "") and "P10-A" not in (e.get("why") or "")
+    # an explicit id the planner hands over is also mapped
+    r2 = orchestrator.register_plan("remap2", "Otra", "x", [
+        {"title": "Base", "id": "P9-BASE"},
+        {"title": "Resto", "depends_on": ["P9-BASE"]}])
+    assert "P1-A" in r2["tickets"][1]["brief"] and "P9-BASE" not in r2["tickets"][1]["brief"]
+
+
 def test_review_attempts_limit_and_reset(engram):
     assert [orchestrator.contar_intento("p:P1-A", True) for _ in range(3)] == [1, 2, 3]
     assert orchestrator.contar_intento("p:P1-A", False) == 0
@@ -131,6 +161,16 @@ def test_brief_is_written_by_the_rag(engram, tmp_path):
     assert 'ticket="P1-A"' in b and str(repo) in b and "feat/writing-streak" in b
     assert "Conventional Commits" in b and ("inglés" in b or "English" in b)
     assert orchestrator.rol(t["query"]) == "executor"
+    # the brief is for the EXECUTOR: the planner is the one who launches it, not the reverse
+    assert "Lánzame" not in b and "Launch me" not in b
+    assert ("El planificador te lanzó" in b) or ("The planner launched you" in b)
+
+
+def test_rag_call_does_not_wrap_a_call_twice():
+    call = 'search_novus_knowledge("body of filterNotes", type_filter="code")'
+    assert orchestrator._rag_call(call) == call
+    assert orchestrator._rag_call({"query": "body of filterNotes", "type_filter": "code"}) == call
+    assert orchestrator._rag_call("body of filterNotes") == 'search_novus_knowledge("body of filterNotes")'
 
 
 def test_commit_style_without_history_is_generic(tmp_path):
@@ -211,15 +251,15 @@ def test_brief_includes_first_model_of_chain(engram, monkeypatch):
     r = orchestrator.register_plan("notas", "Avatar", "x", [{"title": "Servidor"}])
     b = r["tickets"][0]["brief"]
     assert "opencode-go/beam-free" in b
-    assert ("primer modelo de la cadena" in b or "first model of the configured chain" in b)
-    assert "hereda" in b or "inherit" in b
+    assert ("el primero de la cadena" in b or "first in the configured chain" in b)
+    assert ("El planificador te lanzó" in b) or ("The planner launched you" in b)
 
 
 def test_brief_has_no_model_step_when_there_is_no_chain(engram, monkeypatch):
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 0, "primary": [], "fallback": []})
     r = orchestrator.register_plan("notas", "Avatar", "x", [{"title": "Servidor"}])
     b = r["tickets"][0]["brief"]
-    assert "primer modelo de la cadena" not in b and "first model of the configured chain" not in b
+    assert "te lanzó con el modelo" not in b and "launched you with model" not in b
 
 
 def test_the_launch_step_sets_the_first_model(monkeypatch):

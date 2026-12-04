@@ -3231,6 +3231,23 @@ _DEPS_QUERY_STOP = frozenset({
 })
 
 
+# `ForwardTestView.vue` matches the Class.method shape. Without this list the
+# exact-symbol path read the symbol as "vue" and returned the whole file instead of
+# `v6MarketRecords` (measured on VIGIA).
+_FILE_EXTENSIONS = {
+    "vue", "ts", "tsx", "js", "jsx", "py", "php", "java", "rb", "go", "cs",
+    "sql", "md", "svelte", "html", "css", "scss", "json", "yml", "yaml",
+    "toml", "sh", "xml",
+}
+
+
+def _qualified_symbol(query: str):
+    match = re.search(r"\b([A-Z]\w*)\.([A-Za-z_]\w*)\b", query or "")
+    if not match or match.group(2).lower() in _FILE_EXTENSIONS:
+        return None
+    return match
+
+
 def _deps_line_target(query: str) -> str | None:
     """Symbol a `who calls X` / `dependencies of X` query is about.
 
@@ -3238,8 +3255,7 @@ def _deps_line_target(query: str) -> str | None:
     dependency phrasing. A bare identifier is not enough: the retrieval
     query itself carries feature words.
     """
-    match = re.search(
-        r"\b([A-Z]\w*)\.([A-Za-z_]\w*)\b", query or "")
+    match = _qualified_symbol(query)
     if match:
         return match.group(2)
     match = re.search(
@@ -3267,7 +3283,10 @@ def _deps_line_target(query: str) -> str | None:
         if len(_tokens) == 1:
             return _tokens[0]
         return None
-    return match.group(1).rsplit(".", 1)[-1]
+    _target = match.group(1).rsplit(".", 1)[-1]
+    if _target.lower() in _FILE_EXTENSIONS:
+        return None
+    return _target
 
 
 def _row_line_of_symbol(row: dict, symbol: str) -> int | None:
@@ -3710,13 +3729,13 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
     # lives in".
     for _mark in (_ENGRAM_SEED_MARK, _BUSINESS_SEED_MARK):
         query = query.split(_mark, 1)[0]
-    qualified = re.search(r'\b([A-Z]\w*)\.([A-Za-z_]\w*)\b', query)
+    qualified = _qualified_symbol(query)
     cls = qualified.group(1) if qualified else None
     symbol = qualified.group(2) if qualified else None
     if intent in ('deps', 'architecture', 'urls') and not cls:
         match = re.search(r'\b([A-Z]\w*(?:Service|Controller|Repository))\b', query)
         cls = match.group(1) if match else None
-    file_match = re.search(r'\b([\w./-]+\.(?:py|ts|tsx|js|php))\b', query)
+    file_match = re.search(r'\b([\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php))\b', query)
     path_hint = file_match.group(1) if file_match else None
     if intent in ('tables', 'deps', 'urls') and not cls:
         function = re.search(r'\b([a-z_]\w*)\s+in\s+[\w./-]+\.py\b', query)
@@ -3855,17 +3874,23 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
                 f"`{r['path']}`\n```text\n{r['text']}\n```" for r in contracts)
         return header + '### 🔗 DEPENDENCIAS\n\nNO_DATA: constructor no recuperado. No se infieren inyecciones desde comunidades.'
     candidates = []
+    _decl_patterns = (
+        r"^\s*(?:(?:private|public|protected|static|async|export|def|function|readonly|override)\s+)*"
+        + re.escape(symbol) + r"\s*(?:<[^>]*>)?\s*\(",
+        r'^\s*(?:export\s+)?(?:const|let|var)\s+' + re.escape(symbol) + r'\b',
+        r'^\s*(?:export\s+)?(?:declare\s+)?(?:class|interface|type|enum)\s+' + re.escape(symbol) + r'\b',
+    )
     for row in selected:
         if row['type'] != 'code':
             continue
         line, body = _split_chunk(row['text'])
-        if re.match(r"^\s*(?:(?:private|public|protected|static|async|export|def|function|readonly|override)\s+)*"
-                    + re.escape(symbol) + r"\s*(?:<[^>]*>)?\s*\(", body):
-            candidates.append((row, line, body))
-        elif re.match(r'^\s*(?:export\s+)?(?:const|let|var)\s+' + re.escape(symbol) + r'\b', body):
-            candidates.append((row, line, body))
-        elif re.match(r'^\s*(?:export\s+)?(?:declare\s+)?(?:class|interface|type|enum)\s+' + re.escape(symbol) + r'\b', body, re.M):
-            candidates.append((row, line, body))
+        # A chunk can hold several symbols: the declaration is not always the first
+        # line (VIGIA's `const v6MarketRecords = computed(...)` was in a multi-symbol
+        # block, so the anchored check returned NO_DATA for a symbol that IS indexed).
+        _m = next((m for m in (re.search(p, body, re.M) for p in _decl_patterns) if m), None)
+        if _m:
+            _off = body[: _m.start()].count("\n")
+            candidates.append((row, line + _off, "\n".join(body.splitlines()[_off:])))
     if not candidates and path_hint and intent == 'snippets':
         # "snippet of notes.routes.ts" names a FILE, not a symbol called `notes`: return the
         # file's own blocks (measured: an agent asked three times and got NO_DATA each time).
@@ -4067,8 +4092,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     f"no tiene ninguna indexación. Indexa el proyecto primero.")
 
         # Resolve branch:
-        # - If projects=['X'] explicit: use X's most recently indexed branch
-        #   (ignore git/cwd). If X has a single branch, that one.
+        # - projects=['X'] explicit: if X is the repo we are in, its checked-out branch
+        #   wins when indexed (every tool names its project this way; ignoring the
+        #   worktree answered from whichever branch was indexed last). For a foreign
+        #   project there is no worktree to compare, so the most recently indexed one.
         # - Without projects: use the cwd branch; if not indexed, fall back to the
         #   most recently indexed branch and the answer warns about it (🌿 badge).
         _resolved_branch = current_branch
@@ -4087,9 +4114,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                         continue
                     if b not in _branch_latest or ts > _branch_latest[b]:
                         _branch_latest[b] = ts
-                if _branch_latest:
-                    # The most recently indexed branch wins
-                    _resolved_branch = max(_branch_latest, key=lambda b: _branch_latest[b])
+                _resolved_branch = _pick_query_branch(
+                    _anchor, cwd_project, current_branch, _branch_latest)
             except Exception:
                 pass
             # In an explicit single the anchor REPLACES the cwd
@@ -7740,8 +7766,10 @@ async def list_indexed_projects() -> str:
     """
     Lists the projects indexed in the RAG with their indexed branch.
     Use it before search_novus_knowledge(projects=[...]) to get the exact names.
-    Each project has ONE indexed branch (the one checked out when running
-    `novus-rag sync`). To index another branch, sync on that branch.
+    A project keeps one snapshot per indexed branch (the one checked out when
+    running `novus-rag sync`). A query from inside that repo uses the checked-out
+    branch when it is indexed; otherwise, and for a foreign project, the branch
+    marked "más reciente" (the last one indexed).
     """
     loop = asyncio.get_running_loop()
     table = _get_table()
@@ -7788,13 +7816,14 @@ async def list_indexed_projects() -> str:
             warn = "  ⚠️ índice escaso" if n < 50 else ""
             lines.append(f"  - {p}  [rama: {b} | {n} chunks | indexed: {pb[p][b][:10]}]{warn}")
         else:
-            # 2+ branches: the RAG uses the most recent. Informational notice.
+            # 2+ branches: "más reciente" is the fallback for foreign projects. The cwd
+            # repo answers from its checked-out branch when that branch is indexed.
             latest = max(branches, key=lambda b: branches[b])
             n = counts[(p, latest)]
             warn = "  ⚠️ índice escaso" if n < 50 else ""
             others = sorted(b for b in branches if b != latest)
             lines.append(
-                f"  - {p}  [rama activa: {latest} | {n} chunks | indexed: {pb[p][latest][:10]}; "
+                f"  - {p}  [rama más reciente: {latest} | {n} chunks | indexed: {pb[p][latest][:10]}; "
                 f"también indexada: {others}]{warn}"
             )
     return "📚 Proyectos indexados:\n" + "\n".join(lines)
@@ -7935,7 +7964,10 @@ def select_body_candidate(symbol: str, rows: list[dict],
     row whose path shares the most tokens with the query, then the longest
     body (the body, not a lone signature).
     """
-    pattern = rf"\b{re.escape(symbol)}\s*(?:=\s*(?:async\s*)?)?\("
+    # `const v6MarketRecords = computed(...)` is a declaration too; the old pattern only
+    # knew `name(` / `name = (` and missed a named value (VIGIA).
+    pattern = (rf"\b{re.escape(symbol)}\s*(?:=\s*(?:async\s*)?"
+               rf"(?:\(|[A-Za-z_$][\w$.]*\s*\()|[(<])")
     all_matches = [r for r in (rows or [])
                    if re.search(pattern, _declaration_line(r.get("text") or ""))]
     if not all_matches:
@@ -8894,6 +8926,22 @@ def _group_contracts(contracts: list[dict]) -> tuple[dict[str, list[str]], list[
         if signature_value not in por_fichero[route_value]:
             por_fichero[route_value].append(signature_value)
     return por_fichero, solo_rutas
+
+
+def _pick_query_branch(anchor: str, cwd_project: str, cwd_branch: str | None,
+                       indexed_at: dict[str, str]) -> str | None:
+    """The branch a query answers from when the project has more than one indexed.
+
+    The index keeps one snapshot per branch and never mixes them. When the project being
+    asked about IS the repo we are in, the checked-out branch wins if it was indexed:
+    `projects=["X"]` is how every tool names its project, and ignoring the worktree there
+    answered from whichever branch happened to be indexed last. For a foreign project
+    there is no worktree to compare, so the most recently indexed branch is the only
+    honest choice.
+    """
+    if anchor == cwd_project and cwd_branch and cwd_branch in indexed_at:
+        return cwd_branch
+    return max(indexed_at, key=lambda b: indexed_at[b]) if indexed_at else None
 
 
 async def _latest_branch(project: str) -> str | None:
@@ -14328,10 +14376,16 @@ def _definiciones_literales(project: str, task: str) -> list[tuple[int, str, str
     if not re.fullmatch(r"[\w.\-]{1,120}", project or ""):
         return []
     name_values = [n for n in dict.fromkeys(re.findall(r"\b([a-z_$][a-z0-9_$]*[A-Z][\w$]*|[a-z]+_[a-z_]+)\b", task or ""))][:6]
+    import implementation_plan as _ip
+    # The file the task names outranks the layer bonus: `lineaDe (ForwardTestView.vue)` must not
+    # resolve to a same-named domain service in another app (measured on VIGIA).
+    hints = _ip._task_file_hints(task)
     t = _get_table()
     out = []
     for n in name_values:
-        rows = (t.search().where(f"project = '{project}' AND type = 'code' AND text LIKE '%{n}(%'")
+        # `%n(%` missed `const v6MarketRecords = computed(...)` (VIGIA): a named value is
+        # not always a call. The declaration regex below keeps the match honest.
+        rows = (t.search().where(f"project = '{project}' AND type = 'code' AND text LIKE '%{n}%'")
                  .limit(200).select(["path", "text", "branch", "indexed_at"]).to_list())
         if not rows:
             continue
@@ -14344,9 +14398,13 @@ def _definiciones_literales(project: str, task: str) -> list[tuple[int, str, str
                 continue
             for i, l in enumerate(m.group(2).splitlines()):
                 if re.match(r"\s*(?:export\s+)?(?:(?:public|private|protected|static|async|function|def|const)\s+)*"
-                            + re.escape(n) + r"\s*(?:=\s*(?:async\s*)?\(|[(<])", l):
+                            + re.escape(n)
+                            + r"\s*(?:=\s*(?:async\s*)?(?:\(|[A-Za-z_$][\w$.]*\s*\()|[(<])", l):
                     _capa = _ip_layer(f["path"])
                     _sc = 10 + (2 if _capa.startswith("dominio") else -2 if _capa.startswith("adapter-in") else 0)
+                    _low = f["path"].replace("\\", "/").lower()
+                    if hints and any(_low.endswith(h) or h in _low for h in hints):
+                        _sc += 8
                     out.append((_sc, f"{f['path']}:{int(m.group(1)) + i}", n))
                     break
     # The one that writes to the DB (has DB_IMPACT) is the real implementation, not a
@@ -14431,6 +14489,86 @@ def _literal_consumers(project: str, symbol: str, def_path: str) -> tuple[list[s
     return list(dict.fromkeys(llam))[:15], list(dict.fromkeys(tests))[:10]
 
 
+_RX_IMPLEMENT = re.compile(
+    r"(?i)\b(añad\w*|agreg\w*|implement\w*|cre[ao]\w*|hac\w*|permit\w*|cambi\w*|corrig\w*|"
+    r"arregl\w*|descont\w*|registr\w*|export\w*|mostr\w*|valid\w*|evit\w*|rechaz\w*|"
+    r"add\w*|implement\w*|creat\w*|chang\w*|fix\w*|allow\w*|export\w*|show\w*|validat\w*)\b")
+
+
+def _wants_implementation(task: str) -> bool:
+    return bool(_RX_IMPLEMENT.search(task or ""))
+
+
+async def _existing_implementation_notice(project: str, task: str) -> str | None:
+    """Before building a guide: does a domain body already do what the task asks?
+
+    Deterministic: the candidate's NAME must carry at least two of the task's salient terms
+    and its BODY at least three, plus an implementation call/transaction/SQL. The evidence
+    is copied verbatim from the body. The planner asks the user instead of planning a duplicate.
+    """
+    try:
+        import task_resolver as _tr
+        import implementation_plan as _ip
+        table = _get_table()
+        res = _tr.resolver(table, [project], task)
+        cands = (res.get("por_project") or {}).get(project, {}).get("cands", [])
+        d = _tr.cargar(table, project)
+    except Exception:
+        return None
+
+    stop = _tr._GENERIC_VERBS | _tr._CONCEPT_NOISE | _tr._STOP
+    terms = {b: v for b, v in _tr.terminos(task).items() if b not in stop and len(b) >= 4}
+    if len(terms) < 3:
+        return None
+
+    def _hit(term: str, text: str) -> bool:
+        return any(v.lower() in text for v in terms[term] if len(v) >= 4)
+
+    for c in cands[:8]:
+        if _ip.capa_de_ruta(c["path"]) != _ip.DOMINIO:
+            continue
+        try:
+            line, body = _tr.definicion(d, c["name"], c["path"])
+        except Exception:
+            continue
+        if not body:
+            continue
+        name_low, body_low = c["name"].lower(), body.lower()
+        in_name = [b for b in terms if _hit(b, name_low)]
+        in_body = [b for b in terms if _hit(b, body_low)]
+        if len(in_name) < 2 or len(in_body) < 3:
+            continue
+        if not re.search(r"\b(?:transaction|insert|update|delete|save|create|deduct|add|throw)\b", body_low):
+            continue
+        evidence = []
+        for raw_line in body.splitlines():
+            low = raw_line.lower()
+            if not any(v.lower() in low for b in (in_name + in_body) for v in terms[b] if len(v) >= 4):
+                continue
+            if not re.search(r"[.(]|transaction|deduct|insert|update|add", low):
+                continue
+            clean = raw_line.strip()
+            if clean and clean not in evidence:
+                evidence.append(clean[:160])
+            if len(evidence) >= 4:
+                break
+        if not evidence:
+            continue
+        if _language_output() == "es":
+            head = ("⚠️ **Posible implementación existente — no preparo guía todavía.**\n\n"
+                    f"`{c['name']}` en `{c['path']}:{line or 1}` ya parece hacer lo que pides:\n")
+            ask = ("\n¿Es esto lo que querías implementar, o es algo adicional sobre este flujo? "
+                   "Si es adicional, dime exactamente qué falta y lo uso como la tarea nueva para el plan.\n\n"
+                   "No he generado la guía de 9 puntos ni he tocado código.")
+        else:
+            head = ("⚠️ **Possible existing implementation — no guide yet.**\n\n"
+                    f"`{c['name']}` at `{c['path']}:{line or 1}` already seems to do what you ask:\n")
+            ask = ("\nIs this what you wanted to implement, or is it something additional on top of this flow? "
+                   "If it is additional, tell me exactly what is missing and I will use it as the new task.\n\n"
+                   "I have not generated the 9-point guide or touched any code.")
+        return head + "\n".join(f"- `{e}`" for e in evidence) + ask
+    return None
+
 @mcp.tool()
 @_with_directive
 @_i18n.in_language
@@ -14468,6 +14606,16 @@ async def analyze_implementation_task(
     primary = valid_projects[0] if valid_projects else os.path.basename(os.getcwd())
     related_projects = valid_projects[1:] or None
     _record_telemetry("analyze_implementation_task", primary)
+    try:
+        import orchestrator as _orq
+        _rol = _orq.rol(task, role)
+    except Exception:
+        _rol = role or "executor"
+    if _rol == "planner" and _wants_implementation(task):
+        _existing = await _existing_implementation_notice(primary, task)
+        if _existing:
+            _record_telemetry("existing_implementation", primary)
+            return _existing
     _memory_text = await _memoria_de_tarea([primary] + (related_projects or []), task)
     _projects_guia = [primary] + (related_projects or [])
     _clave_guia = _guide_cache_key(task, _projects_guia)
@@ -14598,12 +14746,14 @@ async def analyze_implementation_task(
     _defs = await asyncio.get_running_loop().run_in_executor(
         None, _definiciones_literales, primary, task)
     _res_c = []
+    _hits_por_nombre: dict[str, set] = {}
     if _res and primary in (_res.get("por_project") or {}):
         import task_resolver as _tr
         _dp = _tr.cargar(_get_table(), primary)
         for _c in _res["por_project"][primary]["cands"][:6]:
             _ln, _b = _tr.definicion(_dp, _c["name"], _c["path"])
             _res_c.append((int(_c["score"] * 10), f"{_c['path']}:{_ln or 1}", _c["name"]))
+            _hits_por_nombre.setdefault(_c["name"], set()).update(_c.get("hits") or [])
     # H20: if the task concerns a technical piece (logs, redis, cognito, postgres…) the
     # change points are its configuration files, not an arbitrary method.
     _cfg = []
@@ -14620,6 +14770,7 @@ async def analyze_implementation_task(
     _vistos |= {c[1] for c in _cands}
     _cands += [c for c in _ip.candidatos_edicion(feature_context, task)
                if c[0] > 0 and c[1] not in _vistos]
+    _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
     consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
     if _cands:
         _sym = _cands[0][2].split(".")[-1]
@@ -14853,9 +15004,15 @@ def _guide_freshness(project: str) -> str:
         if not rows:
             return ""
         branch_value = max(rows, key=lambda r: r.get("indexed_at") or "")["branch"]
+        actual = _git_out(["rev-parse", "--abbrev-ref", "HEAD"], root)
         movio = _rama_se_movio(rows, root, branch_value, project)
     except Exception:
         return ""
+    if not movio and actual and actual != "HEAD" and branch_value and actual != branch_value:
+        return (f"⚠️ [Índice de otra rama: `{project}` está indexado en `{branch_value}` y el worktree "
+                f"está en `{actual}`. Los cambios sin commitear de `{actual}` no están en el índice; "
+                "los ya commiteados de esa rama tampoco, hasta reindexar. Lee del disco lo que vayas a "
+                "tocar y lanza `novus-rag update` si necesitas el mapa completo de esa rama.]\n\n")
     if not movio:
         return ""
     return (f"⚠️ [Índice por detrás: `{project}` está indexado en `{movio[0][:8]}` y la rama `{branch_value}` ya está "

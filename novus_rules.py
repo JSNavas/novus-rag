@@ -75,6 +75,10 @@ se declara con la query exacta para pedirlo.
   proyecto): pásalo TAL CUAL, no lo redactes tú. Después `update_subtask` y
   `plan_status`. Quien trae un ticket es EJECUTOR: hace su parte, hace
   commit en su rama y NUNCA lanza agentes ni mergea a la rama principal.
+  Si `analyze_implementation_task(role="planner")` responde «posible implementación existente»,
+  NO generes plan ni toques código: pregunta al usuario si es eso o algo adicional; si es
+  adicional, vuelve a llamar con la parte que falta como tarea nueva. El rol explícito manda
+  sobre un ticket en el texto.
 - `review_change([paths])` — MANDATORIO tras editar, antes de declarar nada
   terminado. UNA llamada revisa: compilador/linter del proyecto
   (VERIFY_OK/FAILED/SKIP por fichero), patrón de nombres del proyecto (idioma,

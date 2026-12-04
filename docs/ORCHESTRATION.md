@@ -12,12 +12,16 @@ Code, OpenCode…).
 1. **You give your agent a task or a question** ("plan this", "how do we add…").
 2. **It asks the RAG.** `analyze_implementation_task(task, role="planner")` returns the full guide,
    plus the planner's rules and your `[executors]` configuration.
+   If a domain method already implements the task, the answer is the symbol, its literal evidence
+   and the question *"is this what you wanted or something additional?"* instead of the guide: show
+   it to the user and wait.
 3. **It shows you the plan.** Until you approve it nothing is written: no code, no commits, no memory.
 4. **It isolates each subtask (its own copy and branch, however its client does it), leaves each copy
    ready to compile (a new copy brings the code, not `node_modules` or `vendor`) and registers the plan.**
    `register_plan(title, task, subtasks)` takes, per subtask, `title`, `detail`, `files`,
    `workdir`, `branch`, `depends_on` and `queries` (the RAG queries the planner already ran that serve
-   that subtask). It saves the plan in the project memory and returns, per
+   that subtask). `depends_on` ids are remapped to the plan's own tickets, and the plan number ignores
+   task titles that only look like plans (`P10 — …`). It saves the plan in the project memory and returns, per
    subtask, its ticket (`P7-A`, `P7-B`…) and its **brief**, written by the RAG:
    - where to work, and the subtask's part and files;
    - the call for the guide of **that subtask**, whose guide is being prepared in the cache right

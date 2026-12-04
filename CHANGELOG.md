@@ -271,6 +271,93 @@ All notable changes to this project are documented here. The format follows
 - The contract (EN/ES) now states the definition of done and the probe rules, including frontend
   probes that verify behaviour rather than pixels.
 
+## [11.9.208] — 2026-12-03
+
+- `analyze_implementation_task(role=...)`: an explicit role now wins. A planner that mentions a
+  ticket in the plan text (`P10-A`, `P10-B`) was answered as the executor of that ticket, so it got
+  the executor rules instead of the plan-and-wait playbook (measured on a real P10 plan).
+- `register_plan` remaps `depends_on` to the tickets it actually creates: the brief said "wait for
+  P10-A" while the saved ticket was `P1-A`, a ticket that would never exist. It maps by the letter
+  the planner wrote, by an explicit `id`/`ticket`/`key`, or by 1-based position.
+- The implementation guide warns when the worktree is on a branch other than the indexed one:
+  before, `feat/...` with two new commits still showed `RAG FRESCO | branch=develop` and answered
+  with the old branch. It now says which branch the index describes and which one is checked out.
+- The "Dónde vive cada concepto" section drops shape-of-the-work words (`componente`, `estado`,
+  `valor`, `lista`, `src`, `tsx`, `props`, `void`…): they mapped to unrelated symbols and buried the
+  real concepts. They still score retrieval; they just do not get a glossary line.
+
+## [11.9.209] — 2026-12-03
+
+- A query answers from the checked-out branch when the project asked about is the repo in the cwd
+  and that branch is indexed. `projects=["X"]` — how every tool names its project — used to ignore
+  the worktree and pick the most recently indexed branch, so a feature branch indexed yesterday lost
+  to main indexed today. A foreign project still uses its most recently indexed branch (there is no
+  worktree to compare), and `list_indexed_projects` now says "rama más reciente" instead of "rama
+  activa". The index still describes a committed branch, never the uncommitted worktree.
+
+## [11.9.210] — 2026-12-03
+
+- Plan numbering: only entries with a PLAN field (or an old `P3: …` title) advance the counter.
+  A remembered task titled `P10 — …` made the next real plan `P11`, because any title starting
+  with `P<number>` counted as a plan.
+- The concept glossary drops more shape-of-the-work words (`aparecen`, `actual`, `resto`,
+  `todas`, `vaciar`): the NOV-190 guide mapped them to unrelated symbols.
+
+## [11.9.211] — 2026-12-03
+
+- The executor brief no longer says "launch me with model X": that line was written for the
+  planner but pasted into the sub-agent's own brief, where it read as an instruction to launch
+  itself. It now says the planner launched it with that model and will relaunch it on failure.
+- `register_plan` accepts a `queries` entry that is already a `search_novus_knowledge(...)` call:
+  it used to wrap it again as `search_novus_knowledge("search_novus_knowledge(...)")`.
+- The concept glossary drops `null`, `get`, `server` and `repo`: they mapped to unrelated symbols.
+
+## [11.9.212] — 2026-12-03
+
+- The implementation plan's main symbol respects a file the task names: on VIGIA, a task about
+  `v6MarketRecords (ForwardTestView.vue)` was sent to the homonymous domain service
+  (`under-track.service.ts`) because it sits in a domain layer. The named file now outweighs the
+  layer bonus, and the test uses that exact case.
+- The concept glossary drops SQL/plumbing words that only matched migrations (`and`, `where`,
+  `check`, `coalesce`, `select`, `join`) and generic verbs (`mide`, `nada`, `resuelve`).
+
+## [11.9.213] — 2026-12-03
+
+- The named symbol resolves to the file the task names even when it is a value, not a call:
+  `_definiciones_literales` only looked for `name(` and missed `const v6MarketRecords =
+  computed(...)`; on VIGIA the plan sent the agent to a homonymous domain service. It now also
+  matches `const name = <expr>(`, searches the bare name, and the named file outweighs the layer
+  bonus. The plan now points to `v6MarketRecords` in `apps/web/src/views/ForwardTestView.vue`.
+- The concept glossary ignores hits that live in migrations: on a large project they are SQL
+  plumbing (`round`, `count`, `when`) and buried the real symbols.
+
+## [11.9.214] — 2026-12-03
+
+- `ForwardTestView.vue` was parsed as `Class.method` (`symbol = "vue"`): the exact-symbol path
+  returned the whole file instead of the named `v6MarketRecords`, and `who calls X.vue` looked
+  for a method called `vue`. A file extension is no longer a qualified symbol.
+- A named value is a body too: `const v6MarketRecords = computed(...)` was missed by the
+  exact-body lookup (it only knew `name(` and `name = (`), and a declaration inside a
+  multi-symbol chunk was not found because the check was anchored to the first line. The
+  snippet query now respects `.vue` file hints and returns the literal body at its line.
+
+## [11.9.215] — 2026-12-04
+
+- Candidate ranking: a domain method that covers every term of the leading adapter and one more
+  wins over it. Measured on Conluc: `createCreditsCheckout` (controller, with its route and DTO)
+  scored 62 over `purchaseConsumableWithCredits` (service) at 42, and the plan sent the agent to
+  **buy** credits instead of **spending** them. The plan now points to the service.
+
+## [11.9.216] — 2026-12-04
+
+- The planner checks for an existing implementation **before** building the 9-point guide. If a
+  domain method's name carries at least two of the task's salient terms and its body covers at
+  least three plus a transaction/call/SQL, `analyze_implementation_task(role="planner")` returns
+  the symbol, the literal evidence and the question "is this what you wanted or something
+  additional?" instead of a guide. Measured on Conluc: `purchaseConsumableWithCredits` already
+  deducted credits in a transaction and was being planned as new work. Executors are not blocked:
+  after the user confirms, the ticket builds the guide as before.
+
 ## [1.0.0] — Planned
 
 First public release.

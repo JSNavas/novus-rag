@@ -75,6 +75,22 @@ _SYM_RE = re.compile(r"(?:function|def|fn)\s+([A-Za-z_$][\w$]*)|^\s*(?:export\s+
                      r"protected\s+|static\s+|async\s+)*([A-Za-z_$][\w$]*)\s*[(<]", re.MULTILINE)
 _NOT_SYMBOLS = {"if", "for", "while", "switch", "catch", "return", "constructor"}
 
+# A file the task names explicitly ("v6MarketRecords (ForwardTestView.vue)") is where the
+# change goes. Without this the layer bonus picked the homonymous domain service instead
+# (measured on VIGIA: the guide sent an agent to under-track.service.ts when the task was
+# about ForwardTestView.vue).
+_FILE_HINT_RE = re.compile(
+    r"[\w./\\-]+\.(?:vue|tsx?|jsx?|py|php|go|java|rb|cs|sql|md)\b", re.IGNORECASE)
+
+
+def _task_file_hints(task: str) -> set[str]:
+    hints: set[str] = set()
+    for m in _FILE_HINT_RE.finditer(task or ""):
+        path = m.group(0).replace("\\", "/").lower()
+        hints.add(path)
+        hints.add(os.path.basename(path))
+    return {h for h in hints if len(h) >= 4}
+
 
 def candidatos_edicion(feature_context: str, task: str) -> list[tuple[int, str, str]]:
     """(score, path:line, symbol) of the literal snippets, best first.
@@ -83,6 +99,7 @@ def candidatos_edicion(feature_context: str, task: str) -> list[tuple[int, str, 
     NOTE: Spanish name and arguments kept: novus_mcp.py and the tests call them.
     """
     words = task_words(task)
+    hints = _task_file_hints(task)
     out = []
     for m in _SNIPPET_RE.finditer(feature_context or ""):
         path, line, tail, body = m.groups()
@@ -99,6 +116,9 @@ def candidatos_edicion(feature_context: str, task: str) -> list[tuple[int, str, 
         sym = sym or os.path.basename(path)
         haystack = (sym + " " + path).lower()
         score = sum(3 if w in sym.lower() else 1 for w in words if w in haystack)
+        low_path = path.replace("\\", "/").lower()
+        if hints and any(low_path.endswith(h) or h in low_path for h in hints):
+            score += 8
         layer = capa_de_ruta(path)
         if layer == DOMINIO:
             score += 2
@@ -107,6 +127,27 @@ def candidatos_edicion(feature_context: str, task: str) -> list[tuple[int, str, 
         out.append((score, f"{path}:{line}", sym))
     out.sort(key=lambda x: -x[0])
     return out
+
+
+def prefer_domain_superset(candidatos: list[tuple[int, str, str]],
+                           hits_por_nombre: dict[str, set]) -> list[tuple[int, str, str]]:
+    """A domain method that covers every term of the leading adapter and more is the implementation.
+
+    Measured on Conluc: `createCreditsCheckout` (controller, with its route and DTO) scored
+    62 over `purchaseConsumableWithCredits` (service) at 42, although the service covered one
+    more task term (`consumible`). Route/DTO tokens outweighed the specific concept.
+    """
+    if not candidatos:
+        return candidatos
+    top = candidatos[0]
+    top_hits = set(hits_por_nombre.get(top[2]) or ())
+    if not top_hits or capa_de_ruta(top[1].rsplit(":", 1)[0]) == DOMINIO:
+        return candidatos
+    for i, cand in enumerate(candidatos[1:], 1):
+        hits = set(hits_por_nombre.get(cand[2]) or ())
+        if hits and top_hits < hits and capa_de_ruta(cand[1].rsplit(":", 1)[0]) == DOMINIO:
+            return [cand] + candidatos[:i] + candidatos[i + 1:]
+    return candidatos
 
 
 _CATEGORIES = {

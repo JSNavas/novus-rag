@@ -3,8 +3,8 @@
 # Demo comparativa: la misma tarea, con y sin NOVUS RAG
 
 Esta página muestra la comparación más útil para un lector escéptico: **la misma
-tarea, el mismo modelo, el mismo proyecto, ejecutada dos veces** — una con NOVUS
-RAG y otra sin él. La única variable es si el agente puede leer la memoria del
+tarea, el mismo modelo, el mismo proyecto, ejecutada dos veces** — una con
+NOVUS RAG y otra sin él. La única variable es si el agente puede leer la memoria del
 proyecto.
 
 > **Actualización 2026-12-04:** los modelos free se sirven en `/zen/v1` (no en OpenCode Go); el

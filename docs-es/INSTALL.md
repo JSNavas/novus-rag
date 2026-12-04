@@ -272,7 +272,7 @@ Se saca en [openrouter.ai/keys](https://openrouter.ai/keys). Elige "OpenRouter" 
 > ⚠️ **Por qué `NOVUS_OPENROUTER_KEY` y no `OPENROUTER_API_KEY`.** `OPENROUTER_API_KEY` es un nombre
 > muy común: muchos proyectos lo exportan, a veces apuntando a **otro proveedor** compatible con el
 > SDK de OpenAI. Si pasa, el indexador manda un token que OpenRouter no reconoce y **todas** las
-> llamadas mueren con `401 - Missing Authentication header`. NOVUS lee su propia variable y solo usa
+> llamadas mueren con `401 - Missing Authentication header`. NOVUS RAG lee su propia variable y solo usa
 > la común si la suya no existe. El valor debe ser una clave real de OpenRouter (empieza por
 > `sk-or-v1-`).
 
@@ -479,7 +479,7 @@ curl -s https://openrouter.ai/api/v1/models/<modelo>/endpoints | jq -r '.data.en
 
 ### Índice compartido e indexación progresiva
 
-NOVUS resuelve su directorio de datos por defecto desde la cuenta del sistema operativo. Los distintos homes de los procesos cliente comparten la configuración, las credenciales y el índice del usuario. Usa `novus-rag status` o `novus-rag doctor` para verificar el home de NOVUS y la ruta efectiva de la base. Status muestra además el snapshot y la cobertura por capa. Para pruebas aisladas, usa rutas explícitas `NOVUS_HOME`, `NOVUS_RAG_DB` y `NOVUS_RAG_HASHES`. NOVUS usa el directorio de Engram de la cuenta salvo que `ENGRAM_DATA_DIR` o `NOVUS_ENGRAM_DB` seleccionen otro.
+NOVUS RAG resuelve su directorio de datos por defecto desde la cuenta del sistema operativo. Los distintos homes de los procesos cliente comparten la configuración, las credenciales y el índice del usuario. Usa `novus-rag status` o `novus-rag doctor` para verificar el home de NOVUS RAG y la ruta efectiva de la base. Status muestra además el snapshot y la cobertura por capa. Para pruebas aisladas, usa rutas explícitas `NOVUS_HOME`, `NOVUS_RAG_DB` y `NOVUS_RAG_HASHES`. NOVUS RAG usa el directorio de Engram de la cuenta salvo que `ENGRAM_DATA_DIR` o `NOVUS_ENGRAM_DB` seleccionen otro.
 
 La continuación publica los embeddings del código antes de pedir los resúmenes. `NOVUS_INTENT_WORKERS` limita cuántos archivos se enriquecen a la vez (8 por defecto). También se aplica el límite de concurrencia del proveedor: `NOVUS_OPENCODE_MAX_PARALLEL` vale 8 por defecto para que ambos límites coincidan. `NOVUS_INTENT_TIMEOUT` fija el plazo de una petición de resumen en segundos y vale 45 por defecto.
 

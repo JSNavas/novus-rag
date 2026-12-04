@@ -271,7 +271,7 @@ hand in `[llm]`. The summarizer model is set with
 > ⚠️ **Why `NOVUS_OPENROUTER_KEY` and not `OPENROUTER_API_KEY`.** `OPENROUTER_API_KEY` is a very
 > common name: many projects export it, sometimes pointing to **another provider** compatible with
 > the OpenAI SDK. When that happens, the indexer sends a token OpenRouter does not recognize and
-> **every** call dies with `401 - Missing Authentication header`. NOVUS reads its own variable and
+> **every** call dies with `401 - Missing Authentication header`. NOVUS RAG reads its own variable and
 > falls back to the common one only when it is not set. The value must be a real OpenRouter key
 > (it starts with `sk-or-v1-`).
 
@@ -478,12 +478,12 @@ curl -s https://openrouter.ai/api/v1/models/<model>/endpoints | jq -r '.data.end
 
 ### Shared index and progressive indexing
 
-NOVUS resolves its default data directory from the OS account home. Different
+NOVUS RAG resolves its default data directory from the OS account home. Different
 client process homes share the user's configuration, credentials, and index.
-Use `novus-rag status` or `novus-rag doctor` to verify the NOVUS home and
+Use `novus-rag status` or `novus-rag doctor` to verify the NOVUS RAG home and
 resolved database path. Status also shows the snapshot and coverage by layer.
 For isolated tests, use explicit `NOVUS_HOME`, `NOVUS_RAG_DB`, and
-`NOVUS_RAG_HASHES` paths. NOVUS uses the account's Engram directory unless
+`NOVUS_RAG_HASHES` paths. NOVUS RAG uses the account's Engram directory unless
 `ENGRAM_DATA_DIR` or `NOVUS_ENGRAM_DB` selects another one.
 
 The continuation embeds published code before asking for summaries.

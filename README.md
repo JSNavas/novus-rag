@@ -28,7 +28,7 @@ with the RAG it stops before writing a line. [Transcripts](docs/COMPARATIVE.md).
 
 ## Illustrative example
 
-Ask “modify the order cancellation policy”. NOVUS returns the methods involved, their callers and
+Ask “modify the order cancellation policy”. NOVUS RAG returns the methods involved, their callers and
 exposed routes, the tables the change reads and writes, the documented rules and the related tests
 (a file found is not a coverage claim) — before the agent edits a file. This is a condensed example,
 not a captured transcript.

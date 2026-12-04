@@ -28,7 +28,7 @@ había aplazado; con el RAG se detiene antes de escribir una línea. [Transcripc
 
 ## Ejemplo ilustrativo
 
-Pide “modifica la política de cancelación de pedidos”. NOVUS devuelve los métodos implicados, sus
+Pide “modifica la política de cancelación de pedidos”. NOVUS RAG devuelve los métodos implicados, sus
 llamadores y las rutas expuestas, las tablas que el cambio lee y escribe, las reglas documentadas y
 los tests relacionados (encontrar un fichero no demuestra cobertura) — antes de que el agente edite
 un fichero. Es un ejemplo condensado, no una transcripción capturada.

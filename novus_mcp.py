@@ -18816,6 +18816,25 @@ def _mcp_cancel_compat() -> None:
         _mcp_log(f"COMPAT tasks/cancel: no aplicado ({e})")
 
 
+def _mcp_discover_compat() -> None:
+    """Answer an unknown `server/discover` probe with METHOD_NOT_FOUND.
+
+    OpenCode 2.4 probes `server/discover` (MCP 2026-07-28) before the initialize
+    handshake. The 1.27 SDK does not know the method, fails to validate it as a
+    ClientRequest and answers INVALID_PARAMS; OpenCode treats that as fatal and
+    closes the stdio server mid-task. METHOD_NOT_FOUND is the signal its `auto`
+    mode uses to fall back to the legacy handshake. It only changes the code of
+    the validation error; the server keeps serving.
+    """
+    try:
+        import mcp.shared.session as _session
+        if getattr(_session, "INVALID_PARAMS", None) == -32602:
+            _session.INVALID_PARAMS = -32601
+            _mcp_log("COMPAT server/discover: INVALID_PARAMS -> METHOD_NOT_FOUND")
+    except Exception as e:  # a compatibility patch must never block the server
+        _mcp_log(f"COMPAT server/discover: no aplicado ({e})")
+
+
 if __name__ == "__main__":
     # NO singleton. A stdio MCP server belongs to the client that launches it
     # and dies with it: its lifecycle is managed by the client, not by the
@@ -18831,6 +18850,7 @@ if __name__ == "__main__":
     # and, if something immediate is needed, stderr.
     _mcp_log(f"START PID={os.getpid()} ppid={os.getppid()}")
     _mcp_cancel_compat()
+    _mcp_discover_compat()
     try:
         mcp.run()
     finally:

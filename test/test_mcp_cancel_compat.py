@@ -1,8 +1,9 @@
-"""The MCP server must survive a `tasks/cancel` that arrives without `taskId`.
+"""The MCP server must survive the client's modern protocol probes.
 
-The client sends that malformed cancel when it aborts a long tool call; MCP 1.27
-declares `taskId` required and the validation error used to kill the stdio
-process mid-session.
+OpenCode 2.4 probes `server/discover` (MCP 2026-07-28) and, when it cancels a
+long tool call, sends `tasks/cancel`. The 1.27 SDK does not know either shape:
+the first used to answer INVALID_PARAMS (which the client treats as fatal and
+closes the server) and the second failed validation on the missing `taskId`.
 """
 
 import os as _os
@@ -12,6 +13,15 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
     _os.path.abspath(__file__))))  # repo root: the tests live in test/
 
 import novus_mcp
+
+
+def test_discover_probe_answers_method_not_found():
+    from mcp.shared import session
+
+    novus_mcp._mcp_discover_compat()
+    # OpenCode's `auto` negotiation falls back to legacy on METHOD_NOT_FOUND;
+    # INVALID_PARAMS made it close the stdio server instead.
+    assert session.INVALID_PARAMS == -32601
 
 
 def test_cancel_without_task_id_is_tolerated():

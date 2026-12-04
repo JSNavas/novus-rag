@@ -409,6 +409,13 @@ All notable changes to this project are documented here. The format follows
   was the `MCP server process exited` seen mid-task. The legacy handshake is what
   the SDK actually speaks.
 
+## [11.9.222] — 2026-12-04
+
+- The MCP server now answers the `server/discover` probe with METHOD_NOT_FOUND
+  instead of INVALID_PARAMS. OpenCode 2.4's `auto` negotiation falls back to the
+  legacy handshake on METHOD_NOT_FOUND; on INVALID_PARAMS it closed the stdio
+  server mid-task. With the `tasks/cancel` shim, both modern probes are survivable.
+
 ## [1.0.0] — Planned
 
 First public release.

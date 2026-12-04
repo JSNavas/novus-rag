@@ -19,6 +19,8 @@ def repo(tmp_path, name="proj"):
     root = tmp_path / name
     root.mkdir()
     git(root, "init", "-q")
+    # GitHub Actions still defaults to `master`; the rows say `main`.
+    git(root, "checkout", "-q", "-b", "main")
     git(root, "config", "user.email", "t@t")
     git(root, "config", "user.name", "t")
     (root / "a.ts").write_text("v1\n")

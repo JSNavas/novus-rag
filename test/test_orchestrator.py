@@ -142,7 +142,10 @@ def test_review_attempts_limit_and_reset(engram):
     assert orchestrator.contar_intento("p:P1-A", True) == 1
 
 
-def test_brief_is_written_by_the_rag(engram, tmp_path):
+def test_brief_is_written_by_the_rag(engram, tmp_path, monkeypatch):
+    # CI has no [executors] config: the model step (and its wording) must not depend on it.
+    monkeypatch.setattr(orchestrator, "ejecutores",
+                        lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
     import subprocess
     repo = tmp_path / "wt"
     repo.mkdir()

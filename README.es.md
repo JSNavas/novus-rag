@@ -36,7 +36,9 @@ y los tests que no se tocaron.
 comando o consulta más un marcador esperado) con `verify_task(ticket, checks=[...])`; su primera
 ejecución debe fallar. Tras editar, `review_change(paths, ticket)` corre la revisión estática y la
 misma sonda, y `verify_task(ticket)` debe devolver PASS antes de `update_subtask(status="done")` —
-los tests en verde no bastan.
+los tests en verde no bastan. En frontend la sonda comprueba comportamiento — test de
+componente/route/action, fetch mockeado, aserción de índice o aprobación humana para un cambio
+puramente visual —, nunca un snapshot ni un build a secas; `verify_task` los rechaza.
 
 **Antes de planificar, comprueba si ya existe.** Con `role="planner"`, si un método de dominio ya
 implementa la tarea, `analyze_implementation_task` no arma el plan de 9 puntos: devuelve el símbolo,

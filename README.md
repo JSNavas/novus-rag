@@ -36,7 +36,9 @@ tests that were not touched.
 or query plus an expected marker) with `verify_task(ticket, checks=[...])`; its first run must fail.
 After editing, `review_change(paths, ticket)` runs the static review and the same probe, and
 `verify_task(ticket)` must return PASS before `update_subtask(status="done")` — passing tests alone
-are not enough.
+are not enough. On the frontend the probe checks behaviour — a component/route/action test, a
+mocked fetch, an index assertion or a human approval for a purely visual change — never a snapshot
+or a build alone; `verify_task` rejects those.
 
 **Before planning, it checks whether it already exists.** With `role="planner"`, if a domain method
 already implements the task, `analyze_implementation_task` does not build the 9-point plan: it

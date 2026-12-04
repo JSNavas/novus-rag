@@ -17,6 +17,8 @@ import novus_mcp as M
 # ---------------------------------------------------------------- budget
 
 def test_default_timeout_is_raised_and_overrides_win(monkeypatch):
+    assert C.DEFAULTS["mcp"]["query_timeout"] == 300
+
     def fake_valor(seccion, clave, env=None, proyecto_dir=None):
         if env and os.environ.get(env):
             return os.environ[env]
@@ -31,7 +33,7 @@ def test_default_timeout_is_raised_and_overrides_win(monkeypatch):
     assert M._search_timeout() == 45
 
     monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "no-es-un-numero")
-    assert C.query_timeout() == 180
+    assert C.query_timeout() == 300
 
 
 def test_single_search_uses_the_configured_timeout(monkeypatch):

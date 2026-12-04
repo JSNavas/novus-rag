@@ -67,7 +67,7 @@ DEFAULTS = {
     # P10-B — search timeout: 90s was the original calibration; the slowest
     # summarizer path needs more room. Env/config still win.
     "mcp": {"transport": "stdio", "host": "127.0.0.1", "port": 8765,
-            "query_timeout": 180,
+            "query_timeout": 300,
             # Days after which the answer recommends `novus-rag sync` even when
             # the branch did not move. Env NOVUS_RAG_AGE_WARN_DAYS wins.
             "age_warn_days": 3},
@@ -79,7 +79,8 @@ DEFAULTS = {
     "embeddings": {"model": "nomic-embed-text",
                    "base_url": "http://localhost:11434/v1", "dim": 768},
     "llm": {"provider": "opencode", "model": "opencode/hy4-flash-free",
-            "fallback_models": ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]},
+            "fallback_models": ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"],
+            "primary_timeout": 240},
 }
 
 
@@ -269,12 +270,12 @@ def mcp_transport() -> str:
 
 
 def query_timeout() -> int:
-    """Search timeout in seconds: config/env override wins, 180s by default."""
+    """Search timeout in seconds: config/env override wins, 300s by default."""
     raw = valor("mcp", "query_timeout", "NOVUS_RAG_QUERY_TIMEOUT")
     try:
-        return int(raw) if raw is not None and str(raw).strip() else 180
+        return int(raw) if raw is not None and str(raw).strip() else 300
     except (TypeError, ValueError):
-        return 180
+        return 300
 
 
 def workspace() -> str:

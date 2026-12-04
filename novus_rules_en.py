@@ -97,7 +97,10 @@ together; one built from what another returned goes after it.
 Do not invent tables, dependencies or routes: if the RAG did not bring it, declare a GAP and run
 the missing query. You do not decide freshness: the index describes the committed branch and the
 RAG refuses to answer if that branch moved without re-indexing. While it answers, it is the source
-of truth (the badge tells you which case you are in).
+of truth (the badge tells you which case you are in). Do not run `novus-rag sync` or
+`novus-rag index` from a task either: if the project is already indexed, use the index; if the
+badge says the branch moved, tell the user and let them reindex. Reindexing mid-plan blocks for
+minutes and adds nothing while the branch has not changed.
 
 ## 7. Definition of Done: the probe passes
 A task is done only when its probe passes: `verify_task(ticket)` returns PASS.

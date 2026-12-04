@@ -208,7 +208,7 @@ fichero:
 export NOVUS_LLM_PROVIDER="opencode"
 export NOVUS_LLM_MODEL="opencode/hy4-flash-free"                    # un solo modelo free
 export NOVUS_LLM_FALLBACK_MODELS="opencode-go/hy4-flash,opencode-go/deepseek-v4.1-flash"
-export NOVUS_LLM_PRIMARY_TIMEOUT="60"                               # por intento
+export NOVUS_LLM_PRIMARY_TIMEOUT="240"                              # por intento (guías largas)
 # Endpoints (rara vez hace falta): free en /zen/v1, Go en /zen/go/v1
 export NOVUS_OPENCODE_FREE_URL="https://opencode.ai/zen/v1/chat/completions"
 export NOVUS_OPENCODE_URL="https://opencode.ai/zen/go/v1/chat/completions"

@@ -224,7 +224,7 @@ base_url = "http://localhost:11434/v1"
 dim = 768
 
 [mcp]
-query_timeout = 180      # presupuesto por búsqueda; súbelo en proyectos muy grandes
+query_timeout = 300      # presupuesto por búsqueda; el LLM puede tardar hasta 240 s por intento
 ```
 
 Los mismos valores como variables de entorno (mandan sobre el fichero): `NOVUS_EMBED_MODEL`,

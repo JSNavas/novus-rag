@@ -523,7 +523,7 @@ async def complete(
         # request waiting ~50 min (measured on 2026-11-26: 3155 s) without trying its
         # fallbacks, so the chain has to live here.
         models = [first] + chain
-        attempt_max = _num_env("NOVUS_LLM_PRIMARY_TIMEOUT", 90)
+        attempt_max = _num_env("NOVUS_LLM_PRIMARY_TIMEOUT", 240)
         end = time.monotonic() + timeout
         last_error: Exception | None = None
         errors: dict[str, str] = {}

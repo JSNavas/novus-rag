@@ -386,7 +386,7 @@ def _print_status() -> None:
     import qa_review
     fuera = (e.get("review") or {}).get("disable") or []
     print(f"  review        {'todas activas' if not fuera else 'desactivadas: ' + ', '.join(fuera)} ({len(qa_review.CHECKS)} checks)")
-    print(f"  mcp           {cfg.mcp_transport()}, query_timeout {os.environ.get('NOVUS_RAG_QUERY_TIMEOUT', '90')}s")
+    print(f"  mcp           {cfg.mcp_transport()}, query_timeout {cfg.query_timeout()}s")
     if os.environ.get("NOVUS_MAX_CONCURRENT") or os.environ.get("NOVUS_CACHE_HIT_PAUSE_MS"):
         print(f"  servidor      max_concurrent {os.environ.get('NOVUS_MAX_CONCURRENT', 'libre')}, "
               f"cache_hit_pause_ms {os.environ.get('NOVUS_CACHE_HIT_PAUSE_MS', '0')}")
@@ -597,6 +597,7 @@ dim = 768
 provider = "opencode"                     # OpenCode (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
 model = "opencode/hy4-flash-free"         # free first; the free tier is ONE bucket per machine
 fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
+primary_timeout = 240                     # per attempt; 90 s cut long guides on big documents
 # provider = ""  base_url = "http://127.0.0.1:4000"   # or one URL: FCC, LiteLLM, Ollama, OpenAI...
 # api = "anthropic"                                   # what that URL speaks: "anthropic" | "openai"
 # Without provider: defaults to "opencode". "openrouter" or "endpoint" (base_url) for paid.

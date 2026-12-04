@@ -151,7 +151,10 @@ como GAP y lanzá la query que falta. La frescura NO la decidís vos: el índice
 describe la rama commiteada y el propio RAG se niega a responder si esa rama se
 movió sin reindexar. Mientras responda, es la fuente de verdad —ni editar sin
 commitear ni trabajar en otra rama lo desfasan (el badge te dice cuál es el
-caso).
+caso). Tampoco lances `novus-rag sync` ni `novus-rag index` desde una tarea: si
+el proyecto ya está indexado, usa el índice; si el badge dice que la rama se
+movió, avisa al usuario y que lo reindexe él. Reindexar en medio de un plan
+bloquea minutos y no aporta nada mientras la rama no cambie.
 
 ## 7. Definición de hecho: pasa la sonda
 Una tarea está terminada solo cuando su sonda pasa: `verify_task(ticket)` devuelve PASS.

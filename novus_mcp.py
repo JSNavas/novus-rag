@@ -16799,7 +16799,7 @@ async def analyze_feature(feature_name: str,
                         ui_kind=_ui_kind,
                         prefer_paths=_rule_paths or None,
                     ),
-                    timeout=int(os.getenv("NOVUS_RAG_QUERY_TIMEOUT", "90")),
+                    timeout=novus_config.query_timeout(),
                 )
                 # Fast paths (conventions catalogue, business injection, graph
                 # map, exact symbol) answer without going through the section
@@ -16816,7 +16816,7 @@ async def analyze_feature(feature_name: str,
                 return (intent_name, result, trace)
             except asyncio.TimeoutError as _te:
                 trace["finish_reason"] = "timeout"
-                return (intent_name, f"⚠️ [TIMEOUT {int(os.getenv('NOVUS_RAG_QUERY_TIMEOUT', '90'))}s] subquery intent={intent_name}", trace)
+                return (intent_name, f"⚠️ [TIMEOUT {novus_config.query_timeout()}s] subquery intent={intent_name}", trace)
             except Exception as e:
                 trace["finish_reason"] = "error"
                 return (intent_name, f"⚠️ Error subquery intent={intent_name}: {e}", trace)
@@ -18787,6 +18787,35 @@ async def verify_file(path: str, project_root: str | None = None) -> str:
     )
 
 
+def _mcp_cancel_compat() -> None:
+    """Make a `tasks/cancel` without `taskId` harmless.
+
+    The client sends `tasks/cancel` with only `_meta` when it cancels a long
+    tool call. MCP 1.27 declares `taskId` required, so Pydantic rejects the
+    message and the exception kills the stdio server mid-session (measured
+    2026-12-04: the process exited while a planner called
+    analyze_implementation_task). Defaulting it to "" lets the server ignore a
+    cancel it cannot match instead of dying. Idempotent and version-tolerant:
+    on an MCP where the field is already optional it does nothing.
+    """
+    try:
+        from mcp.types import CancelTaskRequest, CancelTaskRequestParams
+        field = CancelTaskRequestParams.model_fields.get("taskId")
+        if field is None or not field.is_required():
+            return
+        field.default = ""
+        CancelTaskRequestParams.model_rebuild(force=True)
+        CancelTaskRequest.model_rebuild(force=True)
+        try:
+            from mcp.types import ClientRequest
+            ClientRequest.model_rebuild(force=True)
+        except Exception:
+            pass
+        _mcp_log("COMPAT tasks/cancel sin taskId: tolerado")
+    except Exception as e:  # a compatibility patch must never block the server
+        _mcp_log(f"COMPAT tasks/cancel: no aplicado ({e})")
+
+
 if __name__ == "__main__":
     # NO singleton. A stdio MCP server belongs to the client that launches it
     # and dies with it: its lifecycle is managed by the client, not by the
@@ -18801,6 +18830,7 @@ if __name__ == "__main__":
     # may be written to stdout; for diagnostics use _mcp_log (~/.novus_mcp.log)
     # and, if something immediate is needed, stderr.
     _mcp_log(f"START PID={os.getpid()} ppid={os.getppid()}")
+    _mcp_cancel_compat()
     try:
         mcp.run()
     finally:

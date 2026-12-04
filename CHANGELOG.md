@@ -387,6 +387,20 @@ All notable changes to this project are documented here. The format follows
 - INSTALL and OPERATIONS document the free/Go split, the single bucket and the OAuth boundary; the
   recommended `[llm]` is one free model plus the paid fallback.
 
+## [11.9.220] — 2026-12-04
+
+- The MCP server no longer dies when the client cancels a long call: a
+  `tasks/cancel` without `taskId` is tolerated (`_mcp_cancel_compat`) instead of
+  raising a Pydantic validation error that killed the stdio process mid-session.
+- Long guides no longer time out on big documents: the per-attempt LLM timeout is
+  240 s by default (`NOVUS_LLM_PRIMARY_TIMEOUT`) and the query budget is 300 s
+  (`[mcp] query_timeout`). The internal subquery timeout now follows the configured
+  budget instead of a hardcoded 90 s. INSTALL and OPERATIONS updated.
+- The contract now forbids running `novus-rag sync`/`index` from a task: if the
+  project is already indexed, use the index; when the branch moved, the agent tells
+  the user and the user reindexes. A planner spent 9 minutes waiting on a needless
+  sync of an already indexed project.
+
 ## [1.0.0] — Planned
 
 First public release.

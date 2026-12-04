@@ -107,7 +107,7 @@ What do you use for models?
 | OpenAI / Codex | `gpt-6-luna` through your local endpoint or the OpenAI API | local `nomic-embed-text` or `text-embedding-3-small` from OpenAI with the same key |
 | Another endpoint | whatever that URL serves | local `nomic-embed-text` or `text-embedding-3-small` via OpenRouter |
 
-OpenCode has a free tier (one shared bucket per machine) and paid Go models; OpenRouter, Claude and
+OpenCode has a free tier (one shared bucket for the RAG's API keys) and paid Go models; OpenRouter, Claude and
 OpenAI are billed by token or plan quota. The `$0` figures in the benchmark come from the free
 models; local embeddings are free.
 
@@ -148,16 +148,19 @@ plans and executes (`mode = "solo"`; see [ORCHESTRATION.md](ORCHESTRATION.md)), 
 once** (`max_parallel`, 3 by default: free accounts throttle the rate, so more than 3-4 with 2
 accounts buys 429s and waits, not speed — scale accounts, not just the number). It also writes
 the model chain they use (generic `provider/model` names; the planner maps them to the accounts
-you have). For OpenCode it is the chain measured in [BENCHMARK.md](BENCHMARK.md): the fastest free
-executor first, then the other free ones, and the paid models only at the end:
+you have). `chain = "custom"` sends that chain and the quota rule to the planner;
+`chain = "planner"` sends neither and the sub-agents use the planner's own model. For OpenCode the
+example is the chain measured in [BENCHMARK.md](BENCHMARK.md): the fastest free executor first, then
+the other free ones, and the paid models only at the end:
 
 ```toml
 [executors]
 mode = "multi"
+chain = "custom"
 max_parallel = 3
-primary  = ["opencode/iceman-free"]
-fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/seaglass-alpha-free",
-            "opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+primary  = ["opencode/deepseek-v4.1-flash-free"]
+fallback = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free", "opencode/hy4-flash-free",
+            "opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash"]
 ```
 
 The sub-agents are launched by the planner through the client, so they use its OAuth session: their
@@ -231,18 +234,21 @@ The same values as environment variables (they win over the file): `NOVUS_EMBED_
 `NOVUS_EMBED_BASE_URL`, `NOVUS_EMBED_DIM` and `NOVUS_EMBED_API_KEY` (for local Ollama any text
 works as the key; `ollama` is the convention).
 
+Two fail-fast knobs: `NOVUS_LLM_TIMEOUT_COOLDOWN` (seconds a timed-out model stays paused, 120 by
+default; it applies even when the caller's budget is shorter) and `NOVUS_PLAN_PREFLIGHT=0` to
+disable the existing-plan check in `analyze_implementation_task`.
+
 **Free vs Go models.** Names ending in `-free` (`opencode/deepseek-v4.1-flash-free`,
 `opencode/hy4-flash-free`, `opencode/seaglass-alpha-free`…) are the free ones; `opencode-go/…` are
 OpenCode Go. They are not on the same path: `*-free` answers on `/zen/v1` and Go on `/zen/go/v1`,
 with the **same** `OPENCODE_API_KEY_N`. `llm.py` routes each model to its path automatically.
 
-**The free quota is one bucket for the whole machine**, not one per account and not one per model.
-Measured on 2026-12-04: six different credentials (three API keys and three OAuth logins from
-separate accounts) and four different free models all returned `429 FreeUsageLimitError` with the
-same `Retry-After` (±1 s). So rotating accounts or listing several free models does not give extra
-free quota. That is why the default is **one free model and then paid ones**: on the first
-`FreeUsageLimitError` the RAG pauses every free entry for 1 h and goes straight to the paid
-fallback, instead of burning one 429 per key and model.
+**Two different free buckets.** For the RAG's API keys, the free quota is one bucket shared by
+every key on the machine: rotating keys or listing several free models does not add quota, which is
+why the default is **one free model and then paid ones**; on the first `FreeUsageLimitError` the RAG
+pauses every free entry for 1 h and goes straight to the paid fallback. Client OAuth sessions are
+separate: each account has its own free quota, and a client like T3 can hand off to the next account
+when one is exhausted. The RAG cannot see that bucket.
 
 The paid chain is still model × account (hy4-flash on account 1 → account 2 → … → deepseek on
 account 1…), which does help when each account has its own Go plan. A `429 rate_limit_error` is only
@@ -468,3 +474,27 @@ curl -s https://openrouter.ai/api/v1/models/<model>/endpoints | jq -r '.data.end
 - **LLM**: OpenCode (`hy4-flash-free` → paid `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter or any Anthropic-compatible
   endpoint
 - **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; the parser package supports Python 3.11-3.13, NOVUS RAG runs on 3.13-3.14)
+
+
+### Shared index and progressive indexing
+
+NOVUS resolves its default data directory from the OS account home. Different
+client process homes share the user's configuration, credentials, and index.
+Use `novus-rag status` or `novus-rag doctor` to verify the NOVUS home and
+resolved database path. Status also shows the snapshot and coverage by layer.
+For isolated tests, use explicit `NOVUS_HOME`, `NOVUS_RAG_DB`, and
+`NOVUS_RAG_HASHES` paths. NOVUS uses the account's Engram directory unless
+`ENGRAM_DATA_DIR` or `NOVUS_ENGRAM_DB` selects another one.
+
+The continuation embeds published code before asking for summaries.
+`NOVUS_INTENT_WORKERS` caps the number of files enriched concurrently
+(default 8). The provider's own concurrency limit also applies:
+`NOVUS_OPENCODE_MAX_PARALLEL` defaults to 8 so the two limits match.
+`NOVUS_INTENT_TIMEOUT` sets the deadline for a summary request in seconds
+and defaults to 45.
+
+`python -m bench.measure_intent` compares worker counts against the same
+committed source sample. `python -m bench.measure_retrieval` compares
+retrieval layers on a pinned snapshot with labeled questions. The retrieval
+benchmark uses `NOVUS_RETRIEVAL_VECTOR_LAYER` internally with `none`,
+`code`, `intent`, and `all`. Leave it unset for normal use.

@@ -21,6 +21,8 @@ import os
 import re
 import time
 
+import novus_config as cfg
+
 import novus_memory as memory
 
 MAX_INTENTOS = 3
@@ -32,7 +34,7 @@ _RX_PLANNER = re.compile(
     r"(?i)(^\s*(¿|c[oó]mo|qu[eé]|how|what|which|plan)|planifica|plan(ea|ear)|divide|\bplan (this|the)\b|"
     r"\b(un|el|nuevo|a|the|new) plan\b(?! P\d)|"
     r"qu[eé] (har[ií]a|hace) falta|what would it take|\?\s*$)")
-_INTENTOS = os.path.expanduser("~/.novus-rag/cache/review_attempts.json")
+_INTENTOS = os.path.join(cfg.USER_DIR, "cache", "review_attempts.json")
 
 
 # ── Role ───────────────────────────────────────────────────────────────────
@@ -60,10 +62,16 @@ def rol(text: str, explicito: str | None = None) -> str:
 # ── The user's executors configuration ─────────────────────────────────────
 def ejecutores() -> dict:
     import novus_config as cfg
+    # `cargar` is lru_cached: without clearing it, editing config.toml would not
+    # reach an MCP server that is already running. The chain is cheap to rebuild.
+    _clear = getattr(cfg.cargar, "cache_clear", None)
+    if _clear is not None:
+        _clear()
     sec = cfg.cargar().get("executors") or {}
     return {"max_parallel": int(sec.get("max_parallel", 0) or 0),
             "primary": list(sec.get("primary", []) or []),
-            "fallback": list(sec.get("fallback", []) or [])}
+            "fallback": list(sec.get("fallback", []) or []),
+            "chain": str(sec.get("chain", "") or "").lower()}
 
 
 _T = {
@@ -97,9 +105,14 @@ _T = {
                       "mismo proveedor, reparte entre ellas). La cadena es la elección del usuario, aunque sea de otro proveedor "
                       "que el tuyo: lánzala con lo que tu cliente tenga para eso (subagentes de otro proveedor, "
                       "delegación). Si tu cliente no puede lanzar ninguno de esos modelos, díselo al usuario antes de "
-                      "usar otro."),
+                      "usar otro. **Regla de cuota:** si un modelo free falla porque ESA cuenta agotó su cuota free, "
+                      "no pruebes los demás free de esa cuenta: salta a la siguiente cuenta y empieza otra vez por el "
+                      "primero de la cadena. Si falla por otra razón (no disponible, error), pasa al siguiente modelo "
+                      "de la misma cuenta. Cuando ninguna cuenta tenga free, usa los modelos de pago."),
         "multi_sin_cadena": ("Sin cadena configurada en `[executors]`: usa el modelo que tu cliente ofrezca para "
                              "subagentes, hasta **{n}** a la vez."),
+        "multi_mismo_modelo": ("**Sin cadena custom:** usa el mismo modelo que tienes como planificador para "
+                               "los subagentes, hasta **{n}** a la vez. No preguntes por la cadena."),
         "multi": [
             ("Las subtareas que van a la vez **no comparten ficheros**; si dos los comparten, la segunda "
              "`depends_on` la primera."),
@@ -172,9 +185,15 @@ _T = {
                       "provider, spread the sub-agents across them). The chain is the user's choice, even when it is another "
                       "provider than yours: launch it with whatever your client has for that (sub-agents on another "
                       "provider, delegation). If your client cannot launch any of those models, tell the user before "
-                      "using another."),
+                      "using another. **Quota rule:** if a free model fails because THAT account's free quota is "
+                      "exhausted, do not try the other free models on that account: jump to the next account and "
+                      "start again from the first model in the chain. If it fails for another reason (unavailable, "
+                      "error), move to the next model on the same account. When no account has free quota, use the "
+                      "paid models."),
         "multi_sin_cadena": ("No chain configured in `[executors]`: use the model your client offers for "
                              "sub-agents, up to **{n}** at once."),
+        "multi_mismo_modelo": ("**No custom chain:** use the same model you are using as planner for the "
+                               "sub-agents, up to **{n}** at once. Do not ask about the chain."),
         "multi": [
             ("Subtasks running at the same time **share no files**; if two share one, the second `depends_on` "
              "the first."),
@@ -253,8 +272,18 @@ def politica(rol_: str, text: str = "") -> str:
         e = ejecutores()
         n = e["max_parallel"] or 3
         chain = e["primary"] + e["fallback"]
-        cfg_txt = (t["multi_cfg"].format(n=n, c=" → ".join(f"`{x}`" for x in chain)) if chain
-                   else t["multi_sin_cadena"].format(n=n))
+        # Backwards compatible: a configured chain is custom unless the user
+        # explicitly sets `chain = "planner"`.
+        chain_mode = e.get("chain") or ("custom" if chain else "planner")
+        custom = chain_mode == "custom"
+        if custom and chain:
+            cfg_txt = t["multi_cfg"].format(n=n, c=" → ".join(f"`{x}`" for x in chain))
+        elif custom:
+            cfg_txt = t["multi_sin_cadena"].format(n=n)
+        else:
+            # Default: no custom chain and nothing to say. The planner already
+            # has a model; the sub-agents use that same model by default.
+            cfg_txt = ""
         paso += [x.format(n=n) for x in t["multi"]]
         plan_entry = t["multi_tit"] + "\n\n" + cfg_txt
     return (plan_entry + "\n\n" + t["filo"] + "\n\n" + "\n".join(f"{k}. {x}" for k, x in enumerate(paso, 1))

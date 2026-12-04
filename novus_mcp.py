@@ -72,7 +72,7 @@ def print(*args, **kwargs):
 # Writes every received query + when it answers to ~/.novus_mcp.log.
 # If the RAG receives the query but no DONE line appears, the hang is in the RAG.
 # If DONE appears but Claude Code does not show it, the problem is the MCP/client connection.
-_MCP_LOG_PATH = os.path.expanduser("~/.novus_mcp.log")
+_MCP_LOG_PATH = novus_config.expand_data_path("~/.novus_mcp.log")
 
 def _mcp_log(msg: str):
     try:
@@ -613,7 +613,7 @@ def _cols(*nombres: str) -> list[str]:
 # P0.3: LRU with a cap of 1000. Without a cap this file grew without limit.
 from collections import OrderedDict
 
-_SUMMARIZER_CACHE_PATH = os.path.expanduser("~/.novus_summarizer_cache.json")
+_SUMMARIZER_CACHE_PATH = _cfg.expand_data_path("~/.novus_summarizer_cache.json")
 _SUMMARIZER_CACHE_MAX = 1000
 _summarizer_cache: "OrderedDict[str, str]" = OrderedDict()
 
@@ -696,7 +696,7 @@ def _lancedb_cache_set(key: str, value: list):
 _triage_score_cache: dict[str, int] = {}  # reserved for future use
 
 # Persistent embedding cache on disk — survives MCP restarts
-_EMBED_CACHE_PATH = os.path.expanduser(
+_EMBED_CACHE_PATH = _cfg.expand_data_path(
     os.getenv("NOVUS_EMBED_CACHE") or _by_embed("~/.novus_embed_cache", ".json"))
 _embed_cache: dict[str, list[float]] = {}
 
@@ -811,14 +811,19 @@ Sin explicaciones."""
     if llm.endpoint_base_url():
         max_scores_tokens = max(2048, max_scores_tokens)
     _triage_started = time.perf_counter()
-    batch_timeout = TRIAGE_TIMEOUT + len(pending_indices) * 0.5  # margin per additional chunk
+    # A 48-63 chunk prompt is not a 3-chunk prompt. A flat 8 s socket budget timed
+    # out on every large batch at once (2026-12-04 13:20:26: 48/35/63/56 chunks)
+    # and the generic message blamed quota. Scale with the batch, cap at 45 s.
+    _batch_budget = TRIAGE_TIMEOUT + len(pending_indices) * 0.5  # margin per additional chunk
+    _call_timeout = max(TRIAGE_SOCKET_TIMEOUT, min(45.0, _batch_budget))
+    batch_timeout = _call_timeout + 2
     try:
         async with _triage_sem:
             response = await asyncio.wait_for(
                 llm.complete(
                     prompt,
                     max_tokens=max_scores_tokens,
-                    timeout=TRIAGE_SOCKET_TIMEOUT,
+                    timeout=_call_timeout,
                     openrouter=_triage_client,
                     openrouter_model=TRIAGE_MODEL,
                     openrouter_temperature=0.0,
@@ -2925,38 +2930,33 @@ async def _search_business_dual_query(
     return merged[:8]
 
 
-def _row_is_zero_vector(row: dict) -> bool:
-    """True for a READY-row that still has its placeholder vector.
-
-    Those rows are findable by path, exact symbol, FTS, routes and tables, but
-    they are not semantically embedded yet: they must never compete in a
-    vector search as if they were.
-    """
-    vector = row.get("vector")
-    if vector is None:
-        return False
-    try:
-        return not any(float(component) != 0.0 for component in vector)
-    except (TypeError, ValueError):
-        return False
-
-
 async def _search_lancedb(table, emb, where: str, limit: int, cache_key: str = "") -> list:
     """Vector search with an in-memory TTL cache to avoid repeated scans."""
+    from rag_evidence import usable_vector, vector_filter
+
+    layer = os.getenv("NOVUS_RETRIEVAL_VECTOR_LAYER", "all")
+    if layer == "none":
+        return []
+    where = vector_filter(table, where, EMBED_MODEL, layer)
     if cache_key:
+        cache_key = f"{layer}:{cache_key}"
         cached = _lancedb_cache_get(cache_key)
         if cached is not None:
             print(f"⚡ [LanceDB Cache HIT] key={cache_key[:16]}")
             return cached
     loop = asyncio.get_running_loop()
     result = await loop.run_in_executor(None, lambda: table.search(emb).where(where).limit(limit).to_list())
-    result = [row for row in (result or []) if not _row_is_zero_vector(row)]
+    result = [row for row in (result or []) if usable_vector(row.get("vector"), len(emb))]
     if cache_key:
         _lancedb_cache_set(cache_key, result)
     return result
 
 async def _fts_lancedb(table, query: str, where: str, limit: int, cache_key: str = "") -> list:
     """FTS with a TTL cache — returns an empty list on failure."""
+    if os.getenv("NOVUS_RETRIEVAL_VECTOR_LAYER"):
+        where = f"({where}) AND type != 'summary'"
+        if cache_key:
+            cache_key = f"benchmark:{cache_key}"
     if cache_key:
         cached = _lancedb_cache_get(cache_key)
         if cached is not None:
@@ -4401,7 +4401,9 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         else:
             # _resolved_branch = the cwd branch (implicit single) or the indexed
             # branch of the explicitly requested project (explicit single).
-            base_where = f"project = '{current_project}' AND branch = '{_resolved_branch}'"
+            from rag_evidence import project_branch_filter
+
+            base_where = project_branch_filter(current_project, _resolved_branch)
         # P11 — a direct `deps` query on a frontend must also speak props/
         # context/hooks. Unknown leaves the historical answer intact.
         if ui_kind is None and intent == "deps" and not multi_project:
@@ -14535,6 +14537,154 @@ def _wants_implementation(task: str) -> bool:
     return bool(_RX_IMPLEMENT.search(task or ""))
 
 
+_PLAN_DOC_RX = re.compile(r"(?:^|/)[^/]*(?:plan|roadmap|propuesta)[^/]*\.(?:md|txt)$", re.I)
+_PLAN_TERM_RX = re.compile(r"[a-z0-9áéíóúüñ]{4,}")
+_PLAN_LINE_RX = re.compile(r"\(Line\s+(\d+)\)")
+_PLAN_GAP_RX = re.compile(
+    r"(?im)^#{2,4}[^\n]*(?:decisiones?\s+abiert|preguntas?\s+abiert|open\s+decisions)[^\n]*$")
+_PLAN_GAP_FALLBACK_RX = re.compile(
+    r"(?im)^#{2,4}\s*(?:pendientes?|riesgos?|huecos?|gaps?|dudas?)\s*$")
+
+
+def _plan_fold(text: str) -> str:
+    """Lowercase without accents, so `implementación` matches `implementacion`."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower())
+                   if not unicodedata.combining(c))
+
+
+def _plan_chunk_text(row: dict) -> str:
+    raw = row.get("text") or ""
+    # The section title lives in the `DOC: [doc > section]` prefix, not in the
+    # body: put it back as a heading so gap detection sees "Decisiones abiertas".
+    title = ""
+    _m = re.search(r"(?m)^DOC:\s*\[([^\]]*)\]", raw)
+    if _m and ">" in _m.group(1):
+        title = _m.group(1).split(">")[-1].strip()
+    text = re.sub(r"(?m)^FILE:[^\n]*\n?", "", raw)
+    text = re.sub(r"(?m)^DOC:\s*\[[^\]]*\]\s*", "", text).strip()
+    return f"## {title}\n{text}" if title else text
+
+
+async def _existing_plan_notice(project: str, task: str) -> str | None:
+    """Before building a 9-point guide: is there already a plan doc for this task?
+
+    Deterministic and local (one LanceDB query, no LLM): finds docs/*plan|roadmap|propuesta*
+    chunks whose PATH shares salient terms with the task, reconstructs the doc by line,
+    and returns path + summary + declared gaps. The planner answers in seconds instead of
+    spending minutes rediscovering a document that is already indexed.
+    """
+    if os.getenv("NOVUS_PLAN_PREFLIGHT", "1") == "0":
+        return None
+    _t0 = time.perf_counter()
+    try:
+        _branch = await _latest_branch(project)
+        if not _branch:
+            return None
+        _p = project.replace("'", "''")
+        _b = _branch.replace("'", "''")
+        _where = (f"project = '{_p}' AND branch = '{_b}' AND "
+                  f"(path LIKE 'docs/%plan%' OR path LIKE 'docs/%roadmap%' "
+                  f"OR path LIKE 'docs/%propuesta%')")
+        _rows = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _get_table().search().where(_where)
+            .select(["path", "text", "type", "indexed_at"]).limit(600).to_list())
+    except Exception as _e:
+        _mcp_log(f"PLAN_PREFLIGHT error={_e}")
+        return None
+
+    _terms = {_plan_fold(t) for t in _PLAN_TERM_RX.findall(task or "")}
+    _by_path: dict[str, list[dict]] = {}
+    for _row in _rows or []:
+        # Only the documentation layer: business_rule duplicates the same text and
+        # would double every section and the gap bullets.
+        if _row.get("type") != "documentation":
+            continue
+        if _PLAN_DOC_RX.search(_row.get("path") or ""):
+            _by_path.setdefault(_row["path"], []).append(_row)
+    if not _terms or not _by_path:
+        return None
+
+    _best: tuple[int, str, list[dict]] | None = None
+    for _path, _chunks in _by_path.items():
+        _path_terms = _terms & set(_PLAN_TERM_RX.findall(_plan_fold(_path)))
+        if not _path_terms:
+            continue
+        _body = "\n".join(_plan_chunk_text(c) for c in _chunks)
+        _text_terms = _terms & set(_PLAN_TERM_RX.findall(_plan_fold(_body[:20000])))
+        _score = 3 * len(_path_terms) + len(_text_terms)
+        if _score >= 4 and (_best is None or _score > _best[0]):
+            _best = (_score, _path, _chunks)
+    if _best is None:
+        return None
+
+    _score, _path, _chunks = _best
+    _chunks.sort(key=lambda c: int(m.group(1)) if (m := _PLAN_LINE_RX.search(c.get("text") or ""))
+                 else 10 ** 9)
+    _doc = "\n\n".join(_plan_chunk_text(c) for c in _chunks)
+    if not _doc.strip():
+        return None
+
+    _plain = " ".join(re.sub(r"(?m)^#{1,4}\s+", "", _doc).split())
+    _summary = _plain[:480]
+    if len(_plain) > 480 and ". " in _summary:
+        _summary = _summary[: _summary.rfind(". ") + 1] + "…"
+    elif len(_plain) > 480:
+        _summary += "…"
+
+    _gaps: list[str] = []
+    _gap = _PLAN_GAP_RX.search(_doc) or _PLAN_GAP_FALLBACK_RX.search(_doc)
+    if _gap:
+        _current: str | None = None
+        for _line in _doc[_gap.end():].splitlines():
+            _s = _line.rstrip()
+            if not _s.strip():
+                continue
+            if _s.lstrip().startswith("#"):
+                break
+            _bullet = re.match(r"^\s*(?:[-*•]|\d+[.)])\s+(.*)$", _s)
+            if _bullet:
+                if _current:
+                    _gaps.append(_current[:220])
+                _current = _bullet.group(1).strip()
+            elif _current is not None and _line[:1] in (" ", "\t"):
+                _current = f"{_current} {_s.strip()}"
+            if len(_gaps) >= 6:
+                break
+        if _current and len(_gaps) < 6:
+            _gaps.append(_current[:220])
+
+    _idx_values = sorted({str(c.get("indexed_at") or "") for c in _chunks})
+    _idx = (_idx_values[-1] if _idx_values else "")[:10]
+
+    if _language_output() == "es":
+        _head = (f"📌 **Ya existe un plan indexado para esta tarea**: `{_path}` "
+                 f"({len(_chunks)} secciones{', índice del ' + _idx if _idx else ''}).\n\n")
+        _body_txt = f"**Resumen**: {_summary}\n\n"
+        if _gaps:
+            _body_txt += ("**Huecos / decisiones abiertas**:\n"
+                          + "\n".join(f"- {g}" for g in _gaps[:6]) + "\n\n")
+        else:
+            _body_txt += ("**Huecos**: el plan no declara una sección de decisiones abiertas; "
+                          "revisa las compuertas de cada fase.\n\n")
+        _ask = ("No he generado la guía de 9 puntos ni he tocado código. ¿Trabajo sobre este plan "
+                "(dime qué falta) o quieres que genere uno nuevo desde cero?")
+    else:
+        _head = (f"📌 **A plan for this task is already indexed**: `{_path}` "
+                 f"({len(_chunks)} sections{', index ' + _idx if _idx else ''}).\n\n")
+        _body_txt = f"**Summary**: {_summary}\n\n"
+        if _gaps:
+            _body_txt += ("**Gaps / open decisions**:\n"
+                          + "\n".join(f"- {g}" for g in _gaps[:6]) + "\n\n")
+        else:
+            _body_txt += ("**Gaps**: the plan declares no open-decisions section; "
+                          "check the gate of each phase.\n\n")
+        _ask = ("I have not generated the 9-point guide or touched code. Should I work from this "
+                "plan (tell me what is missing) or generate a new one from scratch?")
+
+    _mcp_log(f"PLAN_PREFLIGHT hit={_path} score={_score} dt={time.perf_counter() - _t0:.2f}s")
+    return _head + _body_txt + _ask
+
+
 async def _existing_implementation_notice(project: str, task: str) -> str | None:
     """Before building a guide: does a domain body already do what the task asks?
 
@@ -14647,6 +14797,13 @@ async def analyze_implementation_task(
         _rol = _orq.rol(task, role)
     except Exception:
         _rol = role or "executor"
+    if _rol == "planner":
+        # A plan document that already covers this task is the fastest useful
+        # answer: one local query, seconds, no guide and no code.
+        _plan_hit = await _existing_plan_notice(primary, task)
+        if _plan_hit:
+            _record_telemetry("existing_plan", primary)
+            return _plan_hit
     if _rol == "planner" and _wants_implementation(task):
         _existing = await _existing_implementation_notice(primary, task)
         if _existing:
@@ -14960,7 +15117,7 @@ async def analyze_implementation_task(
             + _build_guide(_body, status, _memory_text) + _role_policy(task, role))
 
 
-_GUIDE_CACHE_DIR = os.path.expanduser("~/.novus-rag/cache/guides")
+_GUIDE_CACHE_DIR = os.path.join(_cfg.USER_DIR, "cache", "guides")
 _GUIA_EN_CURSO: dict[str, "asyncio.Future"] = {}   # guide key -> the build in progress
 
 

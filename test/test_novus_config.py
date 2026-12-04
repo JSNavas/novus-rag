@@ -65,3 +65,24 @@ def test_everything_in_english_by_default(monkeypatch, tmp_path):
     import i18n
     assert c.output_language() == "en"
     assert i18n.cli("🧹 [Novus-Clean] Iniciando purga de artefactos locales...") == "🧹 [Novus-Clean] Purging local artifacts..."
+
+
+def test_private_client_home_does_not_fork_storage_or_memory(monkeypatch, tmp_path):
+    import pwd
+
+    import novus_config as cfg
+    import novus_memory
+
+    shared = tmp_path / "real"
+    client = tmp_path / "client"
+    monkeypatch.setattr(pwd, "getpwuid", lambda _uid: type("User", (), {"pw_dir": str(shared)})())
+    monkeypatch.setenv("HOME", str(client))
+    for name in ("NOVUS_HOME", "NOVUS_RAG_DB", "NOVUS_RAG_HASHES", "NOVUS_ENGRAM_DB",
+                 "ENGRAM_DATA_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cfg, "valor", lambda section, key, *_: cfg.DEFAULTS[section][key])
+    assert cfg._user_dir() == str(shared / ".novus-rag")
+    assert cfg.db_path() == str(shared / ".novus_rag_db_nomic-embed-text")
+    assert cfg.hashes_path() == str(shared / ".novus_rag_hashes_nomic-embed-text.json")
+    assert novus_memory._db_path() == str(shared / ".engram" / "engram.db")
+    assert not client.exists()

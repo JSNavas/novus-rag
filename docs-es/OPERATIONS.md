@@ -227,17 +227,25 @@ respuesta válida se devuelve en cuanto llega. Según el error, esa clave/modelo
 | 429 `FreeUsageLimitError` | cubo free de la máquina agotado | 1 h, **para todas las entradas free** (un 429 basta: el cubo es compartido) |
 | 429 `GoUsageLimitError` | cuota semanal/mensual de la cuenta agotada | 1 h |
 | 401 / 403 | clave inválida o revocada | 1 h |
-| sin respuesta en el plazo | modelo lento o caído | 5 min |
+| sin respuesta en el plazo | modelo lento o caído | **120 s** (`NOVUS_LLM_TIMEOUT_COOLDOWN`), incluso si el presupuesto de quien llama es menor que `PRIMARY_TIMEOUT` |
 
-**La cuota free es un único cubo por máquina.** No es por cuenta ni por modelo: varios modelos free
-y varias cuentas devuelven el mismo `429 FreeUsageLimitError` con el mismo `Retry-After` (medido el
-2026-12-04 con seis credenciales: tres claves API y tres logins OAuth de cuentas separadas). No
-montes una cadena larga de free esperando más cuota; deja un modelo free y el respaldo de pago. Las
-sesiones OAuth del cliente tienen otro cubo y no están disponibles para el RAG.
+**Un timeout no es cuota agotada.** Un modelo que no responde dentro del presupuesto de quien llama
+queda enfriado; la siguiente consulta falla en milisegundos con "the whole model chain is cooling
+down" en vez de pagar otra vez los mismos 30–90 s. El mensaje distingue `did not answer within the
+timeout (not a quota error)` de una cuota agotada real. Los lotes del triage escalan su presupuesto
+de socket con el tamaño del lote (8 s base, hasta 45 s en los grandes), así que un prompt de 48–63
+chunks no se corta a los 8 s.
 
-**Paralelismo.** En modo OpenCode el indexador lanza como mucho **6** llamadas a la vez
-(`NOVUS_OPENCODE_MAX_PARALLEL`). Con 24, la cuenta frenaba la ráfaga con 429 de ritmo y el sync
-abortaba.
+**Hay dos cubos free distintos.** Para las claves API del RAG, la cuota free es un único cubo
+compartido por todas las claves de la máquina: rotar claves o listar varios modelos free no da más
+cuota. No montes una cadena larga de free esperando más; deja un modelo free y el respaldo de pago.
+Las sesiones OAuth del cliente son otra cosa: cada cuenta tiene su propia cuota free y un cliente
+puede hacer handoff a la siguiente cuenta cuando una se agota. El RAG no ve ese cubo; solo conoce
+sus claves API.
+
+**Paralelismo.** En modo OpenCode el indexador lanza como mucho **8** llamadas a la vez
+(`NOVUS_OPENCODE_MAX_PARALLEL`, alineado con el `NOVUS_INTENT_WORKERS=8` por defecto). Con 24, la
+cuenta frenaba la ráfaga con 429 de ritmo y el sync abortaba.
 
 **Coste.** `opencode/*-free` no cuesta nada (un cubo compartido); `hy4-flash`, `deepseek-v4.1-flash`,
 `glm-5.3-flash` y `gpt-6-luna` se facturan por token. `beam-free` fue deprecado por OpenCode

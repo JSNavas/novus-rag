@@ -35,8 +35,10 @@ import stat
 import subprocess
 import sys
 
+import novus_config as cfg
+
 HOOKS = ("pre-commit", "commit-msg", "post-merge", "post-rewrite", "pre-push")
-PROPIO = os.path.expanduser("~/.novus-rag/git-hooks")
+PROPIO = os.path.join(cfg.USER_DIR, "git-hooks")
 _DUENO = os.path.join(PROPIO, ".novus-owned")   # we set core.hooksPath: we may unset it
 CLI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "novus-rag")
 

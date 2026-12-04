@@ -102,18 +102,27 @@ subtarea, el rol ejecutor.
 ```toml
 [executors]
 mode = "multi"          # o "solo"
+chain = "custom"        # "custom" | "planner"
 max_parallel = 3
-primary  = ["opencode/iceman-free"]
-fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/seaglass-alpha-free",
-            "opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+primary  = ["opencode/deepseek-v4.1-flash-free"]
+fallback = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free", "opencode/hy4-flash-free",
+            "opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash"]
 ```
 
-Los nombres son genéricos (`proveedor/modelo`), nunca una cuenta ni una instancia de un cliente. El
-planificador los traduce a lo que tenga tu cliente y, con varias cuentas de un mismo proveedor,
-reparte los subagentes entre ellas. Sin `[executors]`, el planificador trabaja solo. La cadena por
-defecto es la medida en [BENCHMARK.md](BENCHMARK.md): el ejecutor free más rápido primero (iceman
-ganó la prueba de orquestación), luego los demás free, y los de pago solo al final. Esos subagentes
-van por el cliente, así que consumen su cubo free OAuth, no las claves API del RAG. Para el propio planificador también basta un
+`chain` decide qué recibe el planificador. Con **`custom`**, la guía lleva la cadena de arriba y la
+regla de cuota de abajo. Con **`planner`** (por defecto si no hay cadena), no lleva ninguna: los
+subagentes usan el mismo modelo que el planificador. Los nombres son genéricos
+(`proveedor/modelo`), nunca una cuenta ni una instancia de un cliente. El planificador los traduce
+a lo que tenga tu cliente y, con varias cuentas de un mismo proveedor, reparte los subagentes entre
+ellas. Sin `[executors]`, el planificador trabaja solo.
+
+La cadena del ejemplo es la medida en el Resultado 7 de [BENCHMARK.md](BENCHMARK.md): el ejecutor
+free más rápido primero, luego los demás free, y los de pago solo al final. La regla de cuota es
+fija, no configuración: si un modelo free informa que la cuota free de esa cuenta se agotó, se
+asume agotado todo el cubo free de esa cuenta — no pruebes los demás free ahí; salta a la
+siguiente cuenta y empieza otra vez por el primero. Cualquier otro fallo pasa al siguiente modelo
+de la misma cuenta. Cuando ninguna cuenta tenga free, usa los modelos de pago del final. Esos
+subagentes van por el cliente, así que consumen su cubo free OAuth, no las claves API del RAG. Para el propio planificador también basta un
 modelo pequeño: glm-5.3-flash planificó como glm-5.3 por unas 40 veces menos (Resultado 5). El
 asistente pregunta cuántos van a la vez; súbelo o bájalo con
 `novus-rag config set executors.max_parallel N` — en cuentas free, más de 3-4 a la vez compra 429 y

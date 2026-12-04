@@ -20,12 +20,14 @@ import subprocess
 import tempfile
 from datetime import UTC, datetime
 
+import novus_config as cfg
+
 KINDS = ("command", "index", "answer", "approval")
 ANSWER_MAX_BYTES = 40_000
 ANSWER_FORBIDDEN = ("CÓDIGO DEL MODELO", "Error Crítico")
 DEFAULT_TIMEOUT = 120
 
-PROBES_ROOT = os.path.expanduser("~/.novus-rag/state/probes")
+PROBES_ROOT = os.path.join(cfg.USER_DIR, "state", "probes")
 
 
 def _now() -> str:

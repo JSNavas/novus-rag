@@ -100,18 +100,28 @@ on each subtask, the executor role.
 ```toml
 [executors]
 mode = "multi"          # or "solo"
+chain = "custom"        # "custom" | "planner"
 max_parallel = 3
-primary  = ["opencode/iceman-free"]
-fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/seaglass-alpha-free",
-            "opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+primary  = ["opencode/deepseek-v4.1-flash-free"]
+fallback = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free", "opencode/hy4-flash-free",
+            "opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash"]
 ```
 
-The names are generic (`provider/model`), never an account or an instance of a client. The planner
-maps them to what your client has, and with several accounts of one provider it spreads the
-sub-agents across them. Without `[executors]`, the planner works alone. The default chain is the
-one measured in [BENCHMARK.md](BENCHMARK.md): the fastest free executor first (iceman won the
-orchestration run), the other free ones next, and the paid models only at the end. These sub-agents
-run through the client, so they consume its OAuth free bucket, not the RAG's API keys. For the planner itself a small model is enough too:
+`chain` decides what the planner receives. With **`custom`**, the guide carries the chain above and
+the quota rule below. With **`planner`** (the default when no chain is configured), it carries
+neither: the sub-agents use the same model as the planner. The names are generic
+(`provider/model`), never an account or an instance of a client. The planner maps them to what your
+client has, and with several accounts of one provider it spreads the sub-agents across them.
+Without `[executors]`, the planner works alone.
+
+The chain in the example is the one measured in Result 7 of [BENCHMARK.md](BENCHMARK.md): the
+fastest free executor first, the other free ones next, and the paid models only at the end. The
+quota rule is fixed, not configuration: a free model that reports the account's free quota
+exhausted means that account's whole free bucket is gone — do not try the remaining free models
+there; jump to the next account and start again from the first model. Any other failure moves to
+the next model on the same account. When no account has free quota, use the paid models at the end.
+These sub-agents run through the client, so they consume its OAuth free bucket, not the RAG's API
+keys. For the planner itself a small model is enough too:
 glm-5.3-flash planned as well as glm-5.3 for about 40 times less (Result 5 there). The wizard asks
 how many run at once; raise it with `novus-rag config set executors.max_parallel N` — on free
 accounts, beyond 3-4 at once the rate limits answer with 429s and waits: scale accounts, not just

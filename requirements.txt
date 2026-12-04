@@ -1,5 +1,5 @@
 # NOVUS RAG — dependencias de Python (validadas con Python 3.13–3.14).
-lancedb==0.30.2
+lancedb==0.42.1
 pyarrow==26.0.1
 pandas==3.1.1
 numpy==2.5.5

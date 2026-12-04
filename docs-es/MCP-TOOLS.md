@@ -43,6 +43,13 @@ querías o algo adicional?»*. Enséñasela al usuario; si es adicional, vuelve 
 falta como tarea nueva. Con `role="executor"` la guía se construye siempre, porque el ticket ya está
 aprobado. El rol explícito manda sobre un ticket en el texto.
 
+**Planificador: plan ya existente.** Antes de construir la guía de 9 puntos, la tool busca un plan
+indexado bajo `docs/` cuyo nombre de fichero termine en `plan`, `roadmap` o `propuesta` y cuya ruta
+comparta términos relevantes con la tarea. Si hay uno, responde en segundos (una consulta local,
+sin LLM) con la ruta, un resumen y las decisiones abiertas que el plan declara, y pregunta si
+trabajar sobre ese plan o generar uno nuevo. Ni guía ni código. Se desactiva con
+`NOVUS_PLAN_PREFLIGHT=0`.
+
 **Guía en caché.** El mismo texto de tarea sobre los mismos proyectos y el mismo índice devuelve la
 misma guía al instante (`⚡ Guía desde caché … 0 llamadas al LLM`), para cualquier agente: la caché
 está en disco y la comparten todos los servidores del RAG. Cualquier reindexado cambia la clave, y la

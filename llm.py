@@ -96,7 +96,7 @@ def endpoint_base_url() -> str | None:
 def parallel_limit(openrouter_limit: int) -> int:
     if opencode_directo():
         # OpenCode Go accounts throttle the rate: 24 in parallel gave 429s.
-        return min(openrouter_limit, int(_num_env("NOVUS_OPENCODE_MAX_PARALLEL", 6)))
+        return min(openrouter_limit, int(_num_env("NOVUS_OPENCODE_MAX_PARALLEL", 8)))
     if endpoint_base_url():
         return min(openrouter_limit, ENDPOINT_MAX_PARALLEL)
     return openrouter_limit
@@ -232,6 +232,13 @@ def _resumen_cuentas(errors: dict[str, str]) -> str:
         return (f"OpenCode: accounts {listing} answered 'rate limit' (429, requests per minute) "
                 f"for the whole wait; it is not a lack of quota. Detail: {detail}. "
                 f"Lower NOVUS_OPENCODE_MAX_PARALLEL or retry in a moment.")
+    if reasons and all(m.endswith(": no answer") for m in reasons):
+        # A timeout is NOT a quota error. The old wording ("used up or not
+        # answering") made a slow endpoint look like exhausted quota and sent
+        # us chasing keys and accounts that were fine.
+        return (f"OpenCode: accounts {listing} did not answer within the timeout "
+                f"(not a quota error). Detail: {detail}. "
+                f"The query continued with the structural index; retry if you need the LLM.")
     return (f"OpenCode: accounts {listing} are used up or not answering; no fallback left. "
             f"Detail: {detail}. Add another OPENCODE_API_KEY_N to ~/.novus-rag/.env or wait for the quota to renew.")
 
@@ -551,9 +558,17 @@ async def complete(
                 if soon:
                     await asyncio.sleep(min(soon) + random.uniform(0, 2))
                     continue
-                alive = models if not errors else []
-                if not alive:
+                # Every model is cooling down for longer than this call can wait.
+                # If this call already has concrete errors, report those; on a
+                # fresh call, fail now instead of paying the same timeout again
+                # (measured: 30-90 s per ask while the chain was dead).
+                if errors:
                     break
+                _left = max((_retry_at.get(m or "", 0.0) - now for m in models), default=0.0)
+                raise LLMUnavailableError(
+                    f"the whole model chain is cooling down for about "
+                    f"{int(_left // 60) + 1} more minutes "
+                    f"(quota or no answer, measured by the previous call)")
             if None in alive and time.time() < _num_env("NOVUS_LLM_PRIMARY_RETRY_AFTER", 0):
                 alive = [m for m in alive if m is not None] or alive
             free_out = False
@@ -588,6 +603,17 @@ async def complete(
                         _retry_at[model or ""] = time.monotonic() + 3600
                     elif _es_ritmo(_txt):
                         _retry_at[model or ""] = time.monotonic() + 20
+                    elif isinstance(e, TimeoutError) or "no answer" in _txt.lower():
+                        # A timeout is "this model cannot answer within the caller's
+                        # budget". Interactive callers (triage, ask, snippets) pass
+                        # budgets well below PRIMARY_TIMEOUT, so the old rule
+                        # `deadline >= attempt_max` never learned from them and every
+                        # query paid the full 30-90 s again. Cool it now: the next
+                        # query in this process goes straight to the fallback or to
+                        # the extractive path, visibly and fast.
+                        _retry_at[model or ""] = time.monotonic() + (
+                            300 if deadline >= attempt_max
+                            else _num_env("NOVUS_LLM_TIMEOUT_COOLDOWN", 120))
                     elif deadline >= attempt_max:
                         _retry_at[model or ""] = time.monotonic() + 300
                     if i + 1 < len(alive):
@@ -601,8 +627,9 @@ async def complete(
         if not _unavailable_warned and not _preflight_silent:
             _unavailable_warned = True
             print("⚠️ LLM unavailable: the index continues WITHOUT LLM summaries/conventions "
-                  "(they will be missing). Run `novus-rag sync` again when the quota renews, "
-                  "or add another OPENCODE_API_KEY_N to ~/.novus-rag/.env.", file=sys.stderr, flush=True)
+                  "(they will be missing). Run `novus-rag sync` again when the provider answers "
+                  "(quota renews or the timeouts clear), or add another OPENCODE_API_KEY_N "
+                  "to ~/.novus-rag/.env.", file=sys.stderr, flush=True)
         if opencode_directo():
             raise LLMUnavailableError(_resumen_cuentas(errors))
         raise LLMUnavailableError(f"no model in the chain answered: {last_error}")

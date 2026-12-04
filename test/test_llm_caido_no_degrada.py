@@ -60,7 +60,7 @@ def test_hung_intent_times_out_and_saves_no_hash(monkeypatch):
 
     monkeypatch.setattr(ip.llm, "complete", _hung)
     monkeypatch.setattr(ip, "get_embedding_async", _vector)
-    monkeypatch.setattr(ip, "API_TIMEOUT", 0.01)
+    monkeypatch.setattr(ip, "INTENT_TIMEOUT", 0.01)
     monkeypatch.setattr(ip, "_INTENTS_PEDIDOS", 0)
     monkeypatch.setattr(ip, "_INTENTS_SIN_LLM", 0)
     hashes, records = {}, []

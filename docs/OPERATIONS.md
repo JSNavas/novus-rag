@@ -228,17 +228,23 @@ paused:
 | 429 `FreeUsageLimitError` | the machine's free bucket is used up | 1 h, **for every free entry** (one 429 is enough: the bucket is shared) |
 | 429 `GoUsageLimitError` | the account's weekly/monthly quota is used up | 1 h |
 | 401 / 403 | invalid or revoked key | 1 h |
-| no answer in time | slow or down model | 5 min |
+| no answer in time | slow or down model | **120 s** (`NOVUS_LLM_TIMEOUT_COOLDOWN`), even when the caller's budget is below `PRIMARY_TIMEOUT` |
 
-**The free quota is one bucket per machine.** It is not per account and not per model: several free
-models and several accounts return the same `429 FreeUsageLimitError` with the same `Retry-After`
-(measured 2026-12-04 with six credentials: three API keys and three OAuth logins from separate
-accounts). Do not build a long free chain expecting more quota; keep one free model plus the paid
-fallback. The client's OAuth sessions have a separate bucket and are not available to the RAG.
+**A timeout is not a quota error.** A model that does not answer within the caller's budget is
+cooled; the next query fails in milliseconds with "the whole model chain is cooling down" instead
+of paying the same 30–90 s again. The message distinguishes `did not answer within the timeout
+(not a quota error)` from a real quota error. Triage batches scale their socket budget with the
+batch size (8 s base, up to 45 s for large ones), so a 48–63 chunk prompt is not cut at 8 s.
 
-**Parallelism.** In OpenCode mode the indexer runs at most **6** calls at once
-(`NOVUS_OPENCODE_MAX_PARALLEL`). With 24, the account throttled the burst with rate-limit 429s and
-the sync aborted.
+**Two different free buckets.** For the RAG's API keys, the free quota is one bucket shared by
+every key on the machine: rotating keys or listing several free models does not add quota. Do not
+build a long free chain expecting more; keep one free model plus the paid fallback. Client OAuth
+sessions are separate: each account has its own free quota, and a client can hand off to the next
+account when one is exhausted. The RAG cannot see the OAuth bucket; it only knows its API keys.
+
+**Parallelism.** In OpenCode mode the indexer runs at most **8** calls at once
+(`NOVUS_OPENCODE_MAX_PARALLEL`, matching the default `NOVUS_INTENT_WORKERS=8`). With 24, the
+account throttled the burst with rate-limit 429s and the sync aborted.
 
 **Cost.** `opencode/*-free` costs nothing (one shared bucket); `hy4-flash`, `deepseek-v4.1-flash`,
 `glm-5.3-flash` and `gpt-6-luna` are billed per token. `beam-free` was deprecated by OpenCode

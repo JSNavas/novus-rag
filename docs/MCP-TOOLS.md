@@ -42,6 +42,13 @@ you wanted or something additional?"* — no guide. Show it to the user; if it i
 tool again with the missing part as the new task. With `role="executor"` the guide is always built,
 because the ticket is already approved. An explicit `role` wins over a ticket in the text.
 
+**Planner: existing plan document.** Before building the 9-point guide, the tool looks for an
+indexed plan under `docs/` whose file name ends in `plan`, `roadmap` or `propuesta` and whose path
+shares salient terms with the task. If one matches, it answers in seconds (one local query, no
+LLM) with the path, a summary and the plan's declared open decisions, and asks whether to work
+from that plan or generate a new one. No guide, no code. Disable it with
+`NOVUS_PLAN_PREFLIGHT=0`.
+
 **Cached guide.** The same task text on the same projects and the same index returns the same guide
 at once (`⚡ Guide from cache … 0 LLM calls`), for any agent: the cache is on disk, shared by every
 RAG server. Any re-index changes the key, and the project memory is always recomputed. A planner

@@ -281,3 +281,11 @@ def test_planner_policy_warns_about_model_chain(monkeypatch):
     # the formatted text has `**primer**` / `**first**` around the adjective
     assert re.search(r"primer\*\* modelo de la cadena|first\*\* model of the chain", txt)
     assert "hereda tu modelo" in txt or "inherits your model" in txt
+
+
+def test_chain_planner_mode_does_not_send_a_custom_chain(monkeypatch):
+    monkeypatch.setattr(orchestrator, "ejecutores", lambda: {
+        "max_parallel": 3, "primary": ["a/x"], "fallback": [], "chain": "planner"})
+    txt = orchestrator.politica("planner", "Usa el RAG para crear un plan para X")
+    assert "`a/x`" not in txt
+    assert "Cadena de modelos" not in txt and "Model chain" not in txt

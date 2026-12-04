@@ -32,12 +32,31 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
     _toml = None
 
+def account_home() -> str:
+    """Home registered for this OS account, independent of the client launch environment."""
+    try:
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError, OSError):
+        return os.path.expanduser("~")
+
+
+def expand_data_path(path: str) -> str:
+    """Resolve NOVUS data paths without inheriting a client's private HOME."""
+    if path == "~":
+        return account_home()
+    if path.startswith("~/"):
+        return os.path.join(account_home(), path[2:])
+    return os.path.expanduser(path)
+
+
 def _user_dir() -> str:
     """The user's directory: ~/.novus-rag (the product name). It inherits, migrated, the previous
     installation in ~/.novus: same content, same mode, a single rename."""
     if os.environ.get("NOVUS_HOME"):
-        return os.path.expanduser(os.environ["NOVUS_HOME"])
-    new, old = os.path.expanduser("~/.novus-rag"), os.path.expanduser("~/.novus")
+        return expand_data_path(os.environ["NOVUS_HOME"])
+    new, old = expand_data_path("~/.novus-rag"), expand_data_path("~/.novus")
     if not os.path.isdir(old):
         return new
     if os.path.isdir(new) and (os.path.exists(os.path.join(new, "config.toml"))
@@ -53,7 +72,7 @@ def _user_dir() -> str:
             os.rename(old, new)                     # atomic: keeps keys, mode 600 and everything
         return new
     except OSError:
-        return old                 # another process won the race or it failed: read the old one
+        return new if os.path.isdir(new) else old
 
 
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -168,10 +187,10 @@ def _by_embed(stem: str, ext: str = "") -> str:
 def storage_uri() -> str:
     """URI of the vector base. `file://...` by default."""
     if os.environ.get("NOVUS_RAG_DB"):
-        return "file://" + os.path.expanduser(os.environ["NOVUS_RAG_DB"])
+        return "file://" + expand_data_path(os.environ["NOVUS_RAG_DB"])
     uri = str(valor("storage", "uri") or DEFAULTS["storage"]["uri"])
     if uri.startswith("file://"):
-        return "file://" + os.path.expanduser(_by_embed(uri[len("file://"):]))
+        return "file://" + expand_data_path(_by_embed(uri[len("file://"):]))
     return uri
 
 
@@ -184,8 +203,8 @@ def db_path() -> str:
 
 def hashes_path() -> str:
     if os.environ.get("NOVUS_RAG_HASHES"):
-        return os.path.expanduser(os.environ["NOVUS_RAG_HASHES"])
-    return os.path.expanduser(_by_embed("~/.novus_rag_hashes", ".json"))
+        return expand_data_path(os.environ["NOVUS_RAG_HASHES"])
+    return expand_data_path(_by_embed("~/.novus_rag_hashes", ".json"))
 
 
 # ── Execution ────────────────────────────────────────────────────────────────

@@ -10,7 +10,9 @@ import json
 import os
 import sys
 import warnings
+from contextlib import aclosing
 from datetime import UTC, datetime
+from pathlib import Path
 
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
 
@@ -24,8 +26,11 @@ import array
 import asyncio
 import fnmatch
 import hashlib
+import itertools
 import re
+import shutil
 import sqlite3
+import tempfile
 import time
 
 import lancedb
@@ -55,6 +60,7 @@ except ImportError:                       # the banner is cosmetic, not a requir
 
 import llm
 from _version import NOVUS_RAG_VERSION
+from rag_evidence import project_branch_filter, usable_vector, vector_filter
 
 # --- TITAN CONFIGURATION (version defined in _version.py) ---
 # V11.9.123: embeddings are env-gated. Default = OpenRouter with
@@ -79,7 +85,7 @@ import novus_config as _cfg
 
 DB_PATH = _cfg.db_path()
 HASH_DB_PATH = _cfg.hashes_path()
-EMBED_CACHE_PATH = os.path.expanduser(
+EMBED_CACHE_PATH = _cfg.expand_data_path(
     os.getenv("NOVUS_EMBED_CACHE") or _by_embed("~/.novus_indexer_embed_cache", ".json"))
 # The embedding model's dimension. The LanceDB schema (CodeIndex.vector) and
 # the cache derive from it: if MODEL_EMBED changes, change this in the same
@@ -257,7 +263,8 @@ def business_logic_files(root: str = ".") -> list[str]:
 # Explicit timeouts — without them, a TCP connection that OpenRouter leaves
 # open without answering hangs the whole indexing (the asyncio.gather never
 # resolves). The SDK retries automatically when the timeout expires.
-API_TIMEOUT = 90.0      # chat.completions (community / intent summaries)
+API_TIMEOUT = 90.0      # chat.completions for communities
+INTENT_TIMEOUT = float(os.getenv("NOVUS_INTENT_TIMEOUT", "45"))
 EMBED_TIMEOUT = 60.0    # embeddings batch
 API_MAX_RETRIES = 3
 
@@ -314,6 +321,7 @@ intent_semaphore = asyncio.Semaphore(_INTENT_LIMIT)
 
 class CodeIndex(LanceModel):
     vector: Vector(EMBED_DIM)
+    embedding_model: str = MODEL_EMBED
     text: str
     path: str
     project: str
@@ -501,7 +509,7 @@ def write_index_state(project: str, branch: str, *, phase: str,
     state = read_index_state(project, branch)
     state.update({"project": project, "branch": branch, "phase": phase,
                   "updated_at": datetime.now(UTC).isoformat()})
-    if pid is not None:
+    if pid is not None or phase in {"ready", "done", "degraded"}:
         state["pid"] = pid
     if commit_sha:
         state["commit_sha"] = commit_sha
@@ -511,12 +519,20 @@ def write_index_state(project: str, branch: str, *, phase: str,
         prev.update(data)
         prev["at"] = datetime.now(UTC).isoformat()
         store[name] = prev
+    path = Path(index_state_path(project, branch))
+    temporary = None
     try:
-        os.makedirs(os.path.dirname(index_state_path(project, branch)), exist_ok=True)
-        with open(index_state_path(project, branch), "w", encoding="utf-8") as fh:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as fh:
+            temporary = Path(fh.name)
             json.dump(state, fh, indent=1, ensure_ascii=False)
+        temporary.replace(path)
     except OSError as exc:
         print(f"    ⚠️ Could not write index state: {exc}")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def phase_pillar(kind: str, written: int, *, reason: str = "") -> dict:
@@ -651,6 +667,26 @@ def save_hashes(hashes):
     with open(HASH_DB_PATH, 'w') as f:
         json.dump(data, f)
 
+def _disk_headroom_bytes() -> int:
+    if "://" in DB_PATH:
+        return 0
+    root = Path(DB_PATH)
+    index_bytes = sum(entry.stat().st_size for entry in root.rglob("*") if entry.is_file())
+    return max(256 * 1024**2, index_bytes)
+
+
+def _require_disk_headroom(reserve: int) -> None:
+    if not reserve:
+        return
+    volume_path = Path(DB_PATH).resolve()
+    while not volume_path.exists():
+        volume_path = volume_path.parent
+    free = shutil.disk_usage(volume_path).free
+    if free < reserve:
+        raise OSError(f"LanceDB disk space: {free // 1024**2} MiB free; "
+                      f"{reserve // 1024**2} MiB required on {volume_path}")
+
+
 def _refresh_fts_index(table):
     """Updates the FTS index incrementally when possible.
 
@@ -664,8 +700,11 @@ def _refresh_fts_index(table):
         has_fts = any(getattr(idx, "name", "") == "text_idx" for idx in table.list_indices())
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
         has_fts = False  # old driver without list_indices/FTS: compatibility
+    _require_disk_headroom(_disk_headroom_bytes())
     if has_fts:
-        table.optimize()  # incremental: only unindexed rows
+        from datetime import timedelta
+
+        table.optimize(cleanup_older_than=timedelta(days=7), delete_unverified=False)
     else:
         table.create_fts_index('text', replace=True)
 
@@ -705,6 +744,8 @@ def _open_or_create_table(db):
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
             print(f"    ⚠️ Could not migrate the schema: {e}")
             print("    If it persists, run `novus-rag clean-db` and re-index from scratch.")
+    if "embedding_model" not in existing_cols:
+        table.add_columns({"embedding_model": "''"})
     return table
 
 
@@ -761,7 +802,7 @@ def is_zero_vector(vector) -> bool:
         return False
 
 
-def _semantic_rows(table, project: str, branch: str) -> list[dict]:
+def _semantic_rows(table, project: str, branch: str, *, where: str | None = None) -> list[dict]:
     """All rows of project+branch with the fields coverage needs.
 
     Test chunks are deliberately zero-vector (they are discovery-only, see
@@ -770,7 +811,7 @@ def _semantic_rows(table, project: str, branch: str) -> list[dict]:
     """
     try:
         return table.search().where(
-            f"project = '{project}' AND branch = '{branch}'"
+            where or project_branch_filter(project, branch)
         ).limit(1_000_000).select(_SEMANTIC_SELECT).to_list()
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
         return []
@@ -783,11 +824,36 @@ def semantic_coverage(table, project: str, branch: str) -> dict:
         if is_test_file(row.get("path") or ""):
             continue
         total += 1
-        if not is_zero_vector(row.get("vector")):
+        if usable_vector(row.get("vector"), EMBED_DIM):
             done += 1
     pct = round(done * 100 / total) if total else 100
     return {"done": done, "total": total, "pct": pct,
             "status": "done" if done >= total else "running"}
+
+
+def index_coverage(table, project: str, branch: str) -> dict:
+    """Coverage of the files and chunks visible in one table snapshot."""
+    records = _semantic_rows(table, project, branch)
+    source_rows = [row for row in records if row["path"]
+                   and row["type"] not in {"architecture", "conventions"}]
+    source_files = {row["path"] for row in source_rows}
+    eligible = [row for row in source_rows if not is_test_file(row["path"])]
+    code = [row for row in eligible if row["type"] != "summary"]
+    code_files = {row["path"] for row in code}
+    where = project_branch_filter(project, branch)
+    embedded = [row for row in _semantic_rows(
+        table, project, branch, where=vector_filter(table, where, MODEL_EMBED, "code"))
+        if row["path"] in code_files and row["type"] not in {"architecture", "conventions"}
+        and usable_vector(row.get("vector"), EMBED_DIM)]
+    intents = {row["path"] for row in _semantic_rows(
+        table, project, branch, where=vector_filter(table, where, MODEL_EMBED, "intent"))
+        if usable_vector(row.get("vector"), EMBED_DIM)}
+    return {
+        "structural_files": len(source_files),
+        "code_files": (len({row["path"] for row in embedded}), len(code_files)),
+        "code_chunks": (len(embedded), len(code)),
+        "intent_files": (len(intents & code_files), len(code_files)),
+    }
 
 
 def semantic_pillar(table, project: str, branch: str) -> dict:
@@ -817,22 +883,26 @@ async def embed_pending_rows(table, project: str, branch: str,
                and is_zero_vector(row.get("vector"))]
     if not pending:
         return 0
-    by_path: dict[str, list[dict]] = {}
-    for row in pending:
-        by_path.setdefault(row["path"], []).append(row)
+    identity = ("path", "type", "text", "indexed_at", "file_hash", "commit_sha")
+    unique = {tuple(row[key] for key in identity): row for row in pending}
+    rows_to_embed = list(unique.values())
     replaced = 0
-    for path, rows in by_path.items():
-        vectors = await asyncio.gather(*[embed_fn(r.get("text") or "") for r in rows])
-        table.delete(f"project = '{project}' AND branch = '{branch}' "
-                     f"AND path = '{path}'")
-        table.add([CodeIndex(
-            vector=vec, text=r.get("text") or "", path=path,
-            project=project, branch=branch, type=r.get("type") or "code",
-            indexed_at=r.get("indexed_at") or "",
-            file_hash=r.get("file_hash") or "",
-            commit_sha=r.get("commit_sha") or "",
-        ) for r, vec in zip(rows, vectors)])
-        replaced += len(rows)
+    disk_reserve = _disk_headroom_bytes()
+    for start in range(0, len(rows_to_embed), 200):
+        rows = rows_to_embed[start:start + 200]
+        vectors = await asyncio.gather(*[embed_fn(row["text"]) for row in rows])
+        updates = [
+            CodeIndex(**{**row, "project": project, "branch": branch, "vector": vector})
+            for row, vector in zip(rows, vectors) if usable_vector(vector, EMBED_DIM)
+        ]
+        if updates:
+            _require_disk_headroom(disk_reserve)
+            # Duplicate extracted records share a source key. Supply each key
+            # once so LanceDB can update every matching target unambiguously.
+            keys = ["project", "branch", *identity]
+            table.merge_insert(keys).when_matched_update_all().execute(
+                [row.model_dump() for row in updates])
+            replaced += len(updates)
     return replaced
 
 # SHA of the commit indexed in this run. main() sets it once and the
@@ -5383,14 +5453,14 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                                 response = await asyncio.wait_for(llm.complete(
                                     f"Archivo: {path}\nContexto:\n{attempt_context}",
                                     system=STACK_INTENT_PROMPT + _language_indexed("intent"),
-                                    timeout=API_TIMEOUT,
+                                    timeout=INTENT_TIMEOUT,
                                     openrouter=client,
                                     openrouter_model=SYNTH_MODEL_INTENT,
                                     openrouter_extra={"reasoning": SYNTH_REASONING},
-                                ), timeout=API_TIMEOUT * (2 if os.getenv("NOVUS_LLM_FALLBACK_MODEL") else 1) + 1)
+                                ), timeout=INTENT_TIMEOUT)
                             except TimeoutError as exc:
                                 raise llm.LLMUnavailableError(
-                                    f"total wait time exhausted ({API_TIMEOUT:g}s)") from exc
+                                    f"total wait time exhausted ({INTENT_TIMEOUT:g}s)") from exc
                             summary = response.text.strip() or None
                             if summary:
                                 break
@@ -6829,6 +6899,53 @@ def _language_indexed(kind: str) -> str:
     return " Write it in English."
 
 # --- MAIN FUNCTION ---
+def _publish_file_records(table, records: list[CodeIndex]) -> None:
+    if not records:
+        return
+    first = records[0]
+    scope = project_branch_filter(first.project, first.branch)
+    paths = ", ".join("'" + path.replace("'", "''") + "'"
+                      for path in sorted({row.path for row in records}))
+    unique = {(row.path, row.type, row.text): row.model_dump() for row in records}
+    (table.merge_insert(["project", "branch", "path", "type", "text"])
+     .when_matched_update_all()
+     .when_not_matched_insert_all()
+     .when_not_matched_by_source_delete(f"{scope} AND path IN ({paths})")
+     .execute(list(unique.values())))
+
+
+async def _completed_file_batches(paths, workers: int, process):
+    """Keep the workers busy and hand completed files to the single writer."""
+    queued = iter(paths)
+    running = {asyncio.create_task(process(path)): path
+               for path in itertools.islice(queued, workers)}
+    finished = []
+    try:
+        while running:
+            ready, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            error = None
+            for task in ready:
+                path = running.pop(task)
+                exc = task.exception()
+                if exc is None:
+                    finished.append((path, task.result()))
+                else:
+                    error = error or exc
+            if error is None:
+                for path in itertools.islice(queued, len(ready)):
+                    running[asyncio.create_task(process(path))] = path
+            if finished and (len(finished) >= workers or not running or error):
+                yield finished
+                finished = []
+            if error:
+                raise error
+    finally:
+        for task in running:
+            task.cancel()
+        if running:
+            await asyncio.gather(*running, return_exceptions=True)
+
+
 async def _run_llm_continuation(project_name: str, branch: str, table,
                                 stack: str, all_hashes: dict, hash_key: str,
                                 project_hashes: dict) -> int:
@@ -6844,30 +6961,46 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     indexed_now = get_indexed_hashes(table, project_name, branch)
     pending = sorted(p for p, h in indexed_now.items()
                      if h == "" and os.path.isfile(p) and not should_ignore(p))
-    # Rows that a READY structural write left with a zero vector: even if the
-    # file already has a hash, their embeddings are still pending.
+    # A missing vector and a missing summary are separate work. Repairing
+    # the former must not regenerate a summary that is already current.
     zero_paths = pending_semantic_paths(table, project_name, branch)
-    pending = sorted(set(pending) | {p for p in zero_paths
-                                     if os.path.isfile(p) and not should_ignore(p)})
     total = len(pending)
+    disk_reserve = _disk_headroom_bytes()
+    if zero_paths:
+        embedded = await embed_pending_rows(table, project_name, branch)
+        print(f"🧠 [Continuation] {embedded} chunks embedded before requesting INTENT.")
     if pending:
         print(f"\n🧠 [Continuation] {total} files pending summary/embeddings — "
               "resuming, not restarting.")
         _Progress.start(total)
-        sem = asyncio.Semaphore(24)
-
-        async def _one(f):
-            async with sem:
-                with open(f, 'r', encoding='utf-8', errors='ignore') as _rf:
-                    _file_content = _rf.read()
-                # Force the reprocess: a zero-vector file may already have a
-                # hash from the structural pass, and we still need its vectors.
-                project_hashes.pop(f, None)
-                await process_file(f, _file_content,
-                                   project_name, branch, table, project_hashes, stack)
+        workers = max(1, int(os.getenv("NOVUS_INTENT_WORKERS", "8")))
+        async def _one(path):
+            try:
+                content = Path(path).read_text(encoding="utf-8", errors="ignore")
+            except FileNotFoundError:
+                return "", []
+            source_hash = get_file_hash(content)
+            project_hashes.pop(path, None)
+            records = []
+            await process_file(path, content, project_name, branch, table,
+                               project_hashes, stack, file_hash=source_hash, records_sink=records)
+            return source_hash, records
 
         try:
-            await asyncio.gather(*[_one(f) for f in pending])
+            async with aclosing(_completed_file_batches(pending, workers, _one)) as results:
+                async for completed in results:
+                    if get_current_branch() != branch or current_commit_sha() != _COMMIT_SHA:
+                        raise RuntimeError("Branch moved during enrichment; rerun novus-rag update.")
+                    batch = []
+                    for path, (source_hash, records) in completed:
+                        try:
+                            live_hash = get_file_hash(Path(path).read_text(encoding="utf-8", errors="ignore"))
+                        except FileNotFoundError:
+                            live_hash = ""
+                        if live_hash == source_hash:
+                            batch.extend(records)
+                    _require_disk_headroom(disk_reserve)
+                    _publish_file_records(table, batch)
         except LLMCaidoError as exc:
             # Embeddings do not need the LLM: finish them even when summaries
             # could not be produced, so the semantic coverage advances.
@@ -6876,7 +7009,7 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
             _embed_cache.flush()
             remaining = len([p for p, h in get_indexed_hashes(table, project_name, branch).items()
                           if h == "" and os.path.isfile(p)])
-            write_index_state(project_name, branch, phase="llm-continuation",
+            write_index_state(project_name, branch, phase="degraded", pid=None,
                               pillars={"summaries": {"done": max(total - remaining, 0),
                                                      "total": total, "status": "partial"},
                                        "semantic": semantic_pillar(table, project_name,
@@ -6944,13 +7077,19 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
         if os.path.exists(f):
             os.remove(f)
     sem_pillar = semantic_pillar(table, project_name, branch)
-    write_index_state(project_name, branch, phase="done",
-                      pillars={"summaries": {"done": total, "total": total, "status": "done"},
+    remaining = sum(not h and os.path.isfile(p) for p, h in
+                    get_indexed_hashes(table, project_name, branch).items())
+    complete = not remaining and sem_pillar["status"] == "done"
+    write_index_state(project_name, branch, phase="done" if complete else "degraded",
+                      pillars={"summaries": {"done": max(total - remaining, 0),
+                                             "total": total,
+                                             "status": "done" if not remaining else "partial"},
                                "semantic": sem_pillar,
                                "graph": {"status": "done" if arch_records else "empty"},
                                "conventions": conv_pillar},
                       pid=None, commit_sha=_COMMIT_SHA)
-    print(f"\n✅ [Continuation] Index complete: summaries {total}/{total}, "
+    milestone = "Index complete" if complete else "Index partially enriched"
+    print(f"\n[Continuation] {milestone}: summaries {max(total - remaining, 0)}/{total}, "
           f"graph done, conventions {conv_pillar['status']} "
           f"(cobertura semántica {sem_pillar['pct']}%).")
     _print_perf()
@@ -6960,27 +7099,35 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
 # P7 — DB write lock: only ONE indexer (fast sync, smart-all,
 # continuation) writes LanceDB at a time. Without this, two projects synced
 # back to back collided with the first one's continuation mid-insert.
-_DB_LOCK_FD = None
+_DB_LOCKS = []
 
 
 def _lock_db() -> None:
-    global _DB_LOCK_FD
     import fcntl
-    route_path = os.path.join(_cfg.USER_DIR, "state", "db.lock")
-    os.makedirs(os.path.dirname(route_path), exist_ok=True)
-    fd = open(route_path, "w")
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        print("⏳ Another indexing is running — waiting for the DB (this sync "
-              "continues right after, it does not restart)...")
-        fcntl.flock(fd, fcntl.LOCK_EX)
-    _DB_LOCK_FD = fd   # released when the process exits
+
+    lock_paths = [Path(_cfg.USER_DIR) / "state" / "db.lock"]
+    if "://" not in DB_PATH:
+        physical_db = Path(DB_PATH).resolve()
+        lock_paths.append(physical_db.with_name(f".{physical_db.name.lstrip('.')}.writer.lock"))
+    for route_path in lock_paths:
+        route_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = route_path.open("a")
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("⏳ Another indexing is running — waiting for the DB.")
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        except BaseException:
+            fd.close()
+            raise
+        _DB_LOCKS.append(fd)  # released on process exit
 
 
 async def index_project():
     global _COMMIT_SHA
     _lock_db()
+    _require_disk_headroom(_disk_headroom_bytes())
     project_name = os.path.basename(os.getcwd())
     branch = get_current_branch()
     # Set ONCE per run, not per file: all chunks of this indexing describe the

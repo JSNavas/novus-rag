@@ -603,7 +603,7 @@ def test_429_rate_limit_waits_and_retries(monkeypatch, tmp_path):
     r = asyncio.run(run())
     assert r.text == "OK" and n["c"] == 2
     monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
-    assert llm.parallel_limit(28) == 6
+    assert llm.parallel_limit(28) == 8
 
 
 def test_rate_only_message_does_not_mention_quota():

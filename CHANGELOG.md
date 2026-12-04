@@ -416,6 +416,30 @@ All notable changes to this project are documented here. The format follows
   legacy handshake on METHOD_NOT_FOUND; on INVALID_PARAMS it closed the stdio
   server mid-task. With the `tasks/cancel` shim, both modern probes are survivable.
 
+## [11.9.223] — 2026-12-04
+
+- **Plan preflight.** `analyze_implementation_task(role="planner")` looks for an indexed plan
+  under `docs/` (`*plan*`, `*roadmap*`, `*propuesta*`) whose path shares salient terms with the
+  task. On a match it answers in seconds with the path, a summary and the plan's declared open
+  decisions, instead of building the 9-point guide. `NOVUS_PLAN_PREFLIGHT=0` disables it.
+- **Timeout fail-fast.** A model that does not answer within the caller's budget is cooled for
+  `NOVUS_LLM_TIMEOUT_COOLDOWN` (120 s by default), even when that budget is below
+  `PRIMARY_TIMEOUT`; the next query fails in milliseconds instead of paying 30–90 s again. The
+  error distinguishes a timeout (`not a quota error`) from real quota exhaustion. Triage batches
+  scale their socket budget with the batch (8 s base, up to 45 s), so a 48–63 chunk prompt is not
+  cut at 8 s.
+- **Configurable executor chain.** `[executors] chain = "custom"` sends the chain and the quota
+  rule to the planner; `chain = "planner"` (the default when no chain is configured) sends neither
+  and the sub-agents use the planner's own model. The quota rule is fixed: an exhausted free
+  account skips the rest of that account's free models and moves to the next account; any other
+  failure moves to the next model on the same account; when no account has free quota, the paid
+  models run.
+- The executor chain in the docs and examples is the one measured on 2026-12-04 (Result 7 in
+  BENCHMARK): `deepseek-free → big-pickle → mimo-free → hy4-free → deepseek paid → hy4 paid`.
+- Indexer concurrency defaults to 8 (`NOVUS_INTENT_WORKERS`,
+  `NOVUS_OPENCODE_MAX_PARALLEL`), matching the provider limit.
+- Docs updated in English and Spanish: ORCHESTRATION, INSTALL, OPERATIONS, MCP-TOOLS and BENCHMARK.
+
 ## [1.0.0] — Planned
 
 First public release.

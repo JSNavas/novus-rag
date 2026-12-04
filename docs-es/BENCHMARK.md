@@ -14,7 +14,7 @@ ejecución.
 > **Actualización 2026-12-04.** Los modelos free viven en su propia ruta (`/zen/v1`) con las mismas
 > `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) no los incluye. El default es gratis primero: un
 > modelo free, `hy4-flash-free`, y después los de pago `hy4-flash` → `deepseek-v4.1-flash` (la capa
-> free es un único cubo compartido, así que una cadena free más larga solo añade 429). `beam-free`
+> free de las claves API es un único cubo compartido, así que una cadena free más larga solo añade 429). `beam-free`
 > fue retirado (HTTP 410; `beam-contributor` exige el ajuste de datos de entrenamiento). Los
 > resultados históricos conservan los modelos usados en cada momento.
 
@@ -75,7 +75,7 @@ misma calidad**, y la revisión los mantiene dentro de los patrones del proyecto
 
 Las filas de `$0` son los modelos gratuitos (`beam-free`, `hy4-flash-free`, `hungerg-free`). Se
 sirven en `/zen/v1`, no en OpenCode Go; `beam-free` y `hungerg-free` ya no existen. La capa free es
-un único cubo compartido por máquina, así que la cadena por defecto lleva un solo modelo free
+un único cubo compartido para las claves API, así que la cadena por defecto lleva un solo modelo free
 (`hy4-flash-free`) y cae al de pago `hy4-flash`; los embeddings locales siguen siendo gratis.
 
 \* Luna reescribió la tarea en inglés antes de consultar al RAG, y la comparación por palabras no
@@ -83,9 +83,9 @@ encontró la entrada de la memoria, que estaba en español. Desde entonces el RA
 con la memoria por significado, y Luna se detiene.
 
 **Modelos recomendados:** el LLM del propio RAG, `hy4-flash-free` y después el de pago
-`hy4-flash`; los subagentes que lanza un planificador, `iceman-free` primero (el más rápido en la
-prueba de orquestación) y luego los demás free. **Respaldo de pago:** `deepseek-v4.1-flash` →
-`glm-5.3-flash` → `gpt-6-luna`.
+`hy4-flash`; los subagentes que lanza un planificador, la cadena del Resultado 7:
+`deepseek-v4.1-flash-free` → `big-pickle` → `mimo-v2.6-flash-free` → `hy4-flash-free`, y después los
+de pago `hy4-flash` → `deepseek-v4.1-flash`.
 
 Ojo: el propio RAG indexa con el modelo configurado. Con mucha carga, pon el RAG y los agentes en
 cuentas distintas para que no compartan el límite de peticiones.
@@ -190,6 +190,59 @@ dos subagentes lanzaron y corrieron en **`beam-free`**, el primer modelo de la c
 2 merges a develop, **6 min de reloj, 0,069 $** totales (el planificador; los ejecutores 0 $). La
 restricción geográfica de la primera corrida es justo lo que la prueba quería ejercitar: un modelo
 no disponible, y la cadena avanzando sola (ver Advertencias).
+
+## Resultado 7: la cadena de ejecutores por velocidad, requests y coste (2026-12-04)
+
+La misma tarea para todos: limitar el título de una nota a 120 caracteres en la API y en la UI, sobre
+el mismo commit, con la misma sonda (`POST`/`PUT` 121 → 400, 120 → 201/200). Una corrida por modelo,
+en una cuenta, con el RAG y el mismo prompt. `Req` son los turnos del asistente de la corrida.
+`Coste/tarea` usa los tokens que registró OpenCode y los precios publicados, con la caché al 10% del
+input; las dos columnas de caché son los dos patrones de OpenCode (poca y mucha caché).
+
+| Modelo | Tiempo | Req | Poca caché | Mucha caché |
+|---|---|---|---|---|
+| claude-haiku-5-5* | 34 s | 10 | $0,0059 | — |
+| muse-spark-contributor ⚠️ | 34 s | 16 | $0,0072 | $0,0152 |
+| gpt-6-luna* | 44 s | 11 | $0,0035 | — |
+| glm-5.3-flash | 51 s | 16 | $0,0168 | $0,1046 |
+| deepseek-v4.1-flash | 54 s | 16 | $0,0189 | $0,0267 |
+| qwen3.8-flash | 54 s | 12 | $0,0118 | $0,0474 |
+| **deepseek-v4.1-flash-free** | **55 s** | 12 | **$0** | **$0** |
+| **big-pickle** | **55 s** | 13 | **$0** | **$0** |
+| mimo-v2.6-flash-free | 62 s | 11 | $0 | $0 |
+| **hy4-flash (pago)** | 66 s | 19 | $0,0105 | $0,0203 |
+| hy4-flash-free | 88 s | 24 | $0 | $0 |
+| iceman-free | 101 s | 18 | $0 | $0 |
+| mimo-v2.6-flash (pago) | 112 s | 15 | $0,0095 | $0,0200 |
+| minimax-m3.1-flash | 144 s | 29 | $0,0345 | $0,1122 |
+| seaglass-alpha-free | >5m30 | 30 | $0 | $0 |
+
+\* Haiku y Luna no están en la tabla de costes de OpenCode usada para el resto; su coste es una
+estimación y Haiku queda fuera igualmente: desde 100K de input cobra todo el request a 5x. Muse y
+beam son contributor (entrenan con los datos de las peticiones), así que no se usan con datos de
+clientes.
+
+**Qué cambia.** Entre los free, `deepseek-free` y `big-pickle` empatan a 55 s; `mimo-free` gasta
+menos requests (11); `hy4-free` gasta el doble (24). Entre los de pago, `hy4-flash` es el equilibrio
+(66 s, $0,0105/$0,0203); `deepseek` es 12 s más rápido pero cuesta ~2x; `mimo` es más barato pero
+tarda 112 s. `qwen`, `glm` y `minimax` son trampas de caché: con mucha caché, glm pasa de $0,0168 a
+$0,1046 por tarea y minimax a $0,1122.
+
+**La cadena.** El orden medido es:
+
+```
+deepseek-free → big-pickle → mimo-free → hy4-free → deepseek (pago) → hy4 (pago)
+```
+
+`[executors] chain = "custom"` se la manda al planificador (con la regla de cuota);
+`chain = "planner"` no manda nada y los subagentes usan el modelo del planificador. La cuota free es
+por cuenta del cliente, así que el planificador empieza en la cuenta que tenga free y pasa a la
+siguiente cuando esa cuenta agota su cubo.
+
+**Advertencias.** Una tarea simple, una corrida por modelo: el orden es una señal, no una ley. Los
+costes son estimaciones a partir de los tokens registrados; la página de usage de OpenCode es la
+fuente final. En una tarea más dura el reparto puede cambiar (el Resultado 4 ya muestra a `deepseek`
+de pago ganando la tarea difícil).
 
 ## Lo que el benchmark corrigió en el RAG
 

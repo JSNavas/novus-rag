@@ -108,7 +108,7 @@ claves en `~/.novus-rag/.env` (permisos 600).
 | OpenAI / Codex | `gpt-6-luna` por tu endpoint local o la API de OpenAI | `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
 | Otro endpoint | lo que sirva esa URL | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 
-OpenCode tiene capa gratuita (un solo cubo compartido por máquina) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los `$0` del benchmark vienen de los modelos gratuitos; los embeddings locales son gratis.
+OpenCode tiene capa gratuita (un solo cubo compartido para las claves API del RAG) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los `$0` del benchmark vienen de los modelos gratuitos; los embeddings locales son gratis.
 
 Las dos opciones de embeddings son las dos que se midieron: local y gratis, o
 `text-embedding-3-small` (1536 dimensiones) del proveedor que ya tienes. Una instalación nueva no
@@ -147,17 +147,20 @@ mismo agente planifica y ejecuta (`mode = "solo"`; ver [ORCHESTRATION.md](ORCHES
 **cuántos van a la vez** (`max_parallel`, 3 por defecto: las cuentas free limitan el ritmo, así que
 más de 3-4 con 2 cuentas compra 429 y esperas, no velocidad — escala cuentas, no solo el número).
 También escribe la cadena de modelos que usan (nombres genéricos `proveedor/modelo`; el
-planificador los traduce a las cuentas que tengas). Para OpenCode es la cadena medida en
+planificador los traduce a las cuentas que tengas). `chain = "custom"` manda esa cadena y la regla
+de cuota al planificador; `chain = "planner"` no manda ninguna y los subagentes usan el mismo
+modelo del planificador. Para OpenCode el ejemplo es la cadena medida en
 [BENCHMARK.md](BENCHMARK.md): el ejecutor free más rápido primero, luego los demás free, y los de
 pago solo al final:
 
 ```toml
 [executors]
 mode = "multi"
+chain = "custom"
 max_parallel = 3
-primary  = ["opencode/iceman-free"]
-fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/seaglass-alpha-free",
-            "opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+primary  = ["opencode/deepseek-v4.1-flash-free"]
+fallback = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free", "opencode/hy4-flash-free",
+            "opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash"]
 ```
 
 Los subagentes los lanza el planificador a través del cliente, así que usan su sesión OAuth: su
@@ -231,17 +234,22 @@ Los mismos valores como variables de entorno (mandan sobre el fichero): `NOVUS_E
 `NOVUS_EMBED_BASE_URL`, `NOVUS_EMBED_DIM` y `NOVUS_EMBED_API_KEY` (para Ollama local vale cualquier
 texto como clave; `ollama` es la convención).
 
+Dos ajustes de fail-fast: `NOVUS_LLM_TIMEOUT_COOLDOWN` (segundos que un modelo que no respondió
+queda en pausa, 120 por defecto; aplica aunque el presupuesto de quien llama sea menor) y
+`NOVUS_PLAN_PREFLIGHT=0` para desactivar la comprobación de plan existente en
+`analyze_implementation_task`.
+
 **Modelos free y Go.** Los que terminan en `-free` (`opencode/deepseek-v4.1-flash-free`,
 `opencode/hy4-flash-free`, `opencode/seaglass-alpha-free`…) son los gratuitos; `opencode-go/…` es
 OpenCode Go. No están en la misma ruta: los `*-free` responden en `/zen/v1` y los Go en `/zen/go/v1`,
 con las **mismas** `OPENCODE_API_KEY_N`. `llm.py` enruta cada modelo a su ruta solo.
 
-**La cuota free es un único cubo por máquina**, no por cuenta ni por modelo. Medido el 2026-12-04:
-seis credenciales distintas (tres claves API y tres logins OAuth de cuentas separadas) y cuatro
-modelos free dieron el mismo `429 FreeUsageLimitError` con el mismo `Retry-After` (±1 s). Rotar
-cuentas o listar varios modelos free no da cuota extra. Por eso el default es **un modelo free y
-después los de pago**: al primer `FreeUsageLimitError` el RAG pausa todas las entradas free 1 h y
-salta directo al respaldo de pago, en vez de quemar un 429 por clave y modelo.
+**Hay dos cubos free distintos.** Para las claves API del RAG, la cuota free es un único cubo
+compartido por todas las claves de la máquina: rotar claves o listar varios modelos free no da cuota
+extra, y por eso el default es **un modelo free y después los de pago**; al primer
+`FreeUsageLimitError` el RAG pausa todas las entradas free 1 h y salta directo al respaldo de pago.
+Las sesiones OAuth del cliente son otra cosa: cada cuenta tiene su propia cuota free y un cliente
+como T3 puede hacer handoff a la siguiente cuenta cuando una se agota. El RAG no ve ese cubo.
 
 La cadena de pago sigue siendo modelo × cuenta (hy4-flash en la cuenta 1 → cuenta 2 → … → deepseek
 en la cuenta 1…), y eso sí ayuda cuando cada cuenta tiene su propio plan Go. Un `429
@@ -468,3 +476,11 @@ curl -s https://openrouter.ai/api/v1/models/<modelo>/endpoints | jq -r '.data.en
 - **LLM**: OpenCode (`hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter o cualquier endpoint compatible
   con Anthropic
 - **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; el paquete parser soporta Python 3.11-3.13, NOVUS RAG corre en 3.13-3.14)
+
+### Índice compartido e indexación progresiva
+
+NOVUS resuelve su directorio de datos por defecto desde la cuenta del sistema operativo. Los distintos homes de los procesos cliente comparten la configuración, las credenciales y el índice del usuario. Usa `novus-rag status` o `novus-rag doctor` para verificar el home de NOVUS y la ruta efectiva de la base. Status muestra además el snapshot y la cobertura por capa. Para pruebas aisladas, usa rutas explícitas `NOVUS_HOME`, `NOVUS_RAG_DB` y `NOVUS_RAG_HASHES`. NOVUS usa el directorio de Engram de la cuenta salvo que `ENGRAM_DATA_DIR` o `NOVUS_ENGRAM_DB` seleccionen otro.
+
+La continuación publica los embeddings del código antes de pedir los resúmenes. `NOVUS_INTENT_WORKERS` limita cuántos archivos se enriquecen a la vez (8 por defecto). También se aplica el límite de concurrencia del proveedor: `NOVUS_OPENCODE_MAX_PARALLEL` vale 8 por defecto para que ambos límites coincidan. `NOVUS_INTENT_TIMEOUT` fija el plazo de una petición de resumen en segundos y vale 45 por defecto.
+
+`python -m bench.measure_intent` compara el número de workers sobre la misma muestra de código comprometido. `python -m bench.measure_retrieval` compara las capas de recuperación sobre un snapshot fijado con preguntas etiquetadas. El benchmark de recuperación usa `NOVUS_RETRIEVAL_VECTOR_LAYER` internamente con `none`, `code`, `intent` y `all`. No lo definas para el uso normal.

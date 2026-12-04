@@ -31,6 +31,8 @@ import subprocess
 import time
 import unicodedata
 
+import novus_config as cfg
+
 KINDS = ("task", "decision", "convention", "relation")
 STATUSES = ("pending", "in_progress", "done", "postponed", "cancelled", "blocked")
 _STATE_TITLE = "📌 Estado al último push"
@@ -38,7 +40,11 @@ _CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 
 def _db_path() -> str:
-    return os.environ.get("NOVUS_ENGRAM_DB") or os.path.expanduser("~/.engram/engram.db")
+    override = os.environ.get("NOVUS_ENGRAM_DB")
+    if override:
+        return cfg.expand_data_path(override)
+    return os.path.join(cfg.expand_data_path(os.environ.get("ENGRAM_DATA_DIR", "~/.engram")),
+                        "engram.db")
 
 
 def available() -> bool:
@@ -132,7 +138,8 @@ def save(project: str, kind: str, title: str, detail: str = "", replace: bool = 
     proj = _project(project)
     topic = f"novus/{proj}/{kind}/{slug(title)}"
     r = subprocess.run(["engram", "save", title.strip(), content, "--type", kind, "--project", proj,
-                        "--topic", topic], capture_output=True, text=True, timeout=30, check=False)
+                        "--topic", topic], capture_output=True, text=True, timeout=30, check=False,
+                       env={**os.environ, "ENGRAM_DATA_DIR": os.path.dirname(_db_path())})
     if r.returncode != 0:
         raise RuntimeError(f"engram save failed: {(r.stderr or r.stdout).strip()[:300]}")
     _CACHE.pop(proj, None)

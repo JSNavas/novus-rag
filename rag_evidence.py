@@ -2,7 +2,33 @@
 
 No access to project source files: all evidence is read from the active index.
 """
+import math
 import re
+
+
+def usable_vector(vector, dimension: int) -> bool:
+    """Apply the same vector eligibility to retrieval and coverage."""
+    if vector is None or len(vector) != dimension:
+        return False
+    return all(math.isfinite(value) for value in vector) and any(vector)
+
+
+def project_branch_filter(project: str, branch: str) -> str:
+    project = project.replace("'", "''")
+    branch = branch.replace("'", "''")
+    return f"project = '{project}' AND branch = '{branch}'"
+
+
+def vector_filter(table, where: str, model: str, layer: str = "all") -> str:
+    clauses = [f"({where})"]
+    if hasattr(table, "schema") and "embedding_model" in table.schema.names:
+        escaped = model.replace("'", "''")
+        clauses.append(f"embedding_model IN ('', '{escaped}')")
+    if layer == "code":
+        clauses.append("type NOT IN ('summary', 'architecture', 'conventions')")
+    elif layer == "intent":
+        clauses.append("type = 'summary' AND starts_with(text, 'INTENT: ')")
+    return " AND ".join(clauses)
 
 
 def split_parameters(text):

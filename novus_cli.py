@@ -225,7 +225,7 @@ def _limpiar_hashes(proyecto: str, rama: str) -> None:
             print(f"🗑️  Hashes limpiados para re-indexación forzada ({proyecto}::{rama}).")
         except OSError:
             pass
-    sc = os.path.expanduser("~/.novus_summarizer_cache.json")
+    sc = cfg.expand_data_path("~/.novus_summarizer_cache.json")
     if os.path.exists(sc):
         os.remove(sc)
         print("🗑️  Summarizer cache eliminado (respuestas LLM del índice anterior).")
@@ -355,6 +355,52 @@ def cmd_watch(a) -> int:
     return subprocess.call([cfg.python_exe(), os.path.join(REPO, "novus_watch.py"), *a.resto])
 
 
+def _print_index_runtime() -> None:
+    from importlib.metadata import PackageNotFoundError, version
+    from pathlib import Path
+
+    db_path = cfg.db_path()
+    if "://" not in db_path:
+        db_path = str(Path(db_path).expanduser().resolve())
+    print(f"  HOME proceso  {Path.home()}")
+    print(f"  Home NOVUS    {cfg.account_home()}")
+    print(f"  config dir    {cfg.USER_DIR}")
+    print(f"  DB efectiva   {db_path}")
+
+    for package in ("lancedb", "pylance"):
+        try:
+            installed = version(package)
+        except PackageNotFoundError:
+            installed = "no instalado"
+        print(f"  {package:13} {installed}")
+    dimension = os.environ.get("NOVUS_EMBED_DIM", "768")
+    print(f"  modelo/dim.   {cfg.embed_model()} ({dimension}d)")
+
+
+def _print_live_coverage(project: str, branch: str) -> None:
+    import index_project as indexer
+
+    try:
+        table = indexer.lancedb.connect(cfg.db_path()).open_table("code_index")
+        coverage = indexer.index_coverage(table, project, branch)
+        dimension = table.schema.field("vector").type.list_size
+    except (AttributeError, FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+        print(f"  Cobertura del índice no disponible ({exc})")
+        return
+    print(f"  Snapshot LanceDB: {table.version}")
+    print(f"  Evidencia estructural: {coverage['structural_files']} archivos publicados")
+    for label, key in (("Código (archivos)", "code_files"), ("Código (chunks)", "code_chunks"),
+                       ("INTENT (archivos)", "intent_files")):
+        done, total = coverage[key]
+        print(f"  {label}: {done}/{total}")
+    if dimension != indexer.EMBED_DIM:
+        print(f"  Dimensión incompatible: índice {dimension}d, configuración {indexer.EMBED_DIM}d")
+    if "embedding_model" not in table.schema.names or table.count_rows(
+        indexer.project_branch_filter(project, branch) + " AND embedding_model = ''"
+    ):
+        print("  Modelo del índice: hay registros heredados sin identificador de modelo.")
+
+
 def _print_status() -> None:
     e = cfg.cargar(os.getcwd())
     ej = e.get("executors") or {}
@@ -423,6 +469,7 @@ def cmd_status(a) -> int:
     from novus_banner import imprimir as _banner
     _banner()
     _print_status()
+    _print_index_runtime()
     # P7 — the project's indexing level (progressive + continuation): which
     # pillars are ready, how many summaries are missing and whether the background
     # process is still alive. The default name is the current folder's, like the
@@ -440,8 +487,10 @@ def cmd_status(a) -> int:
         if not estado:
             print(f"\n📊 [Index level] No progressive sync state for '{proyecto}' ({rama}).\n"
                   "    Run `novus-rag sync` there to get one (or it indexed before P7).")
+            _print_live_coverage(proyecto, rama)
             return 0
         _print_index_state(estado, alive=_continuation_viva(proyecto, rama))
+        _print_live_coverage(proyecto, rama)
         return 0
     estados = _ip.list_index_states()
     if not estados:
@@ -451,6 +500,7 @@ def cmd_status(a) -> int:
     for estado in estados:
         _print_index_state(estado, alive=_continuation_viva(
             estado.get("project", ""), estado.get("branch", "")))
+        _print_live_coverage(estado["project"], estado["branch"])
     return 0
 
 
@@ -476,7 +526,7 @@ def _print_index_state(estado: dict, *, alive: bool) -> None:
         total = int(sem.get("total") or 0)
         done = int(sem.get("done") or 0)
         pct = int(sem.get("pct") or (round(done * 100 / total) if total else 100))
-        print(f"  🧠 Cobertura semántica: {pct}% ({done}/{total} chunks vectorizados)")
+        print(f"  🧠 Cobertura del último checkpoint: {pct}% ({done}/{total} chunks vectorizados)")
     struct = pillar.get("structural", {}).get("status", "unknown")
     res = pillar.get("summaries", {})
     print(f"  🧱 Structural (AST, schema, business): {struct}")
@@ -499,6 +549,9 @@ def _print_index_state(estado: dict, *, alive: bool) -> None:
     elif estado.get("phase") in ("background", "llm-continuation"):
         print("  ⚠️ Background indexing STOPPED before finishing. Resume it from this "
               "project with `novus-rag update` (it continues, it does not restart).")
+    elif fase == "degraded":
+        print("  ⚠️ Enrichment paused or partial. Published evidence is still available. "
+              "Run `novus-rag update` from this project to resume.")
     elif estado.get("phase") == "done":
         print("  ✅ Index complete — everything queryable.")
 
@@ -556,7 +609,7 @@ def cmd_mcp_config(a) -> int:
     """How to register the MCP in each client. With --home (a second account run with another HOME),
     the server is told your real HOME so it finds ~/.novus, your index and Engram."""
     py, srv = cfg.python_exe(), os.path.join(REPO, "novus_mcp.py")
-    env = {"HOME": os.path.expanduser("~")} if getattr(a, "home", None) else {}
+    env = {"HOME": cfg.account_home()} if getattr(a, "home", None) else {}
     cli = a.cliente
     if cli == "claude":
         extra = "".join(f" -e {k}={v}" for k, v in env.items())
@@ -659,7 +712,7 @@ def _cache_files() -> list[str]:
                "~/.novus-rag/cache/guides/*.json"]
     out = []
     for n in nombres:
-        out += glob.glob(os.path.expanduser(n))
+        out += glob.glob(cfg.expand_data_path(n))
     return sorted(set(out))
 
 
@@ -843,6 +896,45 @@ async def _rephrase(pregunta: str) -> str | None:
         return None
 
 
+async def _ask_candidates(table, task: str, where: str, *, rephrase: bool = True) -> list[dict]:
+    import asyncio
+
+    import novus_mcp
+
+    paths = list(dict.fromkeys(re.findall(
+        r"(?<![\w/])(?:[\w.-]+/)+[\w.-]+\.[A-Za-z0-9]+", task)))
+    exact = []
+    if paths:
+        names = ", ".join(f"'{path}'" for path in paths)
+        exact = await asyncio.to_thread(
+            lambda: table.search().where(f"({where}) AND path IN ({names}) "
+                                         "AND type IN ('code', 'contract')")
+            .limit(40).to_list())
+        if exact:
+            return exact
+
+    variant = await _rephrase(task) if rephrase else None
+    scores: dict[tuple, float] = {}
+    rows: dict[tuple, dict] = {}
+    for query in dict.fromkeys(q for q in (task, variant) if q):
+        fts = await novus_mcp._fts_lancedb(table, query, where, 40)
+        vectors = []
+        if os.getenv("NOVUS_RETRIEVAL_VECTOR_LAYER") != "none":
+            try:
+                embedding, _ = await novus_mcp.get_embedding_async(query)
+                vectors = await novus_mcp._search_lancedb(table, embedding, where, 40)
+            except (RuntimeError, OSError, ValueError):
+                if not fts:
+                    raise
+        for hits in (fts, vectors):
+            for rank, row in enumerate(hits, 1):
+                key = (row.get("project"), row.get("branch"), row.get("path"), row.get("text"))
+                rows[key] = row
+                scores[key] = scores.get(key, 0.0) + 1 / (60 + rank)
+    return sorted(rows.values(), key=lambda row: -scores[
+        (row.get("project"), row.get("branch"), row.get("path"), row.get("text"))])
+
+
 async def _answer_question(task: str, proyectos: list[str]) -> str:
     """Free question about the project: semantic context from the index + project
     memory + uncommitted changes, plus an LLM answer. Unlike the `task` guide,
@@ -851,28 +943,18 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
     import llm
     import novus_mcp
     tabla = novus_mcp._get_table()
-    donde = " OR ".join(f"project = '{p}'" for p in proyectos)
-    consultas = [task]
-    variante = await _rephrase(task)
-    if variante:
-        consultas.append(variante)
-    filas: list[dict] = []
-    for consulta in consultas:
-        emb, _ = await novus_mcp.get_embedding_async(consulta)
-        filas.extend(r for r in tabla.search(emb).where(f"({donde})").limit(40).to_list()
-                     if not novus_mcp._row_is_zero_vector(r))
-    mejor: dict[tuple, dict] = {}          # dedupe between the original search and the variant
-    for r in filas:
-        clave = (r.get("path") or "?", (r.get("text") or "")[:80])
-        dist = r.get("_distance", 1.0)
-        previo = mejor.get(clave)
-        dist_previo = previo.get("_distance", 1.0) if previo else 2.0
-        if previo is None or dist < dist_previo:
-            mejor[clave] = r
+    from rag_evidence import project_branch_filter
+
+    clauses = []
+    for project in proyectos:
+        branch = await novus_mcp._latest_branch(project)
+        clauses.append(f"({project_branch_filter(project, branch)})" if branch
+                       else f"(project = '{project}')")
+    filas = await _ask_candidates(tabla, task, " OR ".join(clauses))
     vistos: dict[str, int] = {}
     contexto: list[str] = []
     total = 0
-    for r in sorted(mejor.values(), key=lambda x: x.get("_distance", 1.0)):
+    for r in filas:
         path = r.get("path") or "?"
         texto = (r.get("text") or "").strip()
         # 4 chunks per file and 20K total: a modern LLM digests them without
@@ -1274,6 +1356,7 @@ def cmd_doctor(_a=None) -> int:
         print(f"   → {fix}")
 
     print("🩺 NOVUS RAG — doctor")
+    _print_index_runtime()
 
     # 1. Venv Python (3.13-3.14: what the pinned dependencies actually support
     # — numpy 2.5.5 and pandas 3.1.1 require >=3.12 — and what the full suite

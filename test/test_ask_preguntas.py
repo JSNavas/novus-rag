@@ -114,7 +114,8 @@ def test_rephrased_variant_triggers_a_second_search(monkeypatch):
 
     class _Table:
         def search(self, emb):
-            searches.append(list(emb))
+            if isinstance(emb, list):
+                searches.append(list(emb))
             return _fake_table([]).search(emb)
 
     async def _variant(_q): return "variante tecnica de la pregunta"
@@ -131,7 +132,8 @@ def test_without_variant_only_one_search(monkeypatch):
 
     class _Table:
         def search(self, emb):
-            searches.append(1)
+            if isinstance(emb, list):
+                searches.append(1)
             return _fake_table([]).search(emb)
 
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())

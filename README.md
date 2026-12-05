@@ -79,6 +79,31 @@ minute (READY); embeddings, summaries, graph and conventions continue in the bac
 and an interrupted run resumes where it stopped. `novus-rag status` shows the milestone, the
 semantic coverage per project and whether the background is still running.
 
+## Updating
+
+Update the tool from PyPI; your MCP client only needs a restart:
+
+```bash
+uv tool upgrade novus-rag
+novus-rag doctor
+```
+
+If uv reports it is already up to date but a newer release exists, force the metadata refresh:
+
+```bash
+uv tool install --reinstall --force --refresh novus-rag
+```
+
+From a repository checkout, pull and reinstall:
+
+```bash
+git pull && ./install.sh
+```
+
+After updating, run `novus-rag restart` so each client launches the new server. If the release
+changed the embeddings model or the index format, run a full `novus-rag sync`: one index uses one
+model and dimension. A normal code update only needs `novus-rag update`.
+
 ## Working across projects
 
 This is one of its clearest differentiators. The index follows a route from

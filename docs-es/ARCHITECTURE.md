@@ -10,7 +10,7 @@ indexado y la detección de stack.
 | Componente | Función | Por qué |
 |---|---|---|
 | **LanceDB** | Base vectorial local + búsqueda full-text híbrida | Sin servidor (sin Docker), embebida en el proceso, Apache Arrow: cero operación. |
-| **Embeddings** | Vectorización de chunks | **Gratis (por defecto):** `nomic-embed-text` en Ollama (768d, local; misma calidad de recuperación que el modelo en la nube en nuestra comparativa). **Nube:** `openai/text-embedding-3-small` por OpenRouter (1536d). Cada modelo tiene su propia base. |
+| **Embeddings** | Vectorización de chunks | **Por defecto:** OpenCode Gemini 3072d (la mejor medida: 12/12 negocio, 50/50 rutas). **Gratis/offline:** `nomic-embed-text` en Ollama (768d; 10/12 negocio en el A/B limpio). **Nube:** `openai/text-embedding-3-small` por OpenRouter (1536d). Cada modelo tiene su propia base. |
 | **tree-sitter** | Parser AST de TS/JS/Python/PHP/Rust (y el `<script>` de Vue) | Extrae métodos, clases y contratos sin ejecutar el código. Un solo mapa de extensiones (`LANG_MAP` en `index_project.py`); lo que no tiene parser se trocea por líneas con su número real. Versiones fijadas: los cambios de gramática rompen la compatibilidad. |
 | **graphify** | Grafo de dependencias del proyecto (`graph.json`) | Encuentra comunidades reales (Louvain): lo que está conectado estructuralmente, no lo que se parece. Corre sobre el AST local, sin claves. |
 | **Empaquetador nativo** | Pack en memoria (sin Node/XML) | Fuente por defecto para el indexado masivo; evita N lecturas del filesystem. El XML de Repomix es solo un fallback opcional. |

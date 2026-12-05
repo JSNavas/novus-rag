@@ -11,19 +11,39 @@ def _environment(monkeypatch, tmp_path):
     return importlib.reload(novus_setup), novus_config
 
 
-def test_assistant_opencode_with_two_accounts_and_ollama(monkeypatch, tmp_path):
+def test_assistant_opencode_with_two_accounts_and_gemini(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "2", "1", "1", "", "", "acme"])  # language, provider, #accounts, embeddings, mode, sub-agents, ws
+    answers = iter(["en", "1", "2", "1", "1", "", "", "acme"])  # language, provider, #accounts, embeddings=Gemini, mode, sub-agents, ws
     keys = iter(["K1", "K2"])
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
     c = cfg._leer_toml(cfg.USER_CONFIG)
     assert c["output"]["language"] == "en" and c["llm"]["provider"] == "opencode"
-    assert c["embeddings"]["model"] == "nomic-embed-text" and c["workspace"]["name"] == "acme"
+    assert c["embeddings"]["provider"] == "opencode"
+    assert c["embeddings"]["model"] == "opencode-go/gemini-embedding-2"
+    assert c["embeddings"]["dim"] == 3072 and c["workspace"]["name"] == "acme"
     env = cfg.read_env(cfg.ENV_FILE)
     assert env["OPENCODE_API_KEY_1"] == "K1" and env["OPENCODE_API_KEY_2"] == "K2"
     assert oct(os.stat(cfg.ENV_FILE).st_mode)[-3:] == "600"
     assert "K1" not in open(cfg.USER_CONFIG).read()                 # keys never in config.toml
+
+
+def test_non_interactive_without_key_uses_nomic(monkeypatch, tmp_path):
+    setup, cfg = _environment(monkeypatch, tmp_path)
+    for name in ("OPENCODE_API_KEY_3", "OPENCODE_API_KEY_2",
+                 "OPENCODE_API_KEY_1", "OPENCODE_API_KEY", "NOVUS_EMBED_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    data = setup.assistant(interactivo=False)
+    assert data["embeddings"]["provider"] == "nomic-local"
+    assert cfg._leer_toml(cfg.USER_CONFIG)["embeddings"]["provider"] == "nomic-local"
+
+
+def test_non_interactive_with_key_uses_opencode_gemini(monkeypatch, tmp_path):
+    setup, cfg = _environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("OPENCODE_API_KEY_3", "test-key")
+    data = setup.assistant(interactivo=False)
+    assert data["embeddings"]["provider"] == "opencode"
+    assert cfg._leer_toml(cfg.USER_CONFIG)["embeddings"]["provider"] == "opencode"
 
 
 def test_config_set_and_get(monkeypatch, tmp_path):
@@ -52,7 +72,11 @@ def test_reconfiguring_with_enter_keeps_everything(monkeypatch, tmp_path):
     after = cfg._leer_toml(cfg.USER_CONFIG)
     assert after["pack"]["ignore_extra"] == ["**/mio.tsx"]
     assert after["llm"]["primary_timeout"] == 60 and after["mcp"]["query_timeout"] == 150
-    assert {k: after[k] for k in before} == before                       # same values
+    assert {k: after[k] for k in before if k != "embeddings"} == {
+        k: before[k] for k in before if k != "embeddings"}                 # same values
+    assert after["embeddings"]["model"] == "nomic-embed-text"
+    assert after["embeddings"]["dim"] == 768
+    assert after["embeddings"]["provider"] == "nomic-local"
     assert cfg.read_env(cfg.ENV_FILE) == {"OPENCODE_API_KEY_1": "K1", "OPENCODE_API_KEY_2": "K2"}
     assert os.path.exists(cfg.USER_CONFIG + ".bak")
     assert not any("OTRA base" in s for s in outputs)
@@ -62,7 +86,7 @@ def test_warns_when_embeddings_change(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     open(cfg.USER_CONFIG, "w").write('[embeddings]\nmodel = "nomic-embed-text"\n')
-    answers = iter(["es", "s", "2", "2", "2", "", "", "default"])  # language, reconfigure, OpenRouter, cloud, mode, sub-agents, ws
+    answers = iter(["es", "s", "2", "", "3", "2", "", "", "default"])  # language, reconfigure, OpenRouter, model (Enter), cloud, mode, sub-agents, ws
     outputs = []
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: "sk-x",
                     salida=outputs.append, interactivo=True)
@@ -86,8 +110,8 @@ def test_extras_offers_hooks_and_engram(monkeypatch):
 
 def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 4 (OpenAI/Codex), via 2 (API key), model (Enter), embeddings 2 (cloud), mode, sub-agents, ws
-    answers = iter(["es", "4", "2", "", "2", "", "", "", "default"])
+    # language, profile 4 (OpenAI/Codex), via 2 (API key), model (Enter), embeddings 3 (cloud), mode, sub-agents, ws
+    answers = iter(["es", "4", "2", "", "3", "", "", "", "default"])
     keys = iter(["sk-test"])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -102,8 +126,8 @@ def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_
 
 def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 3 (Claude), via 1 (local endpoint), URL (Enter), model (Enter), embeddings 1, mode, sub-agents, ws
-    answers = iter(["en", "3", "1", "", "", "1", "", "", "", "default"])
+    # language, profile 3 (Claude), via 1 (local endpoint), URL (Enter), model (Enter), embeddings 2 (nomic), mode, sub-agents, ws
+    answers = iter(["en", "3", "1", "", "", "2", "", "", "", "default"])
     keys = iter([""])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -116,8 +140,8 @@ def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeyp
 
 def test_any_endpoint_speaking_openai(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 5, URL, format 2 (OpenAI), model, embeddings 1, mode, sub-agents, ws
-    answers = iter(["en", "5", "http://127.0.0.1:8082/v1", "2", "deepseek-v4-flash", "1", "", "", "", "default"])
+    # language, profile 5, URL, format 2 (OpenAI), model, embeddings 2 (nomic), mode, sub-agents, ws
+    answers = iter(["en", "5", "http://127.0.0.1:8082/v1", "2", "deepseek-v4-flash", "2", "", "", "", "default"])
     keys = iter([""])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)

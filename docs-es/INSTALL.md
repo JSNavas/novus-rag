@@ -12,8 +12,9 @@ y verificación posterior con los problemas más comunes.
   a mano.
 - **Node.js 18+** (opcional), solo para Repomix, el fallback XML legacy y oráculo del contrato; el empaquetador por defecto es nativo en Python.
 - **`git`**, para detectar la rama actual y su commit.
-- **Ollama** con `nomic-embed-text`, para los embeddings locales gratuitos
-  (`ollama pull nomic-embed-text`). No hace falta si eliges embeddings en la nube.
+- **Ollama** con `nomic-embed-text`, solo si eliges los embeddings locales gratuitos
+  (`ollama pull nomic-embed-text`). El perfil OpenCode por defecto usa Gemini 3072d y no
+  necesita Ollama.
 - **`ruff`** (opcional pero recomendado), el verificador de Python que usa `review_change`
   (`brew install ruff` o `pipx install ruff`). Si falta, `review_change` prueba **`mypy`**; con
   ninguno de los dos, los `.py` pasan **sin analizarse** (`VERIFY_SKIP`). Ambos deben estar en el
@@ -102,18 +103,39 @@ claves en `~/.novus-rag/.env` (permisos 600).
 
 | Perfil | LLM para indexar | Embeddings (tú eliges) |
 |---|---|---|
-| OpenCode | gratis primero: `hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`, directo con tus claves | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
-| OpenRouter | un modelo de su catálogo | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
-| Claude | `claude-haiku-5-5` por tu endpoint local (Clauxy, FCC…) o la API de Anthropic | `nomic-embed-text` local (Anthropic no tiene embeddings) o `text-embedding-3-small` por OpenRouter |
-| OpenAI / Codex | `gpt-6-luna` por tu endpoint local o la API de OpenAI | `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
-| Otro endpoint | lo que sirva esa URL | `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| OpenCode | gratis primero: `hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`, directo con tus claves | **OpenCode Gemini 3072d (por defecto)**, `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| OpenRouter | un modelo de su catálogo | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| Claude | `claude-haiku-5-5` por tu endpoint local (Clauxy, FCC…) o la API de Anthropic | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| OpenAI / Codex | `gpt-6-luna` por tu endpoint local o la API de OpenAI | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
+| Otro endpoint | lo que sirva esa URL | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 
 OpenCode tiene capa gratuita (un solo cubo compartido para las claves API del RAG) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los `$0` del benchmark vienen de los modelos gratuitos; los embeddings locales son gratis.
 
-Las dos opciones de embeddings son las dos que se midieron: local y gratis, o
-`text-embedding-3-small` (1536 dimensiones) del proveedor que ya tienes. Una instalación nueva no
-tiene nada que reindexar; solo cambiar el modelo de embeddings de un índice existente obliga a
-reindexar, porque cada modelo tiene su propia base vectorial.
+### Cliente MCP vs proveedores de NOVUS RAG
+
+NOVUS RAG es un servidor MCP: Claude Desktop, Cursor, Antigravity, OpenCode o cualquier otro cliente
+MCP es solo quien llama. El modelo del cliente **no** paga el summarizer ni los embeddings de
+NOVUS RAG; son dos proveedores independientes que se configuran en `[llm]` y `[embeddings]`.
+
+| Montaje | LLM del summarizer | Embeddings |
+|---|---|---|
+| **Recomendado todo-en-uno** | OpenCode | **OpenCode Gemini 3072d** |
+| Claude/Cursor + OpenRouter | OpenRouter (tus IDs de modelo) | `text-embedding-3-small` por OpenRouter, o nomic local |
+| Claude/Cursor sin embeddings en la nube | OpenRouter u otra key de LLM | `nomic-embed-text` gratis en Ollama (768d) |
+| Key de OpenAI | OpenAI/Codex | `text-embedding-3-small` con la misma key de OpenAI |
+
+Así que un usuario solo de Claude necesita igualmente una key para el summarizer (OpenRouter u
+otro proveedor) y un proveedor de embeddings (nomic local o una key de embeddings). El paquete
+OpenCode es la referencia porque cubre las dos cosas con una sola cuenta; no es un requisito del
+cliente MCP.
+
+Si traes tu propia key de OpenRouter, el asistente pone por defecto el summarizer
+`z-ai/glm-5.3-flash` y los embeddings `openai/text-embedding-3-small`; puedes escribir cualquier
+otro ID de modelo de OpenRouter. El cliente (Claude, Cursor, Antigravity…) solo cambia cómo se
+lanza NOVUS RAG, no qué proveedores usa.
+
+Una instalación nueva no tiene nada que reindexar; solo cambiar el modelo de embeddings de un
+índice existente obliga a reindexar, porque cada modelo tiene su propia base vectorial.
 
 **Una URL para cualquier cosa.** Con un endpoint local (Clauxy, FCC, LiteLLM, Ollama…) el RAG solo
 necesita su URL y el formato que habla: `[llm] base_url = "http://127.0.0.1:4000"` y
@@ -222,9 +244,9 @@ model = "opencode/hy4-flash-free"
 fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
 
 [embeddings]
-model = "nomic-embed-text"
-base_url = "http://localhost:11434/v1"
-dim = 768
+provider = "opencode"    # OpenCode Gemini 3072d (por defecto)
+# provider = "nomic-local"   # gratis/offline: Ollama + nomic-embed-text 768d
+# provider = "openrouter"    # text-embedding-3-small 1536d
 
 [mcp]
 query_timeout = 300      # presupuesto por búsqueda; el LLM puede tardar hasta 240 s por intento
@@ -468,11 +490,17 @@ quién lo sirve hoy:
 curl -s https://openrouter.ai/api/v1/models/<modelo>/endpoints | jq -r '.data.endpoints[].provider_name'
 ```
 
+#### Faltan comunidades del grafo o convenciones tras un clon limpio
+
+`--graph-only` solo lee `graph.json` en la raíz del proyecto o en `graphify-out/graph.json`. Si graphify lo escribió en `src/graphify-out/`, cópialo a la raíz antes de indexar. Una corrida puede terminar con código 0 aunque falten comunidades o convenciones; revisa el estado por pilar, no solo el código de salida.
+
+Si la fase de convenciones devuelve una respuesta vacía, reintenta solo esa fase con un modelo que responda, por ejemplo `NOVUS_LLM_MODEL=opencode-go/deepseek-v4.1-flash python -m index_project --conventions-only`. No reindexes el proyecto entero por esto.
+
 ## Compatibilidad
 
 - **Python** 3.13 o 3.14 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
-- **Embeddings**: `nomic-embed-text` (768d, Ollama local) u `openai/text-embedding-3-small` (1536d,
-  OpenRouter)
+- **Embeddings**: OpenCode Gemini 3072d (por defecto), `nomic-embed-text` (768d, Ollama
+  gratis/offline) u `openai/text-embedding-3-small` (1536d, OpenRouter)
 - **LLM**: OpenCode (`hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter o cualquier endpoint compatible
   con Anthropic
 - **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; el paquete parser soporta Python 3.11-3.13, NOVUS RAG corre en 3.13-3.14)
@@ -483,4 +511,93 @@ NOVUS RAG resuelve su directorio de datos por defecto desde la cuenta del sistem
 
 La continuación publica los embeddings del código antes de pedir los resúmenes. `NOVUS_INTENT_WORKERS` limita cuántos archivos se enriquecen a la vez (8 por defecto). También se aplica el límite de concurrencia del proveedor: `NOVUS_OPENCODE_MAX_PARALLEL` vale 8 por defecto para que ambos límites coincidan. `NOVUS_INTENT_TIMEOUT` fija el plazo de una petición de resumen en segundos y vale 45 por defecto.
 
-`python -m bench.measure_intent` compara el número de workers sobre la misma muestra de código comprometido. `python -m bench.measure_retrieval` compara las capas de recuperación sobre un snapshot fijado con preguntas etiquetadas. El benchmark de recuperación usa `NOVUS_RETRIEVAL_VECTOR_LAYER` internamente con `none`, `code`, `intent` y `all`. No lo definas para el uso normal.
+Para un índice suite-first que publica estructura, vectores de código y grafo
+sin resúmenes por archivo, define `NOVUS_SKIP_INTENT=1`. Combínalo con
+`NOVUS_SKIP_CONVENTIONS=1` cuando no necesites la fase de convenciones. Un
+`--llm-continuation` posterior enriquece los archivos pendientes.
+
+Define `NOVUS_QUERY_GLOSSARY=1` para expandir términos de negocio en español
+al vocabulario inglés/código durante `ask` (por ejemplo, coseguro → coinsurance).
+La expansión es determinista y no llama al LLM.
+
+`NOVUS_INTENT_INCLUDE` apunta a un fichero de texto con una ruta o glob por
+línea; solo esos archivos reciben resúmenes. Úsalo para mantener la capa
+semántica en los archivos de alto valor mientras el resto queda estructural.
+
+Controles de ejecución de embeddings: `NOVUS_EMBED_BATCH_SIZE` (50), `NOVUS_EMBED_BATCH_TIMEOUT` (0,30 s), `NOVUS_EMBED_MAX_PARALLEL_BATCHES` (8), `NOVUS_EMBED_TIMEOUT` (60 s), `NOVUS_EMBED_CACHE` (fichero de caché), `NOVUS_EMBED_SESSION` (cabecera de sesión de OpenCode) y `NOVUS_EMBED_NOMIC_URL` (URL local de Ollama).
+
+La fusión híbrida da 2x a los registros `code`/`contract` cuando la consulta trae un verbo
+HTTP o una ruta (`/`); las preguntas de negocio mantienen pesos iguales. Define
+`NOVUS_RRF_CODE_WEIGHT` para cambiar el boost (1 restaura la fusión anterior).
+
+Cuando la pregunta nombra un verbo HTTP y una ruta (`GET /payments/invoices`),
+`novus_routes.py` busca esa ruta en el contrato `ROUTES:` que ya está en el
+índice y pone primero el controlador destino. Entiende contratos de Laravel
+(`Route -> Class.method`) y de NestJS (`@Get(...)`), normaliza placeholders
+(`{id}` y `:id` -> `*`) y el prefijo opcional `/api`; si la ruta no está en el
+mapa, no hace nada. Define `NOVUS_ROUTE_RESOLVE=0` para desactivarlo. Sin LLM y
+sin cuota.
+
+Los resúmenes pesan 3x en la fusión RRF (`NOVUS_RRF_SUMMARY_WEIGHT`, por
+defecto 3; 1 restaura el peso igual), porque son la única capa que explica qué
+hace un archivo en lenguaje de negocio. Hay un boost aditivo pequeño por
+identificador (`NOVUS_PATH_BOOST`, por defecto 0,03) que premia los archivos
+cuyo nombre repite la acción/sustantivo de la pregunta (`StoreComment`,
+`DownloadPaymentFile`, `RecordBalance`), manda los verbos de escritura a
+`CommandHandler` y las preguntas de listar a `GetAll`/`List`/`Index`. No es un
+reranker: solo ajusta el orden RRF y está acotado. Define
+`NOVUS_PATH_BOOST=0` para desactivarlo.
+
+Un proyecto puede añadir su propio glosario en
+`~/.novus-rag/glossary/<proyecto>.json` con `{"español": "términos código"}`.
+Se fusiona sobre los términos base y lo usa `ask` cuando
+`NOVUS_QUERY_GLOSSARY=1`; se lee bajo demanda y se cachea, sin llamar al LLM.
+El código se asume en inglés, así que el glosario generado traduce los términos
+españoles de la pregunta a los identificadores ingleses que el proyecto usa de
+verdad (por ejemplo `retiros -> withdrawal`), aunque la palabra española no
+aparezca en el código. La expansión se omite en preguntas de ruta con verbo HTTP
+o `/`, donde solo añade ruido. `bench/build_glossary.py <db> --project <nombre>`
+lo regenera desde identificadores y rutas, y `bench/regenerate_core.py --paths
+<fichero>` regenera resúmenes seleccionados sin un sync completo. Cada resumen
+incluye además una línea `KEYWORDS:` con términos de negocio bilingües, rutas,
+validaciones, modelos y eventos.
+
+Los embeddings de OpenCode Go usan `/zen/v1/embeddings` con el prefijo
+`opencode-go/`, por ejemplo `opencode-go/gemini-embedding-2` (3072d). Define
+`NOVUS_EMBED_BASE_URL=https://opencode.ai/zen/v1`, `NOVUS_EMBED_MODEL`,
+`NOVUS_EMBED_DIM` y `NOVUS_EMBED_API_KEY`. La ruta `/zen/go/v1/embeddings` no
+existe.
+
+`NOVUS_EMBED_PROVIDER` selecciona un preset: `opencode` (por defecto cuando hay
+una key de OpenCode; Gemini 3072d), `nomic-local` (Ollama gratis/offline) u
+`openrouter`. El preset define la URL base, el modelo y la dimensión; usa
+`NOVUS_EMBED_BASE_URL_OVERRIDE`, `NOVUS_EMBED_MODEL_OVERRIDE` y
+`NOVUS_EMBED_DIM_OVERRIDE` para overrides avanzados. `NOVUS_EMBED_API_KEY` sigue
+aplicándose. `novus-rag init` escribe `provider = "opencode"` por defecto; si no
+hay key de OpenCode escribe `provider = "nomic-local"` para que una instalación
+nueva nunca arranque con un proveedor que no puede usar.
+
+El perfil OpenCode es el perfil de calidad por defecto: Gemini 3072d, núcleo de
+alta conexión (`NOVUS_CORE_TOP=250`) y 16 workers de intent. Para el perfil
+rápido usa `NOVUS_CORE_TOP=220 NOVUS_INTENT_WORKERS=24`; con
+`NOVUS_CORE_TOP=0` se resumen todos los archivos pendientes. Para una demo,
+ejecuta `bench/demo_opencode.sh <proyecto>` (añade `--fast` para el perfil
+220/24); usa una base aislada y no escribe en el proyecto. La demo también
+genera un glosario español→inglés desde los identificadores del código.
+
+Cambiar el modelo de embeddings es una nueva identidad de índice:
+`nomic-embed-text` (768d), `opencode-go/gemini-embedding-2` (3072d) y
+`opencode-go/text-embedding-3-small` (1536d) no comparten vectores. NOVUS RAG
+mantiene una base separada por modelo, pero no convierte los vectores viejos:
+tras cambiar de proveedor o modelo, ejecuta un `novus-rag sync` completo para
+reindexar. Consulta e índice deben usar el mismo modelo y dimensión; si no, el
+guard de dimensión aborta con `EmbeddingDimensionError` en vez de mezclar en
+silencio. No hay fallback de embeddings en consulta: si el proveedor no
+responde, reintenta o construye un índice nuevo con otro modelo; nunca cambies
+de modelo en silencio. La base anterior se conserva, así que volver atrás reutiliza su
+índice.
+
+`python -m bench.core_selector --db <lancedb> --top 220 --out core.txt`
+selecciona el núcleo de alta conexión del índice. `python -m bench.measure_intent`
+compara el número de workers sobre la misma muestra de código comprometido.
+`python -m bench.measure_retrieval` compara las capas de recuperación sobre un snapshot fijado con preguntas etiquetadas. El benchmark de recuperación usa `NOVUS_RETRIEVAL_VECTOR_LAYER` internamente con `none`, `code`, `intent` y `all`. No lo definas para el uso normal.

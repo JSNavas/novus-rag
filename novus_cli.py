@@ -35,6 +35,7 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
 import novus_config as cfg
+import novus_embeddings
 import novus_excludes as excludes
 import novus_pack as pack
 import novus_telemetry as telemetry
@@ -641,10 +642,11 @@ _TEMPLATE = '''# NOVUS RAG — user configuration. Everything is optional: witho
 uri = "file://~/.novus_rag_db"      # local vector database
 
 [embeddings]
-model = "nomic-embed-text"                # local and free (ollama pull nomic-embed-text)
-base_url = "http://localhost:11434/v1"
-dim = 768
-# model = "openai/text-embedding-3-small" # cloud via OpenRouter (remove base_url and dim)
+provider = "opencode"                     # provider: opencode | nomic-local | openrouter
+# opencode = Gemini 3072d (recommended) · nomic-local = free/offline Ollama 768d
+# openrouter = text-embedding-3-small 1536d
+# A named provider owns base_url, model and dim. Advanced overrides:
+# NOVUS_EMBED_MODEL_OVERRIDE, NOVUS_EMBED_BASE_URL_OVERRIDE, NOVUS_EMBED_DIM_OVERRIDE.
 
 [llm]
 provider = "opencode"                     # OpenCode (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
@@ -765,8 +767,16 @@ def cmd_init(a) -> int:
     if os.path.exists(cfg.USER_CONFIG):
         print(f"Ya existe {cfg.USER_CONFIG}: no se toca.")
         return 0
+    # No TTY/--defaults: keep the commented template, but do not hard-code a
+    # provider the machine cannot use. With an OpenCode key it keeps the
+    # recommended Gemini default; without one it writes the free nomic profile.
+    provider = novus_embeddings.resolve().provider
+    if provider not in ("opencode", "nomic-local", "openrouter"):
+        provider = "nomic-local"
+    template = _TEMPLATE.replace('provider = "opencode"',
+                                 f'provider = "{provider}"', 1)
     with open(cfg.USER_CONFIG, "w") as f:
-        f.write(_TEMPLATE)
+        f.write(template)
     print(f"✅ Creado {cfg.USER_CONFIG}")
     return 0
 
@@ -896,6 +906,108 @@ async def _rephrase(pregunta: str) -> str | None:
         return None
 
 
+_PATH_STOP = {
+    "controller", "controllers", "service", "services", "action", "actions",
+    "request", "requests", "command", "commands", "handler", "handlers",
+    "model", "models", "repository", "repositories", "resource", "resources",
+    "api", "http", "app", "src", "core", "context", "domain", "application",
+    "infrastructure", "get", "all", "index", "show", "edit", "new", "main",
+    "php", "test", "tests", "vue", "js", "ts",
+}
+
+_PATH_ACTION_SYNONYMS = {
+    "store": {"store"}, "stored": {"store"}, "stores": {"store"},
+    "save": {"store", "save"}, "saved": {"store", "save"},
+    "download": {"download"}, "downloads": {"download"}, "downloaded": {"download"},
+    "list": {"list"}, "listed": {"list"}, "listing": {"list"},
+    "update": {"update"}, "updated": {"update"}, "updates": {"update"},
+    "attach": {"attach"}, "attached": {"attach"},
+    "detach": {"detach"}, "detached": {"detach"},
+    "create": {"create", "store"}, "created": {"create", "store"},
+    "delete": {"delete", "destroy"}, "deleted": {"delete", "destroy"},
+    "export": {"export"}, "exported": {"export"},
+    "print": {"print"}, "printed": {"print"},
+    "calculate": {"calculate"}, "calculated": {"calculate"},
+    "validate": {"validate"}, "validated": {"validate"}, "validation": {"validate"},
+}
+
+
+def _identifier_tokens(value: str) -> set[str]:
+    """camelCase/snake_case words, with cheap singular/plural variants."""
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", value or "")
+    spaced = re.sub(r"[^A-Za-z0-9]+", " ", spaced)
+    words = {word.lower() for word in spaced.split()
+             if len(word) >= 3 and word.lower() not in _PATH_STOP}
+    variants = set(words)
+    for word in words:
+        if word.endswith("s") and len(word) > 3:
+            variants.add(word[:-1])
+        else:
+            variants.add(word + "s")
+    return variants
+
+
+def _path_bonus(task: str, rows: dict, scores: dict, alpha: float) -> None:
+    """Small boost when the file name repeats the action/noun of the question.
+
+    It is deliberately additive and capped: the full reranker that reordered the
+    whole candidate list did worse. This only nudges files whose own name
+    already says ``StoreComment``, ``DownloadPaymentFile`` or ``RecordBalance``.
+    """
+    if alpha <= 0:
+        return
+    raw = _identifier_tokens(task)
+    query = set(raw)
+    for word in list(query):
+        query |= _PATH_ACTION_SYNONYMS.get(word, set())
+    write_actions = {"update", "updated", "create", "created", "delete",
+                     "deleted", "store", "stored", "attach", "attached",
+                     "detach", "detached"}
+    list_actions = {"list", "listed", "listing"}
+    for key in scores:
+        path = rows[key].get("path") or ""
+        name = os.path.splitext(os.path.basename(path))[0]
+        matched = _identifier_tokens(name) & query
+        bonus = alpha * min(len(matched), 3)
+        lowered = name.lower()
+        # The write path lives in the command handler; the event/model are its
+        # consequences, not the place that performs the update.
+        if raw & write_actions and "commandhandler" in lowered:
+            bonus += alpha
+        # "where are X listed?" belongs to GetAllX / ListX / XIndex.
+        if raw & list_actions and ("getall" in lowered or lowered.endswith("index")):
+            bonus += alpha
+        if bonus:
+            scores[key] += bonus
+
+
+def query_is_route(task: str) -> bool:
+    """True for questions that already carry an HTTP verb or a path.
+
+    Those queries identify the target exactly; expanding them with Spanish
+    vocabulary only dilutes the route. Measured on the 50-route held-out:
+    48/50 with plain routes vs 39/50 with glossary expansion.
+    """
+    return bool(re.search(r"\b(GET|POST|PUT|PATCH|DELETE)\b|/", task, re.IGNORECASE))
+
+
+def _rrf_code_weight(task: str) -> float:
+    """Boost code/contract rows in the RRF fusion for route queries.
+
+    Set NOVUS_RRF_CODE_WEIGHT=1 to restore the old equal-weight fusion.
+    """
+    explicit = os.getenv("NOVUS_RRF_CODE_WEIGHT", "").strip()
+    if explicit:
+        try:
+            return max(0.0, float(explicit))
+        except ValueError:
+            print(f"⚠️ NOVUS_RRF_CODE_WEIGHT={explicit!r} is not a number; using the default",
+                  file=sys.stderr)
+    if query_is_route(task):
+        return 2.0
+    return 1.0
+
+
 async def _ask_candidates(table, task: str, where: str, *, rephrase: bool = True) -> list[dict]:
     import asyncio
 
@@ -913,16 +1025,25 @@ async def _ask_candidates(table, task: str, where: str, *, rephrase: bool = True
         if exact:
             return exact
 
+    search_task = task
+    if (os.getenv("NOVUS_QUERY_GLOSSARY", "").lower() in ("1", "true", "yes")
+            and not query_is_route(task)):
+        import novus_glossary
+        _project_match = re.search(r"project\s*=\s*'([^']+)'", where)
+        _project = _project_match.group(1) if _project_match else None
+        search_task = novus_glossary.query_expand(task, project=_project)
     variant = await _rephrase(task) if rephrase else None
     scores: dict[tuple, float] = {}
     rows: dict[tuple, dict] = {}
-    for query in dict.fromkeys(q for q in (task, variant) if q):
+    for query in dict.fromkeys(q for q in (search_task, variant) if q):
         fts = await novus_mcp._fts_lancedb(table, query, where, 40)
         vectors = []
         if os.getenv("NOVUS_RETRIEVAL_VECTOR_LAYER") != "none":
             try:
                 embedding, _ = await novus_mcp.get_embedding_async(query)
                 vectors = await novus_mcp._search_lancedb(table, embedding, where, 40)
+            except novus_embeddings.EmbeddingDimensionError:
+                raise
             except (RuntimeError, OSError, ValueError):
                 if not fts:
                     raise
@@ -931,6 +1052,27 @@ async def _ask_candidates(table, task: str, where: str, *, rephrase: bool = True
                 key = (row.get("project"), row.get("branch"), row.get("path"), row.get("text"))
                 rows[key] = row
                 scores[key] = scores.get(key, 0.0) + 1 / (60 + rank)
+    _weight = _rrf_code_weight(task)
+    if _weight != 1.0:
+        for _key in scores:
+            if rows[_key].get("type") in ("code", "contract"):
+                scores[_key] *= _weight
+    _summary_weight = float(os.getenv("NOVUS_RRF_SUMMARY_WEIGHT", "3.0") or 1)
+    if _summary_weight != 1.0:
+        for _key in scores:
+            if rows[_key].get("type") == "summary":
+                scores[_key] *= _summary_weight
+    _path_alpha = float(os.getenv("NOVUS_PATH_BOOST", "0.03") or 0)
+    if _path_alpha:
+        _path_bonus(search_task, rows, scores, _path_alpha)
+    if (query_is_route(task)
+            and os.getenv("NOVUS_ROUTE_RESOLVE", "1").lower() not in ("0", "false", "no")):
+        import novus_routes
+        _targets = set(novus_routes.target_paths(table, where, task))
+        if _targets:
+            for _key in scores:
+                if rows[_key].get("path") in _targets:
+                    scores[_key] += 1.0
     return sorted(rows.values(), key=lambda row: -scores[
         (row.get("project"), row.get("branch"), row.get("path"), row.get("text"))])
 
@@ -1411,38 +1553,61 @@ def cmd_doctor(_a=None) -> int:
         fail("graphify is not installed",
              "./install.sh  (or: uv tool install graphifyy / pipx install graphifyy)")
 
-    # 5. Ollama + nomic-embed-text.
-    ollama_bin = shutil.which("ollama")
-    ollama_ok = False
-    model_ok = False
-    tags = ""
-    if ollama_bin:
-        try:
-            r = subprocess.run([ollama_bin, "list"], capture_output=True, text=True, timeout=10, check=False)
-            tags = r.stdout or ""
-            ollama_ok = r.returncode == 0
-            model_ok = "nomic-embed-text" in tags
-        except (OSError, subprocess.TimeoutExpired):
-            ollama_ok = False
+    # 5. Embedding provider: OpenCode/Gemini by default, nomic as the free profile.
+    try:
+        _emb = novus_embeddings.resolve()
+        _emb_provider, _emb_model = _emb.provider, _emb.model
+        _emb_dim, _emb_key = _emb.dim, _emb.api_key
+    except (ImportError, AttributeError, ValueError, OSError):
+        _emb_provider, _emb_model, _emb_dim, _emb_key = "nomic-local", "nomic-embed-text", 768, None
+    if _emb_provider == "opencode":
+        if _emb_key:
+            ok(f"OpenCode embeddings: {_emb_model} ({_emb_dim}d), key configured")
+        else:
+            fail("OpenCode embeddings selected but no OPENCODE_API_KEY_N",
+                 "add OPENCODE_API_KEY_3 to ~/.novus-rag/.env or run novus-rag init")
+    elif _emb_provider == "openrouter":
+        if _emb_key:
+            ok(f"OpenRouter embeddings: {_emb_model} ({_emb_dim}d), key configured")
+        else:
+            fail("OpenRouter embeddings selected but no key",
+                 "add NOVUS_OPENROUTER_KEY to ~/.novus-rag/.env")
+    elif _emb_provider == "nomic-local":
+        ollama_bin = shutil.which("ollama")
+        ollama_ok = False
+        model_ok = False
+        tags = ""
+        if ollama_bin:
+            try:
+                r = subprocess.run([ollama_bin, "list"], capture_output=True, text=True, timeout=10, check=False)
+                tags = r.stdout or ""
+                ollama_ok = r.returncode == 0
+                model_ok = "nomic-embed-text" in tags
+            except (OSError, subprocess.TimeoutExpired):
+                ollama_ok = False
+        else:
+            # HTTP fallback in case ollama is not on PATH but the service is running.
+            _nomic_base = novus_embeddings.PRESETS["nomic-local"].base_url.rstrip("/")
+            _nomic_root = _nomic_base.removesuffix("/v1")
+            try:
+                with urllib.request.urlopen(f"{_nomic_root}/api/tags", timeout=3) as resp:
+                    data = _json.loads(resp.read().decode("utf-8", "ignore"))
+                    names = [m.get("name", "") for m in (data.get("models") or [])]
+                    tags = " ".join(names)
+                    ollama_ok = True
+                    model_ok = any("nomic-embed-text" in n for n in names)
+            except (OSError, ValueError, urllib.error.URLError):
+                ollama_ok = False
+        if not ollama_ok:
+            fail("Ollama does not respond on localhost:11434",
+                 "install Ollama (https://ollama.com) and run it: ollama serve")
+        elif not model_ok:
+            warn("Ollama is running but nomic-embed-text is missing",
+                 "ollama pull nomic-embed-text")
+        else:
+            ok("Ollama + nomic-embed-text: ready")
     else:
-        # HTTP fallback in case ollama is not on PATH but the service is running.
-        try:
-            with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=3) as resp:
-                data = _json.loads(resp.read().decode("utf-8", "ignore"))
-                names = [m.get("name", "") for m in (data.get("models") or [])]
-                tags = " ".join(names)
-                ollama_ok = True
-                model_ok = any("nomic-embed-text" in n for n in names)
-        except (OSError, ValueError, urllib.error.URLError):
-            ollama_ok = False
-    if not ollama_ok:
-        fail("Ollama does not respond on localhost:11434",
-             "install Ollama (https://ollama.com) and run it: ollama serve")
-    elif not model_ok:
-        warn("Ollama is running but nomic-embed-text is missing",
-             "ollama pull nomic-embed-text")
-    else:
-        ok("Ollama + nomic-embed-text: ready")
+        ok(f"Embeddings: {_emb_model} ({_emb_dim}d)")
 
     # 6. ~/.novus-rag/.env and permissions.
     env_file = cfg.ENV_FILE

@@ -79,6 +79,32 @@ torno a un minuto (READY); los embeddings, resúmenes, grafo y convenciones sigu
 (COMPLETE) y una ejecución interrumpida se reanuda donde se quedó. `novus-rag status` muestra el
 hito, la cobertura semántica por proyecto y si el segundo plano sigue vivo.
 
+## Actualizar
+
+Actualiza la herramienta desde PyPI; tu cliente MCP solo necesita reiniciarse:
+
+```bash
+uv tool upgrade novus-rag
+novus-rag doctor
+```
+
+Si uv dice que ya está actualizado pero existe una versión nueva, fuerza el refresco de metadatos:
+
+```bash
+uv tool install --reinstall --force --refresh novus-rag
+```
+
+Desde un checkout del repositorio, actualiza y reinstala:
+
+```bash
+git pull && ./install.sh
+```
+
+Después de actualizar, ejecuta `novus-rag restart` para que cada cliente arranque el servidor nuevo.
+Si la release cambió el modelo de embeddings o el formato del índice, ejecuta un `novus-rag sync`
+completo: un índice usa un solo modelo y dimensión. Una actualización normal de código solo necesita
+`novus-rag update`.
+
 ## Trabajo entre proyectos
 
 Es uno de sus diferenciales más claros. El índice sigue una ruta

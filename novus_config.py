@@ -92,11 +92,13 @@ DEFAULTS = {
             "age_warn_days": 3},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
-    # Default profile (docs/README/INSTALL): OpenCode free-first plus local nomic on
-    # Ollama. The free tier is ONE bucket per machine, so the chain carries a single
-    # free model and then the paid ones; OpenRouter/base_url stays as an option of the wizard.
-    "embeddings": {"model": "nomic-embed-text",
-                   "base_url": "http://localhost:11434/v1", "dim": 768},
+    # Default profile (docs/README/INSTALL): OpenCode free-first plus OpenCode Go
+    # embeddings (Gemini 3072d), the best measured quality. The free tier is ONE
+    # bucket per machine, so the chain carries a single free model and then the
+    # paid ones. No provider is hard-coded here: novus_embeddings.resolve()
+    # picks OpenCode when an OpenCode key exists and nomic-local otherwise, so a
+    # fresh install never starts with an unusable provider.
+    "embeddings": {},
     "llm": {"provider": "opencode", "model": "opencode/hy4-flash-free",
             "fallback_models": ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"],
             "primary_timeout": 240},
@@ -169,7 +171,16 @@ def valor(section: str, key: str, env: str | None = None, proyecto_dir: str | No
 
 # ── Embeddings and storage ───────────────────────────────────────────────────
 def embed_model() -> str:
-    return str(valor("embeddings", "model", "NOVUS_EMBED_MODEL") or "nomic-embed-text")
+    """Effective embedding model: explicit config/env, or the provider preset."""
+    explicit = valor("embeddings", "model", "NOVUS_EMBED_MODEL")
+    if explicit:
+        return str(explicit)
+    provider = str(valor("embeddings", "provider", "NOVUS_EMBED_PROVIDER") or "")
+    try:
+        import novus_embeddings
+        return novus_embeddings.resolve(provider or None).model
+    except (ImportError, AttributeError, OSError, ValueError):
+        return "nomic-embed-text"
 
 
 def embed_slug() -> str:
@@ -230,6 +241,7 @@ _ENV_MAP = {
     ("llm", "api"): "NOVUS_LLM_API",                     # "anthropic" (default) | "openai": what base_url speaks
     ("llm", "primary_timeout"): "NOVUS_LLM_PRIMARY_TIMEOUT",
     ("llm", "max_parallel"): "NOVUS_OPENCODE_MAX_PARALLEL",
+    ("embeddings", "provider"): "NOVUS_EMBED_PROVIDER",
     ("embeddings", "model"): "NOVUS_EMBED_MODEL",
     ("embeddings", "base_url"): "NOVUS_EMBED_BASE_URL",  # e.g. Ollama http://localhost:11434/v1
     ("embeddings", "dim"): "NOVUS_EMBED_DIM",

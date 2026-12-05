@@ -80,7 +80,7 @@ def test_private_client_home_does_not_fork_storage_or_memory(monkeypatch, tmp_pa
     for name in ("NOVUS_HOME", "NOVUS_RAG_DB", "NOVUS_RAG_HASHES", "NOVUS_ENGRAM_DB",
                  "ENGRAM_DATA_DIR"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(cfg, "valor", lambda section, key, *_: cfg.DEFAULTS[section][key])
+    monkeypatch.setattr(cfg, "valor", lambda section, key, *_: cfg.DEFAULTS[section].get(key))
     assert cfg._user_dir() == str(shared / ".novus-rag")
     assert cfg.db_path() == str(shared / ".novus_rag_db_nomic-embed-text")
     assert cfg.hashes_path() == str(shared / ".novus_rag_hashes_nomic-embed-text.json")

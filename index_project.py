@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
+import novus_embeddings
 
 try:
     import novus_pack
@@ -67,7 +68,8 @@ from rag_evidence import project_branch_filter, usable_vector, vector_filter
 # text-embedding-3-small (as always). With NOVUS_EMBED_BASE_URL pointing to
 # Ollama (http://localhost:11434/v1) + NOVUS_EMBED_MODEL=nomic-embed-text +
 # NOVUS_EMBED_DIM=768 the index side stays local and costs $0.
-MODEL_EMBED = os.getenv("NOVUS_EMBED_MODEL", "nomic-embed-text")
+_EMBED_CONFIG = novus_embeddings.resolve()
+MODEL_EMBED = _EMBED_CONFIG.model
 _EMBED_SLUG = MODEL_EMBED.split("/")[-1]
 
 # V11.9.123 — DYNAMIC PATHS: the DB, hashes and cache are namespaced BY THEMSELVES
@@ -91,7 +93,7 @@ EMBED_CACHE_PATH = _cfg.expand_data_path(
 # the cache derive from it: if MODEL_EMBED changes, change this in the same
 # commit, and then rebuild the whole index (LanceDB does not mix dimensions).
 # text-embedding-3-small=1536, nomic-embed-text=768, qwen3-embedding=1024.
-EMBED_DIM = int(os.getenv("NOVUS_EMBED_DIM", "768"))
+EMBED_DIM = _EMBED_CONFIG.dim
 EMBED_PROVIDERS = ["Azure", "OpenAI"]
 MAX_CONCURRENT_API_CALLS = 20
 # NOTE: this semaphore wraps the ENTIRE processing of a file, including the
@@ -164,9 +166,9 @@ CODE_EXTS = frozenset(LANG_MAP)
 
 # Embedding batch — text-embedding-3-small accepts up to 2048 inputs, 8192 tokens each.
 # We pack by batch size (texts) and by maximum wait time.
-EMBED_BATCH_SIZE = 50                # texts per request
-EMBED_BATCH_TIMEOUT = 0.30           # seconds to wait before a partial flush
-EMBED_MAX_PARALLEL_BATCHES = 8       # concurrent batches towards OpenRouter
+EMBED_BATCH_SIZE = int(os.getenv("NOVUS_EMBED_BATCH_SIZE", "50"))          # texts per request
+EMBED_BATCH_TIMEOUT = float(os.getenv("NOVUS_EMBED_BATCH_TIMEOUT", "0.30"))
+EMBED_MAX_PARALLEL_BATCHES = int(os.getenv("NOVUS_EMBED_MAX_PARALLEL_BATCHES", "8"))
 
 # Code chunks: per-chunk limit (used by extract_all_chunks)
 CODE_CHUNK_MAX_CHARS = 8000
@@ -287,10 +289,12 @@ client = AsyncOpenAI(
 # V11.9.123: env-gated embeddings client (NOVUS_EMBED_BASE_URL /
 # NOVUS_EMBED_API_KEY). Default OpenRouter as always; pointing it at Ollama
 # keeps it local and at $0. The chat `client` is NOT touched here.
+_embed_base_url = _EMBED_CONFIG.base_url
+_embed_headers = {"HTTP-Referer": "https://github.com/JSNavas/novus-rag", "X-Title": "NOVUS RAG", **_EMBED_CONFIG.headers}
 embed_client = AsyncOpenAI(
-    base_url=os.getenv("NOVUS_EMBED_BASE_URL", "http://localhost:11434/v1"),
-    api_key=os.getenv("NOVUS_EMBED_API_KEY") or NOVUS_OPENROUTER_KEY or _NO_KEY,
-    default_headers={"HTTP-Referer": "https://github.com/JSNavas/novus-rag", "X-Title": "NOVUS RAG"},
+    base_url=_embed_base_url,
+    api_key=_EMBED_CONFIG.api_key or NOVUS_OPENROUTER_KEY or _NO_KEY,
+    default_headers=_embed_headers,
     timeout=EMBED_TIMEOUT,
     max_retries=API_MAX_RETRIES,
 )
@@ -6873,6 +6877,9 @@ STACK_CONVENTIONS_FILES = _extractors.STACK_CONVENTIONS_FILES
 
 STACK_INTENT_PROMPT = (
     "Resume la responsabilidad de este archivo en 2 frases técnicas. "
+    "Luego en una línea prefijada con 'KEYWORDS:' incluye 5-10 términos de "
+    "negocio en español y su equivalente en inglés/código, más rutas/endpoints, "
+    "validaciones, modelos/tablas y eventos que aparezcan en el archivo. "
     "Luego en una línea adicional prefijada con 'PATRON:' describe: "
     "convención de idioma (inglés/español) en nombres de variables y métodos, "
     "dónde viven las interfaces, modelos o DTOs si los hay, "
@@ -6895,7 +6902,9 @@ def _language_indexed(kind: str) -> str:
                 "ARQUITECTURA_CAPAS, ...) and these exact verdict words untranslated: "
                 "inglés / español / mixto, CUMPLE, VIOLA, NO_DATA.\n")
     if kind == "intent":
-        return " Write it in English; keep the 'PATRON:' prefix."
+        return (" Write the two sentences in English, and keep the 'KEYWORDS:' and "
+                "'PATRON:' prefixes; in KEYWORDS include both the Spanish and the "
+                "English/code terms.")
     return " Write it in English."
 
 # --- MAIN FUNCTION ---
@@ -6961,6 +6970,26 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     indexed_now = get_indexed_hashes(table, project_name, branch)
     pending = sorted(p for p, h in indexed_now.items()
                      if h == "" and os.path.isfile(p) and not should_ignore(p))
+    if os.getenv("NOVUS_SKIP_INTENT", "").lower() in ("1", "true", "yes"):
+        # Suite-first mode: publish structure, code vectors and the graph, but
+        # do not spend the LLM budget on per-file summaries. The files stay
+        # pending so a later `--llm-continuation` can enrich them.
+        pending = []
+    _include = os.getenv("NOVUS_INTENT_INCLUDE", "").strip()
+    if _include and pending:
+        import fnmatch
+        _patterns = [line.strip() for line in Path(_include).read_text(encoding="utf-8").splitlines()
+                     if line.strip() and not line.lstrip().startswith("#")]
+        pending = [p for p in pending
+                   if any(fnmatch.fnmatch(p, pat) or p == pat for pat in _patterns)]
+    _provider = os.getenv("NOVUS_EMBED_PROVIDER", "").strip().lower()
+    _core_top = int(os.getenv("NOVUS_CORE_TOP", "250" if _provider == "opencode" else "0"))
+    if _core_top > 0 and not _include and pending:
+        from novus_core import select_core
+        _where = project_branch_filter(project_name, branch)
+        _rows = table.search().where(_where).select(["path", "type", "text"]).limit(None).to_list()
+        _selected = set(select_core(_rows, _core_top))
+        pending = [p for p in pending if p in _selected]
     # A missing vector and a missing summary are separate work. Repairing
     # the former must not regenerate a summary that is already current.
     zero_paths = pending_semantic_paths(table, project_name, branch)
@@ -6969,11 +6998,13 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     if zero_paths:
         embedded = await embed_pending_rows(table, project_name, branch)
         print(f"🧠 [Continuation] {embedded} chunks embedded before requesting INTENT.")
+    selected_paths = set(pending)
     if pending:
         print(f"\n🧠 [Continuation] {total} files pending summary/embeddings — "
               "resuming, not restarting.")
         _Progress.start(total)
-        workers = max(1, int(os.getenv("NOVUS_INTENT_WORKERS", "8")))
+        _default_workers = "16" if _provider == "opencode" else "8"
+        workers = max(1, int(os.getenv("NOVUS_INTENT_WORKERS", _default_workers)))
         async def _one(path):
             try:
                 content = Path(path).read_text(encoding="utf-8", errors="ignore")
@@ -7059,12 +7090,15 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     _embed_cache.flush()
 
     # Conventions — same path as --conventions-only.
-    file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
-    with _Phase("conventions (Pillar 5)", perf="conventions"):
-        conv_records = await index_conventions(project_name, branch, table, file_matches, stack)
-    conv_pillar = record_phase_pillar(
-        project_name, branch, "conventions", conv_records,
-        phase="llm-continuation", reason="; ".join(_CONVENTIONS_FAILURE))
+    if os.getenv("NOVUS_SKIP_CONVENTIONS", "").lower() in ("1", "true", "yes"):
+        conv_pillar = {"status": "skipped", "chunks": 0}
+    else:
+        file_matches = novus_pack.pack_files(os.getcwd()) if novus_pack is not None else parse_repomix_xml()
+        with _Phase("conventions (Pillar 5)", perf="conventions"):
+            conv_records = await index_conventions(project_name, branch, table, file_matches, stack)
+        conv_pillar = record_phase_pillar(
+            project_name, branch, "conventions", conv_records,
+            phase="llm-continuation", reason="; ".join(_CONVENTIONS_FAILURE))
     await embedder.drain()
     _embed_cache.flush()
     all_hashes[hash_key] = project_hashes
@@ -7077,19 +7111,28 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
         if os.path.exists(f):
             os.remove(f)
     sem_pillar = semantic_pillar(table, project_name, branch)
-    remaining = sum(not h and os.path.isfile(p) for p, h in
-                    get_indexed_hashes(table, project_name, branch).items())
+    final_hashes = get_indexed_hashes(table, project_name, branch)
+    if _include and selected_paths:
+        remaining = sum(not h and os.path.isfile(p) for p, h in final_hashes.items()
+                        if p in selected_paths)
+        deferred = sum(1 for p, h in final_hashes.items()
+                       if not h and p not in selected_paths)
+    else:
+        remaining = sum(not h and os.path.isfile(p) for p, h in final_hashes.items())
+        deferred = 0
     complete = not remaining and sem_pillar["status"] == "done"
     write_index_state(project_name, branch, phase="done" if complete else "degraded",
                       pillars={"summaries": {"done": max(total - remaining, 0),
                                              "total": total,
+                                             "deferred": deferred,
                                              "status": "done" if not remaining else "partial"},
                                "semantic": sem_pillar,
                                "graph": {"status": "done" if arch_records else "empty"},
                                "conventions": conv_pillar},
                       pid=None, commit_sha=_COMMIT_SHA)
     milestone = "Index complete" if complete else "Index partially enriched"
-    print(f"\n[Continuation] {milestone}: summaries {max(total - remaining, 0)}/{total}, "
+    print(f"\n[Continuation] {milestone}: summaries {max(total - remaining, 0)}/{total}"
+          + (f" (+{deferred} deferred)" if deferred else "") + ", "
           f"graph done, conventions {conv_pillar['status']} "
           f"(cobertura semántica {sem_pillar['pct']}%).")
     _print_perf()

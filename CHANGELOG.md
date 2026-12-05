@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+## [11.9.224] — 2026-12-05
+
+- RAG layered indexing: Tier 0 (structure/AST/code/FTS/embeddings) is queryable in ~1.5 min;
+  a graph-selected core receives `INTENT` in ~5 min; connected files enrich in the background.
+- Dynamic embedding providers (`nomic-local`, `opencode`, `openrouter`) with a hard dimension
+  guard: one index = one model/dimension, no query fallback, model changes require a full reindex.
+- OpenCode default profile: Gemini 3072d, `NOVUS_CORE_TOP=250`, 16 intent workers; `--fast`
+  profile uses 220/24. Added per-project glossary, core selector, topology join, rerank benchmark
+  and an isolated demo/precompute installer.
+- Bilingual retrieval: summaries carry a `KEYWORDS:` line (Spanish/English business terms, routes,
+  validations, models, events); `bench/build_glossary.py` builds a Spanish-to-English glossary from
+  the project's code identifiers (code is English, questions may be Spanish).
+- Route questions resolve against the `ROUTES:` contract already in the index
+  (`novus_routes.py`), normalizing placeholders and `/api`, and rank the target controller first.
+- RRF weights summaries 3x (`NOVUS_RRF_SUMMARY_WEIGHT`) and adds a capped file-name boost
+  (`NOVUS_PATH_BOOST=0.03`) for action/noun matches, `CommandHandler` writes and `GetAll`/`Index`
+  listings. Measured on DCSCare core220 v2: 12/12 ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
+  50/50 routes, R@10/R@30 100%.
+- Installer defaults: OpenCode Go Gemini 3072d when an OpenCode key exists, free `nomic-local`
+  otherwise (768d, never a provider the machine cannot use). The MCP client (Claude, Cursor,
+  Antigravity, OpenCode) only calls the server; the summarizer and embeddings are configured
+  independently in `[llm]` and `[embeddings]`. OpenRouter alternative defaults to
+  `z-ai/glm-5.3-flash` + `openai/text-embedding-3-small`; nomic remains the free/offline profile.
+
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).

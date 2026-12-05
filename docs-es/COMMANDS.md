@@ -48,7 +48,7 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 | `novus-rag clean` | Elimina los artefactos locales del proyecto. |
 | `novus-rag clean-cache` | Limpia las cachés de la base activa sin borrar el índice. |
 | `novus-rag clean-db --yes` | **Destructivo**: borra la base activa y sus cachés (sin `--yes` solo avisa). |
-| `novus-rag doctor` | Verifica el entorno: Python del venv, venvs, packer nativo, graphify, Ollama + nomic-embed-text, `~/.novus-rag/.env` y sus permisos. Por cada fallo imprime el comando exacto de arreglo (✅/⚠️/❌). |
+| `novus-rag doctor` | Verifica el entorno: Python del venv, venvs, packer nativo, graphify, el proveedor de embeddings activo (OpenCode Gemini, nomic/Ollama, etc.), `~/.novus-rag/.env` y sus permisos. Por cada fallo imprime el comando exacto de arreglo (✅/⚠️/❌). |
 | `novus-rag demo` | Reusa `bench/make_demo.py` para crear el proyecto demo en `/tmp`, lo indexa y ejecuta un análisis real sin `.env` ni claves. Sale con código distinto de 0 si falla algún paso (generación, indexado o análisis). |
 
 ## Grafo y empaquetado

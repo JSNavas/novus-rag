@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "novus-rag"
-version = "11.9.223"
+version = "11.9.224"
 description = "The brain and the memory for your AI agents: a structural map of your projects, served over MCP."
 readme = "README.md"
 requires-python = ">=3.13,<3.15"
@@ -47,13 +47,18 @@ py-modules = [
     "novus_banner",
     "novus_cli",
     "novus_config",
+    "novus_core",
+    "novus_embeddings",
     "novus_excludes",
+    "novus_glossary",
     "novus_help",
     "novus_hooks",
     "novus_list",
     "novus_mcp",
+    "novus_memory",
     "novus_pack",
     "novus_probes",
+    "novus_routes",
     "novus_rules",
     "novus_rules_en",
     "novus_setup",

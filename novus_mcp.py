@@ -20,6 +20,7 @@ from openai import AsyncOpenAI
 
 import i18n as _i18n
 import novus_config
+import novus_embeddings
 import novus_probes as _probes
 from body_parts import aviso_partes_faltantes, parte_de, unir_partes
 
@@ -110,7 +111,8 @@ NOVUS_VER = f"{NOVUS_RAG_VERSION}+{NOVUS_BUILD}"
 # V11.9.123: env-gated embeddings. Default OpenRouter (as always). With
 # NOVUS_EMBED_MODEL=nomic-embed-text + NOVUS_EMBED_BASE_URL (Ollama) the
 # query side stays at $0.
-EMBED_MODEL = os.getenv("NOVUS_EMBED_MODEL", "nomic-embed-text")
+_MCP_EMBED = novus_embeddings.resolve()
+EMBED_MODEL = _MCP_EMBED.model
 EMBED_PROVIDERS = ["Azure", "OpenAI"]
 _EMBED_SLUG = EMBED_MODEL.split("/")[-1]
 
@@ -733,10 +735,13 @@ async def get_embedding_async(query: str) -> tuple[list[float], bool]:
     # triage/summarizer and is not reused. Default = OpenRouter as always; with
     # NOVUS_EMBED_BASE_URL pointing to Ollama (http://localhost:11434/v1) and
     # NOVUS_EMBED_MODEL=nomic-embed-text the query side stays local and $0.
+    _embed_base = _MCP_EMBED.base_url
+    _embed_headers = dict(_default_headers)
+    _embed_headers.update(_MCP_EMBED.headers)
     _embed_client = AsyncOpenAI(
-        base_url=os.getenv("NOVUS_EMBED_BASE_URL", "http://localhost:11434/v1"),
-        api_key=os.getenv("NOVUS_EMBED_API_KEY") or OPENROUTER_API_KEY or _NO_KEY,
-        default_headers=_default_headers,
+        base_url=_embed_base,
+        api_key=_MCP_EMBED.api_key or OPENROUTER_API_KEY or _NO_KEY,
+        default_headers=_embed_headers,
         timeout=SUMMARIZER_SOCKET_TIMEOUT,
     )
     resp = await _embed_client.embeddings.create(
@@ -744,7 +749,13 @@ async def get_embedding_async(query: str) -> tuple[list[float], bool]:
         input=query,
         extra_body={"provider": {"order": EMBED_PROVIDERS}}
     )
-    _embed_cache[key] = resp.data[0].embedding
+    _embedding = resp.data[0].embedding
+    if len(_embedding) != _MCP_EMBED.dim:
+        raise novus_embeddings.EmbeddingDimensionError(
+            f"Embedding provider returned {len(_embedding)}d but the configured "
+            f"dimension is {_MCP_EMBED.dim}d ({_MCP_EMBED.provider})."
+        )
+    _embed_cache[key] = _embedding
     await _save_embed_cache()
     print(f"💾 [Cache SAVE] key={key[:8]} | total entradas={len(_embed_cache)}")
     return _embed_cache[key], False
@@ -2934,6 +2945,7 @@ async def _search_lancedb(table, emb, where: str, limit: int, cache_key: str = "
     """Vector search with an in-memory TTL cache to avoid repeated scans."""
     from rag_evidence import usable_vector, vector_filter
 
+    novus_embeddings.ensure_dimension(table, len(emb))
     layer = os.getenv("NOVUS_RETRIEVAL_VECTOR_LAYER", "all")
     if layer == "none":
         return []

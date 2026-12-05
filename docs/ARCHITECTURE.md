@@ -10,7 +10,7 @@ and stack detection.
 | Component | Role | Why |
 |---|---|---|
 | **LanceDB** | Local vector database + hybrid full-text search | Serverless (no Docker), embedded in the process, Apache Arrow: zero ops. |
-| **Embeddings** | Chunk vectorization | **Free (default):** `nomic-embed-text` on Ollama (768d, local; same retrieval quality as the cloud model in our bake-off). **Cloud:** `openai/text-embedding-3-small` through OpenRouter (1536d). Each model keeps its own database. |
+| **Embeddings** | Chunk vectorization | **Default:** OpenCode Gemini 3072d (measured best: 12/12 business, 50/50 routes). **Free/offline:** `nomic-embed-text` on Ollama (768d; 10/12 business in the clean A/B). **Cloud:** `openai/text-embedding-3-small` through OpenRouter (1536d). Each model keeps its own database. |
 | **tree-sitter** | AST parser for TS/JS/Python/PHP/Rust (and Vue's `<script>`) | Extracts methods, classes and contracts without running the code. One extension map (`LANG_MAP` in `index_project.py`); whatever has no parser is split by lines with its real line numbers. Pinned versions: grammar changes break compatibility. |
 | **graphify** | The project's dependency graph (`graph.json`) | Finds real communities (Louvain): what is structurally connected, not what looks similar. Runs on the local AST, no keys. |
 | **Native packer** | In-memory file pack (no Node/XML) | Default source for bulk indexing; avoids N filesystem reads. Repomix XML is only an optional fallback. |

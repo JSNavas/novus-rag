@@ -64,14 +64,21 @@ demás: tres consultas tardaban 29 s seguidas y 10 s a la vez. Ahora atiende `ma
 vez (mínimo 4), y el contrato solo pide que la consulta que se construye con la respuesta de otra
 vaya después. Un cliente que aún se cuelgue recupera el límite con `[server] max_concurrent = 1`.
 
-### ¿Por qué embeddings locales (`nomic-embed-text`) por defecto?
+### ¿Por qué OpenCode Gemini por defecto y nomic como opción gratis?
 
-El modelo en la nube (`text-embedding-3-small`) cuesta fracciones de céntimo por proyecto y no
-necesita un servicio local. Pero medimos `nomic-embed-text` en Ollama contra él con consultas reales:
-**la misma calidad de recuperación** (5/6 top-1 idénticos, 78% de solape en el top-8), 32,6 textos/s y
-325 MB de RAM. Gratis y privado gana a una fracción de céntimo, así que es el valor por defecto; el
-modelo en la nube queda como opción y como referencia de calidad. El único coste de Ollama es tener el
-servicio corriendo.
+El default es OpenCode Go `gemini-embedding-2` (3072d) porque es lo que mejor midió con el mismo
+índice, prompt y boosts: **12/12 negocio ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
+50/50 rutas, R@30 100 %**. Un build limpio de nomic desde cero con el mismo prompt v2 dio
+**10/12, 9/10, 11/12, 9/10, 50/50**, perdió R@30 en dos sets y tardó más (581 s vs 291 s del
+core220 Gemini). El coste embebido es ~$0,20 por millón de tokens, unos $0,60 para DCSCare: no
+merece la pena perder casos.
+
+`nomic-embed-text` (768d, Ollama) sigue siendo el perfil **gratis/offline**: $0 de API, el código
+no sale de la máquina, pero menor calidad medida y un servicio local extra.
+`text-embedding-3-small` (1536d, OpenRouter/OpenAI) sigue siendo la alternativa en la nube. Son
+identidades de índice separadas; nunca mezclar dimensiones. El cliente MCP (Claude, Cursor,
+Antigravity…) no aporta embeddings: el usuario configura `[embeddings]` aparte, con OpenCode,
+nomic o una key de nube.
 
 ### ¿Por qué LanceDB y no Chroma/Pinecone/Qdrant?
 

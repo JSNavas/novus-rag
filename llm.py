@@ -435,6 +435,26 @@ _retry_at: dict[str, float] = {}
 # "no answer" (+5 min) do not: that is what the warning and the early failure are for.
 _UNAVAILABLE_GRACE = _num_env("NOVUS_LLM_UNAVAILABLE_GRACE", 60)
 _unavailable_warned = False
+# One line per model/account transition, not one per file: a dead account used
+# to print the same fallback warning hundreds of times during a sync.
+_warned_transitions: set[tuple[str, str]] = set()
+
+
+def _account_label(spec: str | None) -> str:
+    """`opencode:hy4-flash#2` -> `opencode:hy4-flash#account-2` for the warning."""
+    if not spec:
+        return "primary"
+    return re.sub(r"#(\d+)$", r"#account-\1", spec)
+
+
+def _warn_transition(current: str | None, nxt: str | None) -> None:
+    """Print a fallback line once per (current, next) pair in this process."""
+    key = (current or "", nxt or "")
+    if key in _warned_transitions:
+        return
+    _warned_transitions.add(key)
+    print(f"⚠️ LLM {_account_label(current)} not available in time; "
+          f"using {_account_label(nxt)}.", file=sys.stderr, flush=True)
 
 
 def fallback_models() -> list[str]:
@@ -617,8 +637,7 @@ async def complete(
                     elif deadline >= attempt_max:
                         _retry_at[model or ""] = time.monotonic() + 300
                     if i + 1 < len(alive):
-                        print(f"⚠️ LLM {model or os.getenv('NOVUS_LLM_MODEL', 'primary')} not available "
-                              f"in time; using {alive[i + 1]}.", file=sys.stderr, flush=True)
+                        _warn_transition(model, alive[i + 1])
             if end - time.monotonic() <= 1 or not any(
                     0 < _retry_at.get(m or "", 0.0) - time.monotonic() < end - time.monotonic()
                     or _es_ritmo(errors.get(m or "", "")) for m in models):

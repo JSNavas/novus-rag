@@ -16,10 +16,14 @@ import os
 import sys
 
 import novus_config as cfg
+import novus_embeddings
 
 T = {
     "es": {
-        "hola": "🧠 NOVUS RAG — configuración inicial (Enter = valor entre corchetes)",
+        "hola": ("🧠 NOVUS RAG — configuración inicial (Enter = valor entre corchetes).\n"
+                 "NOVUS RAG usa su propio LLM (summarizer) y embeddings; el cliente MCP "
+                 "(Claude, Cursor, Antigravity…) solo lo llama. OpenCode es la opción "
+                 "recomendada porque cubre los dos con una cuenta."),
         "existe": "Ya existe {f}. ¿Reconfigurar? Se guarda una copia .bak (s/N)",
         "llm": "¿Qué usas para los modelos?\n  1) OpenCode (gratis primero)\n  2) OpenRouter (clave API)\n  3) Claude (suscripción vía Clauxy/FCC, o clave API)\n  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)\n  5) Otro endpoint (URL)\nElige",
         "via": "¿Cómo te conectas?\n  1) Suscripción a través de un endpoint local (Clauxy, FCC…)\n  2) Clave API\nElige",
@@ -34,7 +38,7 @@ T = {
         "or_key": "Clave de OpenRouter NOVUS_OPENROUTER_KEY (no se muestra)",
         "proxy_url": "URL del proxy",
         "proxy_model": "Modelo del proxy",
-        "emb": "Embeddings:\n  1) Locales con Ollama (nomic-embed-text, gratis; requiere Ollama)\n  2) En la nube: text-embedding-3-small{via}\nElige",
+        "emb": "Embeddings:\n  1) OpenCode Gemini 3072d (recomendado; usa tu cuenta de OpenCode)\n  2) Local con Ollama (nomic-embed-text, gratis; requiere Ollama)\n  3) En la nube: text-embedding-3-small{via}\nElige",
         "mode": "Tareas grandes:\n  1) Con subagentes: el agente principal planifica y reparte el trabajo entre modelos más baratos\n  2) Sin subagentes: el mismo agente planifica y ejecuta\nElige",
         "max_parallel": "Subagentes a la vez (los modelos free limitan el ritmo: más de 3-4 con 2 cuentas provoca 429 y esperas)",
         "max_parallel_invalid": "Número entre 1 y 20; dejo",
@@ -56,7 +60,10 @@ T = {
         "emb_change": "⚠️ Cambias de embeddings ({a} → {b}): se usará OTRA base vectorial ({db}). Tus proyectos indexados con {a} no se verán hasta reindexarlos (la base anterior no se borra).",
     },
     "en": {
-        "hola": "🧠 NOVUS RAG — initial setup (Enter = value in brackets)",
+        "hola": ("🧠 NOVUS RAG — initial setup (Enter = value in brackets).\n"
+                 "NOVUS RAG uses its own LLM (summarizer) and embeddings; the MCP client "
+                 "(Claude, Cursor, Antigravity…) only calls it. OpenCode is the "
+                 "recommended option because it covers both with one account."),
         "existe": "{f} already exists. Reconfigure? A .bak copy is kept (y/N)",
         "llm": "What do you use for models?\n  1) OpenCode (free first)\n  2) OpenRouter (API key)\n  3) Claude (subscription via Clauxy/FCC, or API key)\n  4) OpenAI / Codex (subscription via Clauxy/FCC, or API key)\n  5) Another endpoint (URL)\nChoose",
         "via": "How do you connect?\n  1) Subscription through a local endpoint (Clauxy, FCC…)\n  2) API key\nChoose",
@@ -71,7 +78,7 @@ T = {
         "or_key": "OpenRouter key NOVUS_OPENROUTER_KEY (hidden)",
         "proxy_url": "Proxy URL",
         "proxy_model": "Proxy model",
-        "emb": "Embeddings:\n  1) Local with Ollama (nomic-embed-text, free; requires Ollama)\n  2) Cloud: text-embedding-3-small{via}\nChoose",
+        "emb": "Embeddings:\n  1) OpenCode Gemini 3072d (recommended; uses your OpenCode account)\n  2) Local with Ollama (nomic-embed-text, free; requires Ollama)\n  3) Cloud: text-embedding-3-small{via}\nChoose",
         "mode": "Big tasks:\n  1) With sub-agents: the main agent plans and spreads the work across cheaper models\n  2) Without sub-agents: the same agent plans and executes\nChoose",
         "max_parallel": "Sub-agents at once (free models throttle the rate: beyond 3-4 with 2 accounts you get 429s and waits)",
         "max_parallel_invalid": "Number between 1 and 20; keeping",
@@ -196,6 +203,14 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
         interactivo = sys.stdin.isatty()
     if not interactivo:
         data = {k: dict(v) for k, v in cfg.DEFAULTS.items() if isinstance(v, dict) and v}
+        # Explicit provider in the generated file: OpenCode when a key exists,
+        # free local otherwise. Never a config that fails on the first call.
+        has_key = (any(k.startswith("OPENCODE_API_KEY") for k in cfg.secrets())
+                   or any(os.getenv(k) for k in (
+                       "OPENCODE_API_KEY_3", "OPENCODE_API_KEY",
+                       "OPENCODE_API_KEY_2", "OPENCODE_API_KEY_1",
+                       "NOVUS_EMBED_API_KEY")))
+        data["embeddings"] = {"provider": "opencode" if has_key else "nomic-local"}
         write_toml(cfg.USER_CONFIG, data)
         salida(T["en"]["no_tty"].format(c=cfg.USER_CONFIG))
         return data
@@ -238,7 +253,9 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
             v = secreto(t["oc_key"].format(n=i) + (" (Enter = conservar)" if f"OPENCODE_API_KEY_{i}" in existing else ""))
             if v:
                 secrets_to_save[f"OPENCODE_API_KEY_{i}"] = v
-        cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
+        cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small",
+                     "base_url": "https://openrouter.ai/api/v1", "dim": 1536,
+                     "key": "NOVUS_OPENROUTER_KEY"}
     elif llm in ("3", "4", "5"):                      # Claude, OpenAI/Codex or any endpoint
         default = {"3": ("anthropic", "claude-haiku-5-5"), "4": ("openai", "gpt-6-luna"),
                    "5": (p_llm.get("api", "openai"), p_llm.get("model", ""))}[llm]
@@ -263,22 +280,48 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
             cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
     else:                                             # OpenRouter
         data["llm"] = {"provider": "openrouter", **{k: v for k, v in p_llm.items() if k not in ("provider", "base_url", "api")}}
+        # Same summarizer model we use through OpenCode; the user can type any
+        # other OpenRouter ID. This is independent of the MCP client.
+        data["llm"]["model"] = preguntar(
+            t["model"], p_llm.get("model") or "z-ai/glm-5.3-flash")
         v = secreto(t["or_key"] + (" (Enter = conservar)" if "NOVUS_OPENROUTER_KEY" in existing else ""))
         if v:
             secrets_to_save["NOVUS_OPENROUTER_KEY"] = v
-        cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small", "key": "NOVUS_OPENROUTER_KEY"}
+        cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small",
+                     "base_url": "https://openrouter.ai/api/v1", "dim": 1536,
+                     "key": "NOVUS_OPENROUTER_KEY"}
 
-    # Embeddings: always the two measured options, local nomic or text-embedding-3-small
-    # from the provider this profile already has.
-    before = p_emb.get("model") or cfg.DEFAULTS["embeddings"]["model"]
-    current_emb = "1" if "nomic" in str(before) else ("2" if previous else "1")
-    if preguntar(t["emb"].format(via=cloud_emb["via"]), current_emb) == "1":
-        data["embeddings"] = {**p_emb, "model": "nomic-embed-text",
-                              "base_url": p_emb.get("base_url", "http://localhost:11434/v1"), "dim": p_emb.get("dim", 768)}
-        if "NOVUS_EMBED_API_KEY" not in existing and "nomic" not in str(before if previous else ""):
-            secrets_to_save["NOVUS_EMBED_API_KEY"] = "ollama"     # only when CHOOSING Ollama
+    # Embeddings: OpenCode Gemini (measured best), local nomic (free/offline) or
+    # text-embedding-3-small from the cloud profile. The named provider owns
+    # base_url/model/dim; the explicit values are kept for readability.
+    gemini_emb = {"provider": "opencode",
+                  "model": "opencode-go/gemini-embedding-2",
+                  "base_url": "https://opencode.ai/zen/v1", "dim": 3072}
+    nomic_emb = {"provider": "nomic-local", "model": "nomic-embed-text",
+                 "base_url": novus_embeddings.PRESETS["nomic-local"].base_url,
+                 "dim": 768}
+    before = p_emb.get("model") or (
+        "opencode-go/gemini-embedding-2" if p_emb.get("provider") == "opencode"
+        else "nomic-embed-text")
+    if "gemini" in str(before):
+        current_emb = "1"
+    elif "nomic" in str(before):
+        current_emb = "2"
     else:
-        data["embeddings"] = {"model": cloud_emb["model"], "dim": 1536,
+        current_emb = "3" if previous else ("1" if llm == "1" else "2")
+    choice = preguntar(t["emb"].format(via=cloud_emb["via"]), current_emb)
+    if choice == "1":
+        if llm != "1" and not any(
+                k.startswith("OPENCODE_API_KEY") for k in {**existing, **secrets_to_save}):
+            v = secreto(t["oc_key"].format(n=3))
+            if v:
+                secrets_to_save["OPENCODE_API_KEY_3"] = v
+        data["embeddings"] = dict(gemini_emb)
+    elif choice == "2":
+        data["embeddings"] = dict(nomic_emb)
+    else:
+        data["embeddings"] = {"model": cloud_emb["model"],
+                              "dim": cloud_emb.get("dim", 1536),
                               **({"base_url": cloud_emb["base_url"]} if cloud_emb.get("base_url") else {})}
         if cloud_emb.get("value"):
             secrets_to_save[cloud_emb["key"]] = cloud_emb["value"]
@@ -286,7 +329,7 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
             v = secreto(t["or_key"])
             if v:
                 secrets_to_save[cloud_emb["key"]] = v
-    after = data["embeddings"]["model"]
+    after = data["embeddings"].get("model") or ""
     if previous and after.split("/")[-1] != str(before).split("/")[-1]:
         slug = after.split("/")[-1]
         db = "~/.novus_rag_db" + ("" if slug == "text-embedding-3-small" else f"_{slug}")

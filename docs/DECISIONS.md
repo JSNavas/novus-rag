@@ -67,13 +67,20 @@ row and 10 s at once. Now it answers `max_parallel` + 1 at once (at least 4), an
 asks that a query built from another one's answer goes after it. A client that still hangs gets the
 old limit back with `[server] max_concurrent = 1`.
 
-### Why local embeddings (`nomic-embed-text`) by default?
+### Why OpenCode Gemini embeddings by default, and nomic as the free option?
 
-The cloud model (`text-embedding-3-small`) costs fractions of a cent per project and needs no local
-service. But we measured `nomic-embed-text` on Ollama against it on real queries: **the same
-retrieval quality** (5/6 identical top-1 results, 78% top-8 overlap), 32.6 texts/s and 325 MB of
-RAM. Free and private beat a fraction of a cent, so it is the default; the cloud model remains an
-option and the quality reference. The only cost of Ollama is having the service running.
+The default is OpenCode Go `gemini-embedding-2` (3072d) because that is what measured best on the
+same index, prompt and boosts: **12/12 business ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
+50/50 routes, R@30 100 %**. A clean from-scratch nomic build with the same v2 prompt scored
+**10/12, 9/10, 11/12, 9/10, 50/50**, lost R@30 on two sets and took longer (581 s vs 291 s for the
+core220 Gemini build). The embedded cost is ~$0.20 per million tokens, about $0.60 for DCSCare: not
+worth losing cases over.
+
+`nomic-embed-text` (768d, Ollama) remains the **free/offline** profile: $0 API cost, code never
+leaves the machine, but lower measured quality and an extra local service. `text-embedding-3-small`
+(1536d, OpenRouter/OpenAI) remains the cloud alternative. They are separate index identities; never
+mix dimensions. The MCP client (Claude, Cursor, Antigravity…) does not provide embeddings: the user
+must configure `[embeddings]` separately, either OpenCode, nomic or a cloud key.
 
 ### Why LanceDB and not Chroma/Pinecone/Qdrant?
 

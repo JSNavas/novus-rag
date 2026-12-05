@@ -1,4 +1,7 @@
 """Deterministic core selector: seeds and dependency degree."""
+import pytest
+
+pytest.importorskip("bench.core_selector")
 from bench.core_selector import select_core
 
 

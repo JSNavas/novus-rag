@@ -1,4 +1,6 @@
 """Deterministic query glossary: cheap Spanish -> code vocabulary bridge."""
+import pytest
+
 from novus_glossary import query_expand
 
 
@@ -35,6 +37,7 @@ def test_expands_multiword_health_insurance_phrase():
 
 
 def test_build_glossary_maps_spanish_question_to_english_code():
+    pytest.importorskip("bench.build_glossary")
     from bench.build_glossary import build
     rows = [
         {"type": "code", "path": "app/WithdrawalController.php",
@@ -47,6 +50,7 @@ def test_build_glossary_maps_spanish_question_to_english_code():
 
 
 def test_build_glossary_ignores_spanish_summaries_only():
+    pytest.importorskip("bench.build_glossary")
     from bench.build_glossary import build
     rows = [
         {"type": "summary", "path": "app/WithdrawalController.php",

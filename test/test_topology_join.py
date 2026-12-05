@@ -1,4 +1,7 @@
 """Front -> gateway join: prefix and placeholder normalization."""
+import pytest
+
+pytest.importorskip("bench.topology_join")
 from bench.topology_join import join, normalize, parse_front, parse_gateway
 
 

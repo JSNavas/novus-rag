@@ -22,7 +22,7 @@ def _cfg(monkeypatch, tmp_path, user_toml="", project_toml=None):
 def test_defaults_without_files(monkeypatch, tmp_path):
     c, _ = _cfg(monkeypatch, tmp_path)
     assert c.embed_model() == "nomic-embed-text"                      # the docs' free default
-    assert c.db_path() == os.path.expanduser("~/.novus_rag_db_nomic-embed-text")
+    assert c.db_path() == os.path.join(c.account_home(), ".novus_rag_db_nomic-embed-text")
     assert c.workspace() == "default" and c.mcp_transport() == "stdio" and c.output_language() == "en"
     assert c.autorizar(None, "cualquier-proyecto") is True
 

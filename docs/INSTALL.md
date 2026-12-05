@@ -576,6 +576,8 @@ for example `opencode-go/gemini-embedding-2` (3072d). Set
 `NOVUS_EMBED_DIM` and `NOVUS_EMBED_API_KEY`. The `/zen/go/v1/embeddings` path
 does not exist.
 
+Set `NOVUS_NO_BANNER=1` to hide the ASCII banner (used by non-interactive logs).
+
 `NOVUS_EMBED_PROVIDER` selects a preset: `opencode` (the default when an
 OpenCode key is configured; Gemini 3072d), `nomic-local` (free/offline Ollama)
 or `openrouter`. The preset owns base URL, model and dimension; use

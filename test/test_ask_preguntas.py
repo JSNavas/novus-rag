@@ -30,14 +30,21 @@ def _isolated(monkeypatch):
     monkeypatch.setattr(novus_cli, "_git_diff_inflight", lambda *a, **k: "")
 
 
-def test_ask_with_dead_chain_fails_instantly(monkeypatch, capsys):
+def test_ask_with_dead_chain_returns_evidence(monkeypatch, capsys):
     async def _dead():
         raise llm.LLMUnavailableError("quota used up")
 
+    async def _dead_complete(*a, **k):
+        raise llm.LLMUnavailableError("quota used up")
+
     monkeypatch.setattr(llm, "preflight", _dead)
+    monkeypatch.setattr(llm, "complete", _dead_complete)
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
     rc = novus_cli.cmd_ask(types.SimpleNamespace(task="de que trata", projects=""))
-    assert rc == 1
-    assert "No model available" in capsys.readouterr().err
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "LLM no está disponible" in out or "Evidencia" in out
 
 
 def _fake_table(rows):
@@ -159,5 +166,5 @@ def test_empty_answer_is_not_available_string(monkeypatch):
         return llm.Completion("", "stop", 0)
 
     monkeypatch.setattr(llm, "complete", _empty)
-    with pytest.raises(llm.LLMUnavailableError):
-        asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    out = asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    assert "respondió vacío" in out or "Evidencia" in out

@@ -126,7 +126,7 @@ def test_sync_prints_hint_before_indexing(tmp_path, monkeypatch, capsys):
     assert "Preflight" in out and "25 ficheros" in out
     # Language-independent: the hint must come before the indexing work, which
     # starts after the banner, so the hint is in the first part of the output.
-    assert out.index("Preflight") < 400, out[:500]
+    assert out.index("Preflight") < out.index("LanceDB"), out[:1200]
 
 
 def test_sync_hint_can_be_silenced(tmp_path, monkeypatch, capsys):

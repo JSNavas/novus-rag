@@ -244,8 +244,15 @@ def _proveedores_listos() -> str | None:
         llm_ok = any(k.startswith("OPENCODE_API_KEY") and v for k, v in {**cfg.secrets(), **os.environ}.items())
     elif not llm_ok:
         llm_ok = bool(os.environ.get("NOVUS_OPENROUTER_KEY") or os.environ.get("OPENROUTER_API_KEY"))
-    emb_ok = bool(os.environ.get("NOVUS_EMBED_BASE_URL") or os.environ.get("NOVUS_OPENROUTER_KEY")
-                  or os.environ.get("OPENROUTER_API_KEY"))
+    # Provider presets own the base URL/model/dim, so looking only at
+    # NOVUS_EMBED_BASE_URL reported "missing embeddings" for a valid
+    # provider = "opencode" config. Resolve the effective provider instead.
+    try:
+        _emb = novus_embeddings.resolve()
+        emb_ok = bool(_emb.base_url) and (
+            _emb.provider in ("nomic-local", "custom") or bool(_emb.api_key))
+    except (ImportError, AttributeError, ValueError, OSError):
+        emb_ok = False
     faltan = [n for n, ok in (("LLM", llm_ok), ("embeddings", emb_ok)) if not ok]
     if not faltan:
         return None
@@ -254,6 +261,9 @@ def _proveedores_listos() -> str | None:
 
 
 def cmd_sync(a) -> int:
+    from novus_banner import imprimir as _banner
+    _banner()
+    os.environ["NOVUS_NO_BANNER"] = "1"
     falta = _proveedores_listos()
     if falta:
         print(f"❌ {falta}")
@@ -316,6 +326,9 @@ def cmd_sync(a) -> int:
 
 
 def cmd_update(_a) -> int:
+    from novus_banner import imprimir as _banner
+    _banner()
+    os.environ["NOVUS_NO_BANNER"] = "1"
     falta = _proveedores_listos()
     if falta:
         print(f"❌ {falta}")
@@ -374,7 +387,10 @@ def _print_index_runtime() -> None:
         except PackageNotFoundError:
             installed = "no instalado"
         print(f"  {package:13} {installed}")
-    dimension = os.environ.get("NOVUS_EMBED_DIM", "768")
+    try:
+        dimension = novus_embeddings.resolve().dim
+    except (ImportError, AttributeError, ValueError, OSError):
+        dimension = int(os.environ.get("NOVUS_EMBED_DIM", "768"))
     print(f"  modelo/dim.   {cfg.embed_model()} ({dimension}d)")
 
 
@@ -414,10 +430,15 @@ def _print_status() -> None:
     print(f"  python        {cfg.python_exe()}")
     print(f"  config        {cfg.USER_CONFIG}{'' if os.path.exists(cfg.USER_CONFIG) else '  (no existe: valores por defecto)'}")
     print(f"  storage       {cfg.storage_uri()}")
-    emb_url = os.environ.get("NOVUS_EMBED_BASE_URL") or ""
+    try:
+        _emb = novus_embeddings.resolve()
+        emb_url, emb_dim = _emb.base_url, _emb.dim
+    except (ImportError, AttributeError, ValueError, OSError):
+        emb_url = os.environ.get("NOVUS_EMBED_BASE_URL") or ""
+        emb_dim = os.environ.get("NOVUS_EMBED_DIM", "?")
     local_emb = "localhost" in emb_url or "127.0.0.1" in emb_url
     print(f"  embeddings    {cfg.embed_model()}"
-          + ("" if local_emb else f" vía {emb_url} ({os.environ.get('NOVUS_EMBED_DIM', '?')}d)"))
+          + ("" if local_emb else f" vía {emb_url} ({emb_dim}d)"))
     print(f"  workspace     {cfg.workspace()}")
     print(f"  idioma        {cfg.output_language()}")
     print(f"  llm           {os.environ.get('NOVUS_LLM_PROVIDER') or 'openrouter'}: "
@@ -1124,11 +1145,23 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
               f"MEMORIA DEL PROYECTO (decisiones, tareas y conventions):\n{memoria or '(sin entradas)'}\n\n"
               f"CAMBIOS SIN COMMITEAR AHORA MISMO (estos SON los cambios en curso; si la pregunta es sobre ellos, describelos):\n{diff or '(sin cambios)'}\n\n"
               f"CONTEXTO DEL INDICE:\n\n" + "\n".join(contexto))
-    r = await llm.complete(prompt, system=sistema, max_tokens=1500, timeout=240,
-                           openrouter=novus_mcp.async_client,
-                           openrouter_model=novus_mcp.SUMMARIZER_MODEL)
+    try:
+        r = await llm.complete(prompt, system=sistema, max_tokens=4000, timeout=240,
+                               openrouter=novus_mcp.async_client,
+                               openrouter_model=novus_mcp.SUMMARIZER_MODEL)
+    except llm.LLMUnavailableError as exc:
+        paths = list(vistos)
+        lines = ["⚠️ El LLM no está disponible ahora (cuota, timeout o respuesta vacía).",
+                 "", "Esto es lo que el índice encontró:", ""]
+        lines += [f"- `{path}`" for path in paths[:12]]
+        if not paths:
+            lines.append("(sin coincidencias en el índice)")
+        lines += ["", f"Detalle: {exc}"]
+        return "\n".join(lines)
     if not (r.text or "").strip():
-        raise llm.LLMUnavailableError("the model answered empty")
+        paths = list(vistos)
+        return ("⚠️ El modelo respondió vacío.\n\nEvidencia del índice:\n"
+                + "\n".join(f"- `{path}`" for path in paths[:12]))
     return r.text
 
 
@@ -1146,8 +1179,10 @@ def cmd_ask(a) -> int:
     import llm
     try:
         asyncio.run(llm.preflight())
-    except llm.LLMUnavailableError as exc:
-        return _warn_no_model(exc)
+    except llm.LLMUnavailableError:
+        # The retrieval and the index still work: _answer_question returns the
+        # evidence instead of failing just because the answer model is down.
+        pass
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             salida = asyncio.run(_answer_question(a.task, proyectos))

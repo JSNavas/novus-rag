@@ -220,6 +220,12 @@ def _template(root: str, stack: str, label: str) -> tuple[list[str], str]:
         inc += ["app/**/*", "routes/**/*", "config/**/*", "database/migrations/**/*"]
         if E("bootstrap"): inc.append("bootstrap/**/*")
         return inc, "🐘 Estructura: Laravel/PHP Detectado"
+    if not stack and any(E(f) for f in
+                         ("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg")):
+        inc += ["**/*.py", "pyproject.toml", "requirements.txt", "setup.py", "setup.cfg"]
+        for d_ in ("docs", "extractors", "scripts"):
+            if E(d_): inc.append(f"{d_}/**/*")
+        return inc, "🐍 Estructura: Python Detectado"
     if stack == "nestjs":
         inc.append("src/**/*")
         if E("scripts"): inc.append("scripts/**/*")
@@ -409,11 +415,13 @@ def empaquetar(raiz: str = ".", log=None) -> int:
         ["--style", "xml", "--output", "repomix-output.xml", "--ignore", ",".join(ignore_list())] + \
         (["--token-budget", budget] if budget else [])
     log(("📦 Empaquetando lógica vital (Inclusión Forzada): " + ",".join(inc)) if inc else
-        "⚠️ Firma desconocida o proyecto vacío. Aplicando Fallback total...")
+        "⚠️ Sin plantilla de stack conocida; empaquetando todo el repo con exclusiones...")
     p = subprocess.run(cmd, cwd=raiz, capture_output=True, text=True, check=False)
     output = _collapse_binaries(p.stdout + p.stderr)
-    log(output.rstrip())
     if p.returncode != 0:
+        # Repomix's success output is a banner, a config probe and a token
+        # report: noise for the CLI user. Detail only when it actually fails.
+        log(output.rstrip())
         log(f"❌ repomix fallo (rc={p.returncode}). No se indexa un pack a medias.")
         return p.returncode
     if os.path.exists(os.path.join(raiz, "repomix-output.xml")):

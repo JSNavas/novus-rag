@@ -18,6 +18,7 @@ It degrades on its own: if the terminal is narrower than the drawing, or does
 not accept UTF-8, it prints a line of text instead of breaking the output with
 half a banner. It is cosmetic — it must never bring down an index run.
 """
+import os
 import shutil
 
 # The letters of NOVUS RAG, 6 rows each.
@@ -58,6 +59,8 @@ def banner() -> str:
 
 def imprimir() -> None:
     """Prints the banner. An encoding failure must not break an index run."""
+    if os.environ.get("NOVUS_NO_BANNER") == "1":
+        return
     try:
         print(banner())
     except (UnicodeEncodeError, OSError):

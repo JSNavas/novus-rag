@@ -82,6 +82,24 @@ def test_provider_explicit_overrides(monkeypatch):
     assert cfg.dim == 1536
 
 
+def test_preflight_accepts_opencode_preset(monkeypatch):
+    import novus_cli
+    monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
+    monkeypatch.setenv("OPENCODE_API_KEY_3", "test-key")
+    monkeypatch.setenv("NOVUS_EMBED_PROVIDER", "opencode")
+    monkeypatch.setenv("NOVUS_EMBED_API_KEY", "test-key")
+    assert novus_cli._proveedores_listos() is None
+
+
+def test_preflight_accepts_nomic_preset(monkeypatch):
+    import novus_cli
+    monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
+    monkeypatch.setenv("OPENCODE_API_KEY_3", "test-key")
+    monkeypatch.setenv("NOVUS_EMBED_PROVIDER", "nomic-local")
+    monkeypatch.delenv("NOVUS_EMBED_API_KEY", raising=False)
+    assert novus_cli._proveedores_listos() is None
+
+
 def test_dimension_guard_rejects_mixed_vectors():
     from types import SimpleNamespace
 

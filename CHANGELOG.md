@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [11.9.225] — 2026-12-05
+
+- LLM fallback: an empty answer retries with a larger token budget and then moves to the next
+  model/account; `ask` returns the indexed evidence when every model fails instead of a hard error.
+- One-line ASCII progress bar for the file phase, banner first, Repomix success output suppressed,
+  and a Python pack template (no more "unknown stack/empty project" for Python repos).
+- FastMCP/pydantic-settings false-positive warning filtered; `status` reports the provider dimension.
 ## [11.9.224] — 2026-12-05
 
 - RAG layered indexing: Tier 0 (structure/AST/code/FTS/embeddings) is queryable in ~1.5 min;

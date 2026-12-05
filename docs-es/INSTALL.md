@@ -568,6 +568,8 @@ Los embeddings de OpenCode Go usan `/zen/v1/embeddings` con el prefijo
 `NOVUS_EMBED_DIM` y `NOVUS_EMBED_API_KEY`. La ruta `/zen/go/v1/embeddings` no
 existe.
 
+Define `NOVUS_NO_BANNER=1` para ocultar el banner ASCII (útil en logs no interactivos).
+
 `NOVUS_EMBED_PROVIDER` selecciona un preset: `opencode` (por defecto cuando hay
 una key de OpenCode; Gemini 3072d), `nomic-local` (Ollama gratis/offline) u
 `openrouter`. El preset define la URL base, el modelo y la dimensión; usa

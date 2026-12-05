@@ -11,8 +11,19 @@ import tempfile
 import time
 import traceback
 import unicodedata
+import warnings
 from datetime import datetime
 from typing import TypedDict
+
+# FastMCP/pydantic-settings warns about its own unresolved `lifespan` forward
+# reference on some versions. It is a false positive from the dependency, not a
+# NOVUS error, and it was printed on every CLI command. Silence only that
+# category; everything else keeps flowing.
+try:
+    from pydantic_settings.sources.utils import IncompleteFieldDefinitionWarning
+    warnings.filterwarnings("ignore", category=IncompleteFieldDefinitionWarning)
+except ImportError:
+    pass
 
 import lancedb
 from mcp.server.fastmcp import FastMCP

@@ -64,7 +64,8 @@ for i in range(500):
     c.set(f"t{i}", V)
 c.flush()
 _bytes = os.path.getsize(c.path) / 500
-ok(_bytes < 12000, "less than 12 KB per vector (in JSON it was ~30 KB)",
+ok(_bytes < IP.EMBED_DIM * 4 + 1024,
+   f"less than {IP.EMBED_DIM * 4 // 1024 + 1} KB per vector (4 bytes/float + overhead)",
    f"{_bytes / 1024:.1f} KB per entry")
 ok(len(c) == 500, "and all of them are counted without loading them")
 

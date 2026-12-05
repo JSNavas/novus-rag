@@ -600,10 +600,32 @@ async def complete(
                     break
                 deadline = left if i == len(alive) - 1 else min(attempt_max, left)
                 try:
-                    call = (_complete_opencode(model, prompt, system, max_tokens or 4096, deadline)
-                            if _es_opencode(model) else
-                            _complete_endpoint(base_url, prompt, system, max_tokens, deadline, model))
-                    return await asyncio.wait_for(call, timeout=deadline)
+                    def _call(budget: int, tmo: float, _model=model):
+                        return (_complete_opencode(_model, prompt, system, budget, tmo)
+                                if _es_opencode(_model) else
+                                _complete_endpoint(base_url, prompt, system, budget, tmo, _model))
+
+                    budget = max_tokens or 4096
+                    result = await asyncio.wait_for(_call(budget, deadline), timeout=deadline)
+                    # A thinking model can return finish=length with an empty body:
+                    # the reasoning ate the budget. Retry the SAME model with more
+                    # room; if it is still empty, fall through to the next model.
+                    if budget > 1 and not (result.text or "").strip():
+                        for bigger in (max(4096, budget * 4), 12000):
+                            bigger = min(int(bigger), 16000)
+                            if bigger <= budget:
+                                continue
+                            left2 = end - time.monotonic()
+                            if left2 <= 1:
+                                break
+                            tmo = min(deadline, left2)
+                            result = await asyncio.wait_for(_call(bigger, tmo), timeout=tmo)
+                            if (result.text or "").strip():
+                                break
+                    if not (result.text or "").strip():
+                        raise LLMUnavailableError(
+                            f"empty answer (finish={getattr(result, 'finish_reason', '')})")
+                    return result
                 except (LLMUnavailableError, TimeoutError) as e:
                     last_error = e
                     _txt = str(e) or "no answer in time"
@@ -652,7 +674,10 @@ async def complete(
         if opencode_directo():
             raise LLMUnavailableError(_resumen_cuentas(errors))
         raise LLMUnavailableError(f"no model in the chain answered: {last_error}")
-    return await _complete_openrouter(
+    result = await _complete_openrouter(
         openrouter, prompt, system, max_tokens,
         openrouter_model, openrouter_temperature, openrouter_extra,
     )
+    if not (result.text or "").strip():
+        raise LLMUnavailableError("the model answered empty")
+    return result

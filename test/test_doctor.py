@@ -37,6 +37,11 @@ def test_doctor_fails_invalid_venv_python(monkeypatch, tmp_path, capsys):
 
 def test_doctor_ok(monkeypatch, tmp_path, capsys):
     home = _prepare(monkeypatch, tmp_path)
+    monkeypatch.setenv("NOVUS_EMBED_PROVIDER", "nomic-local")
+    for _v in ("NOVUS_EMBED_API_KEY", "NOVUS_EMBED_BASE_URL", "NOVUS_EMBED_MODEL",
+               "NOVUS_EMBED_DIM", "OPENCODE_API_KEY_3", "OPENCODE_API_KEY_2",
+               "OPENCODE_API_KEY_1", "OPENCODE_API_KEY"):
+        monkeypatch.delenv(_v, raising=False)
     (home / "config.toml").write_text("")
     env_file = home / ".env"
     env_file.write_text("X=1\n")

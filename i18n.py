@@ -419,7 +419,7 @@ CLI_ES_EN = [
     ("Falta configurar: ", "Not configured yet: "), (" y embeddings", " and embeddings"),
     ("Ejecuta `novus-rag init` para elegir proveedor y save la clave (en ", "Run `novus-rag init` to pick a provider and save the key (in "),
     ("Estructura: ", "Structure: "), ("sin package.json identificable", "no identifiable package.json"), (" Detectado", " detected"), ("Empaquetando lógica vital (Inclusión Forzada): ", "Packing (forced includes): "),
-    ("Firma desconocida o proyecto vacío. Aplicando Fallback total...", "Unknown stack or empty project. Packing the whole repo..."),
+    ("Sin plantilla de stack conocida; empaquetando todo el repo con exclusiones...", "No known stack template; packing the whole repo with exclusions..."),
     ("(sin plantilla de stack: fallback total)", "(no stack template: whole repo)"), ("(todo el repo menos las exclusiones)", "(whole repo minus exclusions)"),
     ("patrones", "patterns"),
 ]

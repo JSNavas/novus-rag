@@ -5167,37 +5167,83 @@ def _llm_caido_ahora() -> bool:
 
 
 # --- FILE PROCESSING ---
-class _Progress:
-    """Percentage and ETA of the file phase, which is 80% of indexing.
+_PROGRESS_STREAM = sys.__stdout__
 
-    Without this, a monorepo sync is 90 minutes of filenames scrolling by
-    with nobody knowing whether it is at 10% or 90%, or whether it is worth
-    waiting or cutting. The caller knows the total (`len(file_tasks)`), so
-    we only have to count. asyncio is single-threaded: no lock needed.
+
+class _Progress:
+    """One-line ASCII bar for the file phase, plus the verbose log.
+
+    The terminal shows only the current file and the overall count; every
+    detailed line goes to the per-run log. `mark()` is kept for callers that
+    still build a prefix, but the per-file Done/Processing messages use the
+    bar and never scroll.
     """
     total = 0
     facts = 0
     started_at = 0.0
+    current = ""
+
+    @classmethod
+    def _eta(cls) -> str:
+        if cls.facts < 8 or cls.facts >= cls.total:
+            return ""
+        elapsed = time.time() - cls.started_at
+        if elapsed <= 5:
+            return ""
+        rest = elapsed / cls.facts * (cls.total - cls.facts)
+        return f" · ETA {int(rest // 60)}m" if rest >= 60 else f" · ETA {int(rest)}s"
+
+    @classmethod
+    def _render(cls, path: str = ""):
+        if not cls.total:
+            return
+        cls.current = path or cls.current
+        pct = 100 * cls.facts // cls.total
+        width = 24
+        filled = min(width, width * cls.facts // cls.total)
+        bar = "█" * filled + "░" * (width - filled)
+        name = cls.current if len(cls.current) <= 64 else "…" + cls.current[-63:]
+        line = f"  [{bar}] {pct:3d}% {cls.facts}/{cls.total} · {name}{cls._eta()}"
+        if getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
+            print("\r" + line + "\033[K", end="", file=_PROGRESS_STREAM, flush=True)
+        else:
+            print(line, file=_PROGRESS_STREAM, flush=True)
 
     @classmethod
     def start(cls, total: int):
         cls.total, cls.facts, cls.started_at = total, 0, time.time()
+        cls.current = "preparando…"
+        cls._render()
+
+    @classmethod
+    def processing(cls, path: str):
+        if cls.total:
+            cls._render(path)
+        else:
+            print(f"    🧠 Processing: {path}")
+
+    @classmethod
+    def done(cls, path: str, chunks: int = 0):
+        if not cls.total:
+            print(f"    ✅ Done: {path} ({chunks} chunks)")
+            return
+        cls.facts += 1
+        cls._render(path)
+        if cls.facts >= cls.total:
+            if getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
+                print(file=_PROGRESS_STREAM, flush=True)
+            print(f"  ✅ 100% — {cls.total}/{cls.total} archivos", file=_PROGRESS_STREAM,
+                  flush=True)
+            cls.total = 0
 
     @classmethod
     def mark(cls) -> str:
-        """Returns the prefix '[1234/7980 15% · faltan 12m]'. Empty if no
-        total is set (modes that do not go through `start`)."""
+        """Legacy prefix for callers that still concatenate it."""
         if not cls.total:
             return ""
         cls.facts += 1
         pct = 100 * cls.facts // cls.total
-        elapsed = time.time() - cls.started_at
-        if cls.facts >= 8 and elapsed > 5 and cls.facts < cls.total:
-            rest = elapsed / cls.facts * (cls.total - cls.facts)
-            eta = f" · faltan {int(rest // 60)}m" if rest >= 60 else f" · faltan {int(rest)}s"
-        else:
-            eta = ""
-        return f"[{cls.facts}/{cls.total} {pct}%{eta}] "
+        return f"[{cls.facts}/{cls.total} {pct}%] "
 
 
 def _frontend_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
@@ -5395,10 +5441,10 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                 table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{path}'")
                 table.add([record])
             hashes[path] = file_hash
-            print(f"    ✅ {_Progress.mark()}Done: {path} (test: 1 chunk)")
+            _Progress.done(path, 1)
             return
 
-        print(f"    🧠 Processing: {path}")
+        _Progress.processing(path)
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         data_batch = []
         try:
@@ -5552,7 +5598,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                     table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{path}'")
                     table.add(data_batch)
                 hashes[path] = stored_hash
-            print(f"    ✅ {_Progress.mark()}Done: {path} ({len(data_batch)} chunks)")
+            _Progress.done(path, len(data_batch))
         except LLMCaidoError:
             # This is not an error of THIS file: the whole run has to stop.
             # Swallowing it here (like any other per-file error) left the

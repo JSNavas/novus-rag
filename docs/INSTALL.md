@@ -564,9 +564,8 @@ cached, with no LLM call. The code is assumed to be English, so the generated
 glossary maps Spanish question words to the English identifiers the project
 actually uses (for example `retiros -> withdrawal`), even when the Spanish word
 never appears in the code. Expansion is skipped for route queries with an HTTP
-verb or `/`, where it only adds noise. `scripts/build_glossary.py <db>
---project <name>` rebuilds it from code identifiers and paths. Each summary also
-carries a `KEYWORDS:` line with
+verb or `/`, where it only adds noise. The glossary is rebuilt from code identifiers and paths. Each summary also carries a
+`KEYWORDS:` line with
 bilingual business terms, routes, validations, models and events.
 
 OpenCode Go embeddings use `/zen/v1/embeddings` with the `opencode-go/` prefix,
@@ -589,23 +588,12 @@ starts with an embedding provider it cannot use.
 The OpenCode profile is the default quality profile: Gemini 3072d, the
 high-connection core (`NOVUS_CORE_TOP=250`) and 16 intent workers. For the
 faster profile use `NOVUS_CORE_TOP=220 NOVUS_INTENT_WORKERS=24`; set
-`NOVUS_CORE_TOP=0` to summarize every pending file. ### Demo as a new user
+`NOVUS_CORE_TOP=0` to summarize every pending file.
 
-`scripts/demo_new_user.sh` is the PyPI demo: it installs the published wheel in
-its own venv and writes its own `NOVUS_HOME`, index and Engram directory, so it
-never touches your real install or memory. The default is a full install with
-Engram; `--no-engram` is the minimal demo.
+### Demo as a new user
 
-```bash
-scripts/demo_new_user.sh /path/to/project --version 11.9.225
-scripts/demo_new_user.sh /path/to/project --no-engram
-```
-
-It installs Engram with Homebrew or Go when missing, indexes with `sync --wait`,
-builds the Spanish-to-English glossary with `scripts/build_glossary.py`, saves a
-demo memory entry and prints the isolated MCP registration. For a real
-new user, run the demo venv's `novus-rag init` instead of `--env-file` and enter
-their own keys.
+You can try NOVUS RAG exactly like a new user, without touching your real install: its own venv,
+`NOVUS_HOME`, index and Engram directory.
 
 ```bash
 root=$(mktemp -d)
@@ -614,13 +602,19 @@ uv pip install --python "$root/venv/bin/python" novus-rag==11.9.225
 export NOVUS_HOME="$root/home" NOVUS_RAG_DB="$root/db" \
        NOVUS_ENGRAM_DB="$root/engram/engram.db" ENGRAM_DATA_DIR="$root/engram"
 mkdir -p "$NOVUS_HOME" "$ENGRAM_DATA_DIR"
-cd /path/to/project && "$root/venv/bin/novus-rag" sync --wait
+cd /path/to/project
+"$root/venv/bin/novus-rag" init          # language, providers and keys for this demo only
+"$root/venv/bin/novus-rag" sync --wait
+"$root/venv/bin/novus-rag" ask "where is the billing logic?"
 ```
 
-Without Engram the RAG works as before; install it later with
-`brew install gentleman-programming/tap/engram` or
-`go install github.com/Gentleman-Programming/engram/cmd/engram@latest` and enable
-the memory in `novus-rag init`.
+`init` writes its configuration inside `$NOVUS_HOME`, so your real `~/.novus-rag` is neither read
+nor changed. With the two Engram variables set, the memory lives in the demo directory too; unset
+them or skip Engram in `init` to run without memory.
+
+Engram is optional. Install it with `brew install gentleman-programming/tap/engram` or
+`go install github.com/Gentleman-Programming/engram/cmd/engram@latest` and enable the memory in
+`novus-rag init`; without it the RAG works the same. See [ENGRAM.md](ENGRAM.md).
 
 Changing the embedding model is a new index identity: `nomic-embed-text`
 (768d), `opencode-go/gemini-embedding-2` (3072d) and

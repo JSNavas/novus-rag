@@ -26,7 +26,7 @@ git fetch "$PUB_URL" main -q
 BASE_PUB="$(git rev-parse FETCH_HEAD)"
 
 # Que falta o difiere EN EL PUBLICO respecto del privado (solo ficheros compartidos).
-PENDIENTE=$(git diff --name-only FETCH_HEAD main | grep -Ev "$INTERNOS" || true)
+PENDIENTE=$(git diff --name-only --no-renames FETCH_HEAD main | grep -Ev "$INTERNOS" || true)
 if [ -z "$PENDIENTE" ]; then
   echo "✅ Ya sincronizado: ningún fichero compartido difiere."
   exit 0
@@ -67,7 +67,7 @@ SHA8="$(git rev-parse --short=8 main)"
 git commit -q --no-verify -m "chore(sync): content parity with the private train @ $SHA8"
 
 # Verificación de vuelta: público ↔ privado, solo divergencia permitida.
-MALAS=$(git diff --name-only main "$TMP" | grep -Ev "$INTERNOS" || true)
+MALAS=$(git diff --name-only --no-renames main "$TMP" | grep -Ev "$INTERNOS" || true)
 if [ -n "$MALAS" ]; then
   echo "⛔ ABORTADO (nada empujado). El diff toca ficheros NO internos:"
   echo "$MALAS"

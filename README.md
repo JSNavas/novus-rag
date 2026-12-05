@@ -79,6 +79,27 @@ minute (READY); embeddings, summaries, graph and conventions continue in the bac
 and an interrupted run resumes where it stopped. `novus-rag status` shows the milestone, the
 semantic coverage per project and whether the background is still running.
 
+## Try it without touching your setup
+
+You can index a project exactly like a new user, in an isolated venv, home and database. Nothing is
+written to `~/.novus-rag` or to your existing index:
+
+```bash
+root=$(mktemp -d)
+uv venv "$root/venv"
+uv pip install --python "$root/venv/bin/python" novus-rag
+export NOVUS_HOME="$root/home" NOVUS_RAG_DB="$root/db"
+mkdir -p "$NOVUS_HOME"
+cd /path/to/your-project
+"$root/venv/bin/novus-rag" init        # language, providers and keys for this demo only
+"$root/venv/bin/novus-rag" sync --wait
+"$root/venv/bin/novus-rag" ask "where is the billing logic?"
+```
+
+Engram is optional: install it with `brew install gentleman-programming/tap/engram` (or Go) and the
+wizard enables the memory; without it the RAG works the same. Full walkthrough:
+[docs/INSTALL.md](docs/INSTALL.md#demo-as-a-new-user).
+
 ## Updating
 
 Update the tool from PyPI; your MCP client only needs a restart:

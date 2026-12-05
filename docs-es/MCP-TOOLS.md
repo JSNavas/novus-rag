@@ -1,0 +1,334 @@
+[← Volver al README](../README.es.md)
+
+# 🧠 Tools del MCP
+
+Las trece herramientas del servidor (`analyze_implementation_task`, `analyze_feature`,
+`review_change`, `verify_task`, `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`,
+`forget`, `project_memory`, `register_plan`, `update_subtask`, `plan_status`; las tres últimas en
+[ORCHESTRATION.md](ORCHESTRATION.md)),
+sus modos de respuesta, el catálogo de intents y los tests que las protegen.
+
+## `analyze_implementation_task(task, projects=None, role=None)` — de la tarea real al plan de cambio
+
+Recibe el texto del ticket tal cual. Devuelve, en este orden:
+
+| Sección | Qué trae |
+|---|---|
+| 🧠 Memoria del proyecto | lo que Engram recuerda de la tarea (aplazada, hecha, cancelada, pendiente; decisiones) y de sus ficheros; un ⛔ hace que la guía diga "confirmar con el usuario antes de empezar" |
+| 🧭 Dónde vive cada concepto | término de la tarea → identificadores reales con `ruta:línea`, rutas HTTP y tablas con su modelo (tienda → `store`; la jerga del proyecto, como "power up" → `consumable`, se aprende de su índice) |
+| 🎯 Proyectos a tocar | principal / afectado / débil / sin evidencia, con su identidad declarada y su rol por evidencia |
+| 🗄️ Esquema actual | columnas reales de las tablas de la tarea; avisa si una tabla vive en varios proyectos; dice cómo cambia el esquema el proyecto (carpeta de migraciones, la última, cuál crea cada tabla y el nombre de la siguiente) |
+| ⚙️ ¿Código, configuración o infra? | por pieza (postgres, redis, cognito, s3, cookie, logs, cloudfront…) y por proyecto |
+| 🧭 Entradas, TTL y búsquedas exactas | puntos de entrada alternativos con sus límites, evidencia literal de expiración/TTL (`expireat`, `endDate`, `ttl`…) y la query exacta para cada cuerpo, convención de tests (Jest/e2e) o convención del proyecto que falte |
+| 🧷 Atribución de la evidencia | cada operación pertenece al proyecto que la implementa; la configuración, al adaptador que la consume, no al servicio que nombra |
+| 🔁 Mapa de propagación | llamadores (anclados a la clase si el nombre es ambiguo), ruta expuesta, quién la llama desde el front del mismo proyecto y de otros (o vía gateway), tablas y quién más las escribe y las **lee**, eventos (emisor, listeners, orden y registro), observers, componentes usados, llamadas salientes, dependencias del constructor, tests |
+| 📌 Tarea frente a código | porcentajes y plazos de la tarea frente a las líneas actuales |
+| 📄 Cuerpos literales | los métodos a modificar, del índice |
+| ✍️ Cómo nombrar lo que crees | el patrón de nombres propio del proyecto (métodos, tablas, columnas, ficheros, rutas) y las convenciones del usuario, que mandan |
+| 🕰️ Por qué el código es así | commits de los ficheros de la tarea que explican algo (un cuerpo o un porqué; una PR mergeada con squash trae su descripción), leídos de git al consultar |
+| 📏 Reglas por mayoría | tipado, logging, capas, errores, DTOs, idioma — medidos sobre todo el proyecto y propios del framework (NestJS, Symfony, Laravel) |
+| 🗺️ Plan de 9 puntos | símbolo principal, ficheros, convenciones, impacto, tests, pasos en orden |
+
+```python
+analyze_implementation_task(
+    "Aplicar un 25% de descuento a los pedidos de clientes frecuentes durante 24 h",
+    projects=["orders-api", "orders-cache-api", "admin-cms-api"], role="planner")
+```
+
+**Planificador: implementación existente.** Con `role="planner"` (o una pregunta/petición de plan) y
+una petición de implementación, la tool comprueba antes si un método de dominio ya la implementa. Si
+su nombre cubre al menos dos términos de la tarea y su cuerpo tres más una transacción/llamada/SQL,
+**no** construye la guía: devuelve el símbolo, la evidencia literal y la pregunta *«¿es esto lo que
+querías o algo adicional?»*. Enséñasela al usuario; si es adicional, vuelve a llamar con la parte que
+falta como tarea nueva. Con `role="executor"` la guía se construye siempre, porque el ticket ya está
+aprobado. El rol explícito manda sobre un ticket en el texto.
+
+**Planificador: plan ya existente.** Antes de construir la guía de 9 puntos, la tool busca un plan
+indexado bajo `docs/` cuyo nombre de fichero termine en `plan`, `roadmap` o `propuesta` y cuya ruta
+comparta términos relevantes con la tarea. Si hay uno, responde en segundos (una consulta local,
+sin LLM) con la ruta, un resumen y las decisiones abiertas que el plan declara, y pregunta si
+trabajar sobre ese plan o generar uno nuevo. Ni guía ni código. Se desactiva con
+`NOVUS_PLAN_PREFLIGHT=0`.
+
+**Guía en caché.** El mismo texto de tarea sobre los mismos proyectos y el mismo índice devuelve la
+misma guía al instante (`⚡ Guía desde caché … 0 llamadas al LLM`), para cualquier agente: la caché
+está en disco y la comparten todos los servidores del RAG. Cualquier reindexado cambia la clave, y la
+memoria del proyecto se recalcula siempre. Un planificador pone su llamada exacta en el encargo de
+cada subagente, así que todos parten de lo que vio el planificador (medido: 43,9 s la primera vez,
+3,5 s la segunda). Cada guía, venga o no de caché, comprueba además que el índice sigue describiendo
+la rama: entre un merge y el final del `novus-rag update` en segundo plano, avisa arriba de que el
+índice va por detrás y de qué commits difieren, para que el agente relea los ficheros que va a tocar.
+Las guías de más de una semana se borran.
+
+**Las guías largas no se cortan en silencio.** Cuando el informe supera el presupuesto del cliente, la
+respuesta se compacta y el informe completo se escribe en un fichero temporal cuya ruta va en la
+cabecera (`⚠️ Respuesta compacta · Archivo completo: …`), para que el agente pueda continuar sin perder
+el resto.
+
+Evalúala con tus propias tareas reales: `test/eval_local_cases.py` (lee
+`~/.novus-rag/casos_reales.json`, fuera del repo) o `novus-rag eval`.
+
+### Modo comparación
+
+Si la tarea nombra dos proyectos indexados y pide comparar ("cómo se hacía antes en
+`legacy-payments` frente a cómo se procesa ahora en `payments-service`"), la respuesta es una
+comparación por proyecto: candidatos, endpoints, tablas y cuerpos literales de cada lado, y los
+conceptos **sin rastro** en uno de ellos. No incluye plan de implementación.
+
+## `analyze_feature(feature_name, projects=None)` — macro en paralelo
+
+La tool por defecto para una tarea de feature completa. Lanza 7 subconsultas en paralelo y devuelve
+un informe con las secciones que un agente suele necesitar antes de implementar.
+
+| Parámetro | Valores válidos | Descripción |
+|---|---|---|
+| `feature_name` | string | Nombre del dominio, clase principal o flujo. P. ej. `"inventario"`, `"InventoryService"`, `"credit purchase flow"`, `"password reset"`. |
+| `projects` | `None` · `["proj"]` | Omitido → directorio actual. Un nombre → ese proyecto. |
+
+**Devuelve 7 secciones en orden:**
+
+| Sección | Origen interno | Qué trae |
+|---|---|---|
+| 🧠 `BUSINESS RULES` | subconsulta `intent=business` | Texto exacto de los documentos de reglas de negocio del proyecto (`docs/`) sobre el tema |
+| 📐 `CONVENTIONS` | subconsulta `intent=conventions` | Patrones del proyecto (naming, capas, inyección, errores) |
+| 🕸️ `ARCHITECTURE` | subconsulta `intent=architecture` | Comunidades del grafo, matriz técnica, flujo de punta a punta |
+| 🔗 `DEPENDENCIES` | subconsulta `intent=deps` | Qué inyecta cada servicio relacionado en su constructor |
+| 📦 `SNIPPETS` | subconsulta `intent=snippets` | El método central: firma real del índice + `[CUERPO LITERAL → path:line]`. El código va aparte en 📎 `CUERPOS LITERALES`, byte a byte desde el índice — el summarizer nunca redacta cuerpos |
+| 🗄️ `TABLAS DB Y ESQUEMA` | subconsulta `intent=tables` | Tablas con columnas, tipos, PK (compuesta incluida), FKs y qué método escribe cada una |
+| 🔍 `ARCHIVOS Y RUTAS` | subconsulta `intent=urls` | Dónde vive cada pieza y los endpoints HTTP implicados |
+
+Las secciones que devuelven `NO_DATA` se omiten. Cada subconsulta mantiene su intent estricto y sus
+reglas contra alucinaciones; las secciones nunca se mezclan en un único prompt.
+
+**El silencio es para la sección vacía, no para la que contesta otra cosa.** La cabecera lleva la
+**rama y la fecha del índice** consultado, y declara arriba —una vez— si una palabra clave de la propia
+feature tiene **cero coincidencias** en él:
+
+```
+🎯 [ANALYZE_FEATURE | project=notes-app | rama=main | indexed=2026-11-02 | feature='note templates' | sections=6/7 | dt=32.0s]
+⚠️ Sin coincidencias para 'templates' en el índice (notes-app::main, 577 chunks): ni fichero, ni símbolo, ni tabla.
+   Lo que sigue es el contexto más cercano, NO la feature pedida. Antes de planificar sobre esto,
+   comprueba que el código exista en la rama indexada (git branch / list_indexed_projects) y
+   reindexa si vive en otra.
+```
+
+**Si no hay NADA, el RAG no deja al agente en el aire.** Cuando las subconsultas vuelven vacías, la
+respuesta incluye los vecinos más cercanos del índice por similitud vectorial:
+
+```
+🧭 LO MÁS CERCANO QUE SÍ ESTÁ INDEXADO (por similitud, no es una respuesta):
+  archivos:    src/client/components/TagPicker.tsx, src/server/tags.repo.ts, …
+  símbolos:    setTagsForNote, deleteTag, updateTag, …
+  comunidades: 3, 6
+
+  Reformula con uno de esos nombres en vez de abrir ficheros. Ej.:
+    search_novus_knowledge("architecture of setTagsForNote", projects=["notes-app"])
+```
+
+Por qué: el contrato prohíbe al agente caer al filesystem, así que un vacío sin pista lo deja sin
+movimiento legal, y en la práctica abre `cat`. Con los vecinos, el movimiento barato vuelve a ser otra
+consulta. Cuesta un embedding, no una llamada al LLM.
+
+**`analyze_feature` o `search_novus_knowledge`:**
+
+| Caso | Tool correcta | Por qué |
+|---|---|---|
+| "Implementa una regla nueva en el flujo de X" | `analyze_feature("X")` | Toca ≥2 secciones; 1 llamada en vez de 5 |
+| "Muéstrame el snippet del método Y" | `search_novus_knowledge("snippet of Y")` | Una sola sección |
+| "Qué tablas escribe Z" | `search_novus_knowledge("tables of Z")` | Una sola sección |
+| "Audita el módulo de pagos" | `analyze_feature("payments")` | Necesita business + arquitectura + deps |
+| "Refactoriza OrderService" | `analyze_feature("OrderService")` | Necesita convenciones + arquitectura + snippet |
+
+Medido en el mismo proyecto grande (mismo prompt, 4 corridas): la cadena en serie de 5 búsquedas tardaba
+110 s; `analyze_feature` tarda 70 s (**-36%**) con **1** llamada al MCP en vez de 5, al mismo coste
+de LLM. La salida de ejemplo de arriba es de un proyecto más pequeño (`dt=32.0s`), así que no son la
+misma ejecución.
+
+## `review_change(paths, project=None, ticket=None)` — la única revisión tras editar
+
+Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llamada, cuatro partes:
+
+1. **Compilador / linter** del proyecto sobre cada fichero (`tsc`, `eslint`, `phpstan`, `ruff`, o `mypy` si falta `ruff`):
+   `[VERIFY_OK]`, `[VERIFY_FAILED]` con los errores tal cual, o `[VERIFY_SKIP] reason=…` (un
+   verificador ausente es un falso verde: instálalo).
+2. **El patrón de nombres del propio proyecto**, medido sobre su índice (uno por lenguaje):
+   - métodos: idioma del verbo, verbo al principio o al final (`editarUsuario` vs
+     `usuarioEditar`), el verbo que usa para cada acción (`eliminar` vs `borrar`), estilo;
+   - tablas y columnas: estilo, plural/singular, idioma, prefijo, claves foráneas (`user_id` /
+     `userId` / `id_usuario`), fechas (`created_at` / `fecha_creacion`), booleanas (`is_active` /
+     `activo`);
+   - nombres de fichero (kebab/camel/Pascal), el sufijo de cada carpeta (`dto/` → `*.dto.ts`) y
+     los segmentos de las rutas (`/user-balances`).
+   Cada nombre nuevo que lo rompe trae el nombre a usar. Los nombres que ya están en el índice no
+   se vuelven a juzgar, y solo se juzgan las líneas que tocó el cambio (sin commitear frente a
+   `HEAD`, o el último commit si ya está commiteado), igual que el pre-commit.
+3. **Reglas por mayoría e impacto:** `any` donde el proyecto tipa fuerte, `console.*` donde manda
+   el logger, consultas fuera del repository, acceso a datos en el controller, DTOs sin validación,
+   **llamadores** del código cambiado que no se editaron y **tests** sin actualizar.
+4. **Higiene, seguridad y operaciones** (`qa_review.py`), también solo sobre las líneas cambiadas:
+   - higiene: claves en el código (con la forma de las de cada proveedor, o un nombre de clave con
+     un literal largo), un `.env` real en el cambio, una variable de entorno que se lee y no está
+     en el `.env.example` del proyecto, una rama con un prefijo que el proyecto no usa;
+   - seguridad, por línea: SQL con valores pegados al texto (las plantillas con etiqueta como
+     `` sql`…` `` van parametrizadas y pasan), verificación TLS desactivada, `eval` /
+     `new Function`, HTML sin escapar en la página (un script en el perfil), comandos de shell
+     construidos con variables, el texto del usuario dentro de las instrucciones de sistema de un
+     modelo (inyección al chatbot);
+   - seguridad, por ruta (sale si cambió cualquier línea de la ruta): un id de la URL buscado sin
+     comprobar que es del usuario, un registro que toma el rol del cuerpo o copia el cuerpo entero,
+     una ruta `/admin` sin comprobación de rol, un precio o importe que viene del cliente, un webhook
+     de pago que no verifica la firma del proveedor, un cupón, saldo o stock que se lee y luego se
+     escribe sin transacción (100 peticiones a la vez), un login sin límite de intentos, una subida
+     de fichero que ni comprueba el tipo ni lo renombra (una web shell en una "foto");
+   - además: un `.env` real que el `.gitignore` no cubre (cuando el cambio toca el `.gitignore` o un
+     fichero de entorno), una ruta o una variable que falta en unos docs que sí listan las demás; el
+     prefijo de la rama se mira una vez por commit, en el pre-commit;
+   - consistencia documental (avisos no bloqueantes, nunca VERIFY_FAILED): un subcomando registrado
+     en `novus_cli.py` que `docs/COMMANDS.md` o `docs-es/COMMANDS.md` no mencionan; un `docs/X.md`
+     que cambia mientras su contraparte `docs-es/X.md` (o viceversa) existe pero no cambia; un subcomando
+     que `novus_help.py` no cubre. Cada comprobación se omite en silencio si el doc no existe.
+   - operaciones: restos de depuración (`debugger`, tests enfocados, `dd()` en PHP), un cambio de
+     esquema fuera de la carpeta de migraciones del proyecto, una dirección local fija en el código
+     de la aplicación, una base de datos borrada o vaciada desde la aplicación (un error, o un
+     intruso, y se pierde todo), un error tragado en un `catch` vacío (semanas sin rastro de un fallo).
+   El mensaje de commit lo revisa el hook `commit-msg`, contra el estilo de los últimos commits del
+   repo (ver [OPERATIONS.md](OPERATIONS.md)).
+   Lo que usa cada proyecto (su `.env.example`, su carpeta de migraciones, sus prefijos de rama) se
+   lee del repo; si no tiene alguno, esa comprobación no dice nada. El pre-commit corre las mismas.
+
+Cada comprobación se puede quitar, y puedes añadir reglas propias: ver "Tus propias comprobaciones de
+la revisión" en [INSTALL.md](INSTALL.md).
+
+Con `ticket` (una subtarea de un plan), las rutas relativas se resuelven en la copia del propio
+subagente y la tercera revisión fallida bloquea la subtarea en la memoria.
+
+Los mismos patrones salen como **"✍️ Cómo nombrar lo que crees"** en
+`analyze_implementation_task` y en las convenciones de `analyze_feature`, para que el agente nombre
+bien antes de escribir.
+
+## `verify_task(ticket, checks=None, project=None)` — la puerta de "hecho"
+
+Define y ejecuta la sonda ejecutable de la tarea. Se define al ABRIR la tarea con
+`checks=[{kind, run, expect}]` (comando/consulta + marcador esperado); la primera ejecución debe
+FALLAR. Las siguientes repiten la misma sonda y devuelven PASS / FAIL / BLOCKED. Tipos: `command`
+(salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta de feature sin
+código del modelo ni error crítico), `approval` (solo una persona: nunca un PASS falso). En frontend
+verifica comportamiento (test, loader, action, state), no píxeles: `verify_task` **rechaza** una
+sonda de frontend que use snapshot/pixel (`toMatchSnapshot`, `toHaveScreenshot`,
+`--update-snapshots`, librerías image-snapshot) o que solo tenga build/lint; acepta un test de
+componente/route/action, un fetch mockeado, una aserción `index` o un `approval` para cambios
+puramente visuales. Un snapshot sigue siendo evidencia opcional, nunca el criterio PASS. Tras
+`MAX_INTENTOS` fallos la
+tarea queda `blocked` y vuelve al planificador. `review_change(paths, ticket)` corre la sonda junto
+con la revisión estática, y `update_subtask(status="done")` exige una sonda que pase o un `reason`
+explícito. Los tests en verde no bastan: tiene que desaparecer el síntoma original. No existe el
+comando CLI `novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
+
+## `remember(...)` y `project_memory(...)` — la memoria del proyecto
+
+Ver [ENGRAM.md](ENGRAM.md): lo que decides (tareas, aplazamientos, convenciones, relaciones) vive en
+Engram y vuelve en cada chat nuevo; tus convenciones ganan al patrón medido.
+
+## `search_novus_knowledge(query, type_filter="auto", projects=None)`
+
+Pedir un fichero entero (`"show me the snippet of notes.routes.ts"`) devuelve los bloques de ese
+fichero con su línea, hasta un presupuesto; lo que no cabe se declara con la query para pedirlo.
+
+- **Proyecto no indexado:** si el proyecto del directorio actual no tiene índice, la respuesta lista
+  los candidatos indexados y pide un `projects=[...]` explícito; no busca en otros proyectos en
+  silencio.
+- **Timeout de búsqueda:** 180 s por defecto (`NOVUS_RAG_QUERY_TIMEOUT` o `[mcp] query_timeout`); una
+  cancelación del cliente no se disfraza de timeout.
+- **`[CUERPO NO INDEXADO]`:** ahora trae la query exacta de seguimiento. Un cuerpo ausente no es lo
+  mismo que un dato ausente; lanza esa query antes de caer al filesystem.
+
+| Parámetro | Valores válidos | Descripción |
+|---|---|---|
+| `query` | string | Búsqueda en inglés con nombres exactos de clase/método (PascalCase). Debe llevar una keyword del catálogo de intents (o un `type_filter` explícito). |
+| `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Fuerza el tipo de chunk. `auto` (por defecto) lo detecta por keywords. `all` = sin filtro. |
+| `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitido/vacío → proyecto actual. Un nombre → ese proyecto (rama resuelta sola). ≥2 nombres → MAPA multiproyecto (N consultas en paralelo). Usa `list_indexed_projects()` para los nombres exactos. |
+
+### Modos de respuesta
+
+| Modo | Cuándo | Contenido | Tamaño típico |
+|---|---|---|---|
+| **SINGLE (intent estricto)** | un proyecto con **keyword** de intent | SOLO la sección pedida | 1,5–2,5 KB |
+| **SINGLE (sin keyword)** | consulta sin keyword ni `type_filter` | **Rechazada** al instante, sin llamar al RAG; devuelve el catálogo de intents | 1 KB |
+| **MULTI (MAPA)** | `projects=["A","B",...]` | Un bloque por proyecto: comunidades + URLs + matriz + **🗄️ TABLAS DB** + **🌉 LLAMADAS ENTRE PROYECTOS**. Sin snippets ni huecos (salvo que se pidan) | ~7 KB por bloque |
+
+> **Modo compacto por intent:** en multiproyecto, si la consulta trae un intent compacto
+> (`snippets`/`deps`/`urls`/`tables`/`gaps`), cada bloque devuelve SOLO esa sección en vez del MAPA;
+> la cabecera lo indica con `mode=intent=<X>`.
+
+### 🎯 Catálogo de intents — una consulta, una intención
+
+| Intent | Keywords | Devuelve |
+|---|---|---|
+| `architecture` | `architecture`, `flow`, `communities`, `modules`, `how connects`, `how works`, `map`, `analyze` | Comunidades + matriz técnica |
+| `snippets` | `snippet`, `snippets`, `code of`, `body of`, `show me`, `implementation of`, `source of` | Código real |
+| `urls` | `paths`, `files`, `urls`, `where is`, `location`, `routes` | Rutas y ficheros |
+| `tables` | `table`, `tables`, `db`, `database`, `mongo`, `schema`, `collection`, `persistence` | Tablas DB (prohibido inventar) |
+| `deps` | `deps`, `dependencies`, `injection`, `depends on`, `constructor of`, `who injects` | `X depends on [Y, Z]` |
+| `conventions` | `conventions`, `naming`, `stack`, `language`, `decorators` | Convenciones del proyecto |
+| `gaps` | `gaps`, `missing`, `incomplete`, `what's missing` | Huecos detectados con sugerencias |
+| `business` | `business rule`, `regla de negocio`, `requirement`, `prd`, `formula`, `business logic` | Sección exacta de los documentos de reglas de negocio (camino rápido, sin summarizer) |
+
+**Patrón recomendado:** una consulta, una intención. En vez de "esquema + DTO + controller" en una
+sola consulta, lanza 3 `snippet of X` (~2 KB cada una). El cliente no se satura.
+
+### Caché opcional en Engram
+
+Si tienes [Engram](ENGRAM.md), cada respuesta se guarda también ahí con una etiqueta estable
+(`#single-<proj>-<intent>-...`, `#multi-arch-...`) y la misma consulta se responde desde ahí en
+~0,3 s. Si Engram no está o no responde, el MCP funciona igual sin esa caché.
+
+---
+
+## 🧪 Tests
+
+Los tests viven en `test/`. Ninguno necesita red ni índice:
+
+```bash
+python -m pytest test   # solo clon del repo; los usuarios de PyPI ejecutan pytest en su propio entorno
+```
+
+| Suite | Qué protege |
+|---|---|
+| `test_repomix_contract.py` | El XML de repomix se parsea **byte a byte** igual que el disco y `path:line` nunca se desplaza. Corre el repomix instalado contra fixtures hechos para romper el formato. Ejecútalo antes de actualizar repomix. |
+| `test_freshness_branch.py` | Los estados de frescura sobre repos git reales: cambios sin commitear, `checkout --`, merges, commits locales, otra rama, índices sin `commit_sha`, sin git. |
+| `test_contradictions.py` | Una respuesta nunca se contradice: avisos de "sin coincidencias" que no son huecos reales, y prosa que declara ausente lo que la propia respuesta muestra. |
+| `test_verify_tsconfig.py` | El paso de compilador de `review_change` no miente en ninguna dirección: ni errores inventados (ESM, alias `paths`) ni errores que se escapan. |
+| `test_embed_cache.py` | La caché de embeddings nunca se carga ni se reescribe entera, y lo viejo de cada proyecto se purga al reindexarlo. |
+| `test_chunk_integrity.py` | Ningún chunk queda cortado a mitad de línea o de método. |
+| `test_conventions_padding.py` | La plantilla del prompt nunca pasa por respuesta; los campos vacíos vuelven como `NO_DATA`. |
+| `test_cache_version.py` | La frescura nunca se juzga con un `commit_sha` viejo. |
+| `test_task_resolver.py`, `test_implementation_plan.py`, `test_microservicios.py` | Resolución tarea → código, el plan de cambio y la propagación entre servicios. |
+| `test_business_docs.py` | Qué documentos de `docs/` se indexan como reglas de negocio. |
+| `test_mcp_health.py` | Salud estructural del servidor, p. ej. ningún nombre de primer nivel definido dos veces. |
+| `test_naming.py` | El patrón de nombres propio del proyecto: medido sobre sus métodos, tablas, columnas, ficheros y rutas, y exigido a los nombres nuevos con el nombre a usar. |
+| `test_memory.py` | La memoria del proyecto en Engram: las tareas aplazadas o hechas detienen al agente, las convenciones del usuario mandan, y las contradicciones y casi duplicados se rechazan. |
+| `test_history.py` | La sección 🕰️ muestra solo commits que explican algo (un cuerpo o un porqué), nunca ruido como "wip" o "fix typo". |
+| `test_hooks.py` | Los hooks globales de git se instalan una vez, respetan los hooks propios del usuario y se quitan limpios; solo se juzgan las líneas cambiadas; los merges cierran las tareas que coinciden. |
+| `test_i18n.py` | `output.language`: el español no se toca, el inglés traduce la prosa y nunca el código, y solo se traduce la llamada más externa. |
+| `test_intent_type_filter.py`, `test_intent_keyword_boundaries.py` | Cada tipo del índice tiene intent, un `type_filter` explícito manda y las subcadenas de identificadores nunca secuestran el intent. |
+| `test_single_budget.py`, `test_negation_reconciliation.py` | Lo que no cabe se recorta y se declara con la query para pedirlo; la prosa nunca niega un símbolo que la respuesta lista. |
+| `test_language_contracts.py`, `test_arrow_modules.py`, `test_orm_writes.py`, `test_frontend_cross_calls.py` | Extracción por lenguaje: firmas de Python, módulos `export const f = () => {}`, escrituras de ORM y llamadas HTTP del front al back. |
+| Suite multi-proyecto | Respuestas multi-proyecto y evidencia de regresiones (anidamiento, aristas invertidas, homónimos, alcance). |
+| `test_llm.py`, `test_llm_caido_no_degrada.py` | Enrutado de proveedores y respaldos; un LLM que falla salta el cortacircuitos en vez de degradar el índice. |
+| `test_novus_config.py`, `test_novus_setup.py`, `test_novus_help.py`, `test_novus_pack.py` | Configuración por capas, el asistente `init` (incluidas las preguntas de hooks y Engram), la ayuda con cada comando y qué entra al pack por stack. |
+
+## 📊 Resultado típico de un indexado
+
+```
+💎 ESTRUCTURA CONSOLIDADA: NOMBRE DEL PROYECTO
+  🕸️  Comunidades arquitectónicas  : 53 (406 chunks)
+  📝  Intents (cabeceras)          : 223
+  📦  Bloques lógicos (AST)        : 654
+  🔏  Contratos (firmas)           : 445
+  💉  Dependencias (inyecciones)   : 59
+  🩺  Salud / deuda técnica        : 244
+  🗄️  Impacto DB (escrituras)      : 25
+  🌉  Llamadas entre proyectos     : 14
+  🧠  Reglas de negocio (docs/)    : 60
+  🚀  TOTAL VECTORES EN EL RAG     : 2057
+```

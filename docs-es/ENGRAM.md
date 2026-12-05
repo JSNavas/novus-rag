@@ -1,0 +1,102 @@
+[← Volver al README](../README.es.md)
+
+# 🧠 Engram — memoria persistente (opcional)
+
+[Engram](https://github.com/Gentleman-Programming/engram) es un servidor MCP de memoria que
+sobrevive entre sesiones. NOVUS RAG conoce el código; Engram conoce el historial de decisiones, los
+bugs encontrados y las convenciones acordadas. Es opcional: NOVUS RAG funciona sin él.
+
+## NOVUS RAG es el cerebro, Engram la memoria
+
+El código no puede decir que una fase se aplazó hasta una fecha, que un proyecto en español está
+migrando al inglés o que `shop-web` es el front de `shop-api`. Solo tú puedes, y tiene que valer en
+cada chat nuevo. NOVUS RAG lo guarda en Engram con tres tools:
+
+| Tool | Qué hace |
+|---|---|
+| `remember(kind, title, ...)` | El agente guarda lo que decides sin que se lo pidas: una **tarea** y su estado (`pending`, `in_progress`, `done`, `postponed` con `until` y `why`, `cancelled`), una **decisión**, una **convención** que dictas (`rule=lang=en`, `verb.delete=remove`, `table_lang=es`…) o una **relación** entre proyectos (`role=front`, `with_project=shop-api`). Mismo proyecto y título = la misma entrada: una tarea se cierra guardándola otra vez con `status="done"`. |
+| `forget(kind, title)` | Cuando retiras algo ("olvida eso", "ya no va") el agente lo borra. La memoria es del RAG y la mantiene verdadera solo: actualiza las entradas cuando cambias de idea y cierra las tareas al terminarlas. |
+| `project_memory(project, query?)` | Dónde nos quedamos: tareas por estado, decisiones, tus convenciones y relaciones. El agente la llama al empezar un chat nuevo y cuando preguntas si algo se hizo. |
+
+Y la memoria se usa donde importa:
+
+- `analyze_implementation_task` y `analyze_feature` empiezan con **🧠 Memoria del proyecto** cuando
+  la tarea coincide con algo recordado. Una tarea aplazada, hecha o cancelada hace que la guía diga
+  **⛔ confirmar con el usuario antes de empezar**. Y una tarea que reporta un fallo sobre algo que
+  una tarea hecha entregó (con su commit) recibe el aviso de **⚠️ posible regresión**: qué cambió
+  desde ese commit, con el `git log` para compararlo.
+- Tus convenciones **ganan al patrón medido** en `review_change` y en "✍️ Cómo nombrar lo que crees":
+  un proyecto en español que decidió "código nuevo en inglés" se revisa en inglés desde entonces.
+
+**Decisiones ligadas a ficheros.** `remember(..., files=["src/payments/", "**/*.gateway.ts"])` liga
+una entrada a ficheros, carpetas o globs. Quien los toque después la ve: `review_change` (y por tanto
+el pre-commit) lista "📌 Decisión sobre `src/payments/charge.service.ts`: …", y
+`analyze_implementation_task` añade "📌 Lo que decidiste sobre los ficheros de esta tarea". Las
+tareas cerradas por un merge guardan el commit que las cerró.
+
+**La memoria no se contradice.** Si una convención nueva dice `lang=en` y otra entrada ya dice
+`lang=es`, o una entrada nueva tiene casi el mismo título que una existente, no se guarda nada: el
+agente recibe con qué choca y te pregunta cuál vale. Con tu respuesta guarda otra vez con
+`replace=True` (la regla vieja se quita de su entrada) o reutiliza el título existente.
+
+Sin Engram instalado, todo esto simplemente no aparece y el RAG funciona como antes.
+
+### Qué guarda Engram
+
+| Categoría | Ejemplos |
+|---|---|
+| **Planes activos** | `#NombreProyecto-PLAN`: pasos antes de un cambio grande |
+| **Bugs conocidos** | `#NombreProyecto`: errores encontrados, causa raíz, solución aplicada |
+| **Buenas prácticas** | `#NombreProyecto-BEST-PRACTICES`: convenciones del proyecto |
+| **Contexto de sesión** | Qué se hizo en la sesión anterior, qué quedó pendiente |
+
+### Configuración en Claude Code
+
+**Opcional.** NOVUS RAG ya expone `remember`, `forget` y `project_memory` y usa el binario `engram`, así que no necesitas el MCP propio de Engram para el RAG. Regístralo solo si además quieres las herramientas genéricas de Engram (`mem_search`, resúmenes de sesión, etc.).
+
+Engram corre como servidor MCP. Para no aprobar cada llamada a mano, permite sus tools en
+`~/.claude/settings.json`:
+
+```json
+// ~/.claude/settings.json → permissions.allow
+"mcp__engram__mem_search"
+"mcp__engram__mem_save"
+"mcp__engram__mem_context"
+"mcp__engram__mem_session_summary"
+"mcp__engram__mem_get_observation"
+"mcp__engram__mem_update"
+"mcp__engram__mem_session_start"
+"mcp__engram__mem_session_end"
+"mcp__engram__mem_stats"
+"mcp__engram__mem_timeline"
+"mcp__engram__mem_capture_passive"
+"mcp__engram__mem_merge_projects"
+"mcp__engram__mem_judge"
+"mcp__engram__mem_suggest_topic_key"
+"mcp__engram__mem_save_prompt"
+"mcp__engram__mem_current_project"
+```
+
+### Flujo RAG + Engram (en cada sesión)
+
+```
+Al empezar una consulta:
+  · Tarea de feature completa (≥2 secciones):
+      1. analyze_feature("<nombre>")  → secciones en paralelo (business +
+         conventions + architecture + deps + snippets)
+      2. mem_search #[Proyecto]       → qué decidimos ANTES sobre esto
+
+  · Pregunta puntual (1 sección):
+      1. search_novus_knowledge(query, type_filter)  → la sección exacta
+      2. mem_search #[Proyecto]                      → memoria histórica
+
+Al terminar la sesión:
+  mem_session_summary → guardar qué se hizo y qué quedó pendiente
+```
+
+`mem_search` y `mem_session_summary` son del MCP **opcional** de Engram. La misma memoria ya está
+disponible desde NOVUS RAG con `project_memory`, `remember` y `forget`; registra el MCP de Engram solo
+si además quieres sus herramientas genéricas.
+
+El contrato del agente (`novus_rules.py`, entregado por el MCP) hace de `analyze_feature` la ruta por
+defecto: una llamada en vez de una cadena de búsquedas en serie.

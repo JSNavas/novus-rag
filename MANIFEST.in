@@ -1,0 +1,8 @@
+prune bench
+prune build
+prune dist
+prune scripts
+recursive-include evaluation *.py *.json *.md
+include docs/EVALUATION.md
+include docs-es/EVALUATION.md
+include docs/img/demo.gif

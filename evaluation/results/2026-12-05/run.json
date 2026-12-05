@@ -1,0 +1,13 @@
+{
+  "condition": "novus-cli-ask",
+  "runs": 1,
+  "release_version": "11.9.227",
+  "source": "development validation on the pinned synthetic fixture",
+  "questions_sent_to_model": "cases[].question only; no expected paths or anchors",
+  "reference_extraction": "Deterministic src/ or docs/ path mentions, with optional :line, from the preserved markdown answers. No manual answer correction.",
+  "limitations": [
+    "This is a citation smoke run, not a paired with/without agent benchmark.",
+    "No claim of task completion, prose entailment or a cost advantage.",
+    "Invoice listener lacks a line citation; orders request cites its enclosing function instead of the exact return statement."
+  ]
+}

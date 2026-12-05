@@ -1,0 +1,32 @@
+{
+  "schema": "novus-demo-answers/v1",
+  "answers": [
+    {
+      "id": "q1-order-paid-impact",
+      "references": [
+        "docs/business-rules.md:3",
+        "src/modules/invoices/invoices.service.ts",
+        "src/modules/orders/orders.repository.ts:34",
+        "src/modules/orders/orders.service.ts:44",
+        "src/modules/orders/orders.service.ts:49",
+        "src/modules/shipments/shipments.service.ts:50"
+      ]
+    },
+    {
+      "id": "q2-order-cancel-contract",
+      "references": [
+        "src/modules/orders/orders.controller.ts:42",
+        "src/modules/orders/orders.service.ts:52",
+        "src/modules/orders/orders.service.ts:54"
+      ]
+    },
+    {
+      "id": "q3-web-orders-contract",
+      "references": [
+        "src/api/http-client.ts:1",
+        "src/api/http-client.ts:3",
+        "src/api/orders.ts:12"
+      ]
+    }
+  ]
+}

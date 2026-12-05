@@ -1,0 +1,273 @@
+"""Layers, main symbol and the 9-point template.
+
+Pure functions over the text the RAG already returned: they query nothing and
+invent nothing. Whatever is not in the context comes out as NO_DATA.
+
+NOTE: `DOMINIO`, `capa_de_ruta`, `candidatos_edicion`, `plantilla` and its
+`candidatos`/`reglas`/`evidencia`/`impact_tecnico` arguments keep their Spanish names because
+novus_mcp.py and the tests call them; the layer labels and the emitted prose are RAG output
+(kept in Spanish and translated by i18n.py).
+"""
+import os
+import re
+
+DOMINIO = "dominio/aplicación (lógica de negocio)"
+_LAYER_PATHS = (
+    ("test", r"(?:^|/)(?:tests?|__tests__|spec)/|\.(?:spec|test)\.\w+$|(?:^|/)test_\w+\.py$"),
+    ("adapter-in (HTTP/entrada)", r"controller|(?:^|/)(?:routes?|handlers?|resolvers?|http|api)/|/adapters?/in|views?\.py$|(?:^|/)(?:main|app|server)\.py$"),
+    ("dto/contrato", r"/dtos?/|\.dto\.|/contracts?/|/schemas?/|/interfaces?/|\.interface\.|/ports?/"),
+    ("adapter-out (persistencia/externo)", r"repositor|/infrastructure/|/adapters?/out|/persistence/|/clients?/|"
+                                           r"/gateways?/|/migrations?/|\.entity\.|/entit(?:y|ies)/|/models?/"),
+    ("dominio/aplicación (lógica de negocio)", r"service|(?:^|/)(?:core|domain|application|use-?cases?|services?|lib|actions?)/"),
+    ("eventos/colas (listeners, observers, jobs, notificaciones)",
+     r"(?:^|/)(?:listeners?|observers?|jobs?|notifications?|events?|subscribers?|messagehandler)/"),
+    ("autorización (policies)", r"(?:^|/)policies/|policy\.php$"),
+    ("ui (frontend)", r"\.(?:vue|tsx|jsx|svelte)$|/components?/|/hooks?/|/stores?/|/pages?/"),
+)
+
+
+# The file SUFFIX wins over the folder: `src/modules/api/v1/services/
+# x.service.ts` is a service even though it lives under `api/`, and `clients/x.service.ts`
+# is not an HTTP client. The folder is only checked when the name does not say it.
+_LAYER_BY_FILE = (
+    ("test", r"\.(?:spec|test|e2e-spec)\.\w+$|^test_\w+\.py$"),
+    ("adapter-in (HTTP/entrada)", r"[.-](?:controller|resolver|handler|gateway\.controller)\.\w+$|^views?\.py$"),
+    ("adapter-out (persistencia/externo)", r"[.-](?:repository|repo|entity|model|schema|client|api\.server|api)\.\w+$"),
+    ("dto/contrato", r"[.-](?:dto|interface|types?|contract|port)\.\w+$"),
+    (DOMINIO, r"[.-](?:service|use-?case|usecase|domain|manager)\.\w+$"),
+    ("ui (frontend)", r"\.(?:vue|tsx|jsx|svelte)$"),
+)
+
+
+def capa_de_ruta(path: str) -> str:
+    """Architectural layer of a file: by its suffix and, failing that, by its folder.
+
+    NOTE: Spanish name kept: novus_mcp.py and the tests call it.
+    """
+    p = (path or "").replace("\\", "/").lower()
+    base = p.rsplit("/", 1)[-1]
+    for layer, rx in _LAYER_BY_FILE:
+        if re.search(rx, base):
+            return layer
+    for layer, rx in _LAYER_PATHS:
+        if re.search(rx, p):
+            return layer
+    return "sin capa reconocible"
+
+
+_STOP = {"the", "and", "for", "with", "without", "change", "add", "make", "from", "into",
+         "que", "con", "sin", "para", "por", "del", "los", "las", "una", "uno", "cambiar",
+         "agregar", "añadir", "permitir", "user", "identify", "editing", "tests", "conventions"}
+
+
+def task_words(task: str) -> set[str]:
+    out = set()
+    for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", task or ""):
+        out.add(tok.lower())
+        for part in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", tok):
+            if len(part) > 2:
+                out.add(part.lower())
+    return {w for w in out if w not in _STOP}
+
+
+_SNIPPET_RE = re.compile(r"(?m)^`([^`\n]+?):(\d+)`([^\n]*)\n```[^\n]*\n(.*?)^```", re.DOTALL)
+_SYM_RE = re.compile(r"(?:function|def|fn)\s+([A-Za-z_$][\w$]*)|^\s*(?:export\s+)?(?:public\s+|private\s+|"
+                     r"protected\s+|static\s+|async\s+)*([A-Za-z_$][\w$]*)\s*[(<]", re.MULTILINE)
+_NOT_SYMBOLS = {"if", "for", "while", "switch", "catch", "return", "constructor"}
+
+# A file the task names explicitly ("v6Records (SampleView.vue)") is where the
+# change goes. Without this the layer bonus picked the homonymous domain service instead
+# (measured on sample-app: the guide sent an agent to sample-domain.service.ts when the task was
+# about SampleView.vue).
+_FILE_HINT_RE = re.compile(
+    r"[\w./\\-]+\.(?:vue|tsx?|jsx?|py|php|go|java|rb|cs|sql|md)\b", re.IGNORECASE)
+
+
+def _task_file_hints(task: str) -> set[str]:
+    hints: set[str] = set()
+    for m in _FILE_HINT_RE.finditer(task or ""):
+        path = m.group(0).replace("\\", "/").lower()
+        hints.add(path)
+        hints.add(os.path.basename(path))
+    return {h for h in hints if len(h) >= 4}
+
+
+def candidatos_edicion(feature_context: str, task: str) -> list[tuple[int, str, str]]:
+    """(score, path:line, symbol) of the literal snippets, best first.
+    The business service beats the homonymous controller; tests lose.
+
+    NOTE: Spanish name and arguments kept: novus_mcp.py and the tests call them.
+    """
+    words = task_words(task)
+    hints = _task_file_hints(task)
+    out = []
+    for m in _SNIPPET_RE.finditer(feature_context or ""):
+        path, line, tail, body = m.groups()
+        sym = None
+        mc = re.search(r"`([A-Za-z_$][\w$.]*)`", tail)
+        if mc:
+            sym = mc.group(1)
+        else:
+            for ms in _SYM_RE.finditer(body):
+                candidate = ms.group(1) or ms.group(2)
+                if candidate and candidate not in _NOT_SYMBOLS:
+                    sym = candidate
+                    break
+        sym = sym or os.path.basename(path)
+        haystack = (sym + " " + path).lower()
+        score = sum(3 if w in sym.lower() else 1 for w in words if w in haystack)
+        low_path = path.replace("\\", "/").lower()
+        if hints and any(low_path.endswith(h) or h in low_path for h in hints):
+            score += 8
+        layer = capa_de_ruta(path)
+        if layer == DOMINIO:
+            score += 2
+        elif layer == "test":
+            score -= 3
+        out.append((score, f"{path}:{line}", sym))
+    out.sort(key=lambda x: -x[0])
+    return out
+
+
+def prefer_domain_superset(candidatos: list[tuple[int, str, str]],
+                           hits_por_nombre: dict[str, set]) -> list[tuple[int, str, str]]:
+    """A domain method that covers every term of the leading adapter and more is the implementation.
+
+    Measured on sample-app: `createWalletCheckout` (controller, with its route and DTO) scored
+    62 over `purchaseItemWithFunds` (service) at 42, although the service covered one
+    more task term (`consumible`). Route/DTO tokens outweighed the specific concept.
+    """
+    if not candidatos:
+        return candidatos
+    top = candidatos[0]
+    top_hits = set(hits_por_nombre.get(top[2]) or ())
+    if not top_hits or capa_de_ruta(top[1].rsplit(":", 1)[0]) == DOMINIO:
+        return candidatos
+    for i, cand in enumerate(candidatos[1:], 1):
+        hits = set(hits_por_nombre.get(cand[2]) or ())
+        if hits and top_hits < hits and capa_de_ruta(cand[1].rsplit(":", 1)[0]) == DOMINIO:
+            return [cand] + candidatos[:i] + candidatos[i + 1:]
+    return candidatos
+
+
+_CATEGORIES = {
+    "naming": r"naming|camelcase|pascalcase|snake_case|sufijo|suffix",
+    "errores": r"exception|throw |raise |httpexception|notfound|badrequest",
+    "validación": r"class-validator|@is[A-Z]\w+|zod|pydantic|validat",
+    "DTOs": r"\bdto\b|partialtype|mapper",
+    "persistencia": r"typeorm|prisma|sqlalchemy|supabase|repository|transaction|eloquent|doctrine",
+    "inyección": r"@inject|constructor\(|provider|depends",
+    "logging": r"logger|pino|winston|structlog",
+    "tests": r"jest|pytest|vitest|describe\(|mock|fixture",
+}
+
+
+_KEYS = {
+    "naming": r"NAMING_\w*:", "errores": r"(?:MANEJO_)?ERRORES?\w*:", "validación": r"VALIDACION\w*:",
+    "DTOs": r"DTOS?\w*:", "persistencia": r"(?:PERSISTENCIA|ORM|BASE_DATOS|DB|ARQUITECTURA_CAPAS|REPOSITORIOS)\w*:",
+    "inyección": r"INYECCION\w*:", "logging": r"LOG\w*:", "tests": r"TESTS?\w*:",
+}
+
+
+def conventions_by_category(feature_context: str) -> str:
+    lines = [l.strip() for l in (feature_context or "").splitlines()
+              if l.strip() and not l.strip().startswith(("```", "#")) and len(l.strip()) < 300]
+    start = next((i for i, l in enumerate(lines) if re.search(r"(?i)convenci|conventions", l)), 0)
+    source = lines[start:] + lines[:start]
+    out_lines = []
+    for category, rx in _CATEGORIES.items():
+        # First the catalog lines whose KEY is the category
+        # (`MANEJO_ERRORES: ...`); the loose regex only when there is no key.
+        key = _KEYS.get(category)
+        hits = [l for l in source if key and re.match(key, l.lstrip("- "), re.IGNORECASE)][:2]
+        if not hits:
+            hits = [l for l in source if re.search(rx, l, re.IGNORECASE)
+                    and not re.match(r"[A-Z_]{4,}:", l.lstrip("- "))][:2]
+        out_lines.append(f"- **{category}:** " + (" · ".join(hits) if hits else
+                   "NO_DATA en el contexto (no inventar; lanzar `conventions` del proyecto)."))
+    return "\n".join(out_lines)
+
+
+def project_order(primary: str, impact: str, related: list[str] | None = None,
+                       evidencia: dict[str, str] | None = None) -> str:
+    """Edit order: providers of `primary` → `primary` → its consumers.
+
+    It is read from the `📂 P:` blocks of the cross map: in P's block, a
+    line `➜ atiende Q` means P calls Q (Q is a provider of P)."""
+    calls: dict[str, set[str]] = {}
+    current = None
+    for line in (impact or "").splitlines():
+        m = re.match(r"\s*📂 ([\w.\-]+):", line)
+        if m:
+            current = m.group(1)
+            continue
+        m = re.search(r"➜ atiende ([\w.\-]+)", line)
+        if m and current:
+            calls.setdefault(current, set()).add(m.group(1))
+    providers = sorted(q for q in calls.get(primary, ()) if q != primary)
+    consumers = sorted(p for p, qs in calls.items() if primary in qs and p != primary)
+    steps = [f"`{q}` — atiende llamadas de `{primary}`: si su contrato cambia, va y se despliega primero."
+             for q in providers]
+    steps.append(f"`{primary}` — el cambio principal."
+                 + (" Si altera la forma de la respuesta, mantén compatibilidad hasta migrar a sus consumidores."
+                    if consumers else ""))
+    steps += [f"`{c}` — consume `{primary}` (llamada HTTP indexada): adaptarlo después y desplegarlo cuando el "
+              "contrato nuevo esté publicado." for c in consumers]
+    without_evidence = [r for r in (related or []) if r not in providers and r not in consumers and r != primary]
+    for r in without_evidence:
+        role = (evidencia or {}).get(r)
+        if role:
+            steps.append(f"`{r}` — {role} (ver 🎯 Proyectos a tocar y el mapa de propagación).")
+        else:
+            steps.append(f"`{r}` — relacionado en la consulta, pero sin llamada HTTP indexada hacia/desde "
+                         f"`{primary}`: revisar a mano si comparte el contrato (no hay evidencia de orden).")
+    return "\n".join(f"{i}. {t}" for i, t in enumerate(steps, 1))
+
+
+def plantilla(task: str, primary: str, feature_context: str, consumers: str,
+              test_paths: list[str], reuse: str, test_plan: str, impact: str,
+              related: list[str] | None = None,
+              candidatos: list[tuple[int, str, str]] | None = None,
+              reglas: list[str] | None = None,
+              evidencia: dict[str, str] | None = None,
+              impact_tecnico: bool = False) -> str:
+    cands = candidatos if candidatos else candidatos_edicion(feature_context, task)
+    relevant = [c for c in cands if c[0] > 0]
+    if relevant:
+        top = relevant[0]
+        main = f"`{top[2]}` en `{top[1]}` — capa: {capa_de_ruta(top[1].rsplit(':', 1)[0])}"
+        tie = [c for c in relevant[1:4] if c[0] == top[0] and c[2] != top[2]]
+        if tie:
+            main += ("\n\n⚠️ **AMBIGÜEDAD:** con la misma evidencia también encajan "
+                          + ", ".join(f"`{c[2]}` (`{c[1]}`)" for c in tie)
+                          + ". Confirma cuál antes de editar.")
+    else:
+        main = ("**No es un cambio de código en estos proyectos**: ningún método coincide; ver la sección "
+                     "⚙️ (¿Código, configuración o infraestructura?) para saber si es solo infra/AWS o "
+                     "configuración nueva." if "## ⚙️" in feature_context or impact_tecnico else
+                     "NO_DATA: ningún snippet literal coincide con la tarea. Lanzar "
+                     f"`analyze_feature(\"<NombreExacto>\", projects=[\"{primary}\"])`.")
+    paths = list(dict.fromkeys(c[1].rsplit(":", 1)[0] for c in relevant))[:8]
+    modify = "\n".join(f"- `{r}` — {capa_de_ruta(r)}" for r in paths) or "- NO_DATA."
+    create = ("- Ninguno obligatorio: el símbolo principal ya existe. Un endpoint/DTO/test nuevo va junto a "
+             "sus homólogos de la lista anterior." if relevant else
+             "- Probablemente sí: ningún símbolo cubre la tarea; ubícalo en la capa de dominio junto al servicio más cercano.")
+    layers = {capa_de_ruta(r) for r in paths}
+    layer_txt = ("La lógica va en la capa **dominio/aplicación**; el adapter-in (controlador) solo delega y "
+                "la persistencia va en el adapter-out (repositorio)." if DOMINIO in layers else
+                "No se recuperó fichero de dominio: no metas lógica de negocio en el controlador sin confirmarlo.")
+    tests_text = ("Tests existentes: " + ", ".join(f"`{t}`" for t in test_paths[:6])) if test_paths else \
+        "NO_DATA: no hay tests indexados para esta tarea; créalos junto al símbolo principal."
+    return (
+        "## 🗺️ Plan de implementación\n\n"
+        f"**1. Resumen:** {task}\n\n"
+        f"**2. Símbolo principal a editar:** {main}\n\n"
+        f"**3. Archivos a modificar:**\n{modify}\n\n"
+        f"**4. Archivos a crear:**\n{create}\n\n"
+        f"**5. Convenciones a seguir:**\n"
+        f"{chr(10).join(reglas) if reglas else conventions_by_category(feature_context)}\n\n"
+        f"**6. Lógica a implementar / reutilizar:** {layer_txt}\n{reuse}\n\n"
+        f"**7. Impacto y regresiones:**\n{consumers}\n\n"
+        f"**8. Tests sugeridos:** {tests_text}\n{test_plan}\n\n"
+        f"**9. Pasos en orden:**\n{project_order(primary, impact, related, evidencia)}\n"
+    )

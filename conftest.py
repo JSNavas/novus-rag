@@ -1,0 +1,77 @@
+"""Puente entre los tests-script y pytest.
+
+`test_mcp_health.py` y `test_chunk_integrity.py` nacieron como scripts
+(`python test_x.py [proyecto]`): cada `test_*` DEVUELVE su lista de errores y
+`main()` la imprime. pytest los recoge por el nombre y hacia dos cosas mal:
+  - los que piden `project_root`/`mod` daban ERROR (fixture inexistente), y
+  - los que no piden nada PASABAN aunque devolvieran errores, porque pytest
+    ignora el valor de retorno. `test_no_duplicate_top_level_defs` habria
+    dado verde con dos `_index_stamp` definidos — justo el bug que existe
+    para cazar.
+Aqui se dan los fixtures y se convierte "devolvio errores" en un fallo.
+"""
+import asyncio
+import importlib.util
+import inspect
+import os
+
+import pytest
+
+# The setup wizard must never install real git hooks or Engram from a test.
+os.environ.setdefault("NOVUS_NO_EXTRAS", "1")
+
+_SCRIPTS = {"test_mcp_health", "test_chunk_integrity"}
+# Proyecto indexado contra el que corren los tests de integración. Sin él, esos tests se saltan:
+# cada usuario apunta al suyo (NOVUS_TEST_PROJECT), nada fijo a una máquina.
+_PROYECTO = os.environ.get("NOVUS_TEST_PROJECT", "")
+
+
+@pytest.fixture(autouse=True)
+def _recargar_config_tras_cada_test():
+    """Varios tests recargan novus_config contra un HOME temporal y lo dejan así.
+
+    `importlib.reload` muta el módulo en sitio: el resto de la sesión seguía
+    leyendo el HOME del test (idioma de salida, rutas de la BD…) y hacía
+    fallar a tests posteriores por orden de ejecución. Al terminar cada test se
+    recarga con el entorno ya restaurado por monkeypatch.
+    """
+    yield
+    import novus_config
+    novus_config.cargar.cache_clear()
+    importlib.reload(novus_config)
+    novus_config.cargar.cache_clear()
+
+
+@pytest.fixture
+def project_root():
+    if not os.path.isdir(_PROYECTO):
+        pytest.skip(f"proyecto de prueba no existe: {_PROYECTO}")
+    return _PROYECTO
+
+
+@pytest.fixture(scope="session")
+def mod():
+    _ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "index_project.py")
+    _spec = importlib.util.spec_from_file_location("index_project_t", _ruta)
+    _m = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_m)
+    return _m
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem):
+    if pyfuncitem.module.__name__ not in _SCRIPTS:
+        return None
+    _f = pyfuncitem.obj
+    _args = {k: pyfuncitem.funcargs[k] for k in pyfuncitem._fixtureinfo.argnames}
+    _r = _f(**_args)
+    if inspect.iscoroutine(_r):
+        _r = asyncio.run(_r)
+    # `test_real_project` devuelve (n_ficheros, errores).
+    if isinstance(_r, tuple) and len(_r) == 2 and isinstance(_r[1], list):
+        _r = _r[1]
+    if _r:
+        pytest.fail(f"{len(_r)} error(es):\n  " + "\n  ".join(map(str, _r[:25])),
+                    pytrace=False)
+    return True

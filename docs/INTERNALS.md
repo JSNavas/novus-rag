@@ -1,0 +1,73 @@
+[← Back to README](../README.md)
+
+# 🔧 Internals
+
+Implementation details that matter when you operate NOVUS RAG: client hang protection, versioned
+caches and the banner.
+
+## 🛡️ Client hang protection
+
+Some MCP clients process the server's stdio stream serially. When RAG answers arrived very fast
+(cache hits under 1s in a row) the UI could not keep up and showed
+`MCP error -32000: Connection closed`.
+
+- **Calls at once**: the public wrapper answers `max_parallel` + 1 queries at once (at least 4), so
+  a planner and its sub-agents do not queue behind each other. It used to be ONE at a time, a
+  limit that came from an early IDE client; `[server] max_concurrent` (or `NOVUS_MAX_CONCURRENT`)
+  brings it back for a client that needs it.
+- **Pause before cache hits**: 0 by default. `[server] cache_hit_pause_ms` (or
+  `NOVUS_CACHE_HIT_PAUSE_MS`) adds one for a client whose UI cannot draw instant answers.
+- **stdio defense**: `sys.stdout.reconfigure(line_buffering=True)` at the start of `novus_mcp.py`,
+  so the client receives JSON-RPC frames immediately even if the shell forgets `-u` or
+  `PYTHONUNBUFFERED=1`. Nothing else may write to stdout: logs go to stderr.
+- **`-u` flag** in the MCP registration.
+
+---
+
+## 💾 Versioned caches
+
+After fixes that change the shape of the pipeline or how context is interpreted, cached answers
+kept serving pre-fix results. The **3 persistent caches** include `NOVUS_RAG_VERSION` in their
+key, so bumping `_version.py` invalidates all of them:
+
+- **Multi-project cache** (`_engram_cache_tag`).
+- **Single-project cache** (`_single_tag`, includes `type_filter` + a hash of the keywords).
+- **Summarizer cache** (`summarizer_cache_key`). A change in the prompt or in how the CODE INDEX is
+  built left `raw_context` identical, so it hit the cache with an old answer. The key also carries
+  **`SUMMARIZER_MODEL`**: without it, switching models returned the previous model's cached
+  answers and an A/B between models measured a model against itself. With the model in the key,
+  each one has its own cache and you can switch back without losing what was computed.
+
+Caches that are NOT versioned by design: `_embed_cache` (an embedding does not change),
+`_lancedb_cache` and `_triage_score_cache` (they live in RAM and are emptied when the MCP restarts,
+and every bump implies a restart).
+
+Watch `_triage_score_cache`: since it lives in RAM, which chunks enter the triage batch
+(`pending_indices`) depends on whether it is cold or warm. While the batch was truncated, that was
+enough for the SAME query to get different scores and, in cascade, different contexts and answers
+in the same process. With the full batch the split no longer depends on the cache state, but it is
+the first suspect for any new non-determinism.
+
+**Bump rule**: raise the patch version in `_version.py` when a change affects which content goes
+into the answer or how it is interpreted. Do NOT bump for cosmetic changes.
+
+---
+
+## 🎨 Banner
+
+`novus_banner.py` draws the **NOVUS RAG** title when the indexer starts (`novus-rag sync`,
+`novus-rag update`, `--conventions-only`, or calling it directly).
+
+```bash
+python novus_banner.py
+```
+
+It is **generated from the letters**, not pasted from a `.txt`, so the bottom line always matches
+the real width of the drawing. It degrades on its own: in a terminal narrower than the banner, or
+without UTF-8, it prints `── NOVUS RAG ──` instead of wrapping each row into a mess. The banner is
+cosmetic: a failure in it can never break an index run, so both the import and the printing are
+wrapped in `try/except`.
+
+Color turns off with `NO_COLOR=1` or `NOVUS_BANNER=plain`, and outside a tty it is not printed (it
+does not pollute a redirected log). Project, branch and version are printed by the lines below it
+(`🔍 Stack Detector`, `🌿 Branch`).

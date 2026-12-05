@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+venv_v9
+.venv/
+.graphify-venv
+.novus-venv
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# Secrets (keys live in ~/.novus/.env, never here)
+.env
+.env.*
+
+# Generated per indexed project
+repomix-output.xml
+graph.json
+graphify-out/
+.graphify_analysis.json
+.novus-reindex.lock
+.novus-reindex.log
+*.log
+
+# Rules files some agents generate
+.roocoderules
+.clinerules
+CLAUDE.md
+
+# Local tooling and editors
+.claude/
+.cursor/
+.vscode/
+.idea/
+bench/.private/
+*.bak
+*.bak-*
+*.swp
+.DS_Store
+
+# The CLI launcher in bin/ is versioned
+!bin/
+!bin/novus-rag
+bench-projects/
+
+# uv.lock: el CI resuelve fresco sobre los pins == (bench/plans/RELEASE.md)
+uv.lock

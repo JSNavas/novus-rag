@@ -1,0 +1,161 @@
+{
+  "schema": "novus-demo-evaluation/v1",
+  "dataset": "novus-demo-impact/v1",
+  "dataset_sha256": "3f33b1c72610e3fd72d03722a1ea4ddfca11469c1c76dcf9b15c13df422818d2",
+  "status": "ok",
+  "metrics": {
+    "cases_total": 3,
+    "cases_answered": 3,
+    "cases_missing": 0,
+    "expected_paths_total": 7,
+    "expected_paths_covered": 7,
+    "expected_path_coverage": 1.0,
+    "references_total": 12,
+    "references_existing": 11,
+    "references_invalid": 0,
+    "references_ambiguous": 0,
+    "references_existing_ratio": 0.9167,
+    "expected_anchors_total": 7,
+    "expected_anchors_matched": 5,
+    "anchor_coverage": 0.7143
+  },
+  "cases": [
+    {
+      "id": "q1-order-paid-impact",
+      "status": "answered",
+      "references": [
+        {
+          "ref": "bench-api/docs/business-rules.md:3",
+          "path": "bench-api/docs/business-rules.md",
+          "line": 3,
+          "existing": true
+        },
+        {
+          "ref": "bench-api/src/modules/invoices/invoices.service.ts",
+          "path": "bench-api/src/modules/invoices/invoices.service.ts",
+          "line": null,
+          "existing": false
+        },
+        {
+          "ref": "bench-api/src/modules/orders/orders.repository.ts:34",
+          "path": "bench-api/src/modules/orders/orders.repository.ts",
+          "line": 34,
+          "existing": true
+        },
+        {
+          "ref": "bench-api/src/modules/orders/orders.service.ts:44",
+          "path": "bench-api/src/modules/orders/orders.service.ts",
+          "line": 44,
+          "existing": true
+        },
+        {
+          "ref": "bench-api/src/modules/orders/orders.service.ts:49",
+          "path": "bench-api/src/modules/orders/orders.service.ts",
+          "line": 49,
+          "existing": true
+        },
+        {
+          "ref": "bench-api/src/modules/shipments/shipments.service.ts:50",
+          "path": "bench-api/src/modules/shipments/shipments.service.ts",
+          "line": 50,
+          "existing": true
+        }
+      ],
+      "paths": {
+        "covered": [
+          "bench-api/src/modules/orders/orders.service.ts",
+          "bench-api/src/modules/invoices/invoices.service.ts",
+          "bench-api/src/modules/shipments/shipments.service.ts"
+        ],
+        "missing": []
+      },
+      "anchors": {
+        "matched": [
+          "emit-order-paid",
+          "shipment-prepared-on-paid"
+        ],
+        "missing": [
+          "invoice-created-on-paid"
+        ]
+      }
+    },
+    {
+      "id": "q2-order-cancel-contract",
+      "status": "answered",
+      "references": [
+        {
+          "ref": "bench-api/src/modules/orders/orders.controller.ts:42",
+          "path": "bench-api/src/modules/orders/orders.controller.ts",
+          "line": 42,
+          "existing": true
+        },
+        {
+          "ref": "bench-api/src/modules/orders/orders.service.ts:52",
+          "path": "bench-api/src/modules/orders/orders.service.ts",
+          "line": 52,
+          "existing": true
+        },
+        {
+          "ref": "bench-api/src/modules/orders/orders.service.ts:54",
+          "path": "bench-api/src/modules/orders/orders.service.ts",
+          "line": 54,
+          "existing": true
+        }
+      ],
+      "paths": {
+        "covered": [
+          "bench-api/src/modules/orders/orders.controller.ts",
+          "bench-api/src/modules/orders/orders.service.ts"
+        ],
+        "missing": []
+      },
+      "anchors": {
+        "matched": [
+          "cancel-route",
+          "shipped-refusal"
+        ],
+        "missing": []
+      }
+    },
+    {
+      "id": "q3-web-orders-contract",
+      "status": "answered",
+      "references": [
+        {
+          "ref": "bench-web/src/api/http-client.ts:1",
+          "path": "bench-web/src/api/http-client.ts",
+          "line": 1,
+          "existing": true
+        },
+        {
+          "ref": "bench-web/src/api/http-client.ts:3",
+          "path": "bench-web/src/api/http-client.ts",
+          "line": 3,
+          "existing": true
+        },
+        {
+          "ref": "bench-web/src/api/orders.ts:12",
+          "path": "bench-web/src/api/orders.ts",
+          "line": 12,
+          "existing": true
+        }
+      ],
+      "paths": {
+        "covered": [
+          "bench-web/src/api/http-client.ts",
+          "bench-web/src/api/orders.ts"
+        ],
+        "missing": []
+      },
+      "anchors": {
+        "matched": [
+          "web-base-url"
+        ],
+        "missing": [
+          "orders-list-request"
+        ]
+      }
+    }
+  ],
+  "errors": []
+}

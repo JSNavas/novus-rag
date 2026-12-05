@@ -1,0 +1,52 @@
+[← Back to README](../README.md)
+
+# 🧩 Supported stacks
+
+Three levels of support, from strongest to weakest. Every level is indexed the same way (AST,
+graph, conventions, business rules); what changes is how much framework-specific knowledge the
+RAG has and whether it has been proven against real tasks.
+
+## ✅ Validated with real tasks
+
+Measured with real tickets from real projects: the RAG found where to change the code and what else
+would break, with no regressions in the evaluation suite.
+
+| Stack | Language | Framework knowledge |
+|---|---|---|
+| **NestJS** | TypeScript | Modules, controllers with route prefixes, DI by constructor, DTOs + class-validator, guards, TypeORM/Mongoose writes, events, microservice messaging |
+| **Laravel** (+ DDD layouts) | PHP | Routes (`Route::`, groups, prefixes, resources, invokable controllers), Eloquent reads/writes, events and `EventServiceProvider`, observers, policies and `AuthServiceProvider`, middleware, scheduler (`Console/Kernel.php`), tenant global scopes, migrations |
+| **Symfony** | PHP | Controllers and routes, Doctrine writes, validators and constraints, services |
+| **Remix** | TypeScript | File routes, loaders and actions |
+| **Vue** | TypeScript / JavaScript | Single-file components (`<script>`), calls to backends |
+| **KrakenD** | JSON | API gateway: endpoint → backend service mapping, so a frontend call is traced to the microservice that serves it |
+
+## 🟢 Indexed, not yet validated with real tasks
+
+Detected and indexed with the generic extractors of their language. They work; they just have not
+been measured against a battery of real tickets yet.
+
+| Stack | Detected by |
+|---|---|
+| Next.js | `next` in `package.json` |
+| React Router 7 | `@react-router/{dev,node,serve}` |
+| React (Vite/CRA) | `react` / `react-dom` |
+| Angular | `@angular/core` |
+| Nuxt | `nuxt` |
+| SvelteKit / Svelte | `@sveltejs/kit` / `svelte` |
+| Express / Fastify | `express` / `fastify` |
+| Generic Node.js | any `package.json` |
+| Monorepos (pnpm, Turborepo, Nx, Lerna) | `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`, or `apps/` + `packages/` |
+| Python (Django, FastAPI, scripts) | `.py` files |
+| Rust | `.rs` files |
+
+## 🔤 Languages parsed with an AST
+
+TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`), JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`), Python,
+PHP, Rust and the `<script>` of Vue files. Markdown docs are indexed by sections. Anything else
+that is packed is split by lines, keeping its real line numbers.
+
+## Adding a stack
+
+A new stack needs three things: detection in `novus_pack.py` (which files go into the pack), the
+extractors of its language in `extractors/<stack>.py`, and a battery of real tasks to validate it. See
+[CONTRIBUTING.md](../CONTRIBUTING.md).

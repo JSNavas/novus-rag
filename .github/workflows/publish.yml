@@ -1,0 +1,90 @@
+name: publish
+
+# Publishes to PyPI when a push to main (or a tag) carries a NEW version.
+# PyPI Trusted Publishing (OIDC): no tokens — PyPI must list this repo and
+# workflow as a trusted publisher (Project settings → Publishing).
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+# Un solo publish a la vez: dos pushes seguidos (sync + fix) comparten version y
+# ambos intentaban subirla — el segundo se comia un "Already exists" de PyPI.
+# Serializado, el segundo corre su skip-check cuando la version YA esta arriba.
+concurrency:
+  group: pypi-publish
+  cancel-in-progress: false
+
+jobs:
+  test-and-publish:
+    # The private mirror carries the same file for tree parity; only the
+    # public repository has a PyPI trusted publisher, so skip it there.
+    if: github.repository == 'JSNavas/novus-rag'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC — the only permission trusted publishing needs
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Test suite
+        run: uv run pytest test/ -q
+
+      - name: Skip if this version is already on PyPI
+        id: version
+        run: |
+          VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          if curl -sf https://pypi.org/pypi/novus-rag/json | grep -q "\"$VERSION\""; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "$VERSION is already on PyPI — nothing to publish."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+            echo "$VERSION is new — publishing."
+          fi
+
+      - name: Build
+        if: steps.version.outputs.new == 'true'
+        run: uv build
+
+      - name: Verify wheel contents and installed entry points
+        if: steps.version.outputs.new == 'true'
+        run: |
+          uv run python - <<'PY'
+          import tarfile
+          import tomllib
+          import zipfile
+          from pathlib import Path
+          config = tomllib.loads(Path('pyproject.toml').read_text())['tool']['setuptools']
+          modules = {name + '.py' for name in config['py-modules']}
+          packages = tuple(name.replace('.', '/') + '/' for name in config['packages'])
+          for archive in Path('dist').iterdir():
+              if archive.name.endswith('.tar.gz'):
+                  with tarfile.open(archive) as source:
+                      names = source.getnames()
+                  assert any(name.endswith('/setup.py') for name in names)
+                  assert not any('/bench/' in name or '/scripts/' in name or '/build/' in name for name in names)
+                  assert any(name.endswith('/evaluation/evaluate_answers.py') for name in names)
+                  assert any(name.endswith('/evaluation/demo-impact.json') for name in names)
+              elif archive.suffix == '.whl':
+                  with zipfile.ZipFile(archive) as wheel:
+                      names = set(wheel.namelist())
+                  assert modules <= names, modules - names
+                  assert not {name for name in names if name.endswith('.py')
+                              and name not in modules and not name.startswith(packages)}
+          PY
+          for wheel in dist/*.whl; do
+            wheel="$(realpath "$wheel")"
+            smoke="$(mktemp -d)"
+            uv run --directory "$smoke" --isolated --no-project --with "$wheel" novus-rag --help
+            uv run --directory "$smoke" --isolated --no-project --with "$wheel" python -c 'import tempfile, subprocess, sys, novus_demo, novus_hooks; from pathlib import Path; assert Path(novus_hooks.CLI).is_file(); root = tempfile.mkdtemp(prefix="novus-wheel-demo-"); subprocess.run([sys.executable, novus_demo.__file__, root], check=True)'
+          done
+
+      - name: Publish to PyPI
+        if: steps.version.outputs.new == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1

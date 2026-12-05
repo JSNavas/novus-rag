@@ -1,0 +1,708 @@
+# Changelog
+
+## [Unreleased]
+
+## [11.9.229] — 2026-12-05
+
+- Public test fixtures and comments no longer contain real project identifiers, routes,
+  tables or symbols. The public history was restarted from a clean, sanitized tree.
+
+## [11.9.228] — 2026-12-05
+
+- Demo recording trimmed from 56 s to 19 s by removing fixed waits between commands;
+  the recorded content is unchanged.
+- README links and images use absolute GitHub URLs so the PyPI project page renders the
+  demo and the documentation links correctly.
+- Source distribution includes the demo recording.
+
+## [11.9.227] — 2026-12-05
+
+- Isolated demo output redacts personal paths and known checkout/workspace names, including
+  child errors; progress remains visible. The recorded sample uses synthetic projects only.
+- Empty thinking-response retries share a model deadline, preserving time for fallback models.
+  Short availability probes no longer disqualify longer queries.
+- Incremental indexing reuses paid embedding batches and stable graph communities. Graph stamps
+  track the source and exact published graph; core completion distinguishes deferred files.
+- Local opt-in usage logging separates reported token/cost coverage from unknown subscription
+  consumption, without storing prompts, responses or credentials.
+- Public offline citation evaluation includes a synthetic dataset, complete source hashes and
+  separate file, location and exact-anchor metrics. Historical private comparisons are labeled.
+- Distribution artifacts and the public product exclude internal development/release folders.
+- `novus-rag list` reports an empty index on a fresh install as an empty state and exits 0
+  instead of failing with an error.
+
+## [11.9.225] — 2026-12-05
+
+- LLM fallback: an empty answer retries with a larger token budget and then moves to the next
+  model/account; `ask` returns the indexed evidence when every model fails instead of a hard error.
+- One-line ASCII progress bar for the file phase, banner first, Repomix success output suppressed,
+  and a Python pack template (no more "unknown stack/empty project" for Python repos).
+- FastMCP/pydantic-settings false-positive warning filtered; `status` reports the provider dimension.
+## [11.9.224] — 2026-12-05
+
+- RAG layered indexing: Tier 0 (structure/AST/code/FTS/embeddings) is queryable in ~1.5 min;
+  a graph-selected core receives `INTENT` in ~5 min; connected files enrich in the background.
+- Dynamic embedding providers (`nomic-local`, `opencode`, `openrouter`) with a hard dimension
+  guard: one index = one model/dimension, no query fallback, model changes require a full reindex.
+- OpenCode default profile: Gemini 3072d, `NOVUS_CORE_TOP=250`, 16 intent workers; `--fast`
+  profile uses 220/24. Added per-project glossary, core selector, topology join, rerank benchmark
+  and an isolated demo/precompute installer.
+- Bilingual retrieval: summaries carry a `KEYWORDS:` line (Spanish/English business terms, routes,
+  validations, models, events); `bench/build_glossary.py` builds a Spanish-to-English glossary from
+  the project's code identifiers (code is English, questions may be Spanish).
+- Route questions resolve against the `ROUTES:` contract already in the index
+  (`novus_routes.py`), normalizing placeholders and `/api`, and rank the target controller first.
+- RRF weights summaries 3x (`NOVUS_RRF_SUMMARY_WEIGHT`) and adds a capped file-name boost
+  (`NOVUS_PATH_BOOST=0.03`) for action/noun matches, `CommandHandler` writes and `GetAll`/`Index`
+  listings. Measured on an isolated Laravel sample core220 v2: 12/12 ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
+  50/50 routes, R@10/R@30 100%.
+- Installer defaults: OpenCode Go Gemini 3072d when an OpenCode key exists, free `nomic-local`
+  otherwise (768d, never a provider the machine cannot use). The MCP client (Claude, Cursor,
+  Antigravity, OpenCode) only calls the server; the summarizer and embeddings are configured
+  independently in `[llm]` and `[embeddings]`. OpenRouter alternative defaults to
+  `z-ai/glm-5.3-flash` + `openai/text-embedding-3-small`; nomic remains the free/offline profile.
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [11.9.174] — 2026-12-01
+
+- Correct docs contradictions reported after 1.0.0 preparation: Engram is read and written through
+  NOVUS RAG's MCP tools (Engram's own MCP is optional), the contract allows independent parallel
+  queries, `sync`/`update` may write `.git/hooks` but not versioned files, PyPI is no longer
+  "once published", COMMANDS has no duplicate/broken rows, and benchmark executor counts are fixed.
+  CHANGELOG now puts the planned 1.0.0 section above the released 11.9.x entries.
+
+## [11.9.175] — 2026-12-01
+
+- Clarify install layouts: `venv_v9` belongs to a repo clone via `install.sh`; `uv tool install` /
+  `uvx` uses `~/.local/share/uv/tools/novus-rag/bin/python` and does not create `venv_v9`. Manual
+  MCP registration now says this explicitly and points PyPI users to `novus-rag mcp-config`.
+
+## [11.9.176] — 2026-12-01
+
+- Document progressive sync in INSTALL, OPERATIONS and COMMANDS (structural index first, LLM phases
+  in the background, `--wait`/`--force`). Remove the local `venv_v9` name from user-facing docs:
+  PyPI/uv installs use `novus-rag mcp-config` and uv's own tool environment.
+
+## [11.9.177] — 2026-12-01
+
+- Docs audit: no author-machine names or paths. Removed the last `venv_v9` references and replaced
+  the concrete `opencode-2` example with `<account-config-dir>`, so every command uses only paths a
+  clean install creates or `novus-rag mcp-config` resolves.
+
+## [11.9.178] — 2026-12-01
+
+- Last stale reference: DECISIONS now says the full sync takes its file set from the native pack
+  (with the Repomix XML as fallback), not from Repomix as the primary path.
+
+## [11.9.179] — 2026-12-01
+
+- Fix the public `tests` workflow: it now runs only on pull requests (or manually), because the
+  `publish` workflow already tests every main push. The matrix drops the redundant macOS 3.14 job
+  that was queued without a runner and cancelled after ~15 minutes; macOS 3.13 and Ubuntu
+  3.13/3.14 remain covered.
+
+## [11.9.180] — 2026-12-01
+
+- Add the missing progressive-indexing paragraph to the Spanish INSTALL; EN/ES parity is back to
+  equal sections and code blocks in every docs pair.
+
+## [11.9.181] — 2026-12-01
+
+- Add `test/test_docs_parity.py`: every docs pair must exist and share headings, heading levels,
+  fenced code blocks and paragraph structure; user-facing docs must not contain author-machine
+  names or paths. The test is part of the normal suite, so a docs-parity break blocks the release.
+
+## [11.9.182] — 2026-12-01
+
+- Resolve the remaining docs contradictions: native packer as the default in ARCHITECTURE, parallel
+  independent queries in the Spanish contract, the rule-1.2/re-read exception, modular extractors in
+  STACKS, Engram's optional MCP in its flow diagram, ROADMAP's language item, billed OpenCode models
+  in ORCHESTRATION, the Spanish COMPARATIVE link and the illustrative build fingerprint.
+
+## [11.9.183] — 2026-12-01
+
+- Make the test layout explicit: `testpaths = ["test"]` in `pyproject.toml`. All project tests live
+  in `test/`; pytest no longer depends on discovery defaults.
+
+## [11.9.184] — 2026-12-01
+
+- Final docs consistency: ENGRAM says three memory tools (remember, forget, project_memory), the
+  Spanish GOOD_FIRST_ISSUES points to both `docs/STACKS.md` and `docs-es/STACKS.md` and uses an
+  Spanish branch placeholder, and every relative Markdown link resolves.
+
+## [11.9.185] — 2026-12-01
+
+- INSTALL EN/ES now warns that legacy `NOVUS_LLM_*` exports in a shell rc override `config.toml`;
+  the chain belongs in `[llm]` and keys in `~/.novus-rag/.env`.
+
+## [11.9.186] — 2026-12-01
+
+- README EN/ES rewritten around the real problem: context when changing project or task. Adds a
+  concrete task example, cross-project flow, a source/provenance table (index vs LLM vs Engram),
+  freshness states, when to use it (and when not), qualified benchmark conditions, and a clearer
+  quickstart. Structure is enforced by `test/test_docs_parity.py`.
+
+## [11.9.187] — 2026-12-01
+
+- README precision pass: cross-project is presented as one of the clearest differentiators (not
+  "hard to copy"), a small repository "may not pay off" depending on rules/repetition rather than
+  size alone, the LLM is explicitly local-or-remote depending on `[llm]`, and the opening links to
+  the Quickstart while keeping the real-task example first.
+
+## [11.9.188] — 2026-12-01
+
+- README first-use fixes: Quickstart now includes `cd <project> && novus-rag sync`; the task sample
+  is labelled illustrative (not a captured run) and distinguishes related tests from coverage; and
+  the privacy note covers both the LLM and embeddings providers, which can be local or remote.
+
+## [11.9.189] — 2026-12-01
+
+- README highlights the main clients first: Codex, Claude Code, OpenCode and Antigravity, with other
+  agents after them.
+
+## [11.9.190] — 2026-12-01
+
+- README Quickstart shows the MCP registration command for Codex, Claude Code, OpenCode and
+  Antigravity (plus the other supported clients), so a new user does not have to guess.
+
+## [11.9.191] — 2026-12-01
+
+- Add Pi (pi.dev) as a supported MCP client: `novus-rag mcp-config pi` writes the entry for
+  `~/.pi/agent/mcp.json`, and the README/INSTALL/COMMANDS lists include it. JSON clients print the
+  target path on stderr, so `novus-rag mcp-config pi > ~/.pi/agent/mcp.json` produces valid JSON.
+
+## [11.9.192] — 2026-12-01
+
+- Make the MCP contract explicit: any stdio MCP-capable client can use NOVUS RAG. `mcp-config` gives
+  one-line registration for the known clients, and INSTALL documents the generic `mcpServers` entry.
+
+## [11.9.193] — 2026-12-01
+
+- README example now asks to **modify** the order cancellation policy, matching the cancellation
+  methods and rules it shows (the example previously asked to add cancellation while displaying the
+  existing ones).
+
+## [11.9.194] — 2026-12-01
+
+- The READMEs now name the same MCP clients as the CLI: Quickstart, Compatibility and
+  `novus-rag mcp-config` agree on `claude`, `codex`, `opencode`, `antigravity`, `pi`, `cursor`,
+  `cline`, `gemini` and `claude-desktop`, and `test/test_docs_parity.py` fails if they drift.
+- Add Fastify to the README stacks list, matching `docs/STACKS.md`; the parity test also checks that
+  both READMEs name the same stacks.
+
+## [11.9.195] — 2026-12-01
+
+- `novus-rag sync` no longer asks graphify for the semantic backend by default: newer graphify
+  versions expose AST-only as `graphify update` (not `--code-only`), which needs no API key. Before,
+  a sync on a machine without `ANTHROPIC_API_KEY` printed an error, ignored it, and kept the old
+  graph while the index state said `graph: done`.
+- A graphify failure is now reported and makes the command fail, and `sync` continues with an
+  explicit warning instead of passing silently.
+
+## [11.9.196] — 2026-12-01
+
+- `novus-rag update` (and `sync`) rebuild the graph and reindex its communities when `graph.json`
+  changed: an incremental diff cannot see a graph rebuilt by hand, so communities stayed stale while
+  the index said "Everything in sync".
+- Long functions split as `[parte k/N]` are stitched back together: `body of <symbol>` returns the
+  whole function from the index instead of half of it plus a "not indexed" notice, and never fills
+  the gap with model-written code.
+- Synthesized answers no longer report `NO_DATA` when the index has chunks: after the budget retry
+  the summary falls back to a deterministic extractive summary (`path:line`, signature, INTENT).
+  `analyze_feature` now enforces its 40 KB cap before serializing and omits literal bodies whole,
+  listing them in an `omitidos` manifest instead of cutting a body in half.
+- The RAG says when the query language differs from the indexed code: when no keyword matches and
+  the code is in Spanish, `analyze_feature` answers short with queries in Spanish instead of
+  spending seven subqueries on generic material, and the note appears in both tools.
+- Test isolation: `conftest.py` reloads `novus_config` after every test, so a test that used a
+  temporary HOME no longer changes the config seen by later tests.
+
+## [11.9.197] — 2026-12-01
+
+- The code-language notice no longer crashes when there is no index: `_idioma_codigo` returns
+  `None` instead of letting `_get_table` raise (`no project indexed yet`), which broke the suite on a
+  clean CI runner. The notice is an extra and cannot take the query down.
+
+## [11.9.198] — 2026-12-01
+
+- The `analyze_feature` budget test fixes the output language to Spanish instead of relying on the
+  machine's config: on a clean CI runner the default is English, headings are translated, and the
+  test looked for the Spanish ones.
+
+## [11.9.199] — 2026-12-01
+
+- The code-language verdict no longer flips to English just because the sample words are not in the
+  Spanish word list. It now needs positive English evidence in **all** cited examples: measured on
+  SonarAutomation, `IDIOMA_VARIABLES: español — fuentes, propias, estimatedDurationMs` was being
+  rewritten to "inglés", which also disabled the new query-language notice for that project.
+- The Spanish list gains audio/music vocabulary (`fuente`, `propio`, `pista`, `canción`, `género`…).
+  A project indexed before this release keeps the old verdict until its conventions are re-indexed.
+
+## [11.9.200] — 2026-12-02
+
+- Documentation no longer counts as code evidence anywhere: `_kw_sin_match` excluded it, so a word
+  that only appeared in `docs/` (`propagation` in SonarAutomation's incident report) looked present
+  and the language notice never fired. Measured: the notice now appears and the cold call dropped
+  from 133 s to 82 s.
+- Split chunks are rescued by `_rescue_bodies` again: it judged the body by the first raw line, and
+  a `[parte 1/2]` marker there discarded perfectly recoverable symbols.
+- `analyze_feature` caches per (feature, project, branch, dataset version): the second identical
+  call returns the same text in 0.0 s. Mixed-language projects (`IDIOMA_*: mixto`) now produce the
+  language notice too.
+
+## [11.9.201] — 2026-12-02
+
+- `search_novus_knowledge` now rescues by name the bodies its own summary marked as "not indexed":
+  the marker means "not in this query's context", not "missing". Measured on SonarAutomation, 7
+  symbols came back as `CUERPO NO INDEXADO` while `body of` returned them; now they arrive as literal
+  bodies, and one large function is declared as omitted with its real `path:line` instead of
+  pretending to be missing.
+- A body the rescue found but the budget left out is no longer announced as `NO INDEXADO`: it says
+  `CUERPO OMITIDO POR PRESUPUESTO` with the file, the line and the query that retrieves it.
+
+## [11.9.202] — 2026-12-02
+
+- Arrow-function consts (`const x = (...) => ...`) and function expressions now get their own code
+  chunk, so `body of x` works. The graph already listed them; only the index body was missing.
+- Body rescue looks symbols up by name instead of `name(`, so a `const` declaration with `= (` is
+  found. Measured: `body of esPropia` went from `CUERPO NO INDEXADO` to the literal body.
+- Engram seeds: matching project-memory tasks/decisions contribute their title and existing files as
+  retrieval seeds (D5 of the incident report).
+- Triage is explicit (`candidates/limit/used/dropped/reason`) and `search_novus_knowledge` accepts
+  `candidates` / `depth="deep"` to widen the pool; `analyze_feature` adds a compact per-subquery
+  trace (D4/D6).
+- Latency: `llm.py` referenced `urllib.err` in the OpenCode path and every call failed before the
+  API; an indentation regression left `stale_badge` undefined for single search with no trace; the
+  summarizer no longer repeats an identical call after an empty retry, and rescue lookups run
+  concurrently. Measured on SonarAutomation: search 85 s → 9–35 s, `analyze_feature` 153 s → 81–95 s.
+- `index_project.py`, `novus_cli.py`, `novus_rules.py` and `task_resolver.py` code translated to
+  English (comments, docstrings, internal identifiers); index output, prompts and i18n keys stay as
+  they were.
+
+## [11.9.203] — 2026-12-02
+
+- `novus_mcp.py` code is English now too: comments, private docstrings, internal identifiers and
+  logs. Product strings, markers, prompts and public tool docs stay as they were.
+- Fix a regression from that pass: a caller still passed `avisos=` after the parameter was renamed
+  to `warnings=`, and every `search_novus_knowledge` answered "Error Crítico" instead of the result.
+- New static guard: a test parses `novus_mcp.py` and fails if any internal call passes a keyword the
+  callee does not accept, so a rename cannot silently break a call path again.
+
+## [11.9.204] — 2026-12-02
+
+- The `analyze_feature` trace no longer prints zeros for subqueries answered by a fast path
+  (conventions catalogue, business injection, graph map, exact symbol): those paths never reach the
+  usage recorder, so the report showed `hits=0 finish=-` and could not be told apart from "nothing
+  found". They now carry `finish=fast_path`/`cache` and the hit count derived from the answer.
+
+## [11.9.205] — 2026-12-03
+
+- Deterministic evaluation suite (`eval_rag.py`): 12 objective probes per project, no LLM
+  judge, baseline JSON. It refuses to score an index that is not COMPLETE, so READY rows cannot
+  produce false results.
+- Answer assembly overhaul from the 30-probe evaluation: one truth per body, byte cap that reserves
+  the directive, section-level truth (no `NO_DATA` when rows exist), mandatory callers/routes,
+  at least one whole literal body, real code symbols (never table names), migration lines, bodies by
+  concept when the feature names no symbol, and no model-generated code ever delivered.
+- Indexing: `sync --force` now really re-chunks (it cleared a JSON that stopped being the source of
+  truth), READY/COMPLETE milestones with visible semantic coverage, `backtest/**` excluded by
+  default, deterministic community chunks, graph off the critical path.
+- Preflight exclusions: `sync` recommends noise directories BEFORE indexing and
+  `novus-rag config --exclude <path>` applies them idempotently (never automatic).
+
+## [11.9.206] — 2026-12-03
+
+- Literal bodies: an empty `📎 CUERPOS LITERALES` is refilled after the final byte cap (the refill
+  used to be undone by the last trim), backticked callables like `backfillRationales()` are rescued,
+  and table/column names from `DB_IMPACT` never leak into the omission manifest.
+- Docs: READY/COMPLETE milestones, semantic coverage, `--no-hints`, `--force`, and
+  `config --exclude/--remove` documented in README, COMMANDS, INSTALL, OPERATIONS and ARCHITECTURE
+  (EN/ES with parity).
+
+## [11.9.207] — 2026-12-03
+
+- Phase 11: tasks carry an executable probe (`command` / `index` / `answer` / `approval`).
+  `verify_task(ticket, checks=...)` creates it (the first run must fail), runs it, records the
+  evidence and enforces the attempt limit. `review_change(paths, ticket=...)` runs the static review
+  and the probe with a single verdict. `update_subtask(status="done")` is blocked without a passing
+  probe (or an explicit `reason` waiver), and the pre-commit blocks when staged files belong to an
+  open task whose probe has not passed. Telemetry records `probe_run` / `probe_block`.
+- The contract (EN/ES) now states the definition of done and the probe rules, including frontend
+  probes that verify behaviour rather than pixels.
+
+## [11.9.208] — 2026-12-03
+
+- `analyze_implementation_task(role=...)`: an explicit role now wins. A planner that mentions a
+  ticket in the plan text (`P10-A`, `P10-B`) was answered as the executor of that ticket, so it got
+  the executor rules instead of the plan-and-wait playbook (measured on a real P10 plan).
+- `register_plan` remaps `depends_on` to the tickets it actually creates: the brief said "wait for
+  P10-A" while the saved ticket was `P1-A`, a ticket that would never exist. It maps by the letter
+  the planner wrote, by an explicit `id`/`ticket`/`key`, or by 1-based position.
+- The implementation guide warns when the worktree is on a branch other than the indexed one:
+  before, `feat/...` with two new commits still showed `RAG FRESCO | branch=develop` and answered
+  with the old branch. It now says which branch the index describes and which one is checked out.
+- The "Dónde vive cada concepto" section drops shape-of-the-work words (`componente`, `estado`,
+  `valor`, `lista`, `src`, `tsx`, `props`, `void`…): they mapped to unrelated symbols and buried the
+  real concepts. They still score retrieval; they just do not get a glossary line.
+
+## [11.9.209] — 2026-12-03
+
+- A query answers from the checked-out branch when the project asked about is the repo in the cwd
+  and that branch is indexed. `projects=["X"]` — how every tool names its project — used to ignore
+  the worktree and pick the most recently indexed branch, so a feature branch indexed yesterday lost
+  to main indexed today. A foreign project still uses its most recently indexed branch (there is no
+  worktree to compare), and `list_indexed_projects` now says "rama más reciente" instead of "rama
+  activa". The index still describes a committed branch, never the uncommitted worktree.
+
+## [11.9.210] — 2026-12-03
+
+- Plan numbering: only entries with a PLAN field (or an old `P3: …` title) advance the counter.
+  A remembered task titled `P10 — …` made the next real plan `P11`, because any title starting
+  with `P<number>` counted as a plan.
+- The concept glossary drops more shape-of-the-work words (`aparecen`, `actual`, `resto`,
+  `todas`, `vaciar`): the NOV-190 guide mapped them to unrelated symbols.
+
+## [11.9.211] — 2026-12-03
+
+- The executor brief no longer says "launch me with model X": that line was written for the
+  planner but pasted into the sub-agent's own brief, where it read as an instruction to launch
+  itself. It now says the planner launched it with that model and will relaunch it on failure.
+- `register_plan` accepts a `queries` entry that is already a `search_novus_knowledge(...)` call:
+  it used to wrap it again as `search_novus_knowledge("search_novus_knowledge(...)")`.
+- The concept glossary drops `null`, `get`, `server` and `repo`: they mapped to unrelated symbols.
+
+## [11.9.212] — 2026-12-03
+
+- The implementation plan's main symbol respects a file the task names: on sample-app, a task about
+  `v6Records (SampleView.vue)` was sent to the homonymous domain service
+  (`sample-domain.service.ts`) because it sits in a domain layer. The named file now outweighs the
+  layer bonus, and the test uses that exact case.
+- The concept glossary drops SQL/plumbing words that only matched migrations (`and`, `where`,
+  `check`, `coalesce`, `select`, `join`) and generic verbs (`mide`, `nada`, `resuelve`).
+
+## [11.9.213] — 2026-12-03
+
+- The named symbol resolves to the file the task names even when it is a value, not a call:
+  `_definiciones_literales` only looked for `name(` and missed `const v6Records =
+  computed(...)`; on sample-app the plan sent the agent to a homonymous domain service. It now also
+  matches `const name = <expr>(`, searches the bare name, and the named file outweighs the layer
+  bonus. The plan now points to `v6Records` in `apps/web/src/views/SampleView.vue`.
+- The concept glossary ignores hits that live in migrations: on a large project they are SQL
+  plumbing (`round`, `count`, `when`) and buried the real symbols.
+
+## [11.9.214] — 2026-12-03
+
+- `SampleView.vue` was parsed as `Class.method` (`symbol = "vue"`): the exact-symbol path
+  returned the whole file instead of the named `v6Records`, and `who calls X.vue` looked
+  for a method called `vue`. A file extension is no longer a qualified symbol.
+- A named value is a body too: `const v6Records = computed(...)` was missed by the
+  exact-body lookup (it only knew `name(` and `name = (`), and a declaration inside a
+  multi-symbol chunk was not found because the check was anchored to the first line. The
+  snippet query now respects `.vue` file hints and returns the literal body at its line.
+
+## [11.9.215] — 2026-12-04
+
+- Candidate ranking: a domain method that covers every term of the leading adapter and one more
+  wins over it. Measured on sample-app: `createWalletCheckout` (controller, with its route and DTO)
+  scored 62 over `purchaseItemWithFunds` (service) at 42, and the plan sent the agent to
+  **buy** funds instead of **spending** them. The plan now points to the service.
+
+## [11.9.216] — 2026-12-04
+
+- The planner checks for an existing implementation **before** building the 9-point guide. If a
+  domain method's name carries at least two of the task's salient terms and its body covers at
+  least three plus a transaction/call/SQL, `analyze_implementation_task(role="planner")` returns
+  the symbol, the literal evidence and the question "is this what you wanted or something
+  additional?" instead of a guide. Measured on sample-app: `purchaseItemWithFunds` already
+  deducted funds in a transaction and was being planned as new work. Executors are not blocked:
+  after the user confirms, the ticket builds the guide as before.
+
+## [11.9.217] — 2026-12-04
+
+- Honest test gaps: before saying "no tests indexed", look for tests of the same module by name
+  (including e2e/Cypress and `.mjs` patterns); if the project has a suite but no test is associated
+  with the edit point, say that instead of implying there is no coverage.
+- Swagger is measured on every indexed file and reported as yes/no with the files that use
+  `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger`; the DTO rule no longer assumes `@ApiProperty`.
+
+## [11.9.218] — 2026-12-04
+
+- Phase 11 frontend probes are enforced, not just documented: `verify_task` rejects a frontend
+  probe that uses a snapshot/pixel comparison (`toMatchSnapshot`, `toHaveScreenshot`,
+  `--update-snapshots`, image-snapshot libraries) or that only has build/lint. It accepts a
+  component/route/action test, a mocked fetch, an `index` assertion or an `approval` for purely
+  visual changes. Snapshots remain optional evidence, never the PASS criterion.
+
+## [11.9.219] — 2026-12-04
+
+- OpenCode free models are routed to their own endpoint: `*-free` goes to `/zen/v1` and the Go
+  models stay on `/zen/go/v1`, both with the same `OPENCODE_API_KEY_N`. Before, every model used
+  `/zen/go/v1` and the free ones answered `400 isn't included in OpenCode Go`.
+- The free tier is one bucket per machine, not per account and not per model (measured: six
+  credentials — three API keys and three OAuth logins from separate accounts — and four free models,
+  all with the same `429 FreeUsageLimitError` and the same `Retry-After`). On the first
+  `FreeUsageLimitError` every free entry is paused for 1 h and the chain goes straight to the paid
+  fallback, instead of burning one 429 per key and model.
+- INSTALL and OPERATIONS document the free/Go split, the single bucket and the OAuth boundary; the
+  recommended `[llm]` is one free model plus the paid fallback.
+
+## [11.9.220] — 2026-12-04
+
+- The MCP server no longer dies when the client cancels a long call: a
+  `tasks/cancel` without `taskId` is tolerated (`_mcp_cancel_compat`) instead of
+  raising a Pydantic validation error that killed the stdio process mid-session.
+- Long guides no longer time out on big documents: the per-attempt LLM timeout is
+  240 s by default (`NOVUS_LLM_PRIMARY_TIMEOUT`) and the query budget is 300 s
+  (`[mcp] query_timeout`). The internal subquery timeout now follows the configured
+  budget instead of a hardcoded 90 s. INSTALL and OPERATIONS updated.
+- The contract now forbids running `novus-rag sync`/`index` from a task: if the
+  project is already indexed, use the index; when the branch moved, the agent tells
+  the user and the user reindexes. A planner spent 9 minutes waiting on a needless
+  sync of an already indexed project.
+
+## [11.9.221] — 2026-12-04
+
+- The generated OpenCode MCP entry now pins `protocol: "legacy"`. OpenCode 2.4
+  defaults to `auto`, probes `server/discover` (MCP 2026-07-28) and closes the
+  stdio server when the installed Python SDK (1.27) does not implement it: that
+  was the `MCP server process exited` seen mid-task. The legacy handshake is what
+  the SDK actually speaks.
+
+## [11.9.222] — 2026-12-04
+
+- The MCP server now answers the `server/discover` probe with METHOD_NOT_FOUND
+  instead of INVALID_PARAMS. OpenCode 2.4's `auto` negotiation falls back to the
+  legacy handshake on METHOD_NOT_FOUND; on INVALID_PARAMS it closed the stdio
+  server mid-task. With the `tasks/cancel` shim, both modern probes are survivable.
+
+## [11.9.223] — 2026-12-04
+
+- **Plan preflight.** `analyze_implementation_task(role="planner")` looks for an indexed plan
+  under `docs/` (`*plan*`, `*roadmap*`, `*propuesta*`) whose path shares salient terms with the
+  task. On a match it answers in seconds with the path, a summary and the plan's declared open
+  decisions, instead of building the 9-point guide. `NOVUS_PLAN_PREFLIGHT=0` disables it.
+- **Timeout fail-fast.** A model that does not answer within the caller's budget is cooled for
+  `NOVUS_LLM_TIMEOUT_COOLDOWN` (120 s by default), even when that budget is below
+  `PRIMARY_TIMEOUT`; the next query fails in milliseconds instead of paying 30–90 s again. The
+  error distinguishes a timeout (`not a quota error`) from real quota exhaustion. Triage batches
+  scale their socket budget with the batch (8 s base, up to 45 s), so a 48–63 chunk prompt is not
+  cut at 8 s.
+- **Configurable executor chain.** `[executors] chain = "custom"` sends the chain and the quota
+  rule to the planner; `chain = "planner"` (the default when no chain is configured) sends neither
+  and the sub-agents use the planner's own model. The quota rule is fixed: an exhausted free
+  account skips the rest of that account's free models and moves to the next account; any other
+  failure moves to the next model on the same account; when no account has free quota, the paid
+  models run.
+- The executor chain in the docs and examples is the one measured on 2026-12-04 (Result 7 in
+  BENCHMARK): `deepseek-free → big-pickle → mimo-free → hy4-free → deepseek paid → hy4 paid`.
+- Indexer concurrency defaults to 8 (`NOVUS_INTENT_WORKERS`,
+  `NOVUS_OPENCODE_MAX_PARALLEL`), matching the provider limit.
+- Docs updated in English and Spanish: ORCHESTRATION, INSTALL, OPERATIONS, MCP-TOOLS and BENCHMARK.
+
+## [1.0.0] — Planned
+
+First public release.
+
+- Default LLM is now `opencode_go/hy4-flash`, with fallbacks `deepseek-v4.1-flash` →
+  `glm-5.3-flash` → `gpt-6-luna` (model × account). `beam-free` was deprecated by OpenCode
+  (HTTP 410); the executor chain and all docs were updated to match.
+
+- Implementation guides now add alternative entry points with their limits, literal expiry/TTL
+  evidence, the exact follow-up query for each missing body or convention, and evidence attribution
+  to the project that implements each operation. Unindexed projects return the indexed candidates
+  and ask for an explicit `projects=[...]`. Large answers are compacted with a link to the full
+  report file, the search timeout defaults to 180 s, and Jest/e2e test conventions are indexed.
+
+- Naming unified: the contract tool is `novus_rag_contract` and the per-repo switches are
+  `git config novus-rag.postmerge off` / `novus-rag.pushstate off` (the old `novus.*` keys are
+  still honored).
+
+- A task that reports a failure ("falla", "no funciona", "stopped working"…) and matches a task the
+  memory says is DONE with a commit now gets a **possible regression** hint in the guide, with the
+  exact `git log <commit>..HEAD` to find what broke it — the agent catches its own regressions
+  against the last pushed state instead of waiting for the user to report them.
+
+- The conventions chunk opens with the project's **PURPOSE** (what it is and for whom, deduced by
+  the indexing LLM pass — no per-project setup), and `project_memory` shows it at the top, so an
+  agent in a new chat knows what the project is before asking anything else.
+
+- The corrected chain measured live (BENCHMARK.md Result 6): a planner on glm-5.3-flash launched its
+  sub-agents with the chain's first model read from the brief; when `beam-free` came out
+  geo-unavailable the planner fell to the next of the chain by itself and wrote it to the memory.
+  Two subtasks, two commits, merged in 8 minutes of wall time for $0.079 (the executors ran free).
+
+- `review_change` and the pre-commit extend the docs check: a new CLI command (`add_parser`) or a new
+  MCP tool the docs would enumerate (they already list several of the kind) and that is missing from
+  them is flagged, so code and docs ship together. The user directory is `~/.novus-rag` (an existing
+  `~/.novus` migrates itself on first run) and a project's config file is `.novus-rag.toml` (the old
+  `.novus.toml` is still read).
+- The wizard asks how many sub-agents run at once (`executors.max_parallel`, 3 by default, 1-20; on
+  free accounts more than 3-4 buys 429s and waits — scale accounts, not just the number). The
+  effective configuration printout (`novus-rag status`) shows the whole config: chains, executors,
+  review checks and timeouts; `embeddings` shows just the model when it is the local Ollama, and the
+  `llm url` row appears only when an endpoint is configured. `status` opens with the banner and no
+  longer duplicates the projects list (`novus-rag list` is the command).
+
+- MCP server with twelve tools: `analyze_implementation_task`, `analyze_feature`, `review_change`,
+  `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`, `register_plan`, `update_subtask`, `plan_status`.
+- Project memory in Engram: tasks and their state, postponements, decisions, the user's conventions
+  (they win over the measured pattern) and relations between projects, back in every new chat.
+  A contradicting rule or a near-duplicate entry is refused until the user chooses (`replace`).
+  Entries can be tied to files (`files=`) and show up in `review_change` and in the implementation
+  guide when those files are touched.
+- Measured on a real plan with three sub-agents, and fixed:
+  - `update_subtask` read a cached copy of the memory and dropped the planner's thread and model;
+    it now reads fresh, and `done` needs the commit or a `reason` when nothing had to change.
+  - `review_change` with a ticket resolves relative paths in the sub-agent's own copy (`workdir`),
+    and the brief asks for absolute paths.
+  - A cut body in the guide now says which lines are missing; the playbook says a fragment does
+    not prove something is absent (a planner sent a sub-agent to build a counter that existed).
+  - A done task that only shares words with the task's detail (or quantifiers like "each") is a hint,
+    not a stop.
+  - Common interface words reach the code's names (libreta → notebook, portapapeles → clipboard,
+    papelera → trash); a 5-letter prefix no longer turns "contenido" into "count".
+  - After a merge, `review_change` lists the callers of the methods that changed, not of every
+    method in the file.
+- Measured again from a fresh thread, with a planner and a free sub-agent, and fixed:
+  - `novus_rag_contract` in Spanish served an old contract (872 lines) that pushed a mandatory "graph
+    communities" section; it is now the same contract as in English, and both point planners to the
+    playbook in the guide.
+  - In a new copy of the repo without `node_modules`, `review_change` ran npm's joke `tsc` package
+    and reported a made-up failure that spent an attempt. It is now a skip that names where the
+    main copy's dependencies are (`copy_without_dependencies`) and does not count as an attempt;
+    the playbook says a copy needs its dependencies before launching.
+  - "A button on each notebook" now ranks the component named after that place (`NotebookManager`)
+    above one that only mentions it (`NoteCard`).
+  - The brief asks for the cached guide before reading any file.
+  - A planner on one provider launched its sub-agent on its own models instead of the user's chain;
+    the playbook now says the chain is the user's choice, to launch it across providers when the
+    client can, and to ask before using another model.
+  - On a quota error the planner first relaunches the same model on another account of that
+    provider: quota belongs to the account, not the model.
+  - The guide follows a long component's body across the index chunks it was split into, and
+    gives the main change point up to 160 lines: the render with its buttons now arrives whole.
+  - A plan closes itself in the memory when its last subtask is done or cancelled (finished plans
+    stayed in progress), and a title that already carries `P3:` is no longer doubled.
+  - When a file's blocks do not fit in one answer, the hint names the line where the rest starts and
+    a query that returns it (it carried a literal `<función>` placeholder that brought back the same
+    blocks).
+  - `novus-rag update` also writes the hooks into the repo, so an agent running with another HOME
+    (a second OpenCode account) re-indexes after a merge; a repo indexed before that never had them.
+- Before the user approves a plan nothing is written: the playbook says so, a planner's guide opens
+  with it, and `remember` refuses `P<n>:` titles (they belong to `register_plan`). Two planners had
+  saved unapproved plans and one implemented and committed a whole feature.
+- The RAG serves several calls at once (`max_parallel` + 1, at least 4): three sub-agents took 10 s
+  instead of 29 s in a queue. The one-at-a-time limit and the 800 ms pause on cached answers came
+  from an early IDE client; both stay available under `[server]`. The contract no longer forbids
+  independent queries together.
+- `review_change` and the pre-commit add hygiene, security and operations checks on the changed lines:
+  keys in the code, a real `.env`, env vars missing from `.env.example`, branch prefix, SQL with
+  pasted values (tagged `sql` templates pass), TLS off, `eval`, raw HTML, shell commands built from
+  variables, debug leftovers, schema changes outside the migrations, hard-coded localhost. Measured
+  on 25 local repos: 48 blocking findings, the sampled ones real.
+- The whole security list in `review_change`: per route handler, another user's id in the URL, the role
+  taken from the body at sign-up, `/admin` with no role check, a price from the client, a payment
+  webhook without signature check, read-then-write races on coupons, balances or stock, logins
+  without attempt limits and unchecked uploads; per line, prompt injection, dropped databases and
+  swallowed errors; and a `.env` that `.gitignore` does not cover. Route findings name the handler's
+  span and show when any line inside it changed.
+- A sub-agent that asks for its guide while `register_plan` is still preparing it waits for that build
+  instead of computing it again (one did, and waited 49 s); the guides of all subtasks are prepared
+  at once. `register_plan` takes each subtask's `queries` (the RAG queries the planner already ran)
+  and the brief hands them over, to repeat from the cache only when the guide lacks something.
+- The playbook says to set the chain's first model in the launch call: a planner left it out and its
+  sub-agents inherited the planner's own model; the rest of the chain is only a fallback.
+- Every review check is on by default and has a name (`novus-rag review-checks` lists them). Any
+  layer (user, company workspace, project) turns some off with `[review] disable` or adds its own
+  rules with `[[review.rules]]` (pattern, message, block or warn, files); `novus-rag init` asks
+  which to turn off.
+- A `commit-msg` hook (`novus-rag review-msg`) checks the message against the repo's last 40 commits:
+  Conventional Commits, language, no `Co-Authored-By` when the repo has none, a short subject. And
+  `review_change` warns about a route or env var missing from docs that already list the others.
+- Review, commit and close go inside each subtask, not as a subtask of their own (a planner made
+  one just for "review and close").
+- Without sub-agents the commits land on the branch with no merge, so nothing re-indexed: the solo
+  playbook now ends with `novus-rag update`.
+- The planner no longer asks whether to use sub-agents: the configured mode decides, and it works
+  without them only when the user asks.
+- `type_filter="db_read"` (suggested by the RAG itself for cut DB sections) is now `db_impact`,
+  where the reads live; it was rejected as INTENT NO DETECTADO.
+- Planner benchmark (BENCHMARK, Result 5): fourteen models planning the same task one at a time;
+  glm-5.3-flash matches glm-5.3 for about 40 times less.
+- The planner gets its whole playbook with the guide (memory, what exists, approval, copies,
+  briefs, diffs, relaunches, merge, close), and works with sub-agents (`multi`) or alone (`solo`):
+  `[executors] mode`, asked by `novus-rag init`, or said in the task. "Use the RAG to create a
+  plan" is now recognized as a planner.
+- `register_plan` writes each sub-agent's brief: the guide call of its own subtask (prepared in
+  the cache meanwhile), the review with its ticket, the project's commit style measured on its
+  history, and what to return. Measured: a hand-written brief handed over the guide of a dropped
+  idea and the sub-agent explored on its own.
+- `review_change` flags one property read returned under several names in the same object
+  (`currentStreak: streak.current, currentStreakDays: streak.current`): it compiled and followed
+  the naming pattern, so nothing caught it.
+- A planner and its sub-agents (docs/ORCHESTRATION.md): `role` on the implementation guide
+  (inferred from the text when omitted), the planner's and the executor's rules, the user's
+  `[executors]` chain, plans with tickets in the memory (`register_plan`, `update_subtask`,
+  `plan_status`) and a limit of 3 review attempts before a subtask goes back to the planner.
+- The implementation guide is cached on disk for every agent: the same task on the same index comes
+  back at once, so the sub-agents of a plan start from exactly what the planner saw.
+- `novus-rag init` asks what you use (OpenCode Go, OpenRouter, Claude, OpenAI/Codex, another
+  endpoint) and writes the right `[llm]`, `[embeddings]` (always local nomic or
+  text-embedding-3-small) and `[executors]`. The RAG talks to one URL in Anthropic or OpenAI format
+  (`[llm] api`), whatever sits behind it.
+- References to two local endpoints that put one URL in front of your models:
+  [Clauxy](https://github.com/JSNavas/clauxy) (Claude subscriptions; traffic only through a VPN or a proxy, and nothing is sent if they drop) and
+  [free-claude-code](https://github.com/alishahryar1/free-claude-code) (~60 providers with fallback).
+- Found and fixed by a benchmark with small models as executors (see docs/BENCHMARK.md): hooks for
+  agents with another HOME and on feature branches, `review_change` judging only what changed, the
+  memory matching a task by meaning in any language, Express routes with their mount prefix, the
+  code of a whole file on request, and shared words ("id") no longer deciding a name's language.
+- The implementation guide says how a project changes its schema: migration folder, last migration,
+  which one creates each table of the task and the name of the next one.
+- Schema folders (`migrations/`, `prisma/`, `sql/`…) enter the pack whatever the stack, and
+  top-level module calls (`onMounted`, `watch`, `app.use`) are indexed, so views that load data
+  there show up as callers. Auxiliary verbs of a task ("tener", "deben") no longer match identifiers.
+- "Why the code is like this": the implementation guide lists the commits of the task's files that
+  explain something (a body or a reason, PR descriptions included), read from git when asked.
+- `review_change` is the one check after editing: the project's compiler/linter plus its own naming
+  pattern (methods, tables, columns, foreign keys, dates, booleans, files, folder suffixes, routes)
+  measured on its index, with the name to use for each new name that breaks it.
+- From a real task to the code: where each concept lives, projects to touch, propagation map across
+  services (routes, gateway, shared tables, events, observers, policies), current schema, literal
+  bodies and the project's rules by majority.
+- Business rules indexed from the Markdown docs in each project's `docs/` folder.
+- Validated with real tasks on NestJS, Symfony, Laravel, Remix, Vue and KrakenD.
+- `novus-rag` CLI with an interactive setup wizard, layered configuration and English/Spanish output.
+- Free by default: OpenCode models with automatic fallback across accounts, and local embeddings with
+  Ollama (`nomic-embed-text`).
+
+## [11.9.173] — 2026-12-01
+
+- Full EN/ES documentation parity: the Spanish INSTALL now includes the PyPI "clean path" section,
+  ARCHITECTURE has the complete stack-detection table, and GOOD_FIRST_ISSUES has a Spanish
+  counterpart. Every docs pair now has the same sections and code blocks.
+
+## [11.9.172] — 2026-12-01
+
+- Final docs cleanup: README's first paragraph now states plainly that the default LLM is billed
+  while a `$0` setup requires your own free/free-tier or local endpoint (historical OpenCode Go
+  free models are gone). Removed the last `./venv_v9` references in favor of
+  `~/.novus-rag/venv_v9`, and marked PyPI publication as done in ROADMAP.
+
+## [11.9.171] — 2026-12-01
+
+- Documentation polish before 1.0.0: unified Python support (3.13–3.14, with the parser package's
+  3.11–3.13 range called out separately), native packer as the default (Repomix is opt-in legacy),
+  `review_change` lists `mypy` as the Python fallback when `ruff` is absent, and the benchmark cost
+  notes now separate historical free models from the current billed `hy4-flash` chain.
+
+## [11.9.170] — 2026-12-01
+
+- Documentation aligned with the `hy4-flash` default: low-cost positioning, small models with the
+  same structural map, memory, conventions and review as a big model, and EN/ES parity.
+- Tool docs now describe the implementation guide's alternative entry points, TTL evidence,
+  evidence attribution and exact gap queries; unindexed projects list candidates; large answers
+  link to the full report; search timeout is 180 s.

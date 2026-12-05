@@ -1,0 +1,139 @@
+"""Deterministic tests for the preflight exclusion hints and their CLI wiring."""
+import argparse
+
+import novus_cli
+import novus_excludes as ne
+
+
+def _code(root, name="app", count=3):
+    for i in range(count):
+        (root / f"{name}_{i}.py").write_text("x = 1\n", encoding="utf-8")
+
+
+def test_scan_noise_flags_backtest(tmp_path):
+    d = tmp_path / "backtest"
+    d.mkdir()
+    for i in range(25):
+        (d / f"case_{i}.py").write_text("x = 1\n", encoding="utf-8")
+    _code(tmp_path)
+    found = ne.scan_noise(str(tmp_path))
+    assert any(c["path"] == "backtest/" and c["count"] == 25 and c["kind"] == "dir" for c in found)
+
+
+def test_scan_noise_ignores_two_fixture_files(tmp_path):
+    d = tmp_path / "fixtures"
+    d.mkdir()
+    (d / "a.json").write_text("{}", encoding="utf-8")
+    (d / "b.json").write_text("{}", encoding="utf-8")
+    _code(tmp_path)
+    assert ne.scan_noise(str(tmp_path)) == []
+
+
+def test_scan_noise_skips_already_ignored_dirs(tmp_path):
+    d = tmp_path / "node_modules" / "backtest"
+    d.mkdir(parents=True)
+    for i in range(30):
+        (d / f"m_{i}.py").write_text("x = 1\n", encoding="utf-8")
+    _code(tmp_path)
+    assert ne.scan_noise(str(tmp_path)) == []
+
+
+def test_scan_noise_flags_large_data_file(tmp_path):
+    _code(tmp_path, count=10)
+    big = tmp_path / "train.csv"
+    big.write_bytes(b"x" * ((1 << 20) + 1))
+    found = ne.scan_noise(str(tmp_path))
+    assert any(c["path"] == "train.csv" and c["kind"] == "file" and c["size_mb"] > 1 for c in found)
+
+
+def test_apply_exclude_is_idempotent_and_remove_works(tmp_path):
+    cfg = tmp_path / ".novus-rag.toml"
+    cfg.write_text("# keep me\n[pack]\nignore = [\"x\"]\n\n[index]\ncommunity_llm_max = 3\n",
+                   encoding="utf-8")
+    first = ne.apply_exclude("backtest/", root=str(tmp_path))
+    text = cfg.read_text(encoding="utf-8")
+    assert first["changed"] is True
+    assert 'exclude = ["backtest/**"]' in text
+    for kept in ("# keep me", 'ignore = ["x"]', "community_llm_max = 3"):
+        assert kept in text
+    second = ne.apply_exclude("backtest/", root=str(tmp_path))
+    assert second["changed"] is False
+    assert cfg.read_text(encoding="utf-8").count("backtest/**") == 1
+    ne.apply_exclude("research/", root=str(tmp_path))
+    assert 'exclude = ["backtest/**", "research/**"]' in cfg.read_text(encoding="utf-8")
+    removed = ne.remove_exclude("backtest/", root=str(tmp_path))
+    assert removed["changed"] is True
+    text = cfg.read_text(encoding="utf-8")
+    assert "backtest/**" not in text and "research/**" in text
+    assert ne.remove_exclude("backtest/", root=str(tmp_path))["changed"] is False
+
+
+def test_apply_exclude_creates_config_when_missing(tmp_path):
+    res = ne.apply_exclude("apps/ai-engine/backtest/", root=str(tmp_path))
+    assert res["changed"] is True
+    assert (tmp_path / ".novus-rag.toml").read_text(encoding="utf-8") == (
+        "[index]\nexclude = [\"apps/ai-engine/backtest/**\"]\n")
+
+
+def test_recommendation_block_has_path_count_and_exact_command(tmp_path):
+    d = tmp_path / "backtest"
+    d.mkdir()
+    for i in range(25):
+        (d / f"case_{i}.py").write_text("x = 1\n", encoding="utf-8")
+    _code(tmp_path)
+    block = ne.format_recommendation(ne.scan_noise(str(tmp_path)))
+    assert "backtest/" in block
+    assert "25 ficheros" in block
+    assert "[index]" in block and "exclude = [\"backtest/**\"]" in block
+    assert "novus-rag config --exclude backtest/" in block
+
+
+def test_config_cli_writes_and_reports_path(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert novus_cli.main(["config", "--exclude", "backtest/"]) == 0
+    out = capsys.readouterr().out
+    assert './.novus-rag.toml' in out and 'backtest/**' in out
+    assert 'exclude = ["backtest/**"]' in (tmp_path / ".novus-rag.toml").read_text(encoding="utf-8")
+    assert novus_cli.main(["config", "--remove", "backtest/"]) == 0
+    assert "Eliminado" in capsys.readouterr().out
+    assert 'exclude = []' in (tmp_path / ".novus-rag.toml").read_text(encoding="utf-8")
+
+
+def _sync_args(no_hints=False):
+    return argparse.Namespace(proyecto=None, force=False, wait=False, no_hints=no_hints)
+
+
+def _stub_sync(monkeypatch, tmp_path):
+    import novus_hooks
+    import novus_pack
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
+    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "test")
+    monkeypatch.setattr(novus_cli, "cmd_clean", lambda: 0)
+    monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: 0)
+    monkeypatch.setattr(novus_pack, "empaquetar", lambda _root: 0)
+    monkeypatch.setattr(novus_cli, "_indexer", lambda *_a: 0)
+    monkeypatch.setattr(novus_hooks, "global_instalado", lambda: False)
+    monkeypatch.setattr(ne, "scan_noise", lambda root=".": [
+        {"path": "backtest/", "count": 25, "share": 0.9, "reason": "backtest",
+         "kind": "dir", "pattern": "backtest/**"}])
+
+
+def test_sync_prints_hint_before_indexing(tmp_path, monkeypatch, capsys):
+    _stub_sync(monkeypatch, tmp_path)
+    assert novus_cli.cmd_sync(_sync_args()) == 0
+    out = capsys.readouterr().out
+    assert "Preflight" in out and "25 ficheros" in out
+    # Language-independent: the hint must come before the indexing work, which
+    # starts after the banner, so the hint is in the first part of the output.
+    assert out.index("Preflight") < out.index("LanceDB"), out[:1200]
+
+
+def test_sync_hint_can_be_silenced(tmp_path, monkeypatch, capsys):
+    _stub_sync(monkeypatch, tmp_path)
+    monkeypatch.setenv("NOVUS_NO_EXCLUDE_HINTS", "1")
+    assert novus_cli.cmd_sync(_sync_args()) == 0
+    assert "Preflight" not in capsys.readouterr().out
+    monkeypatch.delenv("NOVUS_NO_EXCLUDE_HINTS")
+    assert novus_cli.cmd_sync(_sync_args(no_hints=True)) == 0
+    assert "Preflight" not in capsys.readouterr().out

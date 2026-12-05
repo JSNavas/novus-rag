@@ -556,9 +556,8 @@ El código se asume en inglés, así que el glosario generado traduce los térmi
 españoles de la pregunta a los identificadores ingleses que el proyecto usa de
 verdad (por ejemplo `retiros -> withdrawal`), aunque la palabra española no
 aparezca en el código. La expansión se omite en preguntas de ruta con verbo HTTP
-o `/`, donde solo añade ruido. `bench/build_glossary.py <db> --project <nombre>`
-lo regenera desde identificadores y rutas, y `bench/regenerate_core.py --paths
-<fichero>` regenera resúmenes seleccionados sin un sync completo. Cada resumen
+o `/`, donde solo añade ruido. `scripts/build_glossary.py <db> --project <nombre>`
+lo regenera desde identificadores y rutas. Cada resumen
 incluye además una línea `KEYWORDS:` con términos de negocio bilingües, rutas,
 validaciones, modelos y eventos.
 
@@ -582,10 +581,38 @@ nueva nunca arranque con un proveedor que no puede usar.
 El perfil OpenCode es el perfil de calidad por defecto: Gemini 3072d, núcleo de
 alta conexión (`NOVUS_CORE_TOP=250`) y 16 workers de intent. Para el perfil
 rápido usa `NOVUS_CORE_TOP=220 NOVUS_INTENT_WORKERS=24`; con
-`NOVUS_CORE_TOP=0` se resumen todos los archivos pendientes. Para una demo,
-ejecuta `bench/demo_opencode.sh <proyecto>` (añade `--fast` para el perfil
-220/24); usa una base aislada y no escribe en el proyecto. La demo también
-genera un glosario español→inglés desde los identificadores del código.
+`NOVUS_CORE_TOP=0` se resumen todos los archivos pendientes. ### Demo como usuario nuevo
+
+`scripts/demo_new_user.sh` es la demo de PyPI: instala el wheel publicado en su
+propio venv y escribe su propio `NOVUS_HOME`, índice y directorio de Engram, así
+que no toca tu instalación ni tu memoria real. Por defecto es una instalación
+completa con Engram; `--no-engram` es la demo mínima.
+
+```bash
+scripts/demo_new_user.sh /ruta/al/proyecto --version 11.9.225
+scripts/demo_new_user.sh /ruta/al/proyecto --no-engram
+```
+
+Instala Engram con Homebrew o Go si falta, indexa con `sync --wait`, genera el
+glosario español→inglés con `scripts/build_glossary.py`, guarda una entrada de
+memoria de demo e imprime el registro MCP aislado. Para un usuario
+real, ejecuta el `novus-rag init` del venv de la demo en vez de `--env-file` e
+introduce sus propias claves.
+
+```bash
+root=$(mktemp -d)
+uv venv "$root/venv"
+uv pip install --python "$root/venv/bin/python" novus-rag==11.9.225
+export NOVUS_HOME="$root/home" NOVUS_RAG_DB="$root/db" \
+       NOVUS_ENGRAM_DB="$root/engram/engram.db" ENGRAM_DATA_DIR="$root/engram"
+mkdir -p "$NOVUS_HOME" "$ENGRAM_DATA_DIR"
+cd /ruta/al/proyecto && "$root/venv/bin/novus-rag" sync --wait
+```
+
+Sin Engram el RAG funciona igual; instálalo después con
+`brew install gentleman-programming/tap/engram` o
+`go install github.com/Gentleman-Programming/engram/cmd/engram@latest` y activa
+la memoria en `novus-rag init`.
 
 Cambiar el modelo de embeddings es una nueva identidad de índice:
 `nomic-embed-text` (768d), `opencode-go/gemini-embedding-2` (3072d) y

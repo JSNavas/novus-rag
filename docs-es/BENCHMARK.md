@@ -7,7 +7,11 @@ como uno grande?** Un modelo grande planifica; modelos pequeños ejecutan en sus
 uno en su propia copia del proyecto. Cada ejecución se juzga por lo que deja en disco, igual para
 cualquier agente.
 
-Todo es reproducible: `bench/make_demo.py` genera los proyectos demo, `bench/tasks.json` y
+El harness del benchmark y los ficheros de tareas crudos (bajo `bench/`) viven en el repositorio
+privado de los mantenedores. Los proyectos demo que mide son reproducibles con `novus_demo.py`,
+y los números de abajo quedan documentados para comparar contra tu propio corpus.
+
+Todo es reproducible: `novus_demo.py` genera los proyectos demo, `bench/tasks.json` y
 un fichero de tareas privado tienen las tareas con su resultado esperado, y `bench/measure.py` mide una
 ejecución.
 

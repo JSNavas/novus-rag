@@ -79,8 +79,7 @@ def test_same_number_of_code_blocks():
 
 
 def test_no_author_machine_names_or_paths():
-    targets = [ROOT / "README.md", ROOT / "README.es.md", ROOT / "CONTRIBUTING.md",
-               ROOT / "ROADMAP.md"]
+    targets = [ROOT / "README.md", ROOT / "README.es.md", ROOT / "CONTRIBUTING.md"]
     targets += sorted(DOCS.glob("*.md")) + sorted(DOCS_ES.glob("*.md"))
     for path in targets:
         if not path.is_file():

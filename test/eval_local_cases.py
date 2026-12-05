@@ -1,13 +1,13 @@
-"""Regresión con tareas REALES del usuario, guardadas fuera del repo.
+"""Regression with the user's REAL tasks, stored outside the repo.
 
-Los casos viven en `~/.novus-rag/casos_reales.json` (o `NOVUS_EVAL_CASOS`): son tareas de
-los proyectos de cada usuario y no se versionan. Cada caso:
+The cases live in `~/.novus-rag/casos_reales.json` (or `NOVUS_EVAL_CASOS`): they are tasks
+from each user's projects and are not versioned. Each case:
   {"id", "grupo", "projects": [...], "task": "...", "esperados": [{"project", "fichero"}]}
-Un esperado se cumple si `fichero` aparece entre los 12 primeros candidatos de su proyecto
-o en la guía (mapa de propagación, dónde vive cada concepto…). Sin el fichero, no corre nada.
+An expectation is met if `fichero` appears among the first 12 candidates of its project
+or in the guide (propagation map, where each concept lives…). Without the file, nothing runs.
 
-Uso:  ./venv_v9/bin/python test/eval_local_cases.py [grupo|id ...]
-Regla: ningún cambio del resolver se da por bueno si baja uno solo de estos casos.
+Usage:  .venv/bin/python test/eval_local_cases.py [grupo|id ...]
+Rule: no resolver change is accepted if even one of these cases goes down.
 """
 import json
 import os

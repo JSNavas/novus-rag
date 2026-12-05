@@ -49,7 +49,7 @@ project directory, on the branch you want to index.
 | `novus-rag clean-cache` | Clears the caches of the active database without deleting the index. |
 | `novus-rag clean-db --yes` | **Destructive**: deletes the active database and its caches (without `--yes` it only warns). |
 | `novus-rag doctor` | Checks the environment: Python of the venv, venvs, native packer, graphify, the active embedding provider (OpenCode Gemini, nomic/Ollama, etc.), `~/.novus-rag/.env` and its permissions. Prints the exact fix command for each failure (✅/⚠️/❌). |
-| `novus-rag demo` | Reuses `bench/make_demo.py` to create the demo project in `/tmp`, indexes it and runs a real analysis without `.env` or keys. Exits non-zero if any step (generation, indexing or analysis) fails. |
+| `novus-rag demo` | Reuses `novus_demo.py` to create the demo project in `/tmp`, indexes it and runs a real analysis without `.env` or keys. Exits non-zero if any step (generation, indexing or analysis) fails. |
 
 ## Graph and packing
 

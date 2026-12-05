@@ -6,7 +6,11 @@ The question: **can a small model, guided by NOVUS RAG, carry out a plan as well
 one?** A big model plans; small models execute in their own threads, each in its own copy of the
 project. Every run is judged by what it leaves on disk, the same way for any agent.
 
-Everything here is reproducible: `bench/make_demo.py` generates the demo projects,
+The benchmark harness and raw task files (under `bench/`) are kept in the maintainers' private
+repository. The demo projects it measures are reproducible with `novus_demo.py`,
+and the numbers below are documented so anyone can compare against their own corpus.
+
+Everything here is reproducible: `novus_demo.py` generates the demo projects,
 `bench/tasks.json` and a private task file hold the tasks with their expected outcome, and
 `bench/measure.py` measures a run.
 

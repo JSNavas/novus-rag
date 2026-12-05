@@ -1682,14 +1682,14 @@ def cmd_doctor(_a=None) -> int:
 def cmd_demo(_a=None) -> int:
     """Creates the demo project in /tmp, indexes it and runs a real analysis.
 
-    Reuses bench/make_demo.py; needs no .env or keys (uses the index defaults)."""
+    Reuses novus_demo.py; needs no .env or keys (uses the index defaults)."""
     import shutil
 
     dest = getattr(_a, "dir", None) or "/tmp/novus-rag-demo"
     if os.path.exists(dest):
         shutil.rmtree(dest)
     print(f"🎬 [Novus-Demo] Generating demo project in {dest}...")
-    rc = subprocess.call([cfg.python_exe(), os.path.join(REPO, "bench", "make_demo.py"), dest])
+    rc = subprocess.call([cfg.python_exe(), os.path.join(REPO, "novus_demo.py"), dest])
     if rc != 0:
         print("❌ Could not generate the demo project.")
         return rc or 1

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # novus-rag — release-sync: lleva el ESTADO del tren PRIVADO al PÚBLICO (PyPI).
 #
-# El flujo completo está en plans/RELEASE.md. Diseño: los SHAs de los dos trenes
+# El flujo completo está en bench/plans/RELEASE.md. Diseño: los SHAs de los dos trenes
 # NUNCA coinciden (historiales reescritos), así que lo que se sincroniza es el
 # ÁRBOL: los ficheros compartidos del público quedan byte-idénticos a los del
-# privado, en un solo commit idempotente. Los ficheros internos (plans/, bench/,
-# ROADMAP...) y el publish.yml (que vive SOLO en el público) no viajan nunca.
+# privado, en un solo commit idempotente. La ÚNICA diferencia permitida es bench/:
+# privado = público + bench/. Todo lo privado (planes, roadmap, tests internos)
+# vive dentro de bench/ y no viaja nunca.
 #
 # Uso: scripts/release-sync.sh          (sincroniza TODO lo pendiente)
 set -euo pipefail
@@ -14,10 +15,9 @@ cd "$(dirname "$0")/.."
 PUB_URL="git@github.com:JSNavas/novus-rag.git"
 
 # Divergencia PERMITIDA (vive solo en un tren):
-INTERNOS='^plans/|^test/eval_|^test/test_multi_project\.py$|^test/verify_mcp_quality\.py$|^ROADMAP\.md$|^bench/|^\.github/workflows/publish\.yml$'
-# publish.yml vive solo en el PUBLICO: el privado no publica (dos publishes de la
-# misma versión colisionaban con "Already exists"). No entra en el diff de abajo
-# porque solo se miran los ficheros que faltan o difieren EN EL PUBLICO.
+INTERNOS='^bench/'
+# publish.yml vive en LOS DOS (paridad de árbol); en el privado el job se salta con
+# `if: github.repository == 'JSNavas/novus-rag'` porque solo el público publica.
 
 [ -z "$(git status --porcelain --untracked-files=no)" ] || {
   echo "⛔ Hay cambios sin commitear. Commitea primero."; exit 1; }

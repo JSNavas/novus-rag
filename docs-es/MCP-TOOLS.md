@@ -313,7 +313,7 @@ python -m pytest test   # solo clon del repo; los usuarios de PyPI ejecutan pyte
 | `test_intent_type_filter.py`, `test_intent_keyword_boundaries.py` | Cada tipo del índice tiene intent, un `type_filter` explícito manda y las subcadenas de identificadores nunca secuestran el intent. |
 | `test_single_budget.py`, `test_negation_reconciliation.py` | Lo que no cabe se recorta y se declara con la query para pedirlo; la prosa nunca niega un símbolo que la respuesta lista. |
 | `test_language_contracts.py`, `test_arrow_modules.py`, `test_orm_writes.py`, `test_frontend_cross_calls.py` | Extracción por lenguaje: firmas de Python, módulos `export const f = () => {}`, escrituras de ORM y llamadas HTTP del front al back. |
-| `test_multi_project.py`, `test_rag_quality.py` | Respuestas multi-proyecto y evidencia de regresiones (anidamiento, aristas invertidas, homónimos, alcance). |
+| Suite multi-proyecto | Respuestas multi-proyecto y evidencia de regresiones (anidamiento, aristas invertidas, homónimos, alcance). |
 | `test_llm.py`, `test_llm_caido_no_degrada.py` | Enrutado de proveedores y respaldos; un LLM que falla salta el cortacircuitos en vez de degradar el índice. |
 | `test_novus_config.py`, `test_novus_setup.py`, `test_novus_help.py`, `test_novus_pack.py` | Configuración por capas, el asistente `init` (incluidas las preguntas de hooks y Engram), la ayuda con cada comando y qué entra al pack por stack. |
 

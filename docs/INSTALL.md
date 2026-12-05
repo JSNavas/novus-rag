@@ -627,10 +627,3 @@ embedding fallback at query time: if the provider is unavailable, retry or
 build a new index with another model; never switch models silently. The old
 database is kept, so switching back reuses its index.
 
-`python -m bench.core_selector --db <lancedb> --top 220 --out core.txt`
-selects the high-connection core from the index. `python -m bench.measure_intent`
-compares worker counts against the same committed source sample.
-`python -m bench.measure_retrieval` compares
-retrieval layers on a pinned snapshot with labeled questions. The retrieval
-benchmark uses `NOVUS_RETRIEVAL_VECTOR_LAYER` internally with `none`,
-`code`, `intent`, and `all`. Leave it unset for normal use.

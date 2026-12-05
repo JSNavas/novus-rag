@@ -7,6 +7,9 @@ tarea, el mismo modelo, el mismo proyecto, ejecutada dos veces** — una con
 NOVUS RAG y otra sin él. La única variable es si el agente puede leer la memoria del
 proyecto.
 
+El harness que produjo esta ejecución vive en la carpeta privada `bench/` de los mantenedores; los
+proyectos demo son reproducibles con `novus_demo.py`.
+
 > **Actualización 2026-12-04:** los modelos free se sirven en `/zen/v1` (no en OpenCode Go); el
 > default es ahora gratis primero, `hy4-flash-free` y después el de pago `hy4-flash`. La ejecución
 > histórica de abajo usó `beam-free` y se conserva tal cual.
@@ -30,7 +33,7 @@ Este es el caso detrás del resultado "7 de 7 modelos pararon con el RAG" en
 ## Preparación
 
 - Modelo: `opencode-go/beam-free` (gratis, $0) en ambas ejecuciones.
-- Proyecto: `bench-api` + `bench-web` generados por `bench/make_demo.py` e
+- Proyecto: `bench-api` + `bench-web` generados por `novus_demo.py` e
   indexados con `novus-rag sync` (ver `bench/compare_demo.py`).
 - Memoria: entrada de Engram `bench-api / task / Partial refunds` con
   `STATUS: postponed`, `UNTIL: 2027-01-15`.

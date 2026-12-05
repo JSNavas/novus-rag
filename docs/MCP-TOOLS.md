@@ -306,7 +306,7 @@ python -m pytest test   # repo checkout only; PyPI users run pytest in their own
 | `test_intent_type_filter.py`, `test_intent_keyword_boundaries.py` | Every index type has an intent, an explicit `type_filter` wins, and identifier substrings never hijack the intent. |
 | `test_single_budget.py`, `test_negation_reconciliation.py` | What does not fit is cut and declared with the query to ask for it; prose never denies a symbol the answer lists. |
 | `test_language_contracts.py`, `test_arrow_modules.py`, `test_orm_writes.py`, `test_frontend_cross_calls.py` | Extraction per language: Python signatures, `export const f = () => {}` modules, ORM writes and frontend → backend HTTP calls. |
-| `test_multi_project.py`, `test_rag_quality.py` | Multi-project answers and regression evidence (nesting, inverted edges, homonyms, scope). |
+| Multi-project suite | Multi-project answers and regression evidence (nesting, inverted edges, homonyms, scope). |
 | `test_llm.py`, `test_llm_caido_no_degrada.py` | Provider routing and fallbacks; a failing LLM trips the circuit breaker instead of degrading the index. |
 | `test_novus_config.py`, `test_novus_setup.py`, `test_novus_help.py`, `test_novus_pack.py` | Layered configuration, the `init` wizard (including the hooks and Engram questions), the help listing every command, and what goes into the pack per stack. |
 

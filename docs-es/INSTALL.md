@@ -620,7 +620,3 @@ responde, reintenta o construye un índice nuevo con otro modelo; nunca cambies
 de modelo en silencio. La base anterior se conserva, así que volver atrás reutiliza su
 índice.
 
-`python -m bench.core_selector --db <lancedb> --top 220 --out core.txt`
-selecciona el núcleo de alta conexión del índice. `python -m bench.measure_intent`
-compara el número de workers sobre la misma muestra de código comprometido.
-`python -m bench.measure_retrieval` compara las capas de recuperación sobre un snapshot fijado con preguntas etiquetadas. El benchmark de recuperación usa `NOVUS_RETRIEVAL_VECTOR_LAYER` internamente con `none`, `code`, `intent` y `all`. No lo definas para el uso normal.

@@ -36,7 +36,7 @@ CLAUDE.md
 .cursor/
 .vscode/
 .idea/
-.private/
+bench/.private/
 *.bak
 *.bak-*
 *.swp
@@ -47,5 +47,5 @@ CLAUDE.md
 !bin/novus-rag
 bench-projects/
 
-# uv.lock: el CI resuelve fresco sobre los pins == (plans/RELEASE.md)
+# uv.lock: el CI resuelve fresco sobre los pins == (bench/plans/RELEASE.md)
 uv.lock

@@ -21,6 +21,9 @@ concurrency:
 
 jobs:
   test-and-publish:
+    # The private mirror carries the same file for tree parity; only the
+    # public repository has a PyPI trusted publisher, so skip it there.
+    if: github.repository == 'JSNavas/novus-rag'
     runs-on: ubuntu-latest
     permissions:
       id-token: write   # OIDC — the only permission trusted publishing needs

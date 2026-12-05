@@ -19,7 +19,7 @@ def test_demo_wiring(monkeypatch, tmp_path):
 
     assert rc == 0
     texto = [" ".join(c[0]) for c in llamadas]
-    assert any("make_demo.py" in t and str(dest) in t for t in texto)
+    assert any("novus_demo.py" in t and str(dest) in t for t in texto)
     syncs = [c for c in llamadas if "sync" in c[0]]
     assert len(syncs) == 2
     assert all(os.path.basename(c[1]) in ("bench-api", "bench-web") for c in syncs)

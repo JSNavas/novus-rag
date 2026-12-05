@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "novus-rag"
-version = "11.9.225"
+version = "11.9.226"
 description = "The brain and the memory for your AI agents: a structural map of your projects, served over MCP."
 readme = "README.md"
 requires-python = ">=3.13,<3.15"
@@ -48,6 +48,7 @@ py-modules = [
     "novus_cli",
     "novus_config",
     "novus_core",
+    "novus_demo",
     "novus_embeddings",
     "novus_excludes",
     "novus_glossary",
@@ -70,7 +71,7 @@ py-modules = [
     "task_resolver",
     "tool_docs_es",
 ]
-packages = ["extractors", "bench"]
+packages = ["extractors"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]
@@ -81,3 +82,6 @@ testpaths = ["test"]
 # de paso). SIM115 en _lock_db es INTENCIONAL: el fd del flock se mantiene abierto
 # hasta que el proceso sale — un context manager soltaria el lock antes de tiempo.
 "index_project.py" = ["ASYNC230", "SIM115"]
+# bench/ son scripts internos de medición y evaluación con estilo compacto heredado
+# (una línea por paso). No se publican y no se reformatean en masa.
+"bench/**" = ["BLE001", "B023", "C408", "E402", "E501", "I001", "SIM117"]

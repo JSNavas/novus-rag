@@ -11,6 +11,8 @@ what to change and what can break; with the optional Engram memory it also recov
 pending tasks from earlier sessions. Spanish README: [README.es.md](README.es.md). Start with the
 [Quickstart](#quickstart).
 
+![NOVUS RAG: install from PyPI and see the indexed projects](docs/img/demo.gif)
+
 ## Illustrative example
 
 Ask “modify the order cancellation policy”. NOVUS RAG returns the methods involved, their callers and

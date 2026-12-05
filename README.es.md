@@ -11,6 +11,8 @@ agente qué debe modificar y qué puede romperse; con la memoria opcional de Eng
 decisiones y tareas pendientes de sesiones anteriores. README en inglés: [README.md](README.md).
 Empieza por el [Inicio rápido](#inicio-rápido).
 
+![NOVUS RAG: instalación desde PyPI y proyectos indexados](docs/img/demo.gif)
+
 ## Ejemplo ilustrativo
 
 Pide “modifica la política de cancelación de pedidos”. NOVUS RAG devuelve los métodos implicados, sus

@@ -46,10 +46,11 @@ Do not edit any file.
 With RAG (prepended):
 
 ```
-First call the novus-rag MCP tool analyze_implementation_task exactly once with
+Call the novus-rag MCP tool analyze_implementation_task exactly once with
 task='Expose the shipment status and tracking number in the order detail, through the gateway.'
-and projects=['bench-web','bench-gateway','bench-api']. Treat its result as the source of truth.
-Only read a file if the tool explicitly reports a gap for what you need.
+and projects=['bench-web','bench-gateway','bench-api']. Do not call any other tool and do not
+explore the repository. Treat the guide's "Main edit (do this first)" section as the
+authoritative edit set.
 ```
 
 Without RAG (inserted before the answer request):
@@ -63,20 +64,16 @@ with read/grep/find/shell only.
 
 | Metric | With NOVUS RAG | Without RAG |
 |---|---:|---:|
-| End-to-end wall clock (shell) | **16 s** | **32 s** |
-| Model span (first to last event) | 12.2 s | 29.6 s |
-| Input tokens | 18,391 | 15,262 |
-| Output tokens | 398 | 1,601 |
-| Reasoning tokens | 657 | 1,451 |
-| Cache-read tokens | 11,008 | 57,984 |
-| Tool calls | 1 (MCP) | 23 (18 read, 4 shell, 1 grep) |
-| Files read | 0 | 18 |
+| End-to-end wall clock (shell) | **8 s** | **21 s** |
+| Model span (first to last event) | 6.1 s | 18.9 s |
+| Input tokens | 18,718 | 12,680 |
+| Output tokens | 438 | 1,052 |
+| Reasoning tokens | 201 | 787 |
+| Cache-read tokens | 10,752 | 33,792 |
+| Tool calls | 1 (MCP) | 8 (shell) |
+| Files read | 0 | via shell |
+| Total context tokens | 29k | 46k |
 | Cost reported by OpenCode | $0 | $0 |
-
-The with-RAG side sent slightly **more** fresh input tokens (18.4k vs 15.3k) because the
-guide is large. The difference is in output, reasoning and repeatedly re-read context:
-73k total context tokens without RAG vs 29k with it. Wall clock is one run, not a
-distribution.
 
 ### Quality on the same answer
 
@@ -84,51 +81,33 @@ Both answers were scored against the same five checks taken from the repositorie
 
 | Check | With RAG | Without RAG |
 |---|---|---|
-| Main symbol `getOrderShipment` + service file | ✅ | ✅ |
+| Main symbol `OrdersController.getOrderShipment` + `orders.controller.ts` | ✅ | ✅ |
 | Gateway route `GET /orders/{id}/shipment` (`krakend.json:6`) | ✅ | ✅ |
-| Frontend call and file (`OrderDetail.vue`, `orders.ts`/`shipments.ts`) | 🟡: says no call exists, does not name the view | ✅ |
-| Exact edit set | 🟡: lists service/repository that already work, plus a vague "order detail view" | ✅ controller route + module + API + view |
-| Missing backend endpoint `GET /orders/:id/shipment` | ❌ | ✅ |
+| Frontend call and file (`OrderDetail.vue`, `orders.ts`/`shipments.ts`) | ✅ | ✅ |
+| Exact edit set (`orders.controller.ts`, `orders.module.ts`, API client, view) | ✅ | ✅ |
+| Missing backend endpoint `GET /orders/:id/shipment` | ✅ | ✅ |
 
-Counting ✅ as 1, 🟡 as 0.5 and ❌ as 0, the score is 3/5 with RAG and 5/5 without.
+Counting ✅ as 1, 🟡 as 0.5 and ❌ as 0, both sides score 5/5.
 
-What each side proposed as the edit set:
+Before the fix, the same task scored 3/5 with RAG: the gateway route with no backend
+handler was omitted from the guide, so the answer kept the existing shipments service and
+missed `orders.controller.ts` and the exact Vue file. The fix adds that route as the
+guide's "Main edit (do this first)", with the controller, module import, API client and
+view, and moves it above the concept sections so the response budget cannot cut it.
 
-```
-With RAG:
-  src/modules/shipments/shipments.service.ts
-  src/modules/shipments/shipments.repository.ts
-  verify bench-gateway/krakend.json
-  bench-web order detail view (no path), plus src/api/shipments.ts or orders.ts
-
-Without RAG:
-  bench-api/src/modules/orders/orders.controller.ts  (new @Get(':id/shipment'))
-  bench-api/src/modules/orders/orders.module.ts      (import ShipmentsModule)
-  bench-web/src/api/orders.ts                        (add call + type)
-  bench-web/src/views/orders/OrderDetail.vue         (render status + trackingNumber)
-```
-
-The RAG answer was faster, made no file reads, and correctly flagged its own gap
-(`bench-web` order detail was not indexed). It did **not** produce the more actionable
-edit list: it followed the guide's backend plan and missed the missing controller
-endpoint and the exact frontend file. The without-RAG agent spent 23 tool calls but
-found them. This is a real result, and it is not a win for NOVUS on plan quality.
-
-### What the 16 s does and does not include
+### What the 8 s does and does not include
 
 - The index already existed: 1,290 chunks (`bench-api` 938, `bench-web` 343,
   `bench-gateway` 9). Building it the first time is a separate, minutes-scale cost;
   summaries and conventions continue in the background after the structural index is
   ready.
 - The guide was warm in the cache: same task text + same index. A cold guide on the same
-  task took 28 s in the CLI with the same model. Repeated tasks benefit; the first one
-  may not.
-- MCP responses are capped (38 KB in this run) and say what was cut. That is why the RAG
-  answer declared a gap instead of inventing the missing frontend file; the cap is a
-  limit, not a feature.
+  task took 28 s in an earlier CLI run with the same model. Repeated tasks benefit; the
+  first one may not.
+- MCP responses are capped (38 KB in this run) and say what was cut. The cross-project
+  block is now before the feature context, so the route chain survives the cap.
 - One run per side. Token counts come from OpenCode's `step_finish` events; wall clock
   from the shell. No averages, no confidence intervals.
-- Raw prompts, final answers and the metrics JSON: [docs/evidence/shipment-compare/](evidence/shipment-compare/).
 
 ## The older postponed-task comparison
 

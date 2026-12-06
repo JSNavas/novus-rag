@@ -1,9 +1,22 @@
-Main symbol: `getOrderShipment` (`bench-api`, `src/modules/shipments/shipments.service.ts:43`), backed by `ShipmentsRepository.getByOrder` (`shipments.repository.ts:30`); the `Shipment` entity already has `status` and `trackingNumber`.
+Main symbol:
+`OrdersController.getOrderShipment` in `bench-api/src/modules/orders/orders.controller.ts` — the handler for `GET /orders/{id}/shipment`, reusing `ShipmentsService.getOrderShipment`.
 
-Gateway route: `GET /orders/{id}/shipment` → `bench` (`bench-gateway`, `krakend.json:6`). It already exists, so no new route is needed.
+Gateway route:
+`GET /orders/{id}/shipment` in `bench-gateway/krakend.json:6`, already configured but with no backend behind it.
 
-Frontend call: none. `bench-web` only indexes `getOrder`/`listOrders` (`src/api/orders.ts:12,16`) and `getShipment`/`listShipments` (`src/api/shipments.ts:12,16`); nothing calls the order-shipment endpoint.
+Frontend call:
+`getOrder()` in `bench-web/src/api/orders.ts:16`, consumed by `src/views/orders/OrderDetail.vue`.
 
-Files to change: `src/modules/shipments/shipments.service.ts` and `src/modules/shipments/shipments.repository.ts`; verify (do not edit) `bench-gateway/krakend.json`; `bench-web` order detail view, plus `src/api/shipments.ts` or `orders.ts`.
+Files to change:
+- `bench-api/src/modules/orders/orders.controller.ts` (add handler)
+- `bench-api/src/modules/orders/orders.module.ts` (import shipment module if service injected)
+- `bench-api/src/modules/shipments/shipments.service.ts`
+- `bench-api/src/modules/shipments/shipments.repository.ts`
+- `bench-api/src/modules/order-lines/order-lines.service.ts`
+- `bench-api/src/modules/orders/orders.service.ts`
+- `bench-gateway/krakend.json`
+- `bench-web/src/api/orders.ts`
+- `bench-web/src/views/orders/OrderDetail.vue`
 
-Gap: The `bench-web` order detail view is not indexed, so its path is unknown; the RAG flags `bench-web` only as a weak relation ("verify"), and no tests exist for the touched files.
+Gap:
+`bench-api` declares no route for `GET /orders/{id}/shipment`, so the gateway call has no backend equivalent; `Shipment.status` and `trackingNumber` exist in the `shipments` table but are not surfaced through any order-detail contract. No tests are indexed for this task.

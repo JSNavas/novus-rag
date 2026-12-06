@@ -1,4 +1,4 @@
-You are in /tmp/novus-p7/no-rag. There are three git repos: bench-web (Vue frontend), bench-gateway (KrakenD config), bench-api (NestJS).
+You are in /tmp/novus-p7i/no. There are three git repos: bench-web (Vue frontend), bench-gateway (KrakenD config), bench-api (NestJS).
 
 Task: Expose the shipment status and tracking number in the order detail, through the gateway.
 

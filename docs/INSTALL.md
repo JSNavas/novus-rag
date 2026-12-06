@@ -335,7 +335,7 @@ hand in `[llm]`. The summarizer model is set with
 ## MCP registration
 
 `novus-rag mcp-config <client>` prints the exact registration for your machine (your paths already
-filled in). Clients: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`,
+filled in). Clients: `claude`, `codex`, `opencode`, `cursor`, `antigravity`, `gemini`,
 `claude-desktop`, `pi`. You do **not** need to embed environment variables: the MCP reads
 `~/.novus-rag/config.toml` and `~/.novus-rag/.env` on its own, even when the client is opened from the Dock
 without a shell. `NOVUS_*` variables in a registration still work and win over the file.
@@ -383,7 +383,6 @@ They share the `mcpServers` shape; only the file changes:
 | Client | File |
 |---|---|
 | Cursor | `~/.cursor/mcp.json` |
-| Cline | `cline_mcp_settings.json` (Cline → MCP Servers → Configure) |
 | Antigravity | `~/.gemini/antigravity/mcp_config.json` (MCP → Manage → View raw config) |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |

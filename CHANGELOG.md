@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [11.9.235] — 2026-12-06
+
+- Cross-project guide fix: when the gateway serves a route that the backend does not
+  declare, the guide now starts with `Main edit (do this first)`, names the controller and
+  module to touch, and lists the frontend API client and view. In the shipment task this
+  takes the RAG answer from 3/5 to 5/5.
+- Same-task comparison now shows the fixed result: 8 s / 438 output tokens / 1 MCP call
+  with RAG vs 21 s / 1,052 output tokens / 8 shell calls without RAG; both plans score 5/5.
+  The earlier 3/5 run and the reason are kept in `docs/COMPARATIVE.md`.
+- No false `sparse index` on config-only projects: a KrakenD gateway is one config file
+  with a handful of routes, not a badly indexed codebase. The warning needs both a low
+  chunk count and several indexed files.
+- New 36 s English demo: install, `init`, `sync`, `mcp-config opencode`, one real
+  `analyze_implementation_task` call with the 5/5 answer, and the NOVUS RAG banner/command
+  menu at the end. The bounded-answer header follows `output.language`.
+- `cline` is no longer offered by `mcp-config` or listed in the docs.
+
 ## [11.9.233] — 2026-12-06
 
 - The demo image moved to `docs/img/demo-en.gif` so GitHub and PyPI image caches stop
@@ -14,11 +31,11 @@
   fixed for the purge line.
 - New 60 s English demo: install, `doctor`, `mcp-config opencode`, the three indexed projects
   and a real OpenCode run that calls `analyze_implementation_task` over the Novus MCP server.
-- README and `docs/COMPARATIVE.md` add the full same-task comparison for the shipment demo
+- README and `docs/COMPARATIVE.md` add the first same-task comparison for the shipment demo
   (time, input/output/reasoning/cache tokens, tool calls, files read, quality checks), with
-  the prepared index, warm/cold guide cache, 38 KB response cap and the mixed quality result
-  stated explicitly. The older postponed-task run is labelled as a behaviour demo with a
-  private harness and a cut-short without-RAG run.
+  the prepared index, warm/cold guide cache, 38 KB response cap and the caveats. The older
+  postponed-task run is labelled as a behaviour demo with a private harness and a cut-short
+  without-RAG run.
 - `docs-es/COMPARATIVE.md` and `README.es.md` carry the same comparison and transparency
   section in Spanish.
 - The diagnostics test now pins the English labels explicitly (CI starts with no user

@@ -337,7 +337,7 @@ FCC). `NOVUS_LLM_API_KEY` si el endpoint la pide, `[llm] model` para el modelo.
 ## Registro del MCP
 
 `novus-rag mcp-config <cliente>` imprime el registro exacto para tu máquina (con tus rutas ya
-puestas). Clientes: `claude`, `codex`, `opencode`, `cursor`, `cline`, `antigravity`, `gemini`,
+puestas). Clientes: `claude`, `codex`, `opencode`, `cursor`, `antigravity`, `gemini`,
 `claude-desktop`, `pi`. **No** hace falta incrustar variables de entorno: el MCP lee
 `~/.novus-rag/config.toml` y `~/.novus-rag/.env` por su cuenta, aunque el cliente se abra desde el Dock sin
 shell. Las variables `NOVUS_*` en un registro siguen funcionando y ganan al fichero.
@@ -385,7 +385,6 @@ Comparten la forma `mcpServers`; solo cambia el fichero:
 | Cliente | Fichero |
 |---|---|
 | Cursor | `~/.cursor/mcp.json` |
-| Cline | `cline_mcp_settings.json` (Cline → MCP Servers → Configure) |
 | Antigravity | `~/.gemini/antigravity/mcp_config.json` (MCP → Manage → View raw config) |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |

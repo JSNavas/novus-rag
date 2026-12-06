@@ -10,13 +10,13 @@
   },
   "mode": "plan-only; one run per side",
   "with_rag": {
-    "wall_seconds": 16,
-    "model_span_ms": 12232,
+    "wall_seconds": 8,
+    "model_span_ms": 6058,
     "tokens": {
-      "input": 18391,
-      "output": 398,
-      "reasoning": 657,
-      "cache_read": 11008,
+      "input": 18718,
+      "output": 438,
+      "reasoning": 201,
+      "cache_read": 10752,
       "cache_write": 0
     },
     "tool_calls": {
@@ -24,30 +24,28 @@
     },
     "files_read": 0,
     "quality": {
-      "score": "3/5",
+      "score": "5/5",
       "main_symbol": true,
       "gateway_route": true,
-      "frontend_file": "partial",
-      "exact_edit_set": "partial",
-      "missing_backend_endpoint": false
+      "frontend_file": true,
+      "exact_edit_set": true,
+      "missing_backend_endpoint": true
     }
   },
   "without_rag": {
-    "wall_seconds": 32,
-    "model_span_ms": 29561,
+    "wall_seconds": 21,
+    "model_span_ms": 18866,
     "tokens": {
-      "input": 15262,
-      "output": 1601,
-      "reasoning": 1451,
-      "cache_read": 57984,
+      "input": 12680,
+      "output": 1052,
+      "reasoning": 787,
+      "cache_read": 33792,
       "cache_write": 0
     },
     "tool_calls": {
-      "read": 18,
-      "shell": 4,
-      "grep": 1
+      "shell": 8
     },
-    "files_read": 18,
+    "files_read": "via shell",
     "quality": {
       "score": "5/5",
       "main_symbol": true,

@@ -14,9 +14,9 @@ Empieza por el [Inicio rápido](#inicio-rápido).
 
 ![NOVUS RAG: OpenCode llama al servidor MCP de Novus en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
-La grabación instala la CLI, comprueba el entorno, configura OpenCode para el servidor MCP, lista
-los tres proyectos (`bench-web`, `bench-gateway`, `bench-api`) y ejecuta una tarea real: OpenCode
-llama a `analyze_implementation_task` y muestra la cadena entre proyectos. El índice del ejemplo está
+La grabación instala la CLI, ejecuta el asistente de configuración, sincroniza el gateway, registra
+el servidor MCP de OpenCode y ejecuta una tarea real en los tres proyectos (`bench-web`, `bench-gateway`,
+`bench-api`): OpenCode llama a `analyze_implementation_task` y muestra la cadena entre proyectos. El índice del ejemplo está
 preparado para que la grabación sea rápida; el coste inicial de indexación se mide aparte. La
 respuesta es una guía consolidada con el contexto relevante disponible — no garantiza que un único
 fichero contenga todo; lista lo que encontró, lo que falta y la consulta para obtener el resto. La
@@ -86,7 +86,7 @@ novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
 novus-rag mcp-config antigravity  # Antigravity
 novus-rag mcp-config pi           # Pi (pi.dev)
-# otros clientes: cursor, cline, gemini, claude-desktop
+# otros clientes: cursor, gemini, claude-desktop
 cd /ruta/a/tu-proyecto && novus-rag sync
 novus-rag list
 novus-rag ask "¿qué afecta cambiar el endpoint de pedidos?"
@@ -234,12 +234,13 @@ Son mediciones sobre las tareas demo del propio repositorio, no una promesa univ
 | Modelos que se detuvieron ante una tarea aplazada por la memoria (7 de 7) | 7 / 7 |
 | Feature de registro de actividad: 11 ficheros, compilada, revisada y fusionada, con un modelo pequeño | 0 $ en esa ejecución |
 | Modelos pequeños que alcanzaron la calidad de un modelo grande en las mismas tareas | los 7 |
-| Tarea de envío, solo plan: con vs sin RAG | 16 s / 398 tokens de salida vs 32 s / 1.601; calidad 3/5 vs 5/5 |
+| Tarea de envío, solo plan: con vs sin RAG | 8 s / 438 tokens de salida vs 21 s / 1.052; ambos 5/5 |
 
-La última fila es un resultado real y mixto: RAG recortó tiempo y tokens de salida e hizo cero
-lecturas de ficheros, pero el agente sin RAG produjo la lista de edición más precisa. El índice
-estaba preparado y la guía en caché; una guía en frío de la misma tarea tardó 28 s. Prompts,
-commits y límites: [docs-es/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMPARATIVE.md).
+La última fila es tras corregir la detección de la ruta que falta. Los dos planes puntúan 5/5 en
+las mismas cinco comprobaciones; RAG es 2,6x más rápido, usa 2,4x menos tokens de salida, hace una
+llamada MCP y lee cero ficheros, mientras que sin RAG hace ocho llamadas de shell. Sin RAG usa
+menos tokens de entrada frescos (12.680 vs 18.718), pero más contexto total (46k vs 29k). El índice
+estaba preparado y la guía en caché; prompts, commits y límites: [docs-es/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMPARATIVE.md).
 
 Las ejecuciones antiguas de esa tabla usaron modelos gratuitos (`beam-free`, `hy4-flash-free`) servidos por OpenCode en su
 ruta free (`/zen/v1`), no OpenCode Go; `beam-free` en concreto fue retirado (HTTP 410). El default es
@@ -249,7 +250,7 @@ gratis. Método y condiciones: [docs-es/BENCHMARK.md](https://github.com/JSNavas
 
 ### Límites y transparencia
 
-- El índice se prepara antes de la tarea. Los 16 s no incluyen la primera construcción, que cuesta
+- El índice se prepara antes de la tarea. Los 8 s no incluyen la primera construcción, que cuesta
   minutos; los resúmenes y las convenciones siguen en segundo plano cuando el índice estructural ya
   está listo.
 - Las guías se cachean por texto de tarea e índice. En caliente es rápida; una guía en frío de la
@@ -257,7 +258,7 @@ gratis. Método y condiciones: [docs-es/BENCHMARK.md](https://github.com/JSNavas
 - Una respuesta MCP tiene tope (38 KB en esta comparación) y dice qué recortó. Una guía recortada
   puede perder un fichero; el agente debe pedir el resto o declarar un hueco.
 - Algunas tareas normales no son más baratas en tokens. En esta ejecución RAG usó más tokens de
-  entrada frescos que sin RAG (18.391 vs 15.262) porque la guía es grande.
+  entrada frescos que sin RAG (18.718 vs 12.680) porque la guía es grande.
 - Una ejecución por lado, sin media. Los tokens salen de los eventos `step_finish` de OpenCode.
 - La comparación antigua de la tarea aplazada es una demo de comportamiento, no un benchmark de
   coste: su ejecución sin RAG se cortó y el arnés es privado. No se usa para los números de arriba.
@@ -308,7 +309,7 @@ Ver [docs-es/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/E
 
 - Python 3.13-3.14 · macOS y Linux
 - Cualquier cliente compatible con MCP por stdio. `novus-rag mcp-config` cubre `claude`, `codex`,
-  `opencode`, `antigravity`, `pi`, `cursor`, `cline`, `gemini` y `claude-desktop`.
+  `opencode`, `antigravity`, `pi`, `cursor`, `gemini` y `claude-desktop`.
 
 ## Contribuir
 

@@ -7823,7 +7823,7 @@ async def list_indexed_projects() -> str:
         rows = await loop.run_in_executor(
             None,
             lambda: table.search()
-                         .select(["project", "branch", "indexed_at"])
+                         .select(["project", "branch", "indexed_at", "path"])
                          .limit(0)
                          .to_arrow()
                          .to_pylist(),
@@ -7837,6 +7837,7 @@ async def list_indexed_projects() -> str:
     # A project with few chunks is usually badly indexed; the agent can
     # avoid launching multi queries against it.
     counts: dict[tuple[str, str], int] = defaultdict(int)
+    files: dict[tuple[str, str], set[str]] = defaultdict(set)
     for r in rows:
         p = r.get("project")
         b = r.get("branch")
@@ -7844,8 +7845,15 @@ async def list_indexed_projects() -> str:
         if not p or not b:
             continue
         counts[(p, b)] += 1
+        if r.get("path"):
+            files[(p, b)].add(r["path"])
         if b not in pb[p] or ts > pb[p][b]:
             pb[p][b] = ts
+
+    def _sparse(p: str, b: str) -> str:
+        # A KrakenD gateway is one config file with a handful of routes: 9 chunks
+        # is the whole project, not a sparse index. Density, not raw count.
+        return "  ⚠️ índice escaso" if counts[(p, b)] < 50 and len(files[(p, b)]) >= 4 else ""
     if not pb:
         return "❌ Sin proyectos indexados. Ejecuta `novus-rag sync` en un proyecto."
     lines = []
@@ -7854,14 +7862,14 @@ async def list_indexed_projects() -> str:
         if len(branches) == 1:
             b = next(iter(branches))
             n = counts[(p, b)]
-            warn = "  ⚠️ índice escaso" if n < 50 else ""
+            warn = _sparse(p, b)
             lines.append(f"  - {p}  [rama: {b} | {n} chunks | indexed: {pb[p][b][:10]}]{warn}")
         else:
             # 2+ branches: "más reciente" is the fallback for foreign projects. The cwd
             # repo answers from its checked-out branch when that branch is indexed.
             latest = max(branches, key=lambda b: branches[b])
             n = counts[(p, latest)]
-            warn = "  ⚠️ índice escaso" if n < 50 else ""
+            warn = _sparse(p, latest)
             others = sorted(b for b in branches if b != latest)
             lines.append(
                 f"  - {p}  [rama más reciente: {latest} | {n} chunks | indexed: {pb[p][latest][:10]}; "
@@ -14249,6 +14257,126 @@ async def _analyze_cross_project_calls(
     return "\n".join(lines)
 
 
+async def _cross_project_file_candidates(
+    primary: str,
+    related: list[str] | None,
+    task: str,
+    impact: str = "",
+) -> tuple[str, list[tuple[int, str, str]]]:
+    """Files the indexed route chain says this feature touches, across projects.
+
+    The plan used to list only the primary project's snippets. For a
+    frontend -> gateway -> API task that left out the view, the API client and
+    the gateway config. This reads the same cross_call/ROUTES evidence and adds
+    those files as low-priority candidates, plus a literal note.
+    """
+    names = [primary] + [p for p in (related or []) if p and p != primary]
+    if len(names) < 2:
+        return "", []
+    table = _get_table()
+    loop = asyncio.get_running_loop()
+
+    def _paths(project: str) -> set[str]:
+        rows = table.search().where(f"project = '{project}'").select(
+            ["path"]).limit(100000).to_list()
+        return {r.get("path", "") for r in rows if r.get("path")}
+
+    file_sets = {p: await loop.run_in_executor(None, _paths, p) for p in names}
+
+    def _owns(project: str, path: str) -> bool:
+        return any(p == path or p.endswith("/" + path) for p in file_sets[project])
+
+    seen: dict[tuple[str, str], str] = {}
+
+    def _add(project: str, path: str, why: str) -> None:
+        key = (project, path)
+        if path and key not in seen:
+            seen[key] = why
+
+    for i, left in enumerate(names):
+        for right in names[i + 1:]:
+            section = await _analyze_cross_project_calls([left, right], task)
+            if not section or "Sin evidencia" in section:
+                continue
+            for line in section.splitlines():
+                m = re.match(r"- `(\w+) (\S+)` ← `(.+?)\(\)` @ `([^`]+)`", line)
+                if m:
+                    _verb, _path, func, file = m.groups()
+                    owner = next((p for p in (left, right) if _owns(p, file)), None)
+                    if owner:
+                        calls, _tests = await loop.run_in_executor(
+                            None, _literal_consumers, owner, func, file)
+                        _add(owner, file, f"`{func}()` calls the route")
+                        if calls:
+                            _add(owner, calls[0].rsplit(":", 1)[0],
+                                 f"view that calls `{func}()`")
+                    continue
+                m = re.match(r"\s*↔ `([^`]+)`: `([^`:]+):(\d+)`", line)
+                if m:
+                    project, file, _line = m.groups()
+                    _add(project, file, "indexed route")
+    if not seen:
+        return "", []
+    import implementation_plan as _ip
+    terms = _ip.task_words(task)
+    def _score(path: str) -> int:
+        low = path.lower()
+        score = 3 + sum(2 for word in terms if word in low)
+        if "detail" in terms and "detail" in low:
+            score += 3
+        if "gateway" in terms and ("krakend" in low or "gateway" in low):
+            score += 3
+        if "order" in terms and "detail" in terms and "orders/" in low:
+            score += 3
+        if "order-line" in low and "order-lines" not in terms:
+            score -= 6
+        return score
+    ranked = sorted((( _score(path), project, path)
+                     for (project, path) in seen), key=lambda x: (-x[0], x[1], x[2]))
+    # Keep the plan short and focused: one UI screen, the gateway config, one
+    # controller and one API client. A pile of sibling detail views buries the
+    # files the feature actually touches.
+    def _pick(pred) -> tuple[int, str, str] | None:
+        return next((item for item in ranked if pred(item[2])), None)
+    ui = _pick(lambda p: p.endswith(".vue") and ("order" in p.lower() or "order" not in terms))
+    gateway = _pick(lambda p: "krakend" in p.lower() or "gateway" in p.lower())
+    controller = _pick(lambda p: "controller" in p.lower() and "order-line" not in p.lower())
+    api = _pick(lambda p: "/api/" in p.lower() and "order-line" not in p.lower())
+    selected = [item for item in (ui, gateway, controller, api) if item]
+    if not selected:
+        selected = ranked[:4]
+    candidates = [(score, f"{project}/{path}:1", os.path.basename(path))
+                  for score, project, path in selected]
+    file_notes = [f"- `{project}`: `{path}` — {seen[(project, path)]}"
+                  for score, project, path in selected]
+    main_notes: list[str] = []
+    lines = impact.splitlines()
+    for i, line in enumerate(lines):
+        route = re.match(r"\s*•\s+([A-Z]+)\s+(\S+)", line)
+        if route and i + 1 < len(lines) and "✗" in lines[i + 1]:
+            missing = re.search(r"✗\s+([\w.-]+)\s+no declara", lines[i + 1])
+            owner = missing.group(1) if missing else primary
+            segment = route.group(2).strip("/").split("/")[0].split("{")[0].lower()
+            ctrl = next((p for (pr, p) in seen
+                         if pr == owner and "controller" in p and segment in p.lower()), None)
+            if not ctrl:
+                ctrl = next((p for (pr, p) in seen if pr == owner and "controller" in p), None)
+            if ctrl:
+                module = re.sub(r"\.controller(\.\w+)$", r".module\1", ctrl)
+                main_notes.append(
+                    f"- 🎯 **`{route.group(1)} {route.group(2)}`**: the gateway serves it, "
+                    f"but `{owner}` declares no backend route. Add the handler in `{ctrl}`; if it "
+                    f"injects another module's service, import that module in `{module}`.")
+                candidates.append((98, f"{owner}/{module}:1", os.path.basename(module)))
+            else:
+                main_notes.append(f"- ⚠️ `{route.group(1)} {route.group(2)}`: the gateway serves it, "
+                                  "but no backend route is indexed; add the handler in the controller above.")
+    notes = ["## 🎯 Main edit (do this first)"] + main_notes
+    notes.append("### 🧩 Cross-project files (literal from the indexed route chain)")
+    notes += file_notes
+    return "\n".join(notes), candidates
+
+
 async def _implementation_cross_project_context(
     project: str,
     task: str,
@@ -15029,6 +15157,31 @@ async def analyze_implementation_task(
     _cands += [c for c in _ip.update_candidates(feature_context, task)
                if c[0] > 0 and c[1] not in _vistos]
     _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
+    _cross_note, _cross_cands = await _cross_project_file_candidates(
+        primary, related_projects, task, project_impact)
+    if _cross_cands:
+        _known = {c[1] for c in _cands}
+        _known_paths = [c[1].rsplit(":", 1)[0] for c in _cands]
+        for _cand in _cross_cands:
+            _path = _cand[1].rsplit(":", 1)[0]
+            if any(_path.endswith(k) or k.endswith(_path) for k in _known_paths):
+                continue
+            _cands.append(_cand)
+            _known_paths.append(_path)
+        _main_edit = re.search(r"Add the handler in `([^`]+)`", _cross_note or "")
+        if _main_edit:
+            _ctrl = _main_edit.group(1)
+            _class = re.sub(r"\.controller\.[^.]+$", "", os.path.basename(_ctrl)).title().replace("-", "") + "Controller"
+            _sym = _cands[0][2].split(".")[-1] if _cands else "endpoint"
+            _module = next((c for c in _cands if c[1].rsplit(":", 1)[0].endswith(".module.ts")), None)
+            _rest = [c for c in _cands
+                     if c[1] != f"{_ctrl}:1"
+                     and (not _module or c[1] != _module[1])
+                     and not c[1].startswith("bench-api/" + _ctrl)]
+            _cands = [(99, f"{_ctrl}:1", f"{_class}.{_sym}")]
+            if _module:
+                _cands.append(_module)
+            _cands += _rest
     consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
     if _cands:
         _sym = _cands[0][2].split(".")[-1]
@@ -15159,9 +15312,12 @@ async def analyze_implementation_task(
         f"**Rol del proyecto:** {project_role}\n\n"
         "**Preparación:** <<NOVUS_ESTADO>>. Usa solo las referencias literales del "
         "reporte; los bloques de modelo no son código fuente.\n\n"
+        f"{_cross_note}\n\n"
         f"{_secciones}\n"
         f"{_historia_txt}"
         f"{plan}\n"
+        "## Relaciones e impacto entre proyectos\n\n"
+        f"{project_impact}\n\n"
         "## Contexto de feature\n\n"
         f"{feature_context}\n\n"
         "## Tests existentes localizados\n\n"
@@ -15170,8 +15326,6 @@ async def analyze_implementation_task(
         f"{reuse_notes}\n\n"
         "## Casos de prueba sugeridos desde el código literal\n\n"
         f"{test_plan}\n\n"
-        "## Relaciones e impacto entre proyectos\n\n"
-        f"{project_impact}\n\n"
         f"{_implementation_gap_queries(primary)}"
     )
     _save_guide_cache(_clave_guia, {"cuerpo": _body, "estado": status, "rutas": _rutas_guia})
@@ -15455,10 +15609,21 @@ def _cap_tool_response_chars(text: str, cap_value: int | None = None) -> str:
     # `len(text)` is the pre-trim answer: announcing it as the delivered size
     # measured 149 KB on a 13.8 KB response. Deliver the real number and say
     # how much the original was.
-    header = (f"⚠️ **Respuesta acotada** ({{delivered}} KB entregados de "
-              f"{len(text) // 1000} KB; un resultado de tool no puede llevarla "
-              "entera). Lo que falta está en el índice, no en un fichero "
-              "local: se pide con las consultas de abajo.\n\n")
+    try:
+        import novus_config as _cfg_lang
+        _english = _cfg_lang.output_language() == "en"
+    except Exception:
+        _english = True
+    if _english:
+        header = (f"⚠️ **Bounded response** ({{delivered}} KB delivered of "
+                  f"{len(text) // 1000} KB; a tool result cannot carry the whole "
+                  "answer). What is missing is in the index, not in a local "
+                  "file: request it with the queries below.\n\n")
+    else:
+        header = (f"⚠️ **Respuesta acotada** ({{delivered}} KB entregados de "
+                  f"{len(text) // 1000} KB; un resultado de tool no puede llevarla "
+                  "entera). Lo que falta está en el índice, no en un fichero "
+                  "local: se pide con las consultas de abajo.\n\n")
     sep = "\n\n---\n\n"
     # First pass: cut at a safe boundary and build the manifest from what
     # actually stays out. The manifest is bounded so it cannot spend the

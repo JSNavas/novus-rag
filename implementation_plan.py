@@ -247,7 +247,7 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
                      "configuración nueva." if "## ⚙️" in feature_context or impact_tecnico else
                      "NO_DATA: ningún snippet literal coincide con la tarea. Lanzar "
                      f"`analyze_feature(\"<NombreExacto>\", projects=[\"{primary}\"])`.")
-    paths = list(dict.fromkeys(c[1].rsplit(":", 1)[0] for c in relevant))[:8]
+    paths = list(dict.fromkeys(c[1].rsplit(":", 1)[0] for c in relevant))[:10]
     modify = "\n".join(f"- `{r}` — {route_layer(r)}" for r in paths) or "- NO_DATA."
     create = ("- Ninguno obligatorio: el símbolo principal ya existe. Un endpoint/DTO/test nuevo va junto a "
              "sus homólogos de la lista anterior." if relevant else

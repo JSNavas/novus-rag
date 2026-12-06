@@ -9,9 +9,16 @@ import asyncio
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import novus_mcp as M
+
+
+@pytest.fixture(autouse=True)
+def _spanish_headers(monkeypatch):
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "es")
 
 
 def _project_block(name: str, size: int) -> str:
@@ -150,3 +157,9 @@ def test_compact_header_reports_the_delivered_size():
     delivered, original = int(match.group(1)), int(match.group(2))
     assert original >= 100
     assert abs(delivered - len(out) // 1000) <= 1
+
+
+def test_bounded_header_in_english(monkeypatch):
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
+    out = M._cap_tool_response("line of text that is long enough\n" * 4000, 10_000)
+    assert "Bounded response" in out and "delivered of" in out

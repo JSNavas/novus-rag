@@ -675,7 +675,6 @@ def cmd_eval(_a) -> int:
 # Where each client keeps its MCP servers (JSON clients share the `mcpServers` shape).
 _JSON_MCP = {
     "cursor": "~/.cursor/mcp.json",
-    "cline": "cline_mcp_settings.json (Cline → MCP Servers → Configure)",
     "antigravity": "~/.gemini/antigravity/mcp_config.json (Antigravity → MCP → Manage → View raw config)",
     "gemini": "~/.gemini/settings.json",
     "claude-desktop": "~/Library/Application Support/Claude/claude_desktop_config.json",

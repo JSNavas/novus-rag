@@ -39,7 +39,7 @@ SECCIONES = [
         ("novus-rag config set <s.clave> <v>", "cambiar un valor (p. ej. output.language en)", "change one value (e.g. output.language en)"),
         ("novus-rag hooks install|status", "hooks de git globales (revisión y reindexado)", "global git hooks (review and re-index)"),
         ("novus-rag indexed", "¿está indexado este proyecto y rama? (lo usan los hooks)", "is this project and branch indexed? (used by the hooks)"),
-        ("novus-rag mcp-config <cliente>", "registro del MCP (claude, codex, opencode, cursor, cline, antigravity, gemini…)", "MCP registration (claude, codex, opencode, cursor, cline, antigravity, gemini…)"),
+        ("novus-rag mcp-config <cliente>", "registro del MCP (claude, codex, opencode, cursor, antigravity, gemini…)", "MCP registration (claude, codex, opencode, cursor, antigravity, gemini…)"),
         ("novus-rag eval", "tests y evaluaciones (control de regresiones)", "tests and evaluations (regression check)"),
         ("novus-rag doctor", "verifica el entorno (Python, venvs, repomix, graphify, Ollama, .env)", "check the environment (Python, venvs, repomix, graphify, Ollama, .env)"),
         ("novus-rag demo [--dir NEW_DIRECTORY]", "crea una demo aislada en un directorio nuevo y la analiza con tus proveedores configurados (puede consumir cuota)", "create an isolated demo in a new directory and analyze it with your configured providers (provider charges may apply)"),

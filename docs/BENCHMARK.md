@@ -245,15 +245,16 @@ MCP disabled, `read`/`grep`/`shell` only.
 
 | Metric | With RAG | Without RAG |
 |---|---:|---:|
-| Wall clock | 16 s | 32 s |
-| Input / output tokens | 18,391 / 398 | 15,262 / 1,601 |
-| Tool calls / files read | 1 / 0 | 23 / 18 |
-| Quality checks | 3/5 | 5/5 |
+| Wall clock | 8 s | 21 s |
+| Input / output tokens | 18,718 / 438 | 12,680 / 1,052 |
+| Tool calls | 1 MCP | 8 shell |
+| Quality checks | 5/5 | 5/5 |
 
-RAG cut wall time and output tokens and made no file reads, but the without-RAG answer produced
-the more precise edit list: it found the missing controller endpoint and the exact Vue file. The
-16 s excludes the first index build and uses a warm guide; a cold guide on the same task took 28 s.
-MCP responses are capped (38 KB in that run). Prompts, commits and the full caveat list:
+Both plans now name the missing `GET /orders/:id/shipment` handler, `orders.controller.ts`,
+`orders.module.ts`, the API client and `OrderDetail.vue`. RAG is 2.6x faster, uses 2.4x fewer
+output tokens and one tool call; without RAG uses fewer fresh input tokens but more total
+context (46k vs 29k). The 8 s excludes the first index build and uses a warm guide; a cold
+guide on the same task took 28 s. Prompts, commits and the full caveat list:
 [COMPARATIVE.md](COMPARATIVE.md).
 
 ## What the benchmark fixed in the RAG

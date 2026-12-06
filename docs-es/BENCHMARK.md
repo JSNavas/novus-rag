@@ -259,16 +259,17 @@ desactivado, solo `read`/`grep`/`shell`.
 
 | Métrica | Con RAG | Sin RAG |
 |---|---:|---:|
-| Tiempo total | 16 s | 32 s |
-| Tokens de entrada / salida | 18.391 / 398 | 15.262 / 1.601 |
-| Llamadas / ficheros leídos | 1 / 0 | 23 / 18 |
-| Comprobaciones de calidad | 3/5 | 5/5 |
+| Tiempo total | 8 s | 21 s |
+| Tokens de entrada / salida | 18.718 / 438 | 12.680 / 1.052 |
+| Llamadas a herramientas | 1 MCP | 8 shell |
+| Comprobaciones de calidad | 5/5 | 5/5 |
 
-RAG recortó tiempo y tokens de salida e hizo cero lecturas, pero la respuesta sin RAG produjo la
-lista de edición más precisa: encontró el endpoint que falta en el controller y el fichero Vue
-exacto. Los 16 s no incluyen la primera indexación y usan una guía en caché; una guía en frío de la
-misma tarea tardó 28 s. Las respuestas MCP tienen tope (38 KB en esa ejecución). Prompts, commits y
-la lista completa de límites: [COMPARATIVE.md](COMPARATIVE.md).
+Los dos planes nombran ya el handler que falta `GET /orders/:id/shipment`,
+`orders.controller.ts`, `orders.module.ts`, el cliente API y `OrderDetail.vue`. RAG es 2,6x
+más rápido, usa 2,4x menos tokens de salida y una sola llamada; sin RAG usa menos tokens de
+entrada frescos pero más contexto total (46k vs 29k). Los 8 s no incluyen la primera
+indexación y usan una guía en caché; una guía en frío de la misma tarea tardó 28 s. Prompts,
+commits y la lista completa de límites: [COMPARATIVE.md](COMPARATIVE.md).
 
 ## Lo que el benchmark corrigió en el RAG
 

@@ -14,8 +14,8 @@ pending tasks from earlier sessions. Spanish README: [README.es.md](https://gith
 
 ![NOVUS RAG: OpenCode calls the Novus MCP server on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
-The recording installs the CLI, checks the environment, configures OpenCode for the MCP server,
-lists the three sample projects (`bench-web`, `bench-gateway`, `bench-api`) and runs a real task:
+The recording installs the CLI, runs the setup wizard, syncs the gateway, registers the OpenCode
+MCP server and runs a real task on the three sample projects (`bench-web`, `bench-gateway`, `bench-api`):
 OpenCode calls `analyze_implementation_task` and shows the cross-project route. The sample index is
 prebuilt so the recording stays fast; the initial indexing cost is measured separately. The answer
 is a consolidated guide with the relevant context available — not a guarantee that one file contains
@@ -86,7 +86,7 @@ novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
 novus-rag mcp-config antigravity  # Antigravity
 novus-rag mcp-config pi           # Pi (pi.dev)
-# other clients: cursor, cline, gemini, claude-desktop
+# other clients: cursor, gemini, claude-desktop
 cd /path/to/your-project && novus-rag sync
 novus-rag list
 novus-rag ask "what does changing the orders endpoint affect?"
@@ -232,12 +232,13 @@ These are measurements on the repository's own demo tasks, not a universal claim
 | Models that stopped a task the memory had postponed (7 of 7) | 7 / 7 |
 | Activity-log feature: 11 files, compiled, reviewed, merged, by a small model | $0 in that run |
 | Small models reaching big-model quality on the same tasks | all 7 |
-| Shipment task, plan-only: with vs without RAG | 16 s / 398 output tokens vs 32 s / 1,601; quality 3/5 vs 5/5 |
+| Shipment task, plan-only: with vs without RAG | 8 s / 438 output tokens vs 21 s / 1,052; both 5/5 |
 
-The last row is a real, mixed result: RAG cut wall time and output tokens and made zero
-file reads, but the without-RAG agent produced the more precise edit list. The index was
-prebuilt and the guide was warm; a cold guide on the same task took 28 s. Prompts, commits
-and caveats: [docs/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMPARATIVE.md).
+The last row is after the missing-route detection fix. Both plans now score 5/5 on the same
+five checks; RAG is 2.6x faster, uses 2.4x fewer output tokens, makes one MCP call and reads
+zero files, while no-RAG makes eight shell calls. No-RAG uses fewer fresh input tokens
+(12,680 vs 18,718) but more total context (46k vs 29k). The index was prebuilt and the guide
+was warm; prompts, commits and caveats: [docs/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMPARATIVE.md).
 
 The older runs in that table used free models (`beam-free`, `hy4-flash-free`) served by OpenCode on its
 free path (`/zen/v1`), not by OpenCode Go; `beam-free` itself was retired (HTTP 410). The default is
@@ -247,7 +248,7 @@ machine, so the chain carries one free model; local embeddings remain free. Meth
 
 ### Limits and transparency
 
-- The index is prepared before a task. The 16 s above excludes the first build, which is a
+- The index is prepared before a task. The 8 s above excludes the first build, which is a
   minutes-scale cost; summaries and conventions continue in the background after the structural
   index is ready.
 - Guides are cached by task text and index. Warm is fast; a cold guide on the same task took 28 s.
@@ -255,7 +256,7 @@ machine, so the chain carries one free model; local embeddings remain free. Meth
 - An MCP response is capped (38 KB in this comparison) and says what was cut. A capped guide can
   miss a file; the agent must ask for the rest or declare a gap.
 - Some normal tasks are not cheaper in tokens. In this run RAG used more fresh input tokens than
-  no-RAG (18,391 vs 15,262) because the guide is large.
+  no-RAG (18,718 vs 12,680) because the guide is large.
 - One run per side, no average. Token counts come from OpenCode `step_finish` events.
 - The older postponed-task comparison is a behaviour demo, not a cost benchmark: its without-RAG
   run was cut short and the harness is private. It is not used for the numbers above.
@@ -306,7 +307,7 @@ See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.
 
 - Python 3.13-3.14 · macOS and Linux
 - Any MCP-capable client over stdio. `novus-rag mcp-config` covers `claude`, `codex`, `opencode`,
-  `antigravity`, `pi`, `cursor`, `cline`, `gemini` and `claude-desktop`.
+  `antigravity`, `pi`, `cursor`, `gemini` and `claude-desktop`.
 
 ## Contributing
 

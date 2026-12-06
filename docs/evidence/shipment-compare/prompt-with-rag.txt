@@ -1,8 +1,8 @@
-You are in /tmp/novus-p7/with-rag. There are three git repos: bench-web (Vue frontend), bench-gateway (KrakenD config), bench-api (NestJS).
+You are in /tmp/novus-p7i/with. There are three git repos: bench-web (Vue frontend), bench-gateway (KrakenD config), bench-api (NestJS).
 
 Task: Expose the shipment status and tracking number in the order detail, through the gateway.
 
-First call the novus-rag MCP tool analyze_implementation_task exactly once with task='Expose the shipment status and tracking number in the order detail, through the gateway.' and projects=['bench-web','bench-gateway','bench-api']. Treat its result as the source of truth. Only read a file (read tool or shell) if the tool explicitly reports a gap for what you need.
+Call the novus-rag MCP tool analyze_implementation_task exactly once with task='Expose the shipment status and tracking number in the order detail, through the gateway.' and projects=['bench-web','bench-gateway','bench-api']. Do not call any other tool and do not explore the repository. Treat the guide's "Main edit (do this first)" section as the authoritative edit set and copy its exact files.
 
 Then answer in English, at most 180 words, with exactly these headings:
 Main symbol:

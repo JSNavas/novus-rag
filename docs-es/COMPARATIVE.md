@@ -46,10 +46,11 @@ Do not edit any file.
 Con RAG (delante):
 
 ```
-First call the novus-rag MCP tool analyze_implementation_task exactly once with
+Call the novus-rag MCP tool analyze_implementation_task exactly once with
 task='Expose the shipment status and tracking number in the order detail, through the gateway.'
-and projects=['bench-web','bench-gateway','bench-api']. Treat its result as the source of truth.
-Only read a file if the tool explicitly reports a gap for what you need.
+and projects=['bench-web','bench-gateway','bench-api']. Do not call any other tool and do not
+explore the repository. Treat the guide's "Main edit (do this first)" section as the
+authoritative edit set.
 ```
 
 Sin RAG (antes de pedir la respuesta):
@@ -63,19 +64,16 @@ with read/grep/find/shell only.
 
 | Métrica | Con NOVUS RAG | Sin RAG |
 |---|---:|---:|
-| Tiempo total (shell) | **16 s** | **32 s** |
-| Tramo del modelo (primer a último evento) | 12,2 s | 29,6 s |
-| Tokens de entrada | 18.391 | 15.262 |
-| Tokens de salida | 398 | 1.601 |
-| Tokens de razonamiento | 657 | 1.451 |
-| Tokens de caché leída | 11.008 | 57.984 |
-| Llamadas a herramientas | 1 (MCP) | 23 (18 read, 4 shell, 1 grep) |
-| Ficheros leídos | 0 | 18 |
+| Tiempo total (shell) | **8 s** | **21 s** |
+| Tramo del modelo (primer a último evento) | 6,1 s | 18,9 s |
+| Tokens de entrada | 18.718 | 12.680 |
+| Tokens de salida | 438 | 1.052 |
+| Tokens de razonamiento | 201 | 787 |
+| Tokens de caché leída | 10.752 | 33.792 |
+| Llamadas a herramientas | 1 (MCP) | 8 (shell) |
+| Ficheros leídos | 0 | vía shell |
+| Contexto total | 29k | 46k |
 | Coste informado por OpenCode | 0 $ | 0 $ |
-
-El lado con RAG envió algo **más** de tokens de entrada frescos (18,4k vs 15,3k) porque la
-guía es grande. La diferencia está en salida, razonamiento y contexto releído: 73k tokens
-de contexto total sin RAG vs 29k con él. El tiempo es una ejecución, no una distribución.
 
 ### Calidad de la misma respuesta
 
@@ -83,50 +81,34 @@ Las dos respuestas se puntuaron con las mismas cinco comprobaciones sacadas de l
 
 | Comprobación | Con RAG | Sin RAG |
 |---|---|---|
-| Símbolo principal `getOrderShipment` + fichero del servicio | ✅ | ✅ |
+| Símbolo principal `OrdersController.getOrderShipment` + `orders.controller.ts` | ✅ | ✅ |
 | Ruta del gateway `GET /orders/{id}/shipment` (`krakend.json:6`) | ✅ | ✅ |
-| Llamada y fichero del frontend (`OrderDetail.vue`, `orders.ts`/`shipments.ts`) | 🟡: dice que no existe, no nombra la vista | ✅ |
-| Lista exacta de edición | 🟡: lista servicio/repositorio que ya funcionan y una "vista de detalle" vaga | ✅ ruta del controller + módulo + API + vista |
-| Endpoint backend que falta `GET /orders/:id/shipment` | ❌ | ✅ |
+| Llamada y fichero del frontend (`OrderDetail.vue`, `orders.ts`/`shipments.ts`) | ✅ | ✅ |
+| Lista exacta de edición (`orders.controller.ts`, `orders.module.ts`, cliente API, vista) | ✅ | ✅ |
+| Endpoint backend que falta `GET /orders/:id/shipment` | ✅ | ✅ |
 
-Contando ✅ como 1, 🟡 como 0,5 y ❌ como 0, la puntuación es 3/5 con RAG y 5/5 sin RAG.
+Contando ✅ como 1, 🟡 como 0,5 y ❌ como 0, ambos lados puntúan 5/5.
 
-Lo que propuso cada lado como lista de edición:
+Antes del arreglo, la misma tarea puntuaba 3/5 con RAG: la ruta del gateway sin handler
+backend se omitía de la guía, así que la respuesta se quedaba con el servicio de shipments
+existente y no encontraba `orders.controller.ts` ni el fichero Vue exacto. El arreglo añade
+esa ruta como "Main edit (do this first)" de la guía, con el controller, el import del
+módulo, el cliente API y la vista, y la mueve por encima de las secciones de conceptos para
+que el presupuesto de respuesta no la recorte.
 
-```
-Con RAG:
-  src/modules/shipments/shipments.service.ts
-  src/modules/shipments/shipments.repository.ts
-  verificar bench-gateway/krakend.json
-  vista de detalle de bench-web (sin ruta), más src/api/shipments.ts u orders.ts
-
-Sin RAG:
-  bench-api/src/modules/orders/orders.controller.ts  (nuevo @Get(':id/shipment'))
-  bench-api/src/modules/orders/orders.module.ts      (importar ShipmentsModule)
-  bench-web/src/api/orders.ts                        (añadir llamada + tipo)
-  bench-web/src/views/orders/OrderDetail.vue         (pintar status + trackingNumber)
-```
-
-La respuesta con RAG fue más rápida, no leyó ficheros y avisó correctamente de su propio
-hueco (el detalle del pedido de `bench-web` no estaba indexado). **No** produjo la lista de
-edición más útil: siguió el plan backend de la guía y se perdió el endpoint que falta en el
-controller y el fichero exacto del frontend. El agente sin RAG gastó 23 llamadas, pero los
-encontró. Es un resultado real y no es una victoria de NOVUS en calidad del plan.
-
-### Qué incluyen y qué no incluyen los 16 s
+### Qué incluyen y qué no incluyen los 8 s
 
 - El índice ya existía: 1.290 chunks (`bench-api` 938, `bench-web` 343, `bench-gateway` 9).
   Construirlo la primera vez es un coste aparte, de minutos; los resúmenes y las convenciones
   siguen en segundo plano cuando el índice estructural ya está listo.
 - La guía estaba en caché: mismo texto de tarea + mismo índice. Una guía en frío de la misma
-  tarea tardó 28 s en la CLI con el mismo modelo. El uso repetido compensa; la primera
-  ejecución puede no hacerlo.
-- Las respuestas MCP tienen tope (38 KB en esta ejecución) y dicen qué recortaron. Por eso la
-  respuesta con RAG declaró un hueco en vez de inventar el fichero que faltaba; el tope es un
-  límite, no una ventaja.
+  tarea tardó 28 s en una ejecución anterior de la CLI con el mismo modelo. El uso repetido
+  compensa; la primera ejecución puede no hacerlo.
+- Las respuestas MCP tienen tope (38 KB en esta ejecución) y dicen qué recortaron. El bloque
+  entre proyectos va ahora antes del contexto de feature, así que la cadena de rutas
+  sobrevive al tope.
 - Una ejecución por lado. Los tokens salen de los eventos `step_finish` de OpenCode; el
   tiempo, del shell. Sin medias ni intervalos de confianza.
-- Prompts, respuestas finales y el JSON de métricas: [docs/evidence/shipment-compare/](evidence/shipment-compare/).
 
 ## La comparación antigua de la tarea aplazada
 

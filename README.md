@@ -12,7 +12,7 @@ what to change and what can break; with the optional Engram memory it also recov
 pending tasks from earlier sessions. Spanish README: [README.es.md](https://github.com/JSNavas/novus-rag/blob/main/README.es.md). Start with the
 [Quickstart](#quickstart).
 
-![NOVUS RAG: OpenCode calls the Novus MCP server on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
+![NOVUS RAG: OpenCode calls the Novus MCP server on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
 The recording installs the CLI, checks the environment, configures OpenCode for the MCP server,
 lists the three sample projects (`bench-web`, `bench-gateway`, `bench-api`) and runs a real task:

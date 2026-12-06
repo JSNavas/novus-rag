@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [11.9.233] — 2026-12-06
+
+- The demo image moved to `docs/img/demo-en.gif` so GitHub and PyPI image caches stop
+  serving the old Spanish recording at the same URL. `demo.gif` stays for older PyPI pages.
+
 ## [11.9.232] — 2026-12-06
 
 - Demo and CLI messages are English end to end: `doctor`, `sync`, purge progress, Graphify

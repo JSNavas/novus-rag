@@ -12,7 +12,7 @@ agente qué debe modificar y qué puede romperse; con la memoria opcional de Eng
 decisiones y tareas pendientes de sesiones anteriores. README en inglés: [README.md](https://github.com/JSNavas/novus-rag/blob/main/README.md).
 Empieza por el [Inicio rápido](#inicio-rápido).
 
-![NOVUS RAG: OpenCode llama al servidor MCP de Novus en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
+![NOVUS RAG: OpenCode llama al servidor MCP de Novus en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
 La grabación instala la CLI, comprueba el entorno, configura OpenCode para el servidor MCP, lista
 los tres proyectos (`bench-web`, `bench-gateway`, `bench-api`) y ejecuta una tarea real: OpenCode

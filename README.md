@@ -14,8 +14,8 @@ pending tasks from earlier sessions. Spanish README: [README.es.md](https://gith
 
 ![NOVUS RAG: OpenCode calls the Novus MCP server on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
-The recording installs the CLI, runs the setup wizard, syncs the gateway, registers the OpenCode
-MCP server and runs a real task on the three sample projects (`bench-web`, `bench-gateway`, `bench-api`):
+The recording checks the environment, registers the OpenCode MCP server and runs a real task on
+the three sample projects (`bench-web`, `bench-gateway`, `bench-api`):
 OpenCode calls `analyze_implementation_task` and shows the cross-project route. The sample index is
 prebuilt so the recording stays fast; the initial indexing cost is measured separately. The answer
 is a consolidated guide with the relevant context available — not a guarantee that one file contains

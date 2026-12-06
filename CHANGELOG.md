@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [11.9.237] — 2026-12-06
+
+- Final 26 s English demo: `doctor`, `mcp-config opencode`, one real
+  `analyze_implementation_task` call through the OpenCode MCP server, and the NOVUS RAG
+  banner/command menu. Two-beat holds, played at 2x. `init`/`sync` stay in the Quickstart.
+
 ## [11.9.236] — 2026-12-06
 
 - Remove the remaining `Cline` mentions from README and docs; `mcp-config` no longer offers it.

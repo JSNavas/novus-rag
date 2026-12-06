@@ -14,8 +14,8 @@ Empieza por el [Inicio rápido](#inicio-rápido).
 
 ![NOVUS RAG: OpenCode llama al servidor MCP de Novus en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
-La grabación instala la CLI, ejecuta el asistente de configuración, sincroniza el gateway, registra
-el servidor MCP de OpenCode y ejecuta una tarea real en los tres proyectos (`bench-web`, `bench-gateway`,
+La grabación comprueba el entorno, registra el servidor MCP de OpenCode y ejecuta una tarea real
+en los tres proyectos (`bench-web`, `bench-gateway`,
 `bench-api`): OpenCode llama a `analyze_implementation_task` y muestra la cadena entre proyectos. El índice del ejemplo está
 preparado para que la grabación sea rápida; el coste inicial de indexación se mide aparte. La
 respuesta es una guía consolidada con el contexto relevante disponible — no garantiza que un único

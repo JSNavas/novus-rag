@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [11.9.236] — 2026-12-06
+
+- Remove the remaining `Cline` mentions from README and docs; `mcp-config` no longer offers it.
+
 ## [11.9.235] — 2026-12-06
 
 - Cross-project guide fix: when the gateway serves a route that the backend does not

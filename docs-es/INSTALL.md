@@ -21,7 +21,7 @@ y verificación posterior con los problemas más comunes.
   PATH global.
 - Sin Docker, sin Postgres, sin Redis: todo lo demás corre embebido.
 
-**Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Cline, Antigravity y Pi también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks ✅, `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
+**Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Antigravity y Pi también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks ✅, `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
 
 ## Instalación
 
@@ -378,7 +378,7 @@ OpenCode solo arranca sus servidores MCP al iniciar su servicio: reinícialo des
 tras actualizar NOVUS RAG (`novus-rag restart` para los servidores, pero OpenCode no los relanza
 hasta reiniciar su servicio).
 
-### Cursor, Cline, Antigravity, Gemini CLI, Claude Desktop, Pi
+### Cursor, Antigravity, Gemini CLI, Claude Desktop, Pi
 
 Comparten la forma `mcpServers`; solo cambia el fichero:
 

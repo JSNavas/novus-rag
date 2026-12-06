@@ -71,7 +71,7 @@ pregunta antes de escribir nada.
 
 ## Inicio rápido
 
-**Qué necesitas:** `uv` (instala la CLI), `git` y un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Cline, Antigravity y Pi también funcionan. También necesitas un proveedor de modelos: **OpenCode es el valor por defecto y recomendado** porque una cuenta cubre el LLM y los embeddings Gemini. `novus-rag init` pide la clave.
+**Qué necesitas:** `uv` (instala la CLI), `git` y un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Antigravity y Pi también funcionan. También necesitas un proveedor de modelos: **OpenCode es el valor por defecto y recomendado** porque una cuenta cubre el LLM y los embeddings Gemini. `novus-rag init` pide la clave.
 
 **Si no sabes qué opción elegir en `init`:** elige **1) OpenCode** y **1) OpenCode Gemini 3072d** en embeddings. Es el valor medido por defecto. Si no tienes clave de OpenCode, elige el perfil local (`nomic-local` + Ollama) cuando el asistente ofrezca embeddings.
 

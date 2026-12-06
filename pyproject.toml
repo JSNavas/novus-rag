@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "novus-rag"
-version = "11.9.235"
+version = "11.9.236"
 description = "The brain and the memory for your AI agents: a structural map of your projects, served over MCP."
 readme = "README.md"
 requires-python = ">=3.13,<3.15"

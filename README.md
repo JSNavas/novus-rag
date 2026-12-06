@@ -71,7 +71,7 @@ additional?"*. The agent asks you before writing anything.
 
 ## Quickstart
 
-**What you need:** `uv` (it installs the CLI), `git`, and an MCP client. **OpenCode is the recommended client**; Claude Code, Codex, Cursor, Cline, Antigravity and Pi work too. You also need a model provider: **OpenCode is the default and recommended** because one account covers the LLM and the Gemini embeddings. `novus-rag init` asks for the key.
+**What you need:** `uv` (it installs the CLI), `git`, and an MCP client. **OpenCode is the recommended client**; Claude Code, Codex, Cursor, Antigravity and Pi work too. You also need a model provider: **OpenCode is the default and recommended** because one account covers the LLM and the Gemini embeddings. `novus-rag init` asks for the key.
 
 **If you don't know which option to choose in `init`:** choose **1) OpenCode** and **1) OpenCode Gemini 3072d** embeddings. That is the measured default. If you don't have an OpenCode key, choose the local profile (`nomic-local` + Ollama) when the wizard offers embeddings.
 

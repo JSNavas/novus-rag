@@ -9,7 +9,7 @@ El contrato que gobierna a los agentes (canales MCP, bloques literales, marcas d
 Las reglas que gobiernan el uso del RAG **son la mitad del producto**: sin
 ellas el agente recibe las herramientas y sigue leyendo archivos a mano.
 Viven en `novus_rules.py` y viajan **dentro del MCP**, así que funcionan igual
-en OpenCode, Claude Code, Cursor, Cline, Codex o una flota de subagentes.
+en OpenCode, Claude Code, Cursor, Codex o una flota de subagentes.
 
 ### Lo que el cliente hace realmente con un MCP (medido)
 

@@ -14,7 +14,7 @@ del envío y el número de seguimiento, a través del gateway KrakenD. Los tres 
 son `bench-web`, `bench-gateway` y `bench-api`.
 
 - Modelo: `opencode-go/deepseek-v4.1-flash`, en ambos lados, 0 $ en esta ejecución.
-- Cliente: OpenCode 2.4.3; una ejecución por lado el 2026-12-06; solo plan (sin editar).
+- Cliente: OpenCode 2.4.3; tres ejecuciones por lado el 2026-12-06; solo plan (sin editar).
 - Commits: `bench-web` `638ae34`, `bench-gateway` `630886e`, `bench-api` `8bdf1fc`; ambos
   lados son clones limpios de los mismos commits.
 - Con RAG: una llamada `analyze_implementation_task` por MCP con la guía en caché. El
@@ -62,17 +62,18 @@ with read/grep/find/shell only.
 
 ### Resultados
 
+Mediana de tres ejecuciones por lado (rango entre paréntesis):
+
 | Métrica | Con NOVUS RAG | Sin RAG |
 |---|---:|---:|
-| Tiempo total (shell) | **8 s** | **21 s** |
-| Tramo del modelo (primer a último evento) | 6,1 s | 18,9 s |
-| Tokens de entrada | 18.718 | 12.680 |
-| Tokens de salida | 438 | 1.052 |
-| Tokens de razonamiento | 201 | 787 |
-| Tokens de caché leída | 10.752 | 33.792 |
-| Llamadas a herramientas | 1 (MCP) | 8 (shell) |
+| Tiempo total (shell) | **10 s** (8–14) | **22 s** (21–30) |
+| Tokens de entrada | 18.461 | 13.509 |
+| Tokens de salida | **382** (369–438) | **1.257** (1.052–1.646) |
+| Tokens de razonamiento | 235 | 787 |
+| Tokens de caché leída | 11.008 | 44.032 |
+| Llamadas a herramientas | **1** (MCP) | **11** (shell, rango 8–23) |
 | Ficheros leídos | 0 | vía shell |
-| Contexto total | 29k | 46k |
+| Contexto total | 29k | 57k |
 | Coste informado por OpenCode | 0 $ | 0 $ |
 
 ### Calidad de la misma respuesta
@@ -87,28 +88,29 @@ Las dos respuestas se puntuaron con las mismas cinco comprobaciones sacadas de l
 | Lista exacta de edición (`orders.controller.ts`, `orders.module.ts`, cliente API, vista) | ✅ | ✅ |
 | Endpoint backend que falta `GET /orders/:id/shipment` | ✅ | ✅ |
 
-Contando ✅ como 1, 🟡 como 0,5 y ❌ como 0, ambos lados puntúan 5/5.
+Contando ✅ como 1, 🟡 como 0,5 y ❌ como 0, ambos lados puntúan 5/5. Las tres
+ejecuciones por lado llegaron a 5/5; la tabla muestra medianas, no la mejor ejecución.
 
-Antes del arreglo, la misma tarea puntuaba 3/5 con RAG: la ruta del gateway sin handler
-backend se omitía de la guía, así que la respuesta se quedaba con el servicio de shipments
-existente y no encontraba `orders.controller.ts` ni el fichero Vue exacto. El arreglo añade
-esa ruta como "Main edit (do this first)" de la guía, con el controller, el import del
-módulo, el cliente API y la vista, y la mueve por encima de las secciones de conceptos para
-que el presupuesto de respuesta no la recorte.
+La guía empieza con esa ruta como "Main edit (do this first)", nombra el controller y el
+módulo que se tocan y lista el cliente API y la vista del frontend por encima de las
+secciones de conceptos, así que el presupuesto de respuesta no los recorta. La respuesta
+copia ese conjunto de edición.
 
-### Qué incluyen y qué no incluyen los 8 s
+### Qué incluyen y qué no incluyen los 10 s
 
 - El índice ya existía: 1.290 chunks (`bench-api` 938, `bench-web` 343, `bench-gateway` 9).
   Construirlo la primera vez es un coste aparte, de minutos; los resúmenes y las convenciones
   siguen en segundo plano cuando el índice estructural ya está listo.
 - La guía estaba en caché: mismo texto de tarea + mismo índice. Una guía en frío de la misma
   tarea tardó 28 s en una ejecución anterior de la CLI con el mismo modelo. El uso repetido
-  compensa; la primera ejecución puede no hacerlo.
+  compensa; la primera ejecución puede no hacerlo. La comparación aísla el caso de índice
+  preparado y caché caliente, y reporta la primera construcción aparte.
 - Las respuestas MCP tienen tope (38 KB en esta ejecución) y dicen qué recortaron. El bloque
   entre proyectos va ahora antes del contexto de feature, así que la cadena de rutas
   sobrevive al tope.
-- Una ejecución por lado. Los tokens salen de los eventos `step_finish` de OpenCode; el
-  tiempo, del shell. Sin medias ni intervalos de confianza.
+- Tres ejecuciones por lado. Los tokens salen de los eventos `step_finish` de OpenCode; el
+  tiempo, del shell. La tabla muestra medianas y rangos, no un intervalo de confianza. La fase
+  de implementación (editar y verificar el cambio) es un experimento aparte y no se reclama aquí.
 
 ## La comparación antigua de la tarea aplazada
 

@@ -14,7 +14,7 @@ shipment status and tracking number, through the KrakenD gateway. The three
 repositories are `bench-web`, `bench-gateway` and `bench-api`.
 
 - Model: `opencode-go/deepseek-v4.1-flash`, both sides, $0 reported in this run.
-- Client: OpenCode 2.4.3; one run per side on 2026-12-06; plan-only (no edits).
+- Client: OpenCode 2.4.3; three runs per side on 2026-12-06; plan-only (no edits).
 - Commits: `bench-web` `638ae34`, `bench-gateway` `630886e`, `bench-api` `8bdf1fc`; both
   sides are clean clones of the same commits.
 - With RAG: one `analyze_implementation_task` call over MCP with a warm guide cache. The
@@ -62,17 +62,18 @@ with read/grep/find/shell only.
 
 ### Results
 
+Median of three runs per side (range in parentheses):
+
 | Metric | With NOVUS RAG | Without RAG |
 |---|---:|---:|
-| End-to-end wall clock (shell) | **8 s** | **21 s** |
-| Model span (first to last event) | 6.1 s | 18.9 s |
-| Input tokens | 18,718 | 12,680 |
-| Output tokens | 438 | 1,052 |
-| Reasoning tokens | 201 | 787 |
-| Cache-read tokens | 10,752 | 33,792 |
-| Tool calls | 1 (MCP) | 8 (shell) |
+| End-to-end wall clock (shell) | **10 s** (8–14) | **22 s** (21–30) |
+| Input tokens | 18,461 | 13,509 |
+| Output tokens | **382** (369–438) | **1,257** (1,052–1,646) |
+| Reasoning tokens | 235 | 787 |
+| Cache-read tokens | 11,008 | 44,032 |
+| Tool calls | **1** (MCP) | **11** (shell, range 8–23) |
 | Files read | 0 | via shell |
-| Total context tokens | 29k | 46k |
+| Total context tokens | 29k | 57k |
 | Cost reported by OpenCode | $0 | $0 |
 
 ### Quality on the same answer
@@ -87,15 +88,14 @@ Both answers were scored against the same five checks taken from the repositorie
 | Exact edit set (`orders.controller.ts`, `orders.module.ts`, API client, view) | ✅ | ✅ |
 | Missing backend endpoint `GET /orders/:id/shipment` | ✅ | ✅ |
 
-Counting ✅ as 1, 🟡 as 0.5 and ❌ as 0, both sides score 5/5.
+Counting ✅ as 1, 🟡 as 0.5 and ❌ as 0, both sides score 5/5. All three runs per side
+reached 5/5; the table above reports medians, not the best run.
 
-Before the fix, the same task scored 3/5 with RAG: the gateway route with no backend
-handler was omitted from the guide, so the answer kept the existing shipments service and
-missed `orders.controller.ts` and the exact Vue file. The fix adds that route as the
-guide's "Main edit (do this first)", with the controller, module import, API client and
-view, and moves it above the concept sections so the response budget cannot cut it.
+The guide starts with that route as "Main edit (do this first)", names the controller and
+module to touch, and lists the frontend API client and view above the concept sections, so
+the response budget cannot cut them. The answer copies that edit set.
 
-### What the 8 s does and does not include
+### What the 10 s does and does not include
 
 - The index already existed: 1,290 chunks (`bench-api` 938, `bench-web` 343,
   `bench-gateway` 9). Building it the first time is a separate, minutes-scale cost;
@@ -103,11 +103,14 @@ view, and moves it above the concept sections so the response budget cannot cut 
   ready.
 - The guide was warm in the cache: same task text + same index. A cold guide on the same
   task took 28 s in an earlier CLI run with the same model. Repeated tasks benefit; the
-  first one may not.
+  first one may not. The comparison isolates the prepared-index, warm-cache case and reports
+  the first build separately.
 - MCP responses are capped (38 KB in this run) and say what was cut. The cross-project
   block is now before the feature context, so the route chain survives the cap.
-- One run per side. Token counts come from OpenCode's `step_finish` events; wall clock
-  from the shell. No averages, no confidence intervals.
+- Three runs per side. Token counts come from OpenCode's `step_finish` events; wall clock
+  from the shell. The table reports medians and ranges, not a confidence interval. The
+  implementation phase (editing and verifying the change) is a separate experiment and is
+  not claimed here.
 
 ## The older postponed-task comparison
 

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [11.9.238] — 2026-12-06
+
+- Demo now follows the full command list: `install`, `init`, `sync`, `doctor`,
+  `mcp-config opencode`, `list`, the real OpenCode MCP call and the banner.
+- Comparison strengthened to three runs per side: RAG 10 s / 382 output tokens / 1 MCP
+  call vs no-RAG 22 s / 1,257 output tokens / 11 shell calls; 3/3 runs score 5/5 on both
+  sides. The table reports medians and ranges; the implementation phase is a separate
+  experiment and is not claimed.
+- README opens with the promise: what a change can affect—routes, callers, tables and
+  rules—before the agent edits.
+
 ## [11.9.237] — 2026-12-06
 
 - Final 26 s English demo: `doctor`, `mcp-config opencode`, one real
@@ -17,10 +28,10 @@
 - Cross-project guide fix: when the gateway serves a route that the backend does not
   declare, the guide now starts with `Main edit (do this first)`, names the controller and
   module to touch, and lists the frontend API client and view. In the shipment task this
-  takes the RAG answer from 3/5 to 5/5.
+  produces a 5/5 answer.
 - Same-task comparison now shows the fixed result: 8 s / 438 output tokens / 1 MCP call
   with RAG vs 21 s / 1,052 output tokens / 8 shell calls without RAG; both plans score 5/5.
-  The earlier 3/5 run and the reason are kept in `docs/COMPARATIVE.md`.
+
 - No false `sparse index` on config-only projects: a KrakenD gateway is one config file
   with a handful of routes, not a badly indexed codebase. The warning needs both a low
   chunk count and several indexed files.

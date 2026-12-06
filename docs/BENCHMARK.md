@@ -243,17 +243,19 @@ Same model (`opencode-go/deepseek-v4.1-flash`), the same three clean clones (`be
 `analyze_implementation_task` call with a warm guide and a prebuilt index. Without RAG: the
 MCP disabled, `read`/`grep`/`shell` only.
 
+Median of three runs per side:
+
 | Metric | With RAG | Without RAG |
 |---|---:|---:|
-| Wall clock | 8 s | 21 s |
-| Input / output tokens | 18,718 / 438 | 12,680 / 1,052 |
-| Tool calls | 1 MCP | 8 shell |
-| Quality checks | 5/5 | 5/5 |
+| Wall clock | 10 s (8–14) | 22 s (21–30) |
+| Input / output tokens | 18,461 / 382 | 13,509 / 1,257 |
+| Tool calls | 1 MCP | 11 shell (8–23) |
+| Quality checks | 5/5 (3/3) | 5/5 (3/3) |
 
-Both plans now name the missing `GET /orders/:id/shipment` handler, `orders.controller.ts`,
-`orders.module.ts`, the API client and `OrderDetail.vue`. RAG is 2.6x faster, uses 2.4x fewer
-output tokens and one tool call; without RAG uses fewer fresh input tokens but more total
-context (46k vs 29k). The 8 s excludes the first index build and uses a warm guide; a cold
+All six answers name the missing `GET /orders/:id/shipment` handler, `orders.controller.ts`,
+`orders.module.ts`, the API client and `OrderDetail.vue`. RAG is ~2.2x faster, uses ~3.3x
+fewer output tokens and one tool call; without RAG uses fewer fresh input tokens but more
+total context (57k vs 29k). The 8 s excludes the first index build and uses a warm guide; a cold
 guide on the same task took 28 s. Prompts, commits and the full caveat list:
 [COMPARATIVE.md](COMPARATIVE.md).
 

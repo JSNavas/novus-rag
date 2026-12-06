@@ -257,17 +257,19 @@ Mismo modelo (`opencode-go/deepseek-v4.1-flash`), los mismos tres clones limpios
 `analyze_implementation_task` con la guía en caché y el índice preparado. Sin RAG: el MCP
 desactivado, solo `read`/`grep`/`shell`.
 
+Mediana de tres ejecuciones por lado:
+
 | Métrica | Con RAG | Sin RAG |
 |---|---:|---:|
-| Tiempo total | 8 s | 21 s |
-| Tokens de entrada / salida | 18.718 / 438 | 12.680 / 1.052 |
-| Llamadas a herramientas | 1 MCP | 8 shell |
-| Comprobaciones de calidad | 5/5 | 5/5 |
+| Tiempo total | 10 s (8–14) | 22 s (21–30) |
+| Tokens de entrada / salida | 18.461 / 382 | 13.509 / 1.257 |
+| Llamadas a herramientas | 1 MCP | 11 shell (8–23) |
+| Comprobaciones de calidad | 5/5 (3/3) | 5/5 (3/3) |
 
-Los dos planes nombran ya el handler que falta `GET /orders/:id/shipment`,
-`orders.controller.ts`, `orders.module.ts`, el cliente API y `OrderDetail.vue`. RAG es 2,6x
-más rápido, usa 2,4x menos tokens de salida y una sola llamada; sin RAG usa menos tokens de
-entrada frescos pero más contexto total (46k vs 29k). Los 8 s no incluyen la primera
+Las seis respuestas nombran el handler que falta `GET /orders/:id/shipment`,
+`orders.controller.ts`, `orders.module.ts`, el cliente API y `OrderDetail.vue`. RAG es ~2,2x
+más rápido, usa ~3,3x menos tokens de salida y una sola llamada; sin RAG usa menos tokens de
+entrada frescos pero más contexto total (57k vs 29k). Los 8 s no incluyen la primera
 indexación y usan una guía en caché; una guía en frío de la misma tarea tardó 28 s. Prompts,
 commits y la lista completa de límites: [COMPARATIVE.md](COMPARATIVE.md).
 

@@ -1,5 +1,7 @@
 # 🧠 NOVUS RAG
 
+> **See what a code change can affect—routes, callers, tables and rules—before your agent edits.**
+
 **See what a coding change can affect — routes, callers, tables and rules — before your agent edits.**
 
 NOVUS RAG is an MCP server that analyses your repositories and gives OpenCode, Codex, Claude Code,
@@ -14,7 +16,7 @@ pending tasks from earlier sessions. Spanish README: [README.es.md](https://gith
 
 ![NOVUS RAG: OpenCode calls the Novus MCP server on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
-The recording checks the environment, registers the OpenCode MCP server and runs a real task on
+The recording installs the CLI, runs init, syncs the gateway, checks doctor and mcp-config, lists
 the three sample projects (`bench-web`, `bench-gateway`, `bench-api`):
 OpenCode calls `analyze_implementation_task` and shows the cross-project route. The sample index is
 prebuilt so the recording stays fast; the initial indexing cost is measured separately. The answer
@@ -232,13 +234,13 @@ These are measurements on the repository's own demo tasks, not a universal claim
 | Models that stopped a task the memory had postponed (7 of 7) | 7 / 7 |
 | Activity-log feature: 11 files, compiled, reviewed, merged, by a small model | $0 in that run |
 | Small models reaching big-model quality on the same tasks | all 7 |
-| Shipment task, plan-only: with vs without RAG | 8 s / 438 output tokens vs 21 s / 1,052; both 5/5 |
+| Shipment task, plan-only: median of 3 runs, with vs without RAG | 10 s (8–14) / 382 output tokens vs 22 s (21–30) / 1,257; 3/3 runs 5/5 |
 
-The last row is after the missing-route detection fix. Both plans now score 5/5 on the same
-five checks; RAG is 2.6x faster, uses 2.4x fewer output tokens, makes one MCP call and reads
-zero files, while no-RAG makes eight shell calls. No-RAG uses fewer fresh input tokens
-(12,680 vs 18,718) but more total context (46k vs 29k). The index was prebuilt and the guide
-was warm; prompts, commits and caveats: [docs/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMPARATIVE.md).
+The last row is the median of three runs per side after the missing-route detection fix. All
+six answers score 5/5 on the same five checks; RAG is ~2.2x faster, uses ~3.3x fewer output
+tokens, makes one MCP call and reads zero files, while no-RAG makes 11 shell calls (range 8–23).
+No-RAG uses fewer fresh input tokens (13,509 vs 18,461) but far more total context (57k vs 29k).
+The index was prebuilt and the guide was warm; prompts, per-run data and caveats: [docs/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMPARATIVE.md).
 
 The older runs in that table used free models (`beam-free`, `hy4-flash-free`) served by OpenCode on its
 free path (`/zen/v1`), not by OpenCode Go; `beam-free` itself was retired (HTTP 410). The default is

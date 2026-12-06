@@ -10,50 +10,34 @@
   },
   "mode": "plan-only; one run per side",
   "with_rag": {
-    "wall_seconds": 8,
-    "model_span_ms": 6058,
-    "tokens": {
-      "input": 18718,
-      "output": 438,
-      "reasoning": 201,
-      "cache_read": 10752,
-      "cache_write": 0
+    "wall_seconds_median": 10,
+    "wall_seconds_range": [
+      8,
+      14
+    ],
+    "tokens_median": {
+      "input": 18461,
+      "output": 382,
+      "reasoning": 235,
+      "cache_read": 11008
     },
-    "tool_calls": {
-      "analyze_implementation_task": 1
-    },
-    "files_read": 0,
-    "quality": {
-      "score": "5/5",
-      "main_symbol": true,
-      "gateway_route": true,
-      "frontend_file": true,
-      "exact_edit_set": true,
-      "missing_backend_endpoint": true
-    }
+    "tool_calls_median": 1,
+    "quality": "5/5"
   },
   "without_rag": {
-    "wall_seconds": 21,
-    "model_span_ms": 18866,
-    "tokens": {
-      "input": 12680,
-      "output": 1052,
+    "wall_seconds_median": 22,
+    "wall_seconds_range": [
+      21,
+      30
+    ],
+    "tokens_median": {
+      "input": 13509,
+      "output": 1257,
       "reasoning": 787,
-      "cache_read": 33792,
-      "cache_write": 0
+      "cache_read": 44032
     },
-    "tool_calls": {
-      "shell": 8
-    },
-    "files_read": "via shell",
-    "quality": {
-      "score": "5/5",
-      "main_symbol": true,
-      "gateway_route": true,
-      "frontend_file": true,
-      "exact_edit_set": true,
-      "missing_backend_endpoint": true
-    }
+    "tool_calls_median": 11,
+    "quality": "5/5"
   },
   "index_chunks": {
     "bench-api": 938,
@@ -61,5 +45,64 @@
     "bench-gateway": 9
   },
   "guide_cache": "warm; a cold guide on the same task took 28 s",
-  "mcp_response_cap_kb": 38
+  "mcp_response_cap_kb": 38,
+  "runs_per_side": 3,
+  "with_rag_runs": [
+    {
+      "wall_seconds": 8,
+      "input": 18718,
+      "output": 438,
+      "reasoning": 201,
+      "cache_read": 10752,
+      "tools": 1,
+      "quality": "5/5"
+    },
+    {
+      "wall_seconds": 14,
+      "input": 18450,
+      "output": 369,
+      "reasoning": 367,
+      "cache_read": 11008,
+      "tools": 1,
+      "quality": "5/5"
+    },
+    {
+      "wall_seconds": 10,
+      "input": 18461,
+      "output": 382,
+      "reasoning": 235,
+      "cache_read": 11008,
+      "tools": 1,
+      "quality": "5/5"
+    }
+  ],
+  "without_rag_runs": [
+    {
+      "wall_seconds": 21,
+      "input": 12680,
+      "output": 1052,
+      "reasoning": 787,
+      "cache_read": 33792,
+      "tools": 8,
+      "quality": "5/5"
+    },
+    {
+      "wall_seconds": 30,
+      "input": 13623,
+      "output": 1646,
+      "reasoning": 877,
+      "cache_read": 81536,
+      "tools": 23,
+      "quality": "5/5"
+    },
+    {
+      "wall_seconds": 22,
+      "input": 13509,
+      "output": 1257,
+      "reasoning": 602,
+      "cache_read": 44032,
+      "tools": 11,
+      "quality": "5/5"
+    }
+  ]
 }

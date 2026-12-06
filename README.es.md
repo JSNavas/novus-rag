@@ -1,5 +1,7 @@
 # 🧠 NOVUS RAG
 
+> **Mira qué puede afectar un cambio de código —rutas, llamadores, tablas y reglas— antes de que tu agente edite.**
+
 **Ve lo que un cambio puede afectar — rutas, llamadores, tablas y reglas — antes de que tu agente edite.**
 
 NOVUS RAG es un servidor MCP que analiza tus repositorios y entrega a OpenCode, Codex, Claude Code,
@@ -14,8 +16,8 @@ Empieza por el [Inicio rápido](#inicio-rápido).
 
 ![NOVUS RAG: OpenCode llama al servidor MCP de Novus en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
 
-La grabación comprueba el entorno, registra el servidor MCP de OpenCode y ejecuta una tarea real
-en los tres proyectos (`bench-web`, `bench-gateway`,
+La grabación instala la CLI, ejecuta init, sincroniza el gateway, comprueba doctor y mcp-config y
+lista los tres proyectos (`bench-web`, `bench-gateway`,
 `bench-api`): OpenCode llama a `analyze_implementation_task` y muestra la cadena entre proyectos. El índice del ejemplo está
 preparado para que la grabación sea rápida; el coste inicial de indexación se mide aparte. La
 respuesta es una guía consolidada con el contexto relevante disponible — no garantiza que un único
@@ -234,13 +236,14 @@ Son mediciones sobre las tareas demo del propio repositorio, no una promesa univ
 | Modelos que se detuvieron ante una tarea aplazada por la memoria (7 de 7) | 7 / 7 |
 | Feature de registro de actividad: 11 ficheros, compilada, revisada y fusionada, con un modelo pequeño | 0 $ en esa ejecución |
 | Modelos pequeños que alcanzaron la calidad de un modelo grande en las mismas tareas | los 7 |
-| Tarea de envío, solo plan: con vs sin RAG | 8 s / 438 tokens de salida vs 21 s / 1.052; ambos 5/5 |
+| Tarea de envío, solo plan: mediana de 3 ejecuciones, con vs sin RAG | 10 s (8–14) / 382 tokens de salida vs 22 s (21–30) / 1.257; 3/3 ejecuciones 5/5 |
 
-La última fila es tras corregir la detección de la ruta que falta. Los dos planes puntúan 5/5 en
-las mismas cinco comprobaciones; RAG es 2,6x más rápido, usa 2,4x menos tokens de salida, hace una
-llamada MCP y lee cero ficheros, mientras que sin RAG hace ocho llamadas de shell. Sin RAG usa
-menos tokens de entrada frescos (12.680 vs 18.718), pero más contexto total (46k vs 29k). El índice
-estaba preparado y la guía en caché; prompts, commits y límites: [docs-es/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMPARATIVE.md).
+La última fila es la mediana de tres ejecuciones por lado tras corregir la detección de la ruta
+que falta. Las seis respuestas puntúan 5/5 en las mismas cinco comprobaciones; RAG es ~2,2x más
+rápido, usa ~3,3x menos tokens de salida, hace una llamada MCP y lee cero ficheros, mientras que sin
+RAG hace 11 llamadas de shell (rango 8–23). Sin RAG usa menos tokens de entrada frescos (13.509 vs
+18.461), pero mucho más contexto total (57k vs 29k). El índice estaba preparado y la guía en caché;
+prompts, datos por ejecución y límites: [docs-es/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMPARATIVE.md).
 
 Las ejecuciones antiguas de esa tabla usaron modelos gratuitos (`beam-free`, `hy4-flash-free`) servidos por OpenCode en su
 ruta free (`/zen/v1`), no OpenCode Go; `beam-free` en concreto fue retirado (HTTP 410). El default es

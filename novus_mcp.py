@@ -33,7 +33,7 @@ import i18n as _i18n
 import novus_config
 import novus_embeddings
 import novus_probes as _probes
-from body_parts import aviso_partes_faltantes, parte_de, unir_partes
+from body_parts import missing_parts_notice, part_of, join_parts
 
 # NOTE: internal code names, comments and log messages are in English, but the
 # strings returned to the RAG user and the prompts sent to the LLM stay in
@@ -738,7 +738,7 @@ async def _save_embed_cache():
 _load_embed_cache()
 
 async def get_embedding_async(query: str) -> tuple[list[float], bool]:
-    """Embedding no bloqueante con cache persistente. Retorna (embedding, cache_hit)."""
+    """Non-blocking embedding with persistent cache. Returns (embedding, cache_hit)."""
     key = hashlib.md5(query.encode()).hexdigest()
     if key in _embed_cache:
         print(f"⚡ [Cache HIT] query='{query[:60]}...' key={key[:8]}")
@@ -1168,7 +1168,7 @@ def _age_warn_days() -> int:
     if raw is None:
         try:
             import novus_config
-            raw = novus_config.valor("mcp", "age_warn_days",
+            raw = novus_config.field_value("mcp", "age_warn_days",
                                      "NOVUS_RAG_AGE_WARN_DAYS")
         except (ImportError, AttributeError, TypeError, ValueError, OSError):
             raw = None
@@ -1532,7 +1532,7 @@ def _code_shaped(nombre: str) -> bool:
     return bool(re.search(r'[A-Z_$\d]', nombre[1:]))
 
 
-def _nombres_de_metodos(chunks: list[dict]) -> list[str]:
+def _method_names(chunks: list[dict]) -> list[str]:
     """
     Method names from the chunks in the context, in order and with duplicates.
 
@@ -1806,7 +1806,7 @@ def _replace_section_no_data(text_value: str, intent: str | None,
     return text_value
 
 
-def _tramo_indice_metodos(raw_context: str) -> str:
+def _method_index_section(raw_context: str) -> str:
     """
     The [METHOD INDEX] block of the context, without what comes after it.
 
@@ -2198,7 +2198,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             usage["tokens"] = 0
         return "⚠️ Summarizer ocupado (timeout esperando semáforo). Reintenta la query."
     try:
-        async def _pedir(_tope: int, _prompt: str | None = None):
+        async def _fetch_answer(_tope: int, _prompt: str | None = None):
             completion = await asyncio.wait_for(
                 llm.complete(
                     prompt if _prompt is None else _prompt,
@@ -2235,7 +2235,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         # same truncated text). Whatever the retry returned is reused.
         _current_budget = _max_tokens
         _empty_retry_happened = False
-        response = await _pedir(_max_tokens)
+        response = await _fetch_answer(_max_tokens)
         result = response.text
         _mcp_log(f"SUMMARIZER_USAGE input_chars={len(prompt)} output_tokens={response.completion_tokens} finish={response.finish_reason}")
         # V11.9.61 — `content` could come back None and blow up later in
@@ -2280,7 +2280,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                 print(f"⚠️ [Summarizer] EMPTY answer (finish={_fin}, "
                       f"max_tokens={_max_tokens}) — retrying directly "
                       f"with reduced context (top 3 chunks)")
-                response = await _pedir(_tope2, _short_prompt)
+                response = await _fetch_answer(_tope2, _short_prompt)
                 result = response.text
                 _current_budget = _tope2
                 _empty_retry_happened = True
@@ -2295,7 +2295,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                 print(f"⚠️ [Summarizer] EMPTY answer (finish={_fin}, "
                       f"max_tokens={_max_tokens}) — thinking ate the "
                       f"budget; retrying with {_tope2}")
-                response = await _pedir(_tope2)
+                response = await _fetch_answer(_tope2)
                 result = response.text
                 _current_budget = _tope2
                 _empty_retry_happened = True
@@ -2311,7 +2311,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                              f"query={query[:60]!r}")
                     print("⚠️ [Summarizer] empty again — retrying with "
                           "reduced context (top 3 chunks)")
-                    response = await _pedir(_tope2, _short_prompt)
+                    response = await _fetch_answer(_tope2, _short_prompt)
                     result = response.text
                     _fin2 = response.finish_reason
                     if result:
@@ -2364,7 +2364,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                          f"max_tokens={_current_budget} → reintento con {_tope_l}")
                 print(f"⚠️ [Summarizer] CUT answer (finish=length, "
                       f"max_tokens={_current_budget}) — retrying with {_tope_l}")
-                _resp_l = await _pedir(_tope_l)
+                _resp_l = await _fetch_answer(_tope_l)
                 _current_budget = _tope_l
                 _res_l = _resp_l.text
                 if _res_l:
@@ -2547,7 +2547,7 @@ _FRESHNESS_MAX_FILES = 200
 _FRESHNESS_MAX_BYTES = 8 * 1024 * 1024
 _FRESHNESS_MAX_SEC = 0.25
 
-# Pseudo-paths que no son ficheros del proyecto: no se validan.
+# Pseudo-paths that are not project files: they are not validated.
 _FRESHNESS_SKIP = ('graph.json', 'project-conventions', 'B-LOGIC.md')
 
 
@@ -2562,7 +2562,7 @@ def _git_out(args: list[str], cwd: str) -> str | None:
         return None
 
 
-def _rama_se_movio(rows: list, project_root: str,
+def _branch_moved(rows: list, project_root: str,
                    owner_branch: str | None,
                    cwd_project: str | None = None,
                    ) -> tuple[str, str] | None:
@@ -3025,7 +3025,7 @@ _STOP_RELEVANCIA = frozenset("""
     """.split())
 
 
-def _relevancia_por_consulta(consulta: str):
+def _get_query_relevance(consulta: str):
     """
     Sort key: lines that name something from the query first.
 
@@ -3047,7 +3047,7 @@ def _relevancia_por_consulta(consulta: str):
     return _key
 
 
-async def _bloque_esquema(table, base_where: str, intent: str | None,
+async def _schema_block(table, base_where: str, intent: str | None,
                           loop, consulta: str = "") -> str:
     """
     The literal DDL + SQL writes block, exactly as in the index.
@@ -3080,7 +3080,7 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
                            # V11.9.85 — `DB_READ` carries `WHERE=[`, not `SQL=[`: the
                            # filter left it out, so read chunks were indexed and never shown. The
                            # emitter was fine; the renderer dropped them.
-                           # bien; el render los tiraba.
+                           # fine; the renderer dropped them.
                            f"OR text LIKE 'DB_READ%' "
                            # V11.9.115 — Postgres functions, `.rpc()` calls and Supabase writes
                            # (table, columns and WHERE, without `SQL=[`): they were indexed and the
@@ -3189,7 +3189,7 @@ async def _bloque_esquema(table, base_where: str, intent: str | None,
         # the block with reads from the Python workers and left gradePending out.
         # First whatever the query names (method, table, function), then within each group.
 
-        _rel = _relevancia_por_consulta(consulta)
+        _rel = _get_query_relevance(consulta)
         _ddl.sort(key=_rel)
         _mig.sort(key=_rel)
         _esc.sort(key=_rel)
@@ -3808,7 +3808,7 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
         from rag_evidence import render_architecture
         rendered = render_architecture(query, rows, map_only=map_only)
         if rendered:
-            stale = _rama_se_movio(rows, os.getcwd(), branch, os.path.basename(os.getcwd()))
+            stale = _branch_moved(rows, os.getcwd(), branch, os.path.basename(os.getcwd()))
             if stale:
                 return _refuse_stale_answer([], [], query, stale)
             return _header + _fresh_all + rendered
@@ -3818,7 +3818,7 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
         if target:
             callers = _callers_block(target, rows, path_hint)
             if callers:
-                stale = _rama_se_movio(rows, os.getcwd(), branch,
+                stale = _branch_moved(rows, os.getcwd(), branch,
                                        os.path.basename(os.getcwd()))
                 if stale:
                     return _refuse_stale_answer([], [], query, stale)
@@ -3842,7 +3842,7 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
     if not paths:
         return _header + _fresh_all + 'NO_DATA: no se encontró la identidad exacta solicitada en los contratos; especifica clase y archivo.'
     selected = [r for r in rows if r['path'] in paths]
-    stale = _rama_se_movio(selected, os.getcwd(), branch, os.path.basename(os.getcwd()))
+    stale = _branch_moved(selected, os.getcwd(), branch, os.path.basename(os.getcwd()))
     if stale:
         return _refuse_stale_answer([], [], query, stale)
     header = _header + _freshness_badge(
@@ -4296,7 +4296,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                                                   f"{current_project}:{_resolved_branch}:conv_fast")
             if conv_results:
                 _motivo_conv = await loop.run_in_executor(
-                    None, _rama_se_movio, conv_results, os.getcwd(), cwd_branch,
+                    None, _branch_moved, conv_results, os.getcwd(), cwd_branch,
                     cwd_project)
                 if _motivo_conv:
                     return _refuse_stale_answer([], [], query, _motivo_conv)
@@ -4384,7 +4384,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 br_results = br_raw[:3]
             if br_results:
                 _motivo_br = await loop.run_in_executor(
-                    None, _rama_se_movio, br_results, os.getcwd(), cwd_branch,
+                    None, _branch_moved, br_results, os.getcwd(), cwd_branch,
                     cwd_project)
                 if _motivo_br:
                     return _refuse_stale_answer([], [], query, _motivo_br)
@@ -5209,7 +5209,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                             + "\n".join(_part_warnings) + "\n")
 
         # Method index, so the summarizer preserves the spelling.
-        method_names = _nombres_de_metodos(included_chunks)
+        method_names = _method_names(included_chunks)
         if method_names:
             unique_methods = list(dict.fromkeys(method_names))[:60]
             raw_context += f"\n--- [METHOD INDEX] MÉTODOS EN CONTEXTO (PRESERVAR NOMBRES EXACTOS EN RESPUESTA) ---\n{', '.join(unique_methods)}\n"
@@ -5414,7 +5414,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # below proves. Measured on a test React project — the TABLES section declared
         # "GAP: no chunks for `remind_at`" in the same answer that listed
         # `remind_at TEXT [migración]` and an `UPDATE notes SET … remind_at = ?`.
-        _esquema_block = await _bloque_esquema(table, base_where, intent, loop,
+        _esquema_block = await _schema_block(table, base_where, intent, loop,
                                                consulta=query)
         if _esquema_block:
             raw_context += (
@@ -5606,7 +5606,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             return f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS | project={current_project}]{stale_badge}\n{cache_badge}{conv_text}"
 
         # Extract the METHOD INDEX from raw_context to inject it into the summarizer prompt
-        method_index_str = _tramo_indice_metodos(raw_context)
+        method_index_str = _method_index_section(raw_context)
 
         # In multi we prefix the query with the scope so the summarizer
         # enables concise mode (reduced max_tokens) and respects attribution.
@@ -6304,7 +6304,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 # here (outside the fence). The gap is not filled in.
                 if _d.get("missing") and _s_q not in _partes_vistas:
                     _partes_vistas.add(_s_q)
-                    _avisos_p_c.append(aviso_partes_faltantes(
+                    _avisos_p_c.append(missing_parts_notice(
                         _s_q, _d["missing"], _d.get("total") or 1,
                         current_project))
             _marked, _omitted_marked = await _marked_task
@@ -6323,7 +6323,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     f"\n```\n{_piece['text']}\n```")
                 if _piece.get("missing") and _s_m not in _partes_vistas:
                     _partes_vistas.add(_s_m)
-                    _avisos_p_c.append(aviso_partes_faltantes(
+                    _avisos_p_c.append(missing_parts_notice(
                         _s_m, _piece["missing"], _piece.get("total") or 1,
                         current_project))
             # P62 — a table/column from a DDL row is not an omitted body.
@@ -6510,7 +6510,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             cap_value=max(_tope_bloque // 2, _tope_bloque - len(_cola)))
         _text += _cola
         if len(_text) > _TOPE_ANALYZE:
-            _text = _aviso_al_limite(len(_text)) + _text
+            _text = _limit_notice(len(_text)) + _text
         return _text
 
     except Exception as e:
@@ -6677,7 +6677,7 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: int,
 # CLAUDE.md does not require mem_search/mem_save.
 # ============================================================
 _ENGRAM_BIN = "/opt/homebrew/bin/engram"
-_ENGRAM_CACHE_TTL_HOURS = 168  # 7 días — suficiente para una sesión típica
+_ENGRAM_CACHE_TTL_HOURS = 168  # 7 days — enough for a typical session
 
 # P2.6 — VS CODE CLIENT PROTECTION
 # The VS Code Claude Code client processes the MCP stdio stream
@@ -6697,7 +6697,7 @@ _ENGRAM_CACHE_TTL_HOURS = 168  # 7 días — suficiente para una sesión típica
 def _server_cfg() -> dict:
     try:
         import novus_config as _cfg
-        return _cfg.cargar() or {}
+        return _cfg.load_state() or {}
     except Exception:
         return {}
 
@@ -6755,7 +6755,7 @@ _CACHE_STOPWORDS = {
     "conventions", "naming", "stack", "language", "decorators",
     "gaps", "missing", "incomplete",
     # Typical query connectors
-    "project", "proyecto", "service", "controller",  # tan genéricos que no discriminan
+    "project", "proyecto", "service", "controller",  # too generic to discriminate
     # Spanish
     "de", "del", "la", "el", "los", "las", "un", "una", "unos", "unas",
     "y", "o", "que", "para", "por", "con", "sin", "como",
@@ -7153,7 +7153,7 @@ async def _build_cross_project_section(
             return _exactos, True
         return _without_facades([p for p in _cands if _c.endswith(p[2]) or p[2].endswith(_c)]), False
 
-    _LINE_CAP = 120   # ~12 KB: la parte del tope que le toca en una respuesta multi
+    _LINE_CAP = 120   # ~12 KB: the share of the cap allotted to a multi answer
     lines = [
         "\n═══════════════════════════════════════════════════════",
         "🌉 CROSS-PROJECT CALLS (HTTP outbound detectado)",
@@ -8061,7 +8061,7 @@ async def _expand_context_parts(scored_results: list, table,
             _planes.append((_res, _score, None))
             continue
         _txt = _res.get("text") or ""
-        _p = parte_de(_txt)
+        _p = part_of(_txt)
         if not _p["k"] or _txt in _consumidas:
             _planes.append((_res, _score, None))
             continue
@@ -8084,7 +8084,7 @@ async def _expand_context_parts(scored_results: list, table,
                 print(f"⚠️ [Chunk parts] failed: {_e}")
                 _rows = []
             _cache[_key] = [r.get("text") or "" for r in _rows]
-        _u = unir_partes(_txt, _cache[_key])
+        _u = join_parts(_txt, _cache[_key])
         if not _u["partido"]:
             _planes.append((_res, _score, None))
             continue
@@ -8102,12 +8102,12 @@ async def _expand_context_parts(scored_results: list, table,
         for _otro in _cache[_key]:
             if _otro == _txt:
                 continue
-            _q = parte_de(_otro)
+            _q = part_of(_otro)
             if _q["k"] in _u["found"] and _q["n"] == _u["total"]:
                 _consumidas.add(_otro)
         if not _u["complete"] and warnings is not None:
-            _sym = _declared_symbol(parte_de(_u["text"])["body"]) or _path
-            _av = aviso_partes_faltantes(_sym, _u["missing"], _u["total"],
+            _sym = _declared_symbol(part_of(_u["text"])["body"]) or _path
+            _av = missing_parts_notice(_sym, _u["missing"], _u["total"],
                                          _proj or None)
             if _sym not in _vistos:
                 _vistos.add(_sym)
@@ -8315,10 +8315,10 @@ def _apuntar_cuerpos_presentes(text_value: str, presentes: dict[str, dict]) -> s
             lambda _m, _r=_r: (f"[CUERPO LITERAL → {_r.get('path', '')}:{_r.get('line', '')}, "
                                f"código en 📎 CUERPOS LITERALES]"),
             text_value)
-    return _limpiar_no_recuperado(text_value, presentes or {})
+    return _remove_unrecovered(text_value, presentes or {})
 
 
-def _limpiar_no_recuperado(text_value: str, usados: dict[str, dict]) -> str:
+def _remove_unrecovered(text_value: str, usados: dict[str, dict]) -> str:
     """Removes from "CUERPO NO RECUPERADO" lists what WAS brought in.
 
         The engine puts the per-symbol marker there, but the model imitates it and
@@ -8373,7 +8373,7 @@ def _limpiar_no_recuperado(text_value: str, usados: dict[str, dict]) -> str:
     return "\n".join(output_value)
 
 
-def _quitar_avisos_respaldados(text_value: str, usados: dict[str, dict]) -> str:
+def _remove_backed_notices(text_value: str, usados: dict[str, dict]) -> str:
     """Reconciles "model code" notices with what the macro rescued.
 
         Each subquery marks with its own literal map and the macro rescue comes
@@ -8414,7 +8414,7 @@ def _quitar_avisos_respaldados(text_value: str, usados: dict[str, dict]) -> str:
         _exact_copy = any(textwrap.dedent(_bloque).strip() == textwrap.dedent(r.get('text', '')).strip()
                           for r in usados.values() if isinstance(r, dict))
         if "[CUERPO LITERAL →" in _bloque or _exact_copy:
-            i += 1                      # sustituido: el aviso sobra
+            i += 1                      # replaced: the notice is unnecessary
             continue
         if _sym:
             _ind = _l[:len(_l) - len(_l.lstrip())]
@@ -9202,7 +9202,7 @@ _RE_AUSENCIA_ACOTADA = re.compile(
     re.IGNORECASE)
 
 
-async def _probar_en_indice(project: str, branch: str | None,
+async def _probe_index(project: str, branch: str | None,
                             name_values: list[str],
                             include_docs: bool = False) -> dict[str, str]:
     """{name: where it lives} for the ones that ARE in the index.
@@ -9438,7 +9438,7 @@ def _simbolos_apuntados(text_value: str) -> list[str]:
     return fuera[:8]
 
 
-def _validar_punteros(text_value: str, usados: dict[str, dict],
+def _validate_pointers(text_value: str, usados: dict[str, dict],
                       fantasmas: set[str] | None = None) -> str:
     """Discards pointers that do not point to a literal in this answer.
 
@@ -9654,7 +9654,7 @@ _BLOQUE_PREFERIDO = {
 }
 
 
-def _aviso_al_limite(tam: int) -> str:
+def _limit_notice(tam: int) -> str:
     """The notice goes on the FIRST line, because the client truncates from the end.
 
         A notice at the end of a truncated answer is read by nobody: the same cut
@@ -10472,7 +10472,7 @@ def _ajustar_analyze_a_tope(text_value: str, cap_value: int = _TOPE_ANALYZE,
         _output = re.sub(
             r"(?m)^⚠️ \*\*RESPUESTA AL LÍMITE DE TAMAÑO\*\*[^\n]*\n\n?", "",
             _output)
-        _notice = _aviso_al_limite(len(_output))
+        _notice = _limit_notice(len(_output))
         _sobra = len(_notice) + len(_output) - cap_value
         if _sobra > 0 and _output:
             _corte = _output.rfind("\n", 0, max(1, len(_output) - _sobra - 40))
@@ -12465,7 +12465,7 @@ async def _has_conventions(project: str, branch: str | None) -> bool:
 
     """
     if not branch:
-        return True          # sin rama no se afirma nada
+        return True          # with no branch nothing is asserted
     loop = asyncio.get_running_loop()
     table = _get_table()
     _p = project.replace("'", "''")
@@ -12766,7 +12766,7 @@ async def _code_language_state(project: str,
     if branch:
         _where += f" AND branch = '{branch.replace(chr(39), chr(39) * 2)}'"
 
-    def _leer() -> tuple[str, bool] | None:
+    def _read_text_file() -> tuple[str, bool] | None:
         # The language notice is an extra: without an index we cannot judge, and that
         # must not break the query (in CI there is no DB and `_get_table` crashes).
         try:
@@ -12793,13 +12793,13 @@ async def _code_language_state(project: str,
         return None
 
     try:
-        return await loop.run_in_executor(None, _leer)
+        return await loop.run_in_executor(None, _read_text_file)
     except Exception as _e:
         _mcp_log(f"IDIOMA_CODIGO failed project={project}: {_e}")
         return None
 
 
-async def _idioma_codigo(project: str, branch: str | None = None) -> str | None:
+async def _language_code(project: str, branch: str | None = None) -> str | None:
     """Language of the code identifiers, read from the index.
 
     It comes from the `conventions` chunk the project already indexed
@@ -13039,7 +13039,7 @@ async def _rescue_bodies(project: str, symbols: list[str],
     # (the budget walks that order).
     _paths_partidos: list[str] = []
     for _s, _chosen in _elegidos:
-        if (unir_partes(_chosen["text"], [])["partido"]
+        if (join_parts(_chosen["text"], [])["partido"]
                 and _chosen["path"] not in _paths_partidos):
             _paths_partidos.append(_chosen["path"])
 
@@ -13071,9 +13071,9 @@ async def _rescue_bodies(project: str, symbols: list[str],
     for _s, _chosen in _elegidos:
         _r = {"path": _chosen["path"], "text": _chosen["text"]}
         _ln, _txt = _split_chunk(_chosen["text"])
-        _u = unir_partes(_r.get("text") or "", [])
+        _u = join_parts(_r.get("text") or "", [])
         if _u["partido"]:
-            _u = unir_partes(_r.get("text") or "",
+            _u = join_parts(_r.get("text") or "",
                              _partes.get(_r.get("path") or "", []))
             if _u["text"]:
                 if _u["line"] is not None:
@@ -13778,15 +13778,15 @@ def _implementation_project_role(project: str, impact: str) -> str:
     """
     try:
         import task_resolver as _trr
-        _ident = (_trr.cargar(_get_table(), project) or {}).get("identidad") or []
+        _ident = (_trr.load_state(_get_table(), project) or {}).get("identidad") or []
     except Exception:
         _ident = []
     _decl = ("Se declara: " + " · ".join(f"«{x}»" for x in _ident[:3]) + " (literal del proyecto). ") if _ident else ""
-    _inf = _rol_por_nombre(project, impact)
+    _inf = _role_by_name(project, impact)
     return (_decl + _inf) if _decl else _inf
 
 
-def _rol_por_nombre(project: str, impact: str) -> str:
+def _role_by_name(project: str, impact: str) -> str:
     name = project.lower()
     if "frontend" in name:
         return "Frontend (inferido del nombre; las llamadas HTTP enlazadas se citan abajo)."
@@ -14026,6 +14026,17 @@ def _cross_feature_terms(feature_name: str) -> set[str]:
     terms = _cross_split_terms(without_paths) - _CROSS_TERM_STOPWORDS
     if "management" in terms:
         terms.add("manage")
+    # Bilingual frontend/gateway tasks: "pedido" must reach `/orders`, "envío" `/shipments`.
+    try:
+        import novus_glossary as _glossary
+        extra = set()
+        for term in terms:
+            translated = _glossary.GLOSSARY.get(term) or _glossary.GLOSSARY.get(term.rstrip("s"))
+            if translated:
+                extra |= _cross_split_terms(translated)
+        terms |= extra
+    except (ImportError, AttributeError, KeyError, TypeError):
+        pass
     return _cross_domain_terms(terms)
 
 
@@ -14316,13 +14327,13 @@ async def _implementation_cross_project_context(
 
 
 
-def _norm_ruta_ip(r: str) -> str:
+def _normalize_ip_path(r: str) -> str:
     r = re.sub(r"\{[^}]*\}|:[A-Za-z_]\w*|\$\{[^}]*\}|\*", "{}", (r or "").split("?")[0])
     return "/" + "/".join(x for x in r.strip("/").split("/") if x)
 
 
 def _routes_match(a: str, b: str) -> bool:
-    a, b = _norm_ruta_ip(a), _norm_ruta_ip(b)
+    a, b = _normalize_ip_path(a), _normalize_ip_path(b)
     return a == b or a.endswith(b) or b.endswith(a) if min(len(a), len(b)) > 3 else a == b
 
 
@@ -14500,7 +14511,7 @@ def _definiciones_literales(project: str, task: str) -> list[tuple[int, str, str
 
 def _ip_layer(path: str) -> str:
     import implementation_plan
-    return implementation_plan.capa_de_ruta(path)
+    return implementation_plan.route_layer(path)
 
 
 def _writes_of(project: str, symbol: str) -> list[str]:
@@ -14735,9 +14746,9 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
         import task_resolver as _tr
         import implementation_plan as _ip
         table = _get_table()
-        res = _tr.resolver(table, [project], task)
+        res = _tr.resolve_symbol(table, [project], task)
         cands = (res.get("por_project") or {}).get(project, {}).get("cands", [])
-        d = _tr.cargar(table, project)
+        d = _tr.load_state(table, project)
     except Exception:
         return None
 
@@ -14750,7 +14761,7 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
         return any(v.lower() in text for v in terms[term] if len(v) >= 4)
 
     for c in cands[:8]:
-        if _ip.capa_de_ruta(c["path"]) != _ip.DOMINIO:
+        if _ip.route_layer(c["path"]) != _ip.DOMINIO:
             continue
         try:
             line, body = _tr.definicion(d, c["name"], c["path"])
@@ -14848,7 +14859,7 @@ async def analyze_implementation_task(
         if _existing:
             _record_telemetry("existing_implementation", primary)
             return _existing
-    _memory_text = await _memoria_de_tarea([primary] + (related_projects or []), task)
+    _memory_text = await _task_memory([primary] + (related_projects or []), task)
     _projects_guia = [primary] + (related_projects or [])
     _clave_guia = _guide_cache_key(task, _projects_guia)
     _hit = _read_guide_cache(_clave_guia)
@@ -14887,12 +14898,12 @@ async def analyze_implementation_task(
     try:
         import task_resolver as _tr
         _res = await asyncio.get_running_loop().run_in_executor(
-            None, _tr.resolver, _get_table(), valid_projects or [primary], task)
+            None, _tr.resolve_symbol, _get_table(), valid_projects or [primary], task)
         if valid_projects and _res["orden"] and _res["por_project"][_res["orden"][0]]["evidencia"] > 0:
             primary = _res["orden"][0]
             related_projects = [p for p in valid_projects if p != primary] or None
         _secciones = await asyncio.get_running_loop().run_in_executor(
-            None, _tr.secciones, _get_table(), _res, primary, valid_projects or [primary], task)
+            None, _tr.sections, _get_table(), _res, primary, valid_projects or [primary], task)
     except Exception as _e:
         _secciones = f"_⚠️ Resolución de la tarea contra el índice incompleta: {_e}_\n"
 
@@ -14970,6 +14981,21 @@ async def analyze_implementation_task(
         task,
         related_projects,
     )
+    # Two-hop chain for a 3-project product: the primary may be the backend, but
+    # the frontend reaches it through the gateway. `_implementation_cross_project_context`
+    # covers primary<->consumer; this adds the pairs that do not involve the primary,
+    # e.g. bench-web -> bench-gateway, so the guide shows the whole route.
+    if valid_projects and len(valid_projects) > 2:
+        _cross_chain = []
+        for _i, _left in enumerate(valid_projects):
+            for _right in valid_projects[_i + 1:]:
+                if primary in (_left, _right):
+                    continue
+                _pair = await _analyze_cross_project_calls([_left, _right], task)
+                if _pair and "Sin evidencia" not in _pair and "sin llamada específica" not in _pair:
+                    _cross_chain.append(_pair)
+        if _cross_chain:
+            project_impact = project_impact + "\n\n" + "\n\n".join(_cross_chain)
     project_role = _implementation_project_role(primary, project_impact)
 
     # Action 5: local consumers of the main symbol.
@@ -14981,7 +15007,7 @@ async def analyze_implementation_task(
     _hits_por_nombre: dict[str, set] = {}
     if _res and primary in (_res.get("por_project") or {}):
         import task_resolver as _tr
-        _dp = _tr.cargar(_get_table(), primary)
+        _dp = _tr.load_state(_get_table(), primary)
         for _c in _res["por_project"][primary]["cands"][:6]:
             _ln, _b = _tr.definicion(_dp, _c["name"], _c["path"])
             _res_c.append((int(_c["score"] * 10), f"{_c['path']}:{_ln or 1}", _c["name"]))
@@ -14992,7 +15018,7 @@ async def analyze_implementation_task(
     try:
         import task_resolver as _tr
         _cfg = [(90, f"{f}:1", f.rsplit("/", 1)[-1]) for _p, f in
-                _tr.ficheros_de_configuracion(_get_table(), [primary], task)][:4]
+                _tr.config_files(_get_table(), [primary], task)][:4]
     except Exception:
         _cfg = []
     if _cfg:
@@ -15000,7 +15026,7 @@ async def analyze_implementation_task(
     _vistos = {d[1] for d in _defs}
     _cands = _defs + [c for c in _res_c if c[1] not in _vistos]
     _vistos |= {c[1] for c in _cands}
-    _cands += [c for c in _ip.candidatos_edicion(feature_context, task)
+    _cands += [c for c in _ip.update_candidates(feature_context, task)
                if c[0] > 0 and c[1] not in _vistos]
     _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
     consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
@@ -15015,7 +15041,7 @@ async def analyze_implementation_task(
                 test_paths = list(dict.fromkeys(test_paths + [t.rsplit(":", 1)[0] for t in _tst]))
             consumers = (
                 (f"Nivel 1 — llamadas literales a `{_sym}` en `{primary}` (confianza: literal del índice, sin LLM):\n"
-                 + "\n".join(f"- `{r}` — {_ipm.capa_de_ruta(r.rsplit(':', 1)[0])}" for r in _llam))
+                 + "\n".join(f"- `{r}` — {_ipm.route_layer(r.rsplit(':', 1)[0])}" for r in _llam))
                 if _llam else
                 f"Ningún otro chunk de código de `{primary}` llama a `{_sym}(`: si es un endpoint, su consumidor "
                 "es externo (ver relaciones entre proyectos).")
@@ -15065,7 +15091,7 @@ async def analyze_implementation_task(
                     if pr not in (related_projects or []) and pr != primary:
                         related_projects = (related_projects or []) + [pr]
                 if project_impact.startswith("No se encontró una relación HTTP directa"):
-                    project_impact = ""     # el índice sí tiene consumidores: el aviso los contradecía
+                    project_impact = ""     # the index does have consumers: the notice contradicted them
                 project_impact = (project_impact + "\n" + "\n".join(
                     f"📂 {pr}:\n      ➜ atiende {primary}: ({como})" for pr, _fi, como in _rem)).strip("\n")
         except Exception as _e:
@@ -15088,7 +15114,7 @@ async def analyze_implementation_task(
     _rules = None
     try:
         import task_resolver as _tr
-        _rules = _tr.conventions_por_mayoria(_tr.cargar(_get_table(), primary)) or None
+        _rules = _tr.conventions_por_mayoria(_tr.load_state(_get_table(), primary)) or None
     except Exception:
         _rules = None
     plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
@@ -15237,7 +15263,7 @@ def _guide_freshness(project: str) -> str:
             return ""
         branch_value = max(rows, key=lambda r: r.get("indexed_at") or "")["branch"]
         actual = _git_out(["rev-parse", "--abbrev-ref", "HEAD"], root)
-        movio = _rama_se_movio(rows, root, branch_value, project)
+        movio = _branch_moved(rows, root, branch_value, project)
     except Exception:
         return ""
     if not movio and actual and actual != "HEAD" and branch_value and actual != branch_value:
@@ -15662,7 +15688,7 @@ def _changed_lines(abs_path: str) -> set[int] | None:
     return out
 
 
-async def _memoria_de_tarea(project_list: list[str], text_value: str) -> str:
+async def _task_memory(project_list: list[str], text_value: str) -> str:
     """What Engram remembers about this task in these projects ('' without Engram or matches).
 
     Word matching misses a task written in another language than the memory (measured: an agent
@@ -16205,7 +16231,7 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
             return blocked
     try:
         await asyncio.get_running_loop().run_in_executor(
-            None, lambda: _orq.actualizar(proj, ticket, status=status, thread=thread or "",
+            None, lambda: _orq.update_index(proj, ticket, status=status, thread=thread or "",
                                           model=model or "", commit=commit or "",
                                           reason=reason or ""))
     except (ValueError, RuntimeError) as e:
@@ -16221,7 +16247,7 @@ async def plan_status(plan: str, project: str | None = None) -> str:
     and what is left. The planner closes a plan with it; a new chat resumes from it."""
     import orchestrator as _orq
     proj = project or os.path.basename(os.getcwd())
-    return await asyncio.get_running_loop().run_in_executor(None, _orq.estado_plan, proj, plan)
+    return await asyncio.get_running_loop().run_in_executor(None, _orq.plan_state, proj, plan)
 
 
 @mcp.tool()
@@ -16239,9 +16265,9 @@ async def project_memory(project: str | None = None, query: str | None = None) -
         return ("⚠️ Engram no está instalado: no hay memoria entre chats. "
                 "https://github.com/Gentleman-Programming/engram")
     proposito = await asyncio.get_running_loop().run_in_executor(None, _project_purpose, proj)
-    body_value = await asyncio.get_running_loop().run_in_executor(None, _mem.estado, proj, query)
+    body_value = await asyncio.get_running_loop().run_in_executor(None, _mem.state, proj, query)
     if proposito:
-        body_value = body_value.replace("\n", f"\n🎯 {proposito}\n", 1)   # tras el título: el para qué, primero
+        body_value = body_value.replace("\n", f"\n🎯 {proposito}\n", 1)   # right after the title: the purpose first
     return body_value
 
 
@@ -16264,7 +16290,7 @@ def _name_block(project: str) -> str:
     """The project's naming pattern, measured on its own methods, as instructions."""
     try:
         import task_resolver as _tr
-        line_values = _tr._nombres(_tr.cargar(_get_table(), project))
+        line_values = _tr._names(_tr.load_state(_get_table(), project))
     except Exception:
         return ""
     if not line_values:
@@ -16348,7 +16374,7 @@ def _probe_mark_blocked(project: str, ticket: str, why: str) -> None:
     """Send the subtask back to the planner when the plan knows this ticket."""
     try:
         import orchestrator as _orq
-        _orq.actualizar(project, ticket, status="blocked", why=why)
+        _orq.update_index(project, ticket, status="blocked", why=why)
     except Exception:  # noqa: BLE001,S110 - a probe outside a plan has no subtask to update
         pass
 
@@ -16408,7 +16434,7 @@ async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict])
     files = ""
     try:
         import orchestrator as _orq
-        entry = _orq._entrada(project, ticket) or {}
+        entry = _orq._input(project, ticket) or {}
         files = str(entry.get("files") or "")
     except Exception:
         pass
@@ -16578,7 +16604,7 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         # server's directory (measured: all three sub-agents of a plan hit this).
         try:
             import orchestrator as _orq_w
-            _e = _orq_w._entrada(proj, ticket)
+            _e = _orq_w._input(proj, ticket)
             if _e and _e.get("workdir") and os.path.isdir(_e["workdir"]):
                 root = _e["workdir"]
         except Exception:
@@ -16667,11 +16693,11 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         fallo = (any(h.startswith("- ❌") for h in hallazgos)
                  or any("VERIFY_FAILED" in v for v in verif) or sonda_fallo)
         clave = _ticket or hashlib.sha256("|".join(sorted(archivos)).encode()).hexdigest()[:16]
-        n = _orq.contar_intento(f"{proj}:{clave}", fallo)
+        n = _orq.count_attempt(f"{proj}:{clave}", fallo)
         if fallo and n >= _orq.MAX_INTENTOS:
             if _ticket:
                 try:
-                    _orq.actualizar(proj, _ticket, status="blocked",
+                    _orq.update_index(proj, _ticket, status="blocked",
                                     why=f"review sin pasar tras {n} intentos")
                 except Exception:
                     pass
@@ -17675,7 +17701,7 @@ async def analyze_feature(feature_name: str,
         # disprove a "does not exist" it is enough to point to where they are.
         _without_body = [_s for _s in _simb_negados if _s not in _pruebas]
         _rama_lit = await _latest_branch(_project_hint)
-        for _s, _donde in (await _probar_en_indice(
+        for _s, _donde in (await _probe_index(
                 _project_hint, _rama_lit, _without_body)).items():
             _pruebas[_s] = f"SÍ está en el índice: {_donde}"
 
@@ -17825,8 +17851,8 @@ async def analyze_feature(feature_name: str,
             # literal map, but the macro rescue arrives later:
             # `findAll` and `validateRemindAt` came out marked and at the same time with their
             # literal body at the end. What the macro DOES back is cleaned.
-            _text = _quitar_avisos_respaldados(_text, _usados)
-            _text = _limpiar_no_recuperado(_text, _usados)
+            _text = _remove_backed_notices(_text, _usados)
+            _text = _remove_unrecovered(_text, _usados)
             # One hop: what the already retrieved bodies call, from the same
             # file. Without this, having the body in front is not enough to know
             # what it does (see `_cuerpos_de_llamadas`).
@@ -17986,11 +18012,11 @@ async def analyze_feature(feature_name: str,
                             if _s not in _usados and _s not in _rescatados]
         _fantasmas: set[str] = set()
         if _apuntados_vivos:
-            _estan = await _probar_en_indice(
+            _estan = await _probe_index(
                 _project_hint, _rama_lit or await _latest_branch(_project_hint),
                 _apuntados_vivos[:8])
             _fantasmas = {_s for _s in _apuntados_vivos[:8] if _s not in _estan}
-        _text = _validar_punteros(_text, _usados, _fantasmas)
+        _text = _validate_pointers(_text, _usados, _fantasmas)
         # P3 — after the edit points are known, name the tests that the
         # project's own convention associates with each path. Only indexed
         # test chunks; a path without one is stated once, never guessed.
@@ -18202,7 +18228,7 @@ async def analyze_feature(feature_name: str,
                     f"list_indexed_projects) y re-indexá si vive en otra."
                 )
 
-        _mem_af = (await _memoria_de_tarea([_project_hint], feature_name)
+        _mem_af = (await _task_memory([_project_hint], feature_name)
                    if _i18n._PROFUNDIDAD.get() <= 1 else "")
         # P12 — frontend + gateway: one compact section from the indexed
         # cross-call chunks. Absent in every single-project call.

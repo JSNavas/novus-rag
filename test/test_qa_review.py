@@ -12,9 +12,9 @@ def _sin_config_del_usuario(tmp_path, monkeypatch):
     import novus_config as cfg
     monkeypatch.setattr(cfg, "USER_CONFIG", str(tmp_path / "sin-config.toml"))
     monkeypatch.setattr(cfg, "WORKSPACES_DIR", str(tmp_path / "sin-workspaces"))
-    cfg.cargar.cache_clear()
+    cfg.load_state.cache_clear()
     yield
-    cfg.cargar.cache_clear()
+    cfg.load_state.cache_clear()
 
 
 def _h(tmp_path, archivos, env_example=None, migraciones=False):
@@ -114,11 +114,11 @@ def test_branch_prefix_against_the_project(tmp_path):
     for b in ("feat/a", "feat/b", "fix/c", "fix/d"):
         git("branch", b)
     git("checkout", "-q", "-b", "cosa/nueva")
-    assert "prefijo `cosa/`" in (qa.rama_fuera_de_patron(str(tmp_path)) or "")
+    assert "prefijo `cosa/`" in (qa.branch_off_pattern(str(tmp_path)) or "")
     assert not any("La rama" in h for h in qa.revisar(str(tmp_path), {"src/a.ts": "x\n"}))          # review_change
     assert any("La rama" in h for h in qa.revisar(str(tmp_path), {"src/a.ts": "x\n"}, rama=True))   # pre-commit
     git("checkout", "-q", "-b", "feat/otra")
-    assert qa.rama_fuera_de_patron(str(tmp_path)) is None
+    assert qa.branch_off_pattern(str(tmp_path)) is None
 
 
 def test_private_key_needs_a_body_and_tests_are_skipped(tmp_path):

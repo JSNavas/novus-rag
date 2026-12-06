@@ -1,7 +1,7 @@
 """The guide's freshness badge must warn when the worktree is on another branch.
 
 The index describes the branch that was indexed. Working on a feature branch does not move
-that branch, so `_rama_se_movio` says "nothing moved" and the guide answered FRESH while the
+that branch, so `_branch_moved` says "nothing moved" and the guide answered FRESH while the
 code in front of the agent was the other branch (measured on notas2 P10: index=develop,
 worktree=feat/p10-limpiar-filtros, two commits ahead).
 """

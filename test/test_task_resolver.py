@@ -10,7 +10,7 @@ def test_es_to_en_glossary_and_conjugated_forms():
     assert "clause" in t["clausula"] and "sell" in t["vender"]
     assert "activar" in t and "desactivar" in t          # activan / desactivan
     assert "store" in t["tienda"]
-    assert "actualizar" not in t and "los" not in t       # stopwords
+    assert "update_index" not in t and "los" not in t       # stopwords
 
 
 def test_definition_and_literal_callers():
@@ -22,12 +22,12 @@ def test_definition_and_literal_callers():
     ]}
     ln, body = tr.definicion(d, "sellPlayer", "src/m/market.service.ts")
     assert ln == 10 and "return x" in body
-    assert tr.llamadores(d, "sellPlayer", "src/m/market.service.ts") == ["src/m/market.controller.ts:21"]
+    assert tr.callers(d, "sellPlayer", "src/m/market.service.ts") == ["src/m/market.controller.ts:21"]
 
 
 def test_task_vs_code_finds_the_current_percentage():
     body = "const clauseIncreasePct = hasClauseIncrease ? 20 : 0;\nconst total = base * (1 + clauseIncreasePct / 100);"
-    out = tr.tarea_vs_codigo("al vender aumenta un 25%", [("src/m/market.service.ts:263", body)])
+    out = tr.task_code_gap("al vender aumenta un 25%", [("src/m/market.service.ts:263", body)])
     assert any("25%" in o for o in out) and any("market.service.ts:263" in o for o in out)
 
 
@@ -54,15 +54,15 @@ def test_symfony_laravel_and_nest_queues():
 class CreateInvoiceHandler implements MessageHandlerInterface {
   public function __invoke(CreateInvoice $message) {}
 }"""
-    assert ip._colas_de_fichero(php, "php", "src/MessageHandler/CreateInvoiceHandler.php") == [
+    assert ip._file_queues(php, "php", "src/MessageHandler/CreateInvoiceHandler.php") == [
         "QUEUE: HANDLE CreateInvoice BY CreateInvoiceHandler.__invoke [src/MessageHandler/CreateInvoiceHandler.php]"]
     lar = "<?php\nclass SyncJob implements ShouldQueue { public function handle() {} }"
-    assert any(x.startswith("QUEUE: JOB SyncJob") for x in ip._colas_de_fichero(lar, "php", "app/Jobs/SyncJob.php"))
-    m = ip._colas_de_metodo("store", "event(new PaymentCreated($p)); SyncJob::dispatch($u);", "php", "a.php")
+    assert any(x.startswith("QUEUE: JOB SyncJob") for x in ip._file_queues(lar, "php", "app/Jobs/SyncJob.php"))
+    m = ip._method_queues("store", "event(new PaymentCreated($p)); SyncJob::dispatch($u);", "php", "a.php")
     assert "EVENT: EMIT PaymentCreated FROM store [a.php]" in m
     assert "QUEUE: DISPATCH SyncJob FROM store [a.php]" in m
     ts = "@OnEvent('order.created')\n  handleOrder(payload) {}"
-    assert ip._colas_de_fichero(ts, "typescript", "x.ts") == ["EVENT: CONSUME 'order.created' BY handleOrder [x.ts]"]
+    assert ip._file_queues(ts, "typescript", "x.ts") == ["EVENT: CONSUME 'order.created' BY handleOrder [x.ts]"]
 
 
 def test_plural_and_concept_coverage():
@@ -111,9 +111,9 @@ def test_brand_enumeration_is_one_concept():
 
 
 def test_frontend_call_matches_with_the_route():
-    assert tr._ruta_home("/api/client/payment/", "/api/client/payment/{id}")
-    assert not tr._ruta_home("/api/client/payment/", "/api/client/payment/pse")
-    assert tr._ruta_home("/api/client/payment/pse/site/config", "/api/client/payment/pse/site/config")
+    assert tr._home_route("/api/client/payment/", "/api/client/payment/{id}")
+    assert not tr._home_route("/api/client/payment/", "/api/client/payment/pse")
+    assert tr._home_route("/api/client/payment/pse/site/config", "/api/client/payment/pse/site/config")
 
 
 def test_readers_of_a_table_through_its_entity():
@@ -141,14 +141,14 @@ def test_ambiguous_callers_require_the_class():
                      {"name": "validate", "path": "src/F/Form.php"}],
          "codigo": [{"path": "src/C/ModalController.php", "line": 10, "body": "  $form->validate($x);"},
                     {"path": "src/S/Svc.php", "line": 3, "body": "  $this->providerValidator->validate($x);"}]}
-    out = tr.llamadores(d, "validate", "src/V/ProviderValidator.php")
+    out = tr.callers(d, "validate", "src/V/ProviderValidator.php")
     assert out == ["src/S/Svc.php:3"]
 
 
 def test_php_rules_do_not_talk_about_any_or_console():
     php = {"src/Controller/A.php": "/** @Route(\"/a\") @Security(\"is_granted('R')\") */\n"
                                   "public function a(int $id): JsonResponse { $this->logger->info('x'); }"}
-    r = "\n".join(tr._reglas_php(php))
+    r = "\n".join(tr._php_rules(php))
     assert "any" not in r and "console" not in r and "LoggerInterface" in r and "@Route" in r
 
 
@@ -161,7 +161,7 @@ Route::middleware('jwt')->prefix('bank-accounts')->group(function () {
 });
 Route::get('/ping', [PingController::class, 'ping']);
 """
-    out = ip._rutas_laravel(php, "routes/api.php")
+    out = ip._laravel_routes(php, "routes/api.php")
     assert (2, "POST", "/login", "AuthController.login") in out
     assert any(r[1:] == ("POST", "/bank-accounts/add", "BankAccountsController.addOrUpdate") for r in out)
     assert any(r[1:] == ("GET", "/bank-accounts/get/{id}", "BankAccountsController.get") for r in out)
@@ -192,7 +192,7 @@ def test_laravel_invokable_routes_and_resource():
 Route::get('invoices', InvoicesController::class)->name('invoices');
 Route::resource('/addresses', AddressController::class);
 """
-    out = ip._rutas_laravel(php, "routes/web.php")
+    out = ip._laravel_routes(php, "routes/web.php")
     assert any(r[1:] == ("GET", "/invoices", "InvoicesController.__invoke") for r in out)
     assert any(r[1:] == ("DELETE", "/addresses/{id}", "AddressController.destroy") for r in out)
     assert len([r for r in out if r[3].startswith("AddressController.")]) == 7
@@ -207,8 +207,8 @@ def test_parts_strip_participle_and_gerund():
 def test_model_and_observer_of_a_table():
     d = {"codigo": [{"path": "app/Models/RecordRequiredDocument.php", "line": 1, "body": "class RecordRequiredDocument extends Model {}"},
                     {"path": "app/Observers/InvoiceObserver.php", "line": 1, "body": "class InvoiceObserver {}"}]}
-    assert tr._modelo_de_tabla(d, "record_required_documents") == "app/Models/RecordRequiredDocument.php"
-    assert tr._observers_de_tabla(d, "invoices") == ["app/Observers/InvoiceObserver.php"]
+    assert tr._table_model(d, "record_required_documents") == "app/Models/RecordRequiredDocument.php"
+    assert tr._table_observers(d, "invoices") == ["app/Observers/InvoiceObserver.php"]
 
 
 def test_general_vocabulary_es_en():
@@ -232,7 +232,7 @@ def test_project_jargon_is_learned_from_the_index():
         {"path": "src/migrations/1700-AddItemCategories.ts", "line": 1,
          "body": "  VALUES ('tools', 'Herramientas o Power Ups para el equipo')"},
         {"path": "src/modules/market/market.service.ts", "line": 1, "body": "  sell() { return 1; }"}]}
-    assert tr._alias_del_indice(d, "powerups") == ["item"]
+    assert tr._index_alias(d, "powerups") == ["item"]
 
 
 def test_enumeration_by_shape_without_a_brand_list():
@@ -257,6 +257,34 @@ def test_express_routes_get_the_prefix_they_are_mounted_on():
               {"verb": "GET", "route": "/health", "path": "src/server/misc.ts"}]
     code = [{"path": "src/server/app.ts", "line": 1,
              "body": "app.use('/api/notes', notesRouter);\napp.use('/api/tags', requireAuth, tagsRouter);"}]
-    tr._prefijar_rutas_montadas(routes, code)
+    tr._prefix_mounted_routes(routes, code)
     assert [r["route"] for r in routes] == ["/api/notes/:id", "/api/tags", "/health"]
     assert routes[0]["route_local"] == "/:id"
+
+
+def test_read_task_prefers_the_query_method_over_the_event_handler():
+    cands = [
+        {"name": "prepareShipmentForPaidOrder", "path": "src/modules/shipments/shipments.service.ts", "score": 59.46},
+        {"name": "getOrderShipment", "path": "src/modules/shipments/shipments.service.ts", "score": 6.0},
+        {"name": "getByOrder", "path": "src/modules/shipments/shipments.repository.ts", "score": 23.78},
+    ]
+    terms = {"shipment": ["shipment"], "order": ["order"], "status": ["status"]}
+    out = tr._prefer_read_candidates(cands, terms, "Expose the shipment status in the order detail")
+    assert out[0]["name"] == "getOrderShipment"
+
+
+def test_spanish_read_task_prefers_the_query_method_too():
+    cands = [
+        {"name": "prepareShipmentForPaidOrder", "path": "src/modules/shipments/shipments.service.ts", "score": 59.46},
+        {"name": "getOrderShipment", "path": "src/modules/shipments/shipments.service.ts", "score": 6.0},
+    ]
+    terms = tr.terminos("Mostrar el estado del envío en el detalle del pedido")
+    out = tr._prefer_read_candidates(cands, terms, "Mostrar el estado del envío en el detalle del pedido")
+    assert out[0]["name"] == "getOrderShipment"
+
+
+def test_spanish_cross_project_terms_reach_the_english_routes():
+    terms = novus_mcp._cross_feature_terms(
+        "Expón el estado del envío y el seguimiento del pedido a través del gateway")
+    assert "shipment" in terms
+    assert "order" in terms

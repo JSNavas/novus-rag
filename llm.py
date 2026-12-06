@@ -234,7 +234,7 @@ def _opencode_keys() -> list[str]:
     return [numbered[n] for n in sorted(numbered)]
 
 
-def _resumen_cuentas(errors: dict[str, str]) -> str:
+def _account_error_summary(errors: dict[str, str]) -> str:
     """"Account 1 and 2 are used up", with the reason for each one.
 
     NOTE: the name and its argument are kept because test/test_llm.py calls it.
@@ -352,7 +352,7 @@ async def _complete_anthropic(
     provider = f"LLM endpoint {base_url}"
     client = _anthropic(base_url)
 
-    async def _crear(cfg: dict):
+    async def _create(cfg: dict):
         return await _observed_request(client.messages.create(
             model=model or os.getenv("NOVUS_LLM_MODEL") or DEFAULT_ANTHROPIC_MODEL,
             max_tokens=max_tokens if max_tokens is not None else DEFAULT_ENDPOINT_MAX_TOKENS,
@@ -365,7 +365,7 @@ async def _complete_anthropic(
     try:
         while True:
             try:
-                response = await _crear(_thinking_cfg)
+                response = await _create(_thinking_cfg)
                 break
             except anthropic.BadRequestError as exc:
                 _i = _THINKING_CHAIN.index(_thinking_cfg)
@@ -754,7 +754,7 @@ async def complete(
                   "(quota renews or the timeouts clear), or add another OPENCODE_API_KEY_N "
                   "to ~/.novus-rag/.env.", file=sys.stderr, flush=True)
         if opencode_directo():
-            raise LLMUnavailableError(_resumen_cuentas(errors))
+            raise LLMUnavailableError(_account_error_summary(errors))
         raise LLMUnavailableError(f"no model in the chain answered: {last_error}")
     result = await _complete_openrouter(
         openrouter, prompt, system, max_tokens,

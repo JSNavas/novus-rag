@@ -22,7 +22,7 @@ def test_guide_timeout_logs(monkeypatch):
     async def empty_coro(*args, **kwargs):
         return ""
 
-    monkeypatch.setattr(M, "_memoria_de_tarea", empty_coro)
+    monkeypatch.setattr(M, "_task_memory", empty_coro)
     monkeypatch.setattr(M, "analyze_feature", empty_coro)
     monkeypatch.setattr(M, "_implementation_cross_project_context", empty_coro)
 
@@ -35,13 +35,13 @@ def test_guide_timeout_logs(monkeypatch):
         primary = projects[0] if projects else "example-app"
         return {"orden": [], "por_project": {primary: {"evidencia": 0, "cands": []}}}
 
-    monkeypatch.setattr(_tr, "resolver", fake_resolver)
-    monkeypatch.setattr(_tr, "secciones", lambda table, res, primary, projects, task: "")
-    monkeypatch.setattr(_tr, "cargar", lambda table, project: {})
-    monkeypatch.setattr(_tr, "ficheros_de_configuracion", lambda table, projects, task: [])
+    monkeypatch.setattr(_tr, "resolve_symbol", fake_resolver)
+    monkeypatch.setattr(_tr, "sections", lambda table, res, primary, projects, task: "")
+    monkeypatch.setattr(_tr, "load_state", lambda table, project: {})
+    monkeypatch.setattr(_tr, "config_files", lambda table, projects, task: [])
     monkeypatch.setattr(_tr, "conventions_por_mayoria", lambda d: [])
 
-    monkeypatch.setattr(_ip, "candidatos_edicion", lambda feature_context, task: [])
+    monkeypatch.setattr(_ip, "update_candidates", lambda feature_context, task: [])
     monkeypatch.setattr(_ip, "plantilla", lambda *args, **kwargs: "")
 
     real_wait_for = asyncio.wait_for

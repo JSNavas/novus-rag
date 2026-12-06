@@ -25,7 +25,7 @@ def _isolated(monkeypatch):
     async def _no_variant(*a, **k):
         return None
 
-    monkeypatch.setattr(novus_mcp, "_memoria_de_tarea", _no_memory)
+    monkeypatch.setattr(novus_mcp, "_task_memory", _no_memory)
     monkeypatch.setattr(novus_cli, "_rephrase", _no_variant)
     monkeypatch.setattr(novus_cli, "_git_diff_inflight", lambda *a, **k: "")
 
@@ -95,7 +95,7 @@ def test_project_memory_goes_into_the_prompt(monkeypatch):
     async def _memory(*a, **k):
         return "DECISION #2292: el tren privado no publica"
 
-    monkeypatch.setattr(novus_mcp, "_memoria_de_tarea", _memory)
+    monkeypatch.setattr(novus_mcp, "_task_memory", _memory)
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
     captured = _capture(monkeypatch)

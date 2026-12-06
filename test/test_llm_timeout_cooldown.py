@@ -54,7 +54,7 @@ def test_timeout_cools_the_model_and_the_next_query_fails_fast(monkeypatch):
 
 def test_no_answer_message_does_not_claim_quota_is_gone():
     """The ambiguity that sent us chasing keys: a timeout is not exhausted quota."""
-    msg = llm._resumen_cuentas({"opencode:hy4-flash#1": "no answer in time"})
+    msg = llm._account_error_summary({"opencode:hy4-flash#1": "no answer in time"})
     assert "did not answer within the timeout" in msg
     assert "not a quota error" in msg
     assert "used up" not in msg

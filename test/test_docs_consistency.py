@@ -9,9 +9,9 @@ def _sin_config(tmp_path, monkeypatch):
     import novus_config as cfg
     monkeypatch.setattr(cfg, "USER_CONFIG", str(tmp_path / "sin-config.toml"))
     monkeypatch.setattr(cfg, "WORKSPACES_DIR", str(tmp_path / "sin-workspaces"))
-    cfg.cargar.cache_clear()
+    cfg.load_state.cache_clear()
     yield
-    cfg.cargar.cache_clear()
+    cfg.load_state.cache_clear()
 
 
 def _h(tmp_path, archivos):

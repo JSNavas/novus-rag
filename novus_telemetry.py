@@ -40,7 +40,7 @@ def enabled(project_dir=None) -> bool:
         if v is not None:
             return v.strip().lower() not in ("0", "false", "no", "off", "")
     try:
-        c = cfg.cargar(project_dir)
+        c = cfg.load_state(project_dir)
         val = (c.get("telemetry") or {}).get("enabled")
         if val is None:
             return True

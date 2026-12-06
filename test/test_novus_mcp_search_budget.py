@@ -24,7 +24,7 @@ def test_default_timeout_is_raised_and_overrides_win(monkeypatch):
             return os.environ[env]
         return 180
 
-    monkeypatch.setattr(C, "valor", fake_valor)
+    monkeypatch.setattr(C, "field_value", fake_valor)
     monkeypatch.delenv("NOVUS_RAG_QUERY_TIMEOUT", raising=False)
     assert C.query_timeout() == 180
 

@@ -14,7 +14,7 @@ def _patch(monkeypatch, ui="frontend", files=""):
 
     monkeypatch.setattr(M, "_latest_branch", _branch)
     monkeypatch.setattr(M, "_project_ui_kind", _kind)
-    monkeypatch.setattr(orchestrator, "_entrada", lambda *a, **k: {"files": files} if files else None)
+    monkeypatch.setattr(orchestrator, "_input", lambda *a, **k: {"files": files} if files else None)
 
 
 def test_snapshot_probe_is_rejected(monkeypatch):

@@ -157,7 +157,7 @@ def test_current_seal_does_not_create_a_new_snapshot(tmp_path):
     record.commit_sha = 'same'
     table.add([record])
     version = table.version
-    assert ip.resellar_rama(table, 'sample', 'main', 'same') == 0
+    assert ip.reseat_branch(table, 'sample', 'main', 'same') == 0
     assert table.version == version
 
 

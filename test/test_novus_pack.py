@@ -56,7 +56,7 @@ def test_exclusions_by_user_company_project_layers(monkeypatch, tmp_path):
     (home / "workspaces" / "acme.toml").write_text('[pack]\nignore_extra = ["**/empresa/**"]\nignore_remove = ["**/tests/**"]\n')
     proj = tmp_path / "proj"; proj.mkdir()
     (proj / ".novus.toml").write_text('[pack]\nignore_extra = ["**/legacy/**"]\n')
-    importlib.reload(novus_config).cargar.cache_clear()
+    importlib.reload(novus_config).load_state.cache_clear()
     ig = pk.ignore_list(str(proj))
     assert {"**/mio/**", "**/empresa/**", "**/legacy/**"} <= set(ig)      # all three layers add up
     assert "**/tests/**" not in ig and "node_modules/**" in ig          # the company removes one; the rest stays
@@ -68,7 +68,7 @@ def test_the_repo_list_by_default(monkeypatch, tmp_path):
     import novus_config
     monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
     monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "vacio"))
-    importlib.reload(novus_config).cargar.cache_clear()
+    importlib.reload(novus_config).load_state.cache_clear()
     assert pk.ignore_list(str(tmp_path)) == list(dict.fromkeys(pk.DEFAULT_IGNORE))
 
 

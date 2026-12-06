@@ -19,10 +19,10 @@ BODY = """async purchaseItemWithFunds(userId: string, itemType: string, quantity
 def _patch(monkeypatch, body):
     monkeypatch.setattr(M, "_get_table", lambda: None)
     monkeypatch.setattr(M, "_language_output", lambda: "es")
-    monkeypatch.setattr(tr, "resolver", lambda *a, **k: {"por_project": {"proj": {"cands": [
+    monkeypatch.setattr(tr, "resolve_symbol", lambda *a, **k: {"por_project": {"proj": {"cands": [
         {"name": "purchaseItemWithFunds",
          "path": "src/modules/items/services/items.service.ts", "score": 42}]}}})
-    monkeypatch.setattr(tr, "cargar", lambda *a, **k: {"metodos": []})
+    monkeypatch.setattr(tr, "load_state", lambda *a, **k: {"metodos": []})
     monkeypatch.setattr(tr, "definicion", lambda *a, **k: (29, body))
 
 

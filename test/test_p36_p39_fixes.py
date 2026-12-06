@@ -82,7 +82,7 @@ def test_mixed_all_query_never_emits_a_blanket_no_data_when_rows_exist():
               "  GET /wallet/balance\n")
 
     out = M._mixed_type_sections_from_context(
-        "NO_DATA — búsqueda libre sin secciones", source)
+        "NO_DATA — búsqueda libre sin sections", source)
 
     assert "NO_DATA" not in out
     assert "### 🗄️ TABLAS DB" in out

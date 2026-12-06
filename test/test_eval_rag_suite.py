@@ -144,7 +144,7 @@ def test_omission_with_body_of_passes() -> None:
     assert passed, reason
 
 
-def test_spot_check_rejects_false_cuerpo_no_indexado() -> None:
+def test_spot_check_rejects_false_body_not_indexed_marker() -> None:
     answer = GOOD_FEATURE.replace(
         "### 📎 CUERPOS LITERALES (literal del índice)",
         "[CUERPO NO INDEXADO — Lanzar: "

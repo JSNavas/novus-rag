@@ -522,7 +522,7 @@ def test_not_is_is_written_is_not():
 def test_the_schema_block_sorts_by_the_query():
     """PYAPP: the gradePending read was left out, behind the Python workers'
     reads, because the order was the database's order."""
-    _k = m._relevancia_por_consulta("tables written and read by gradePending in football grading")
+    _k = m._get_query_relevance("tables written and read by gradePending in football grading")
     _ls = ["DB_READ: _btts_capture ops=[SELECT] tables=[nation_aliases]",
            "DB_READ: gradePending ops=[SELECT] tables=[football_predictions]",
            "DB_READ: fetchMatchups ops=[SELECT] tables=[football_games]"]

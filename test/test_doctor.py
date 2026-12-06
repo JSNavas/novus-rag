@@ -14,7 +14,7 @@ def _prepare(monkeypatch, tmp_path):
     home.mkdir(exist_ok=True)
     monkeypatch.setenv("NOVUS_HOME", str(home))
     reloaded = importlib.reload(novus_config)
-    reloaded.cargar.cache_clear()
+    reloaded.load_state.cache_clear()
     novus_cli.cfg = reloaded
     return home
 

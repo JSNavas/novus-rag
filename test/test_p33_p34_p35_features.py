@@ -8,7 +8,7 @@ P34: the tables/urls sections reuse the DB_SCHEMA/DB_IMPACT/migration and
 ROUTES rows already present in the answer, with `path:line`; a mixed
 `type_filter="all"` query renders both sections (or states which type is empty).
 
-P35: the dependencies section lists the exact callers (P27 resolver) of the
+P35: the dependencies section lists the exact callers (P27 resolve_symbol) of the
 feature's edit-point symbols, with `path:line`; without callers it says so.
 `constructor` is never a pseudo-caller.
 
@@ -103,7 +103,7 @@ def test_feature_report_carries_business_fallback_when_fast_path_is_empty(monkey
     monkeypatch.setattr(M, "_code_language_state", lambda *a, **k: _as_awaitable(None))
     monkeypatch.setattr(M, "_has_conventions", lambda *a, **k: _as_awaitable(False))
     monkeypatch.setattr(M, "_rescue_bodies", lambda *a, **k: _as_awaitable({}))
-    monkeypatch.setattr(M, "_probar_en_indice", lambda *a, **k: _as_awaitable({}))
+    monkeypatch.setattr(M, "_probe_index", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_duenos_de", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_firmas_reales", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_cuerpos_de_llamadas", lambda *a, **k: _as_awaitable({}))
@@ -111,7 +111,7 @@ def test_feature_report_carries_business_fallback_when_fast_path_is_empty(monkey
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
-    monkeypatch.setattr(M, "_memoria_de_tarea", lambda *a, **k: _as_awaitable(""))
+    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(M, "_business_rule_seeds", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
@@ -177,7 +177,7 @@ def test_mixed_all_query_returns_tables_and_urls_sections():
                 "ROUTES: GET /wallet/balance\n")
 
     out = M._mixed_type_sections_from_context(
-        "NO_DATA — búsqueda libre sin secciones", source)
+        "NO_DATA — búsqueda libre sin sections", source)
 
     assert "NO_DATA" not in out
     assert "### 🗄️ TABLAS DB" in out
@@ -188,7 +188,7 @@ def test_mixed_all_query_returns_tables_and_urls_sections():
 
 def test_mixed_all_query_states_the_type_without_rows():
     out = M._mixed_type_sections_from_context(
-        "NO_DATA — búsqueda libre sin secciones", _DB_ANSWER)
+        "NO_DATA — búsqueda libre sin sections", _DB_ANSWER)
 
     assert "### 🗄️ TABLAS DB" in out
     assert "### 🔍 ARCHIVOS Y RUTAS" in out

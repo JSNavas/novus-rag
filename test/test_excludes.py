@@ -108,7 +108,7 @@ def _stub_sync(monkeypatch, tmp_path):
     import novus_pack
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
-    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "test")
+    monkeypatch.setattr(novus_cli, "_require_branch", lambda: "test")
     monkeypatch.setattr(novus_cli, "cmd_clean", lambda: 0)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: 0)
     monkeypatch.setattr(novus_pack, "empaquetar", lambda _root: 0)

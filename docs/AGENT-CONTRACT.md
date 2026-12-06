@@ -9,7 +9,7 @@ practical guide: intents, scoring and the query pipeline.
 
 The rules that govern how the RAG is used **are half of the product**: without them the agent gets
 a set of tools and keeps reading files by hand. They live in `novus_rules.py` and travel **inside
-the MCP**, so they work the same in Claude Code, Cursor, Cline, Codex or a fleet of subagents.
+the MCP**, so they work the same in OpenCode, Claude Code, Cursor, Cline, Codex or a fleet of subagents.
 
 ### What a client really does with an MCP (measured)
 

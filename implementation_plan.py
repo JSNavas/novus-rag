@@ -39,7 +39,7 @@ _LAYER_BY_FILE = (
 )
 
 
-def capa_de_ruta(path: str) -> str:
+def route_layer(path: str) -> str:
     """Architectural layer of a file: by its suffix and, failing that, by its folder.
 
     NOTE: Spanish name kept: novus_mcp.py and the tests call it.
@@ -92,7 +92,7 @@ def _task_file_hints(task: str) -> set[str]:
     return {h for h in hints if len(h) >= 4}
 
 
-def candidatos_edicion(feature_context: str, task: str) -> list[tuple[int, str, str]]:
+def update_candidates(feature_context: str, task: str) -> list[tuple[int, str, str]]:
     """(score, path:line, symbol) of the literal snippets, best first.
     The business service beats the homonymous controller; tests lose.
 
@@ -119,7 +119,7 @@ def candidatos_edicion(feature_context: str, task: str) -> list[tuple[int, str, 
         low_path = path.replace("\\", "/").lower()
         if hints and any(low_path.endswith(h) or h in low_path for h in hints):
             score += 8
-        layer = capa_de_ruta(path)
+        layer = route_layer(path)
         if layer == DOMINIO:
             score += 2
         elif layer == "test":
@@ -141,11 +141,11 @@ def prefer_domain_superset(candidatos: list[tuple[int, str, str]],
         return candidatos
     top = candidatos[0]
     top_hits = set(hits_por_nombre.get(top[2]) or ())
-    if not top_hits or capa_de_ruta(top[1].rsplit(":", 1)[0]) == DOMINIO:
+    if not top_hits or route_layer(top[1].rsplit(":", 1)[0]) == DOMINIO:
         return candidatos
     for i, cand in enumerate(candidatos[1:], 1):
         hits = set(hits_por_nombre.get(cand[2]) or ())
-        if hits and top_hits < hits and capa_de_ruta(cand[1].rsplit(":", 1)[0]) == DOMINIO:
+        if hits and top_hits < hits and route_layer(cand[1].rsplit(":", 1)[0]) == DOMINIO:
             return [cand] + candidatos[:i] + candidatos[i + 1:]
     return candidatos
 
@@ -231,11 +231,11 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
               reglas: list[str] | None = None,
               evidencia: dict[str, str] | None = None,
               impact_tecnico: bool = False) -> str:
-    cands = candidatos if candidatos else candidatos_edicion(feature_context, task)
+    cands = candidatos if candidatos else update_candidates(feature_context, task)
     relevant = [c for c in cands if c[0] > 0]
     if relevant:
         top = relevant[0]
-        main = f"`{top[2]}` en `{top[1]}` — capa: {capa_de_ruta(top[1].rsplit(':', 1)[0])}"
+        main = f"`{top[2]}` en `{top[1]}` — capa: {route_layer(top[1].rsplit(':', 1)[0])}"
         tie = [c for c in relevant[1:4] if c[0] == top[0] and c[2] != top[2]]
         if tie:
             main += ("\n\n⚠️ **AMBIGÜEDAD:** con la misma evidencia también encajan "
@@ -248,11 +248,11 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
                      "NO_DATA: ningún snippet literal coincide con la tarea. Lanzar "
                      f"`analyze_feature(\"<NombreExacto>\", projects=[\"{primary}\"])`.")
     paths = list(dict.fromkeys(c[1].rsplit(":", 1)[0] for c in relevant))[:8]
-    modify = "\n".join(f"- `{r}` — {capa_de_ruta(r)}" for r in paths) or "- NO_DATA."
+    modify = "\n".join(f"- `{r}` — {route_layer(r)}" for r in paths) or "- NO_DATA."
     create = ("- Ninguno obligatorio: el símbolo principal ya existe. Un endpoint/DTO/test nuevo va junto a "
              "sus homólogos de la lista anterior." if relevant else
              "- Probablemente sí: ningún símbolo cubre la tarea; ubícalo en la capa de dominio junto al servicio más cercano.")
-    layers = {capa_de_ruta(r) for r in paths}
+    layers = {route_layer(r) for r in paths}
     layer_txt = ("La lógica va en la capa **dominio/aplicación**; el adapter-in (controlador) solo delega y "
                 "la persistencia va en el adapter-out (repositorio)." if DOMINIO in layers else
                 "No se recuperó fichero de dominio: no metas lógica de negocio en el controlador sin confirmarlo.")

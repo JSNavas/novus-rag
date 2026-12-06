@@ -40,7 +40,7 @@ import novus_excludes as excludes
 import novus_pack as pack
 import novus_telemetry as telemetry
 from i18n import (
-    print_i18n as print,  # — mensajes en el idioma configurado
+    print_i18n as print,  # — messages in the configured language
 )
 
 
@@ -52,7 +52,7 @@ def _current_branch() -> str | None:
         return None
 
 
-def _exigir_rama() -> str:
+def _require_branch() -> str:
     b = _current_branch()
     if not b:
         print("❌ No se pudo detectar la rama. ¿Estás en un repo git?")
@@ -91,14 +91,14 @@ def _current_graph_json() -> str | None:
     return next((path for path in candidates if os.path.isfile(path)), None)
 
 
-def _estampa_grafo(proyecto: str, rama: str) -> str:
+def _graph_stamp(proyecto: str, rama: str) -> str:
     """File that remembers the hash of the already reindexed graph.json (per project and branch)."""
     # Same sanitizing as index_project.index_state_path: the branch may contain "/".
     safe = f"{proyecto}-{rama}".replace("/", "__").replace(os.sep, "__")
     return os.path.join(cfg.USER_DIR, "state", f"{safe}-graph.txt")
 
 
-def _hash_grafo() -> str | None:
+def _graph_hash() -> str | None:
     """sha256 of the current graph.json, or None if the project has no graph."""
     ruta = _current_graph_json()
     if ruta is None:
@@ -127,14 +127,14 @@ def _graph_source_hash() -> str:
     return digest.hexdigest()
 
 
-def _refrescar_grafo(proyecto: str, rama: str, construir: bool = True) -> int:
+def _refresh_graph(proyecto: str, rama: str, construir: bool = True) -> int:
     """Reindexes the communities if graph.json changed since the last stamp.
 
     `sync` rebuilds the graph with graphify, but `update`'s incremental diff
     does not see graph.json (its chunks have no file_hash): without this stamp, the
     communities stay stale and update says everything is in sync.
     `construir=False` is used by `sync` when it has just rebuilt the graph."""
-    source_stamp = _estampa_grafo(proyecto, rama) + ".sources"
+    source_stamp = _graph_stamp(proyecto, rama) + ".sources"
     source_hash = ""
     if construir:
         source_hash = _graph_source_hash()
@@ -145,7 +145,7 @@ def _refrescar_grafo(proyecto: str, rama: str, construir: bool = True) -> int:
                 previous = {}
         except (OSError, ValueError):
             previous = {}
-        graph_hash = _hash_grafo()
+        graph_hash = _graph_hash()
         if (source_hash != previous.get("source")
                 or graph_hash != previous.get("graph") or graph_hash is None):
             build_status = cmd_graph_build()
@@ -155,10 +155,10 @@ def _refrescar_grafo(proyecto: str, rama: str, construir: bool = True) -> int:
                 return 1
         else:
             print("🕸️ [Graph] Source unchanged: reusing the existing graph.")
-    nuevo = _hash_grafo()
+    nuevo = _graph_hash()
     if nuevo is None:
         return 0
-    estampa = _estampa_grafo(proyecto, rama)
+    estampa = _graph_stamp(proyecto, rama)
     try:
         with open(estampa, encoding="utf-8") as fh:
             anterior = fh.read().strip()
@@ -242,11 +242,11 @@ def cmd_graph_build(_a=None) -> int:
     if target != "." and os.path.isfile(origen):
         subprocess.call(["cp", origen, "./graph.json"])
         print("✅ Mapa expuesto en la raíz: ./graph.json")
-    graph_hash = _hash_grafo()
+    graph_hash = _graph_hash()
     if graph_hash is not None and source_before == _graph_source_hash():
         # Keep extraction provenance separate from the published-index stamp.
         # The indexer promotes it only after publishing this exact graph.
-        pending = _estampa_grafo(os.path.basename(os.getcwd()), _current_branch() or "_unversioned") + ".built"
+        pending = _graph_stamp(os.path.basename(os.getcwd()), _current_branch() or "_unversioned") + ".built"
         try:
             os.makedirs(os.path.dirname(pending), exist_ok=True)
             with open(pending, "w", encoding="utf-8") as target_file:
@@ -268,7 +268,7 @@ def cmd_pack(a) -> int:
     return 0
 
 
-def _limpiar_hashes(proyecto: str, rama: str) -> None:
+def _clear_hashes(proyecto: str, rama: str) -> None:
     f = cfg.hashes_path()
     if os.path.exists(f):
         try:
@@ -315,7 +315,7 @@ def _proveedores_listos() -> str | None:
 
 
 def cmd_sync(a) -> int:
-    from novus_banner import imprimir as _banner
+    from novus_banner import display as _banner
     _banner()
     os.environ["NOVUS_NO_BANNER"] = "1"
     falta = _proveedores_listos()
@@ -323,7 +323,7 @@ def cmd_sync(a) -> int:
         print(f"❌ {falta}")
         return 1
     proyecto = a.proyecto or os.path.basename(os.getcwd())
-    rama = _exigir_rama()
+    rama = _require_branch()
     print(f"🚀 [Novus-Sync] Iniciando Sincronización Total: {proyecto} | Rama: {rama}")
     # Preflight before the expensive pack/index: a cheap walk points at noise
     # directories (backtest, research, ...) that would inflate a first sync.
@@ -347,7 +347,7 @@ def cmd_sync(a) -> int:
     # the source of truth per file) and an interrupted index RESUMES instead of
     # repeating. Only --force wipes and reindexes everything from scratch.
     if getattr(a, "force", False):
-        _limpiar_hashes(proyecto, rama)
+        _clear_hashes(proyecto, rama)
         # The DB is the source of truth for incremental indexing; the indexer
         # needs an explicit flag to re-chunk every file.
         os.environ["NOVUS_FORCE_REINDEX"] = "1"
@@ -380,14 +380,14 @@ def cmd_sync(a) -> int:
 
 
 def cmd_update(_a) -> int:
-    from novus_banner import imprimir as _banner
+    from novus_banner import display as _banner
     _banner()
     os.environ["NOVUS_NO_BANNER"] = "1"
     falta = _proveedores_listos()
     if falta:
         print(f"❌ {falta}")
         return 1
-    rama = _exigir_rama()
+    rama = _require_branch()
     print(f"🔍 [Novus-Smart] Proyecto: {os.path.basename(os.getcwd())} | Rama: {rama}")
     import novus_hooks
     if novus_hooks.global_instalado():
@@ -397,7 +397,7 @@ def cmd_update(_a) -> int:
     proyecto = os.path.basename(os.getcwd())
     # graph.json does not enter the incremental diff: without this, rebuilding the graph by hand
     # left the communities stale and update said "Everything in sync".
-    graph_status = _refrescar_grafo(proyecto, rama)
+    graph_status = _refresh_graph(proyecto, rama)
     if graph_status != 0:
         print("⚠️ Graph refresh failed; continuing with the incremental code update.")
     index_status = _indexer("--smart-all")
@@ -412,7 +412,7 @@ def cmd_relang(a) -> int:
 
 
 def cmd_graph(_a) -> int:
-    rama = _exigir_rama()
+    rama = _require_branch()
     print(f"🕸️  [Novus-Graph] Rehaciendo grafo y comunidades | Rama: {rama}")
     if cmd_graph_build() != 0:
         return 1
@@ -420,7 +420,7 @@ def cmd_graph(_a) -> int:
 
 
 def cmd_watch(a) -> int:
-    _exigir_rama()
+    _require_branch()
     return subprocess.call([cfg.python_exe(), os.path.join(REPO, "novus_watch.py"), *a.resto])
 
 
@@ -432,7 +432,7 @@ def _print_index_runtime() -> None:
     if "://" not in db_path:
         db_path = str(Path(db_path).expanduser().resolve())
     print(f"  HOME proceso  {Path.home()}")
-    print(f"  Home NOVUS    {cfg.account_home()}")
+    print(f"  Home NOVUS    {'~' if os.environ.get('NOVUS_HOME') else cfg.account_home()}")
     print(f"  config dir    {cfg.USER_DIR}")
     print(f"  DB efectiva   {db_path}")
 
@@ -474,7 +474,7 @@ def _print_live_coverage(project: str, branch: str) -> None:
 
 
 def _print_status() -> None:
-    e = cfg.cargar(os.getcwd())
+    e = cfg.load_state(os.getcwd())
     ej = e.get("executors") or {}
     def chain(items):
         return ", ".join(items) if items else "—"
@@ -543,7 +543,7 @@ def cmd_list_projects(_a) -> int:
 
 
 def cmd_status(a) -> int:
-    from novus_banner import imprimir as _banner
+    from novus_banner import display as _banner
     _banner()
     _print_status()
     _print_index_runtime()
@@ -559,7 +559,7 @@ def cmd_status(a) -> int:
     except (ImportError, OSError):
         return 0
     if os.path.isdir(".git"):
-        rama = _exigir_rama()
+        rama = _require_branch()
         estado = _ip.read_index_state(proyecto, rama)
         if not estado:
             print(f"\n📊 [Index level] No progressive sync state for '{proyecto}' ({rama}).\n"
@@ -1185,7 +1185,7 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
         vistos[path] = vistos.get(path, 0) + 1
         total += len(texto)
         contexto.append(f"### `{path}`\n\n```\n{texto[:3000]}\n```\n")
-    memoria = await novus_mcp._memoria_de_tarea(proyectos, task)
+    memoria = await novus_mcp._task_memory(proyectos, task)
     diff = _git_diff_inflight()
     # The QUESTION sets the language, not the config: the LLM mirrors better than
     # any heuristic. Spanish question -> Spanish answer.
@@ -1262,7 +1262,7 @@ def _repo() -> tuple[str, str, str] | None:
     return raiz, os.path.basename(raiz), rama
 
 
-def _tabla():
+def _table():
     import lancedb
     return lancedb.connect(cfg.db_path()).open_table("code_index")
 
@@ -1276,14 +1276,14 @@ def cmd_indexed(_a) -> int:
         return 1
     try:
         donde = f"project = '{r[1]}'" + ("" if getattr(_a, "any_branch", False) else f" AND branch = '{r[2]}'")
-        filas = _tabla().search().where(donde).limit(1).to_list()
+        filas = _table().search().where(donde).limit(1).to_list()
     except (OSError, ValueError, RuntimeError):
         return 1  # no index yet: nothing is indexed
     print(f"{r[1]}::{r[2]}" if filas else "")
     return 0 if filas else 1
 
 
-def _lineas_anadidas(raiz: str, staged: bool) -> dict[str, set[int]]:
+def _added_lines(raiz: str, staged: bool) -> dict[str, set[int]]:
     """Added/changed line numbers per file, from the diff: old lines are not judged again."""
     args = ["git", "diff", "-U0", "--no-color"] + (["--cached"] if staged else ["HEAD"])
     out = subprocess.run(args, cwd=raiz, capture_output=True, text=True, check=False).stdout
@@ -1415,7 +1415,7 @@ def cmd_review_msg(a) -> int:
     lang = cfg.output_language()
     print(i18n.traducir(f"🧠 NOVUS RAG — mensaje de commit en {proyecto}\n" + "\n".join(hallazgos), lang))
     bloquea = any(h.startswith("- ❌") for h in hallazgos)
-    if bloquea and str(cfg.valor("review", "mode", proyecto_dir=raiz) or "block").lower() != "warn":
+    if bloquea and str(cfg.field_value("review", "mode", proyecto_dir=raiz) or "block").lower() != "warn":
         print(i18n.traducir("⛔ Commit bloqueado por NOVUS RAG: corrige el mensaje. Emergencia: git commit --no-verify",
                             lang))
         return 1
@@ -1435,7 +1435,7 @@ def cmd_review(a) -> int:
         return 2
     raiz, proyecto, _rama = r
     os.chdir(raiz)
-    nuevas = _lineas_anadidas(raiz, a.staged)
+    nuevas = _added_lines(raiz, a.staged)
     ficheros = list(a.paths) or [f for f in nuevas if f.endswith(_CODE_EXT) and os.path.exists(f)]
     sonda_pendiente = (_probe_gate_findings(raiz, proyecto, _staged_paths(raiz))
                        if a.staged else [])
@@ -1453,7 +1453,7 @@ def cmd_review(a) -> int:
         for f in ficheros:
             with open(f, encoding="utf-8", errors="ignore") as fh:
                 contenidos[f] = fh.read()
-        hallazgos = tr.revisar(_tabla(), proyecto, contenidos)
+        hallazgos = tr.revisar(_table(), proyecto, contenidos)
         verif = [asyncio.run(novus_mcp.verify_file(os.path.abspath(f))) for f in ficheros]
         import qa_review
         entorno = {f: "" for f in nuevas if re.match(r"\.env($|\.)", os.path.basename(f))
@@ -1490,7 +1490,7 @@ def cmd_review(a) -> int:
             fallos.append(v)
     verif = [v for v in verif if "VERIFY_FAILED" not in v] + fallos
     info += previos
-    modo = str(cfg.valor("review", "mode", proyecto_dir=raiz) or "block").lower()
+    modo = str(cfg.field_value("review", "mode", proyecto_dir=raiz) or "block").lower()
     out = [f"🧠 NOVUS RAG — revisión de {proyecto} ({len(ficheros)} fichero(s))"]
     out += [v.strip() for v in verif if "VERIFY_OK" not in v]
     out += bloquean + _sonda_avisa + info
@@ -1520,7 +1520,7 @@ def cmd_memory(a) -> int:
     lang = cfg.output_language()
     accion = a.accion or "show"
     if accion == "show":
-        print(i18n.traducir(memory.estado(proyecto, " ".join(a.resto) or None), lang))
+        print(i18n.traducir(memory.state(proyecto, " ".join(a.resto) or None), lang))
         return 0
     if accion in ("add", "done", "forget") and len(a.resto) >= 2:
         kind, titulo = a.resto[0], " ".join(a.resto[1:])
@@ -1555,7 +1555,7 @@ def cmd_hooks(a) -> int:
     import novus_hooks
     if a.accion == "repo":
         return 0 if novus_hooks.instalar_repo(".") else 1
-    fn = {"install": novus_hooks.instalar, "status": novus_hooks.estado,
+    fn = {"install": novus_hooks.instalar, "status": novus_hooks.state,
           "uninstall": novus_hooks.desinstalar}[a.accion or "status"]
     return 0 if fn() else 1
 

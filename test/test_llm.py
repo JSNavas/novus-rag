@@ -608,7 +608,7 @@ def test_429_rate_limit_waits_and_retries(monkeypatch, tmp_path):
 
 def test_rate_only_message_does_not_mention_quota():
     import llm
-    m = llm._resumen_cuentas({"opencode_go/beam-free#2": "HTTP 429 rate limit",
+    m = llm._account_error_summary({"opencode_go/beam-free#2": "HTTP 429 rate limit",
                               "opencode_go/deepseek-v4.1-flash#2": "HTTP 429 rate limit"})
     assert "requests per minute" in m and "used up" not in m
 

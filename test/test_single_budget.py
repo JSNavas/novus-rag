@@ -161,7 +161,7 @@ def test_an_unknown_intent_does_not_blow_up():
 # -------------------------------------------------------------- the notice
 
 def test_the_notice_goes_on_the_first_line():
-    _notice = M._aviso_al_limite(99_363)
+    _notice = M._limit_notice(99_363)
     assert _notice.startswith("⚠️")
     assert "99 KB" in _notice
 

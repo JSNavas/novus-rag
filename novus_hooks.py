@@ -144,7 +144,7 @@ def dir_global() -> str | None:
     return os.path.expanduser(d) if d else None
 
 
-def _bloque(h: str) -> str:
+def _block(h: str) -> str:
     """Marked block of one hook, with the CLI pinned to the installing user's HOME.
 
     NOTE: the name is kept in Spanish because test/test_hooks.py calls it.
@@ -158,7 +158,7 @@ def _bloque(h: str) -> str:
 def _put(path: str, h: str, chain: bool) -> str:
     ini, end = _mark(h)
     previous = _read(path) if os.path.exists(path) else ""
-    block = _bloque(h)
+    block = _block(h)
     if ini in previous and end in previous:
         new = previous[:previous.index(ini)] + block.rstrip("\n") + previous[previous.index(end) + len(end):]
         action = "updated"
@@ -200,7 +200,7 @@ def instalar_repo(raiz: str = ".", salida=print) -> bool:
         path = os.path.join(d, h)
         ini, end = _mark(h)
         previous = _read(path) if os.path.exists(path) else ""
-        block = _bloque(h)
+        block = _block(h)
         if ini in previous and end in previous:
             new = previous[:previous.index(ini)] + block.rstrip("\n") + previous[previous.index(end) + len(end):]
         elif previous.strip():
@@ -276,7 +276,7 @@ def desinstalar(salida=print) -> bool:
     return True
 
 
-def estado(salida=print) -> bool:
+def state(salida=print) -> bool:
     """Reports the installed hooks (NOTE: Spanish name kept: novus_cli.py and tests)."""
     d = dir_global()
     salida(f"global hooks dir: {d or '(none)'}")
@@ -295,7 +295,7 @@ def estado(salida=print) -> bool:
 
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else "install"
-    fn = {"install": instalar, "uninstall": desinstalar, "remove": desinstalar, "status": estado}.get(action)
+    fn = {"install": instalar, "uninstall": desinstalar, "remove": desinstalar, "status": state}.get(action)
     if not fn:
         print("usage: novus_hooks.py install|status|uninstall")
         sys.exit(2)

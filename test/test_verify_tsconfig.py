@@ -215,14 +215,14 @@ else:
                                 "paths": {"@app/*": ["src/*"]}},
             "include": ["src/**/*"],
         }),
-        "src/dep.ts": "export const valor: number = 1;\n",
+        "src/dep.ts": "export const field_value: number = 1;\n",
         # import.meta: what the fixed commonjs turned into TS1343.
         # @app/* alias: what cannot be passed on the CLI.
-        "src/good.ts": ("import { valor } from '@app/dep';\n"
+        "src/good.ts": ("import { field_value } from '@app/dep';\n"
                         "export const url = import.meta.url;\n"
-                        "export const n: number = valor;\n"),
-        "src/bad.ts": ("import { valor } from '@app/dep';\n"
-                       "export const s: string = valor;\n"),
+                        "export const n: number = field_value;\n"),
+        "src/bad.ts": ("import { field_value } from '@app/dep';\n"
+                       "export const s: string = field_value;\n"),
     })
     os.symlink(_tsc, os.path.join(root8, "node_modules"))
 

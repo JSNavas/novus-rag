@@ -102,7 +102,7 @@ def test_analyze_feature_wires_the_tests_block(monkeypatch):
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_latest_branch", lambda *a, **k: _awaitable("main"))
     monkeypatch.setattr(M, "_rescue_bodies", lambda *a, **k: _awaitable({}))
-    monkeypatch.setattr(M, "_probar_en_indice", lambda *a, **k: _awaitable({}))
+    monkeypatch.setattr(M, "_probe_index", lambda *a, **k: _awaitable({}))
     monkeypatch.setattr(M, "_duenos_de", lambda *a, **k: _awaitable({}))
     monkeypatch.setattr(M, "_firmas_reales", lambda *a, **k: _awaitable({}))
     monkeypatch.setattr(M, "_cuerpos_de_llamadas", lambda *a, **k: _awaitable({}))
@@ -110,7 +110,7 @@ def test_analyze_feature_wires_the_tests_block(monkeypatch):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _awaitable(([], [])))
-    monkeypatch.setattr(M, "_memoria_de_tarea", lambda *a, **k: _awaitable(""))
+    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _awaitable(""))
     monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _awaitable(([], [])))
     monkeypatch.setattr(M, "_get_table", lambda: _Table([
         _test_row("src/wallet/wallet.service.spec.ts",
@@ -172,7 +172,7 @@ def test_urls_controller_uses_its_routes_contract():
 
 
 def test_exact_urls_answer_for_controller(monkeypatch):
-    monkeypatch.setattr(M, "_rama_se_movio", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_branch_moved", lambda *a, **k: None)
     table = _Table(_controller_rows())
     out = asyncio.run(M._exact_symbol_answer(
         "routes paths of WalletController", "urls", table, "sample-app", "main"))

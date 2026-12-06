@@ -1,8 +1,8 @@
-"""`novus-rag sync` con graphify: modo solo-AST por defecto y fallo visible.
+"""`novus-rag sync` with graphify: AST-only mode by default, visible failure.
 
-El sync por defecto no debe pedir claves: si graphify solo anuncia `--no-semantic`,
-se usa ese flag y nunca se cae al backend `claude`. Y si graphify falla, el sync
-tiene que decirlo en vez de marcar el grafo como hecho.
+By default sync must not ask for keys: if graphify only advertises `--no-semantic`,
+that flag is used and it never falls back to the `claude` backend. And if graphify fails,
+sync must say so instead of marking the graph as done.
 """
 import subprocess
 
@@ -80,10 +80,10 @@ def test_no_ast_mode_available_does_not_call_the_llm_backend(monkeypatch, tmp_pa
     assert llamadas == []
 
 
-# ── `_refrescar_grafo`: el update reindexa las comunidades si el grafo cambió ──
+# ── `_refresh_graph`: update reindexes communities when the graph changed ──
 
 def _preparar_grafo(monkeypatch, tmp_path, contenido=b'{"nodes": []}'):
-    """Proyecto con graph.json y un USER_DIR temporal: nunca el estado real."""
+    """Project with graph.json and a temporary USER_DIR: never the real state."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "graph.json").write_bytes(contenido)
     monkeypatch.setattr(cfg, "USER_DIR", str(tmp_path / "user"))
@@ -94,51 +94,51 @@ def _preparar_grafo(monkeypatch, tmp_path, contenido=b'{"nodes": []}'):
     return llamadas
 
 
-def test_refrescar_grafo_no_reindexa_si_el_hash_es_el_mismo(monkeypatch, tmp_path):
+def test_refresh_graph_does_not_reindex_when_hash_is_unchanged(monkeypatch, tmp_path):
     llamadas = _preparar_grafo(monkeypatch, tmp_path)
-    estampa = novus_cli._estampa_grafo("proyecto", "main")
+    estampa = novus_cli._graph_stamp("proyecto", "main")
     (tmp_path / "user" / "state").mkdir(parents=True)
     with open(estampa, "w", encoding="utf-8") as fh:
-        fh.write(novus_cli._hash_grafo())
+        fh.write(novus_cli._graph_hash())
 
-    assert novus_cli._refrescar_grafo("proyecto", "main") == 0
+    assert novus_cli._refresh_graph("proyecto", "main") == 0
     assert llamadas == []
 
 
-def test_refrescar_grafo_reindexa_y_estampa_si_el_hash_cambia(monkeypatch, tmp_path):
+def test_refresh_graph_reindexes_and_stamps_when_hash_changes(monkeypatch, tmp_path):
     llamadas = _preparar_grafo(monkeypatch, tmp_path)
-    estampa = novus_cli._estampa_grafo("proyecto", "main")
+    estampa = novus_cli._graph_stamp("proyecto", "main")
     (tmp_path / "user" / "state").mkdir(parents=True)
     with open(estampa, "w", encoding="utf-8") as fh:
         fh.write("hash-viejo")
 
-    assert novus_cli._refrescar_grafo("proyecto", "main") == 0
+    assert novus_cli._refresh_graph("proyecto", "main") == 0
     assert llamadas == [("--graph-only",)]
     with open(estampa, encoding="utf-8") as fh:
-        assert fh.read() == novus_cli._hash_grafo()
+        assert fh.read() == novus_cli._graph_hash()
 
-    # Segundo pase con el mismo grafo: ya no hay nada que reindexar.
-    assert novus_cli._refrescar_grafo("proyecto", "main") == 0
+    # Second pass with the same graph: there is nothing left to reindex.
+    assert novus_cli._refresh_graph("proyecto", "main") == 0
     assert llamadas == [("--graph-only",)]
 
 
-def test_cmd_update_refresca_el_grafo_antes_del_smart_all(monkeypatch, tmp_path):
+def test_cmd_update_refreshes_graph_before_smart_all(monkeypatch, tmp_path):
     import novus_hooks
 
     llamadas = _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
-    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "main")
+    monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
     monkeypatch.setattr(novus_hooks, "global_instalado", lambda: False)
 
     assert novus_cli.cmd_update(None) == 0
-    # El proyecto es la carpeta actual (tmp_path, sin graph.json previo).
+    # The project is the current folder (tmp_path, no previous graph.json).
     assert llamadas == [("--graph-only",), ("--smart-all",)]
 
 
 def test_cmd_update_indexes_code_even_when_graph_refresh_fails(monkeypatch, tmp_path):
     _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
-    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "main")
+    monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
 
     def falla(*args):
         return 3
@@ -160,20 +160,20 @@ def test_graph_refresh_reuses_unchanged_sources_and_rebuilds_on_edit(monkeypatch
         return original()
 
     monkeypatch.setattr(novus_cli, "cmd_graph_build", build)
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     assert len(builds) == 1
     sources[0] = ("src/service.py", "value = 2")
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     assert len(builds) == 2
 
 
 def test_graph_build_failure_does_not_save_source_stamp(monkeypatch, tmp_path):
     _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: 1)
-    assert novus_cli._refrescar_grafo("sample", "main") == 1
+    assert novus_cli._refresh_graph("sample", "main") == 1
     from pathlib import Path
-    assert not Path(novus_cli._estampa_grafo("sample", "main") + ".sources").exists()
+    assert not Path(novus_cli._graph_stamp("sample", "main") + ".sources").exists()
 
 
 
@@ -184,9 +184,9 @@ def test_test_only_change_invalidates_graph_source_stamp(monkeypatch, tmp_path):
     test_file.write_text("def test_feature(): assert True\n")
     builds = []
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: builds.append(True) or 0)
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     test_file.write_text("def test_feature(): assert 1 == 1\n")
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     assert len(builds) == 2
 
 
@@ -196,12 +196,12 @@ def test_missing_graphify_does_not_stamp_stale_graph(monkeypatch, tmp_path):
     _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "_graphify", lambda: None)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: 2)
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
-    stamp = Path(novus_cli._estampa_grafo("sample", "main") + ".sources")
+    assert novus_cli._refresh_graph("sample", "main") == 0
+    stamp = Path(novus_cli._graph_stamp("sample", "main") + ".sources")
     assert not stamp.exists()
     builds = []
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: builds.append(True) or 0)
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     assert builds == [True]
 
 
@@ -210,7 +210,7 @@ def test_update_still_indexes_code_when_graphify_fails(monkeypatch, tmp_path):
 
     _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
-    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "main")
+    monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
     monkeypatch.setattr(novus_hooks, "global_instalado", lambda: False)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: 1)
     calls = []
@@ -224,9 +224,9 @@ def test_graph_from_another_branch_cannot_reuse_source_stamp(monkeypatch, tmp_pa
     _preparar_grafo(monkeypatch, tmp_path)
     builds = []
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: builds.append(True) or 0)
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     (tmp_path / "graph.json").write_text('{"branch": "feature"}')
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     assert len(builds) == 2
 
 
@@ -236,9 +236,9 @@ def test_mts_source_changes_invalidate_graph(monkeypatch, tmp_path):
     monkeypatch.setattr(novus_cli.pack, "pack_files", lambda _: sources)
     builds = []
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: builds.append(True) or 0)
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     sources[0] = ("src/service.mts", "export const value = 2")
-    assert novus_cli._refrescar_grafo("sample", "main") == 0
+    assert novus_cli._refresh_graph("sample", "main") == 0
     assert len(builds) == 2
 
 
@@ -277,7 +277,7 @@ def test_sync_graph_provenance_survives_root_copy_cleanup(monkeypatch, tmp_path)
     monkeypatch.setattr(ip, 'get_embedding_async', embed)
     project = tmp_path.name
     assert novus_cli.cmd_graph_build() == 0
-    stamp = Path(novus_cli._estampa_grafo(project, 'main'))
+    stamp = Path(novus_cli._graph_stamp(project, 'main'))
     assert Path(str(stamp) + '.built').exists()
     assert not Path(str(stamp) + '.sources').exists()  # extraction is not publication
     records = asyncio.run(ip.index_graph_semantically(project, None, 'main'))
@@ -287,7 +287,7 @@ def test_sync_graph_provenance_survives_root_copy_cleanup(monkeypatch, tmp_path)
     (tmp_path / 'graph.json').unlink()  # sync --wait removes the exposed copy
     monkeypatch.setattr(novus_cli, '_indexer', lambda *args: (_ for _ in ()).throw(
         AssertionError('unchanged graph must not be indexed again')))
-    assert novus_cli._refrescar_grafo(project, 'main') == 0
+    assert novus_cli._refresh_graph(project, 'main') == 0
     assert len(builds) == 1
     assert ip._graph_json_path() == 'src/graphify-out/graph.json'
 
@@ -300,4 +300,4 @@ def test_changed_graph_is_not_stamped_as_the_consumed_graph(monkeypatch, tmp_pat
     monkeypatch.setattr(ip, '_GRAPH_READ_HASHES', {('project', 'main'): 'old-consumed-hash'})
     ip._mark_graph_indexed('project', 'main')
     from pathlib import Path
-    assert not Path(novus_cli._estampa_grafo('project', 'main')).exists()
+    assert not Path(novus_cli._graph_stamp('project', 'main')).exists()

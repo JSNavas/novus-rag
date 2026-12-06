@@ -1,4 +1,4 @@
-"""Deterministic route -> controller resolver for route questions."""
+"""Deterministic route -> controller resolve_symbol for route questions."""
 from novus_routes import parse_routes, query_route
 
 

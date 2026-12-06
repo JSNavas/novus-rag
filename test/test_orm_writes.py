@@ -35,7 +35,7 @@ def test_ternary_is_not_a_column_and_shorthand_is():
         exemptIva: data.exemptIva ? 1 : 0,
         status: data.status,
     })"""
-    assert ip._columnas_escritas(src) == ["clientId", "exemptIva", "status"]
+    assert ip._written_columns(src) == ["clientId", "exemptIva", "status"]
 
 
 def test_string_with_braces_does_not_close_the_object():
@@ -45,29 +45,29 @@ def test_string_with_braces_does_not_close_the_object():
         formatted: `[${fmt(now, 'yyyy-MM-dd')}] ${params.channel}`,
         clientId: params.clientId,
     })"""
-    assert ip._columnas_escritas(src) == ["message", "context", "formatted", "clientId"]
+    assert ip._written_columns(src) == ["message", "context", "formatted", "clientId"]
 
 
 def test_update_values_depend_on_the_orm():
     # TypeORM: criteria and values. Sequelize: values and { where }. Knex: values.
-    assert ip._columnas_escritas("repo.update({ clientId }, { status: s })") == ["status"]
-    assert ip._columnas_escritas("M.update({ a: 1, b }, { where: { id } })") == ["a", "b"]
-    assert ip._columnas_escritas("knex('t').update({ a: 1 })") == ["a"]
+    assert ip._written_columns("repo.update({ clientId }, { status: s })") == ["status"]
+    assert ip._written_columns("M.update({ a: 1, b }, { where: { id } })") == ["a", "b"]
+    assert ip._written_columns("knex('t').update({ a: 1 })") == ["a"]
     # EntityManager: the entity comes first.
-    assert ip._columnas_escritas("manager.update(User, { id }, { name: n })") == ["name"]
+    assert ip._written_columns("manager.update(User, { id }, { name: n })") == ["name"]
 
 
 def test_mongo_operators_and_comments():
     src = "M.updateOne({ _id: id }, { $set: { name: n, 'x': 2 }, $inc: { hits: 1 } })"
-    assert ip._columnas_escritas(src) == ["name", "x", "hits"]
+    assert ip._written_columns(src) == ["name", "x", "hits"]
     src = "repo.save({ a: 1, // it's, raro\n b: 2 /* c: 3 */ })"
-    assert ip._columnas_escritas(src, comentarios=True) == ["a", "b"]
+    assert ip._written_columns(src, comentarios=True) == ["a", "b"]
 
 
 def test_what_is_not_an_object_gives_no_columns():
-    assert ip._columnas_escritas("cache.set(key, { a: 1 })") == []
-    assert ip._columnas_escritas("repo.save(entity)") == []
-    assert ip._columnas_escritas("repo.save({ ...dto, updatedAt: now })") == ["updatedAt"]
+    assert ip._written_columns("cache.set(key, { a: 1 })") == []
+    assert ip._written_columns("repo.save(entity)") == []
+    assert ip._written_columns("repo.save({ ...dto, updatedAt: now })") == ["updatedAt"]
 
 
 def test_supabase_uses_the_same_reader():
@@ -197,11 +197,11 @@ def _service_db(tmp_path, monkeypatch):
     _svc = tmp_path / "src/epy/epy.service.ts"
     _svc.write_text(_SERVICIO)
     monkeypatch.chdir(tmp_path)
-    ip._ts_tablas_de_entidades.cache_clear()
+    ip._entity_table_timestamps.cache_clear()
     try:
         _r = ip.extract_all_chunks("src/epy/epy.service.ts", _SERVICIO, "typescript")
     finally:
-        ip._ts_tablas_de_entidades.cache_clear()
+        ip._entity_table_timestamps.cache_clear()
     return {l.split()[1]: l for l in _r["db_impact"] if l.startswith("DB_IMPACT")}
 
 
@@ -211,11 +211,11 @@ def test_entity_map(tmp_path, monkeypatch):
         _f.parent.mkdir(parents=True, exist_ok=True)
         _f.write_text(_src)
     monkeypatch.chdir(tmp_path)
-    ip._ts_tablas_de_entidades.cache_clear()
+    ip._entity_table_timestamps.cache_clear()
     try:
-        _map = ip._ts_tablas_de_entidades()
+        _map = ip._entity_table_timestamps()
     finally:
-        ip._ts_tablas_de_entidades.cache_clear()
+        ip._entity_table_timestamps.cache_clear()
     assert _map["EpyManagement"] == "epy_management"
     assert _map["ManageLogEntity"] == "manage_log"       # object, with schema
     assert _map["UserWallet"] == "user_wallet"           # @Entity() -> snake_case
@@ -275,7 +275,7 @@ def test_prose_does_not_supply_words_as_methods():
                                         "Miembros: .commit(), startsAsJSON(), get_user(x), configuraciones"},
         {"type": "code", "text": "func main() { i.commit(); json.marshal(x); handleRequest (ctx) }"},
     ]
-    _n = set(m._nombres_de_metodos(_chunks))
+    _n = set(m._method_names(_chunks))
     assert {"commit", "startsAsJSON", "get_user", "marshal", "handleRequest"} <= _n
     # Whitespace before '(' is legal in a CODE call. Prose words remain noise.
     assert not ({"arranque", "representatives", "customer", "configuraciones"} & _n)
@@ -286,7 +286,7 @@ def test_method_index_does_not_drag_what_follows():
             "\n--- [METHOD INDEX] MÉTODOS EN CONTEXTO ---\ngetUser, saveLog\n"
             "\n--- [CODE INDEX] ÚNICOS MÉTODOS ---\ngetUser @ src/modules/customer/a.ts\n"
             "\n--- [DDL LITERAL] ESQUEMA ---\nCREATE TABLE customer (id int)\n")
-    _t = m._tramo_indice_metodos(_ctx)
+    _t = m._method_index_section(_ctx)
     assert "getUser, saveLog" in _t
     assert "CODE INDEX" not in _t and "customer" not in _t
-    assert m._tramo_indice_metodos("sin indice") == ""
+    assert m._method_index_section("sin indice") == ""

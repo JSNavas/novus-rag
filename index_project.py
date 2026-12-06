@@ -1,10 +1,7 @@
-# NOTE: this module's internal code names and comments are in English, but the
+# NOTE: this module's internal code names and comments are in English. The
 # strings written into the RAG index and the prompts sent to the LLM stay in
 # Spanish by design: they are the product output and the conventions contract.
-# Public names used by novus_cli.py / novus_mcp.py / tests keep their original
-# Spanish form (e.g. `_INTENTS_PEDIDOS`, `_coherencia_idioma`, `resellar_rama`,
-# `_columnas_escritas`, `empezar_corrida`, `_PLANTILLA`, `_plantilla` and the
-# helpers extracted from `index_conventions` by test_conventions_padding.py).
+# Tests that pin public names use the English identifiers.
 import functools
 import json
 import os
@@ -638,14 +635,14 @@ def _mark_graph_indexed(project_name: str, branch: str) -> None:
     """
     try:
         import novus_cli
-        current = novus_cli._hash_grafo()
+        current = novus_cli._graph_hash()
         if current is None:
             return
         consumed = _GRAPH_READ_HASHES.get((project_name, branch))
         if consumed is not None and consumed != current:
             print("⚠️ Graph changed during indexing; its source stamp remains pending.")
             return
-        stamp = novus_cli._estampa_grafo(project_name, branch)
+        stamp = novus_cli._graph_stamp(project_name, branch)
         os.makedirs(os.path.dirname(stamp), exist_ok=True)
         with open(stamp, "w", encoding="utf-8") as fh:
             fh.write(current)
@@ -666,10 +663,10 @@ def _graph_needs_refresh(project_name: str, branch: str) -> bool:
     """True when graph.json changed since the communities were last indexed."""
     try:
         import novus_cli
-        current = novus_cli._hash_grafo()
+        current = novus_cli._graph_hash()
         if current is None:
             return False
-        stamp = novus_cli._estampa_grafo(project_name, branch)
+        stamp = novus_cli._graph_stamp(project_name, branch)
         try:
             with open(stamp, encoding="utf-8") as fh:
                 previous = fh.read().strip()
@@ -964,7 +961,7 @@ def get_current_branch() -> str:
         raise RuntimeError("Could not detect the current branch. Are you in a git repo?")
     return branch
 
-def resellar_rama(table, project_name: str, branch: str, sha: str) -> int:
+def reseat_branch(table, project_name: str, branch: str, sha: str) -> int:
     """Sets `commit_sha = sha` on ALL chunks of this branch. Returns rows.
 
     V11.9.101 — THE INCREMENTAL MODE BROKE THE INVARIANT THE MCP ASSUMES.
@@ -1184,7 +1181,7 @@ class EmbeddingCache:
             print(f"⚠️ [Embed Cache] could not save ({e})")
             self._pending.clear()
 
-    def empezar_corrida(self, project: str):
+    def run_start(self, project: str):
         """Marks the start of an indexing run. Clears what was touched in the
         previous run: otherwise, in the same process, old entries would count
         as used and the purge would delete nothing (its own test caught it)."""
@@ -1447,7 +1444,7 @@ def _community_llm_max() -> int:
     raw = os.environ.get("NOVUS_COMMUNITY_LLM_MAX")
     if raw is None or not str(raw).strip():
         try:
-            raw = _cfg.valor("index", "community_llm_max")
+            raw = _cfg.field_value("index", "community_llm_max")
         except (AttributeError, OSError, ValueError):
             raw = None
     if raw is None or not str(raw).strip():
@@ -1863,7 +1860,7 @@ _HTTP_CALL_RE = re.compile(
 _CONST_URL_RE = re.compile(r"\bconst\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=\s*[`'\"]([^`'\"\n]{1,200})[`'\"]")
 
 
-def _bases_url_del_fichero(text: str) -> dict[str, str]:
+def _file_url_bases(text: str) -> dict[str, str]:
     """CONST -> path with `/`, dropping the host (`${env.x}` or `http(s)://h`)."""
     out = {}
     for name, value in _CONST_URL_RE.findall(text or ""):
@@ -2385,7 +2382,7 @@ _TS_ENTITY_ARG_RE = re.compile(
 
 
 @functools.lru_cache(maxsize=4)
-def _ts_tablas_de_entidades(root: str = ".") -> dict[str, str]:
+def _entity_table_timestamps(root: str = ".") -> dict[str, str]:
     """Entity class -> table, reading the project's `@Entity` decorators.
 
     Without a name (`@Entity()`), TypeORM uses the class's snake_case
@@ -2876,7 +2873,7 @@ _VALUES_IN_SECOND = {"findOneAndUpdate", "findByIdAndUpdate", "findOneAndReplace
                        "updateOne", "updateMany", "replaceOne"}
 
 
-def _columnas_escritas(text: str, comentarios: bool = False,
+def _written_columns(text: str, comentarios: bool = False,
                        ops: tuple[str, ...] | None = None) -> list[str]:
     """Columns written by the text's ORM calls, in order and without repeats.
     `update(criteria, values)` is TypeORM; `update(values, { where })` is
@@ -2942,7 +2939,7 @@ def _supabase_accesos(text: str) -> list[tuple[str, str, list[str], list[str]]]:
             continue
         _op = next((o for o in ("delete", "upsert", "update", "insert") if o in _ops), "select")
         # Keys with or without quotes: `{ a: 1 }` (JS) and `{"a": 1}` (Python).
-        _cols = _columnas_escritas(_chain, ops=("update", "insert", "upsert"))[:10]
+        _cols = _written_columns(_chain, ops=("update", "insert", "upsert"))[:10]
         _filtros = []
         for _f in _SUPA_FILTER_RE.finditer(_chain):
             _a, _ = _args_equilibrados(_chain, _f.end())
@@ -3070,7 +3067,7 @@ def _messenger_routes(root: str = ".") -> dict[str, str]:
     return {c: (f"{t} (cola {transports[t]})" if t in transports else t) for c, t in routes.items()}
 
 
-def _colas_de_metodo(method: str, body: str, lang: str | None, path: str) -> list[str]:
+def _method_queues(method: str, body: str, lang: str | None, path: str) -> list[str]:
     out: list[str] = []
     if lang == "php":
         route_path = _messenger_routes()
@@ -3095,7 +3092,7 @@ def _colas_de_metodo(method: str, body: str, lang: str | None, path: str) -> lis
     return list(dict.fromkeys(out))
 
 
-def _colas_de_fichero(text: str, lang: str | None, path: str) -> list[str]:
+def _file_queues(text: str, lang: str | None, path: str) -> list[str]:
     """Consumers declared at class/file level."""
     out: list[str] = []
     if lang == "php":
@@ -3233,7 +3230,7 @@ def _laravel_prefixes_per_file(root: str) -> tuple:
     return tuple(out)
 
 
-def _rutas_laravel(content: str, path: str) -> list[tuple[int, str, str, str]]:
+def _laravel_routes(content: str, path: str) -> list[tuple[int, str, str, str]]:
     """Laravel routes (`routes/*.php`): `$router->post('/x', [Ctrl::class, 'm'])`,
     `Route::get('/x', 'Ctrl@m')`, inside groups with `prefix`. Without this, a
     Laravel project came out "with no indexed routes" (an inherited Laravel
@@ -4035,16 +4032,16 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
     _php_consts = dict(_PHP_CONST_RE.findall(content)) if lang == 'php' else None
     # Same for TypeORM/Mongoose: project entity -> table, and which repository
     # in this file points to which entity.
-    _ts_entities = (_ts_tablas_de_entidades()
+    _ts_entities = (_entity_table_timestamps()
                      if lang in ('typescript', 'tsx', 'javascript') else {})
     _ts_repos = _ts_file_repos(scan, _ts_entities) if _ts_entities or uses_db else {}
     if _ts_repos and not uses_db:
         # A service using only local repositories imports nothing from
         # typeorm, and because of the import check it got no DB line at all.
         uses_db = True
-    _base_urls_for_file = _bases_url_del_fichero(scan)
+    _base_urls_for_file = _file_url_bases(scan)
     try:
-        result["contracts"].extend(_colas_de_fichero(scan, lang, path))
+        result["contracts"].extend(_file_queues(scan, lang, path))
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
         print(f"    ⚠️ auxiliary queues extraction failed on {path}: {_e}", file=sys.stderr)
     if lang == "php":
@@ -4056,7 +4053,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                     _parts_sf.append(f"… +{len(_sf) - 80} more endpoints in {path}")
                 result["contracts"].append(
                     f"ROUTES: {len(_sf)} endpoints EN ORDEN DE DECLARACION (Symfony) | " + "; ".join(_parts_sf))
-            _lv = _rutas_laravel(content, path)
+            _lv = _laravel_routes(content, path)
             if _lv:
                 _parts_lv = [f"{v} {r} en {path}:{ln}  ::  Route -> {h}" for ln, v, r, h in _lv[:80]]
                 result["contracts"].append(
@@ -4587,7 +4584,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             return
         # All of the method's writes, not just the first, read as objects
         # (see `_object_keys`).
-        col_names = _columnas_escritas(
+        col_names = _written_columns(
             body_text, comentarios=os.path.splitext(path)[1].lower() in _EXT_COMENTARIO_C)
         ops_str = ', '.join(sorted(set(writes)))
         _MAX_COLS = 16
@@ -4908,7 +4905,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 _extract_cross_calls(mname, node)  # P1.3
                 if lang == 'php' and _php_consts is not None:
                     result["cross_calls"].extend(_cross_calls_php(mname, get_text_raw(node), _php_consts, path))
-                for _q in _colas_de_metodo(mname, strip_comments_for_scan(body_text, path), lang, path):
+                for _q in _method_queues(mname, strip_comments_for_scan(body_text, path), lang, path):
                     result["contracts"].append(_q)
                 if uses_db:
                     if lang == 'php':
@@ -5235,8 +5232,8 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
 # uses), silently. The atomic sync (.115) protects against a mid-run cut,
 # not against finishing "well" with worse data. Now: early circuit breaker
 # and a final threshold.
-_INTENTS_PEDIDOS = 0
-_INTENTS_SIN_LLM = 0
+_INTENTS_REQUESTED = 0
+_INTENTS_WITHOUT_LLM = 0
 _CORTE_TEMPRANO_MIN = 25      # attempts before judging
 _CORTE_TEMPRANO_FRAC = 0.9    # if nearly everything fails from the start, stop
 _FINAL_THRESHOLD_FRAC = 0.2      # more than this without a summary: do not replace the index
@@ -5250,8 +5247,8 @@ def _llm_caido_ahora() -> bool:
     # In the demo there is no LLM: do not abort for "LLM down", index AST only.
     if os.environ.get("NOVUS_DEMO") == "1":
         return False
-    return (_INTENTS_PEDIDOS >= _CORTE_TEMPRANO_MIN
-            and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _CORTE_TEMPRANO_FRAC)
+    return (_INTENTS_REQUESTED >= _CORTE_TEMPRANO_MIN
+            and _INTENTS_WITHOUT_LLM / _INTENTS_REQUESTED > _CORTE_TEMPRANO_FRAC)
 
 
 # --- FILE PROCESSING ---
@@ -5336,7 +5333,7 @@ class _Progress:
 
 def _frontend_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
     """Extract literal API-client routes from frontend/server TypeScript modules."""
-    if "apiFetcher" not in content:
+    if not re.search(r"\b(?:apiFetcher|fetchJson)\b", content):
         return []
 
     base_urls: dict[str, str] = {}
@@ -5350,13 +5347,17 @@ def _frontend_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
             base_urls[match.group(1)] = value
 
     call_pattern = re.compile(
-        r"\bapiFetcher\s*\.\s*(GET|POST|PUT|PATCH|DELETE|get|post|put|patch|delete)"
-        r"\s*(?:<[^;]*>)?\s*\(\s*`([^`]+)`",
+        r"\b(apiFetcher)\s*\.\s*(GET|POST|PUT|PATCH|DELETE|get|post|put|patch|delete)"
+        r"\s*(?:<[^;]*>)?\s*\(\s*`([^`]+)`"
+        r"|\b(fetchJson)\s*(?:<[^;]*>)?\s*\(\s*([\'\"\`])([^\'\"\`]+)\5",
         re.DOTALL,
     )
     calls: list[dict[str, str | int]] = []
     for match in call_pattern.finditer(content):
-        expression = match.group(2)
+        if match.group(1):
+            method, expression = match.group(2), match.group(3)
+        else:
+            method, expression = "GET", match.group(6)
         alias = re.search(r"\$\{([A-Za-z_$][\w$]*)\}", expression)
         if alias and alias.group(1) in base_urls:
             path_value = base_urls[alias.group(1)] + expression[alias.end():]
@@ -5375,7 +5376,7 @@ def _frontend_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
         caller = declarations[-1].group(1) if declarations else os.path.basename(path)
         line = content.count("\n", 0, match.start()) + 1
         calls.append({
-            "method": match.group(1).upper(),
+            "method": method.upper(),
             "path": path_value,
             "caller": caller,
             "line": line,
@@ -5575,11 +5576,11 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             if _FAST_PHASE:
                 intent_without_llm = True
             elif not is_swagger_decorator(path):
-                global _INTENTS_PEDIDOS, _INTENTS_SIN_LLM
+                global _INTENTS_REQUESTED, _INTENTS_WITHOUT_LLM
                 if _llm_caido_ahora():
                     raise LLMCaidoError(
-                        f"{_INTENTS_SIN_LLM} de {_INTENTS_PEDIDOS} resumenes sin LLM")
-                _INTENTS_PEDIDOS += 1
+                        f"{_INTENTS_WITHOUT_LLM} de {_INTENTS_REQUESTED} resumenes sin LLM")
+                _INTENTS_REQUESTED += 1
                 async with intent_semaphore:
                     for attempt_context in [content[:8000], content[:2000], content[:500]]:
                         try:
@@ -5606,7 +5607,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                         except llm.LLMUnavailableError as exc:
                             # Retrying with shorter contexts does not fix a down provider.
                             intent_without_llm = True
-                            _INTENTS_SIN_LLM += 1
+                            _INTENTS_WITHOUT_LLM += 1
                             print(f"    ⚠️ Summary of {path} skipped, no LLM: {exc}")
                             break
                         except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
@@ -6284,7 +6285,7 @@ _TEST_SCAN_LIMIT = 80
 _TEST_READ_LIMIT = 20_000
 
 
-def _convenciones_de_tests(file_matches, limit: int = _TEST_EVIDENCE_LIMIT):
+def _test_conventions(file_matches, limit: int = _TEST_EVIDENCE_LIMIT):
     """Returns (TESTS line, samples) from sibling tests of indexed files.
 
     `samples` has the form (path, content) to feed the prompt sampler. All
@@ -6325,7 +6326,7 @@ def _convenciones_de_tests(file_matches, limit: int = _TEST_EVIDENCE_LIMIT):
     return src_line, evidence
 
 
-def _poner_linea_tests(text: str, src_line: str) -> str:
+def _set_test_line(text: str, src_line: str) -> str:
     """Replaces the model's TESTS field with the verified evidence."""
     outside, replaced = [], False
     for _src_line in text.split("\n"):
@@ -6429,7 +6430,7 @@ def _has_english_marker(ident: str) -> bool:
     return any(t in _EN_WORDS for t in pieces)
 
 
-def _coherencia_idioma(txt: str) -> str:
+def _language_consistency(txt: str) -> str:
     """An IDIOMA_* field cannot say Spanish and cite only English."""
     outside, corrected = [], []
     for _l in txt.split("\n"):
@@ -6500,7 +6501,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     candidates = convention_candidates(file_matches, stack_exts)
 
     # Stratified sampler: guarantees layer diversity so the LLM can judge
-    # pueda juzgar ARQUITECTURA_CAPAS, MANEJO_ERRORES, INYECCION, INTERFACES,
+    # ARQUITECTURA_CAPAS, MANEJO_ERRORES, INYECCION, INTERFACES,
     # SHARED. If only controllers and DTOs come in, the prompt returns "No se
     # puede determinar" in 5 of the 13 fields.
     # Buckets by suffix (prioritizing those with real logic).
@@ -6607,7 +6608,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 
     # P10-C — specs are not in the pack, so they are looked for among the sibling
     # tests of indexed files. They reserve a slot within the cap of 10.
-    _test_line, _test_samples = _convenciones_de_tests(file_matches)
+    _test_line, _test_samples = _test_conventions(file_matches)
     _n_tests = min(len(_test_samples), 2)
     _sample = sample_files[:10 - _n_tests] + _test_samples[:_n_tests]
 
@@ -6664,8 +6665,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # V11.9.99 — THE IDIOMA_* FIELD COUNTED UI TEXT. Measured by hand on a React
     # project: 13,110 identifiers analyzed, ZERO Spanish, comments in English —
     # and the chunk said `IDIOMA_VARIABLES: mixto`. Worse: its three examples
-    # `IDIOMA_VARIABLES: mixto`. Peor: sus tres ejemplos (`colorClasses`,
-    # `selectedColor`, `onChange`) are all English, so the field contradicted its
+    # (`colorClasses`, `selectedColor`, `onChange`) are all English, so the field contradicted its
     # own verdict and the agent believed it anyway.
     # Two causes, both here:
     #   1. the model read user-facing text (JSX, toasts, title/message) as if it
@@ -6760,16 +6760,16 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # purest form: the field's value is the QUESTION it was asked. And it is
     # detected without heuristics, because we have the template in front of us:
     # we compare against it.
-    def _norm_campo(body: str) -> str:
+    def _normalize_field(body: str) -> str:
         return re.sub(r"\s+", " ", body.strip().strip("[]").strip()).lower()
 
-    _PLANTILLA = {m.group(1): _norm_campo(m.group(2))
+    _TEMPLATE = {m.group(1): _normalize_field(m.group(2))
                   for m in re.finditer(r"^([A-Z_]{4,}):(.*)$", _plantilla,
                                        re.MULTILINE)}
 
     def _es_plantilla(head: str, body: str) -> bool:
         """Is this field the prompt placeholder instead of an answer?"""
-        c = _norm_campo(body)
+        c = _normalize_field(body)
         if not c:
             return True
         # A field already marked NO_DATA is not a filled field either: if it counted,
@@ -6777,7 +6777,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         # never appear. Marking it does not fix it, it declares it.
         if c.startswith("no_data"):
             return True
-        if c == _PLANTILLA.get(head):
+        if c == _TEMPLATE.get(head):
             return True
         # Safety net for when the model reorders or abbreviates the template: a body
         # that keeps offering alternatives and asking for an example has chosen
@@ -6923,13 +6923,13 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 
     # Before `_trim`: coherence is judged with ALL the examples the model cited,
     # not the three that survive truncation.
-    _text_c = _coherencia_idioma(_text_c)
+    _text_c = _language_consistency(_text_c)
     # After coherence (which reads examples) and before counting: a field still
     # in template form cannot add to the count or travel to the index as is.
     _text_c = _marcar_sin_rellenar(_text_c)
     _text_c = _trim(_text_c)
     if _test_line:
-        _text_c = _poner_linea_tests(_text_c, _test_line)
+        _text_c = _set_test_line(_text_c, _test_line)
     _n_fields = _fields(_text_c)
     if _n_fields < _MIN_FIELDS:
         # It is saved anyway —something is better than nothing— but SAYING that it
@@ -7309,7 +7309,7 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     all_hashes[hash_key] = project_hashes
     save_hashes(all_hashes)
     _refresh_fts_index(table)
-    resellar_rama(table, project_name, branch, _COMMIT_SHA)
+    reseat_branch(table, project_name, branch, _COMMIT_SHA)
     # Local purge: these artifacts are no longer needed (the progressive sync
     # kept them precisely for this phase).
     for f in ("graph.json", "repomix-output.xml", ".graphify_analysis.json"):
@@ -7630,7 +7630,7 @@ async def index_project():
                    and indexed.get(p, "") != ""]  # only real file paths (arch/conv have hash='')
 
         if not changed and not deleted:
-            resellar_rama(table, project_name, branch, _COMMIT_SHA)
+            reseat_branch(table, project_name, branch, _COMMIT_SHA)
             print(f"✨ Everything in sync in LanceDB. No changes on branch '{branch}'.")
             if _PROGRESSIVE_SMART:
                 # P7 — nothing to re-index: but if the branch tip moved since the last full
@@ -7698,7 +7698,7 @@ async def index_project():
         # indexing and the MCP rejects with "branch moved" (see resellar_rama).
         # Runs even when `changed` is empty: the tip may have moved with files the
         # index does not cover, and the seal describes the run.
-        resellar_rama(table, project_name, branch, _COMMIT_SHA)
+        reseat_branch(table, project_name, branch, _COMMIT_SHA)
         print(f"✅ Smart-All done: {len(changed)} indexed, {len(deleted)} deleted.")
         if _PROGRESSIVE_SMART:
             # The graph is off the critical path in `sync`: if graph.json changed
@@ -7769,7 +7769,7 @@ async def index_project():
         all_hashes[hash_key] = project_hashes
         save_hashes(all_hashes)
         _refresh_fts_index(table)
-        resellar_rama(table, project_name, branch, _COMMIT_SHA)
+        reseat_branch(table, project_name, branch, _COMMIT_SHA)
         print(f"✅ [Novus-Lang] {len(files)} files reprocessed.")
         return
 
@@ -7797,12 +7797,12 @@ async def index_project():
             print(f"📊 [Embeddings] Cache hits: {stats['cache_hits']} | API calls: {stats['api_calls']} | Texts: {stats['texts_embedded']}")
             # Same reason as smart-all: a partial patch leaves the rest of the chunks
             # with their old SHA (see resellar_rama).
-            resellar_rama(table, project_name, branch, _COMMIT_SHA)
+            reseat_branch(table, project_name, branch, _COMMIT_SHA)
             return
 
     # FULL SYNC MODE — full cleanup + bulk insert + parallel graph
     print(f"🚀 [NOVUS RAG {NOVUS_RAG_VERSION}] Project: {project_name.upper()} | Branch: {branch}")
-    _embed_cache.empezar_corrida(project_name)
+    _embed_cache.run_start(project_name)
     # V11.9.115 — THE DELETE GOES LAST, AFTER THE INSERT. It used to be here,
     # "one big delete at the start", and the project stayed EMPTY the whole run:
     # measured, a large monorepo with 0 chunks during its ~20 minutes of sync,
@@ -7874,9 +7874,9 @@ async def index_project():
     # Do not ask for more summaries or purge caches if the index already failed
     # the quality threshold. The previous base has not been modified yet.
     if (os.environ.get("NOVUS_DEMO") != "1"
-            and _INTENTS_PEDIDOS
-            and _INTENTS_SIN_LLM / _INTENTS_PEDIDOS > _FINAL_THRESHOLD_FRAC):
-        print(f"\n❌ [LLM unstable] {_INTENTS_SIN_LLM} of {_INTENTS_PEDIDOS} "
+            and _INTENTS_REQUESTED
+            and _INTENTS_WITHOUT_LLM / _INTENTS_REQUESTED > _FINAL_THRESHOLD_FRAC):
+        print(f"\n❌ [LLM unstable] {_INTENTS_WITHOUT_LLM} of {_INTENTS_REQUESTED} "
               f"files ended up without a summary (>{_FINAL_THRESHOLD_FRAC:.0%}). The previous "
               "index is kept: replacing it would leave it worse. Run it again when the LLM "
               "answers (with novus-rag update, those files have no hash and are retried).")

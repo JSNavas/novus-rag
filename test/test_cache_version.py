@@ -1,13 +1,13 @@
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
+    _os.path.abspath(__file__))))  # repository root: tests live in test/
 #!/usr/bin/env python3
 """V11.9.101 — the row cache cannot survive a reindex.
 
 The bug: `_lancedb_cache` keeps results for 5 minutes and the `commit_sha`
 travels inside those rows. After `novus-rag update` the table was already
 refreshed, but a HIT returned rows from the previous index and
-`_rama_se_movio()` compared the old sha against the new HEAD: "la rama se
+`_branch_moved()` compared the old sha against the new HEAD: "la rama se
 movio" over a fresh index.
 
 This checks that `_get_table()` drops the cache when the dataset version
@@ -51,7 +51,7 @@ def case(name, table, seen_version, should_empty):
 
 
 def stamp_case():
-    """`resellar_rama` stamps the WHOLE branch, not only the reindexed part.
+    """`reseat_branch` stamps the WHOLE branch, not only the reindexed part.
 
     It is the other side of the same bug: the cache served old shas, and the
     index produced them. If this stops stamping, the MCP goes back to rejecting
@@ -67,7 +67,7 @@ def stamp_case():
             seen["values"] = values
             return type("R", (), {"rows_updated": 758})()
 
-    n = I.resellar_rama(StampTable(), "example-app", "main", "28e8fb6cabc")
+    n = I.reseat_branch(StampTable(), "example-app", "main", "28e8fb6cabc")
     ok = (n == 758
           and seen["values"] == {"commit_sha": "28e8fb6cabc"}
           and "project = 'example-app'" in seen["where"]
@@ -80,11 +80,11 @@ def stamp_case():
         def update(self, where, values):
             raise RuntimeError("missing column")
 
-    n2 = I.resellar_rama(BrokenTable(), "P", "main", "abc")
+    n2 = I.reseat_branch(BrokenTable(), "P", "main", "abc")
     ok2 = n2 == 0
     print(f"  {'✅' if ok2 else '❌'} a failure returns 0 and warns, it does not fake success")
 
-    n3 = I.resellar_rama(StampTable(), "P", "main", "")
+    n3 = I.reseat_branch(StampTable(), "P", "main", "")
     ok3 = n3 == 0
     print(f"  {'✅' if ok3 else '❌'} without a sha (repo without git) it invents none")
     return ok and ok2 and ok3

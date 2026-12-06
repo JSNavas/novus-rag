@@ -71,7 +71,7 @@ def test_tables_block_surfaces_migration_tables_without_an_orm_entity():
     }
 
     async def _run():
-        return await M._bloque_esquema(
+        return await M._schema_block(
             _FakeTable([row]), "project = 'p' AND branch = 'b'", "tables",
             asyncio.get_running_loop(), consulta="tables database schema")
 

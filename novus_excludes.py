@@ -273,7 +273,7 @@ def _edit(root: str, path: str, *, add: bool) -> dict:
         raise
     try:                                          # a live process must see the new layer
         import novus_config
-        novus_config.cargar.cache_clear()
+        novus_config.load_state.cache_clear()
     except (ImportError, AttributeError):
         pass
     return result

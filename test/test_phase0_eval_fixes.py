@@ -120,7 +120,7 @@ def test_same_index_gets_the_same_freshness_badge_across_intents(monkeypatch):
              "FILE: src/foo.ts (Line 1)\nclass Foo {\n  bar() {}\n}"),
     ]
     monkeypatch.setattr(M, "_get_table", lambda: _FakeTable(rows))
-    monkeypatch.setattr(M, "_rama_se_movio", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_branch_moved", lambda *a, **k: None)
 
     queries = {
         "architecture": "architecture of FooService",
@@ -176,7 +176,7 @@ def _install_analyze_mocks(monkeypatch, conventions_answer):
     monkeypatch.setattr(M, "_latest_branch", branch)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
     monkeypatch.setattr(M, "_rescue_bodies", lambda *a, **k: _as_awaitable({}))
-    monkeypatch.setattr(M, "_probar_en_indice", lambda *a, **k: _as_awaitable({}))
+    monkeypatch.setattr(M, "_probe_index", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_duenos_de", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_firmas_reales", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_cuerpos_de_llamadas", lambda *a, **k: _as_awaitable({}))
@@ -184,7 +184,7 @@ def _install_analyze_mocks(monkeypatch, conventions_answer):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
-    monkeypatch.setattr(M, "_memoria_de_tarea", lambda *a, **k: _as_awaitable(""))
+    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
 

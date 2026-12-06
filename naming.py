@@ -103,7 +103,7 @@ def _majority(c: Counter) -> tuple[str | None, float]:
     return v, n / sum(c.values())
 
 
-def patron(nombres: list[str]) -> dict | None:
+def pattern(nombres: list[str]) -> dict | None:
     """The project's naming pattern: majority order, language, case and verb per action.
 
     NOTE: the name and argument keep their Spanish form (task_resolver.py and tests call it).
@@ -149,7 +149,7 @@ def _compose(verb: str, rest: list[str], order: str, case: str) -> str:
     return cap if case == "PascalCase" else cap[:1].lower() + cap[1:]
 
 
-def revisar_nombre(nombre: str, pat: dict) -> list[str]:
+def review_name(nombre: str, pat: dict) -> list[str]:
     """What breaks the pattern in one NEW method name, with a suggested name when possible.
 
     NOTE: Spanish name and arguments kept: task_resolver.py and tests call it.
@@ -218,7 +218,7 @@ def familia(path: str) -> str:
     return _FAMILIES.get(m.group(0).lower() if m else "", "other")
 
 
-def patrones(metodos: list[dict]) -> dict[str, dict]:
+def patterns(metodos: list[dict]) -> dict[str, dict]:
     """One pattern per language family present in the project (`metodos` = [{name, path}]).
 
     NOTE: Spanish name and argument kept: task_resolver.py calls it.
@@ -226,7 +226,7 @@ def patrones(metodos: list[dict]) -> dict[str, dict]:
     by_family: dict[str, list[str]] = {}
     for m in metodos:
         by_family.setdefault(familia(m.get("path", "")), []).append(m["name"])
-    return {f: p for f, names in by_family.items() if (p := patron(names))}
+    return {f: p for f, names in by_family.items() if (p := pattern(names))}
 
 
 def instrucciones(pat: dict | None, lenguaje: str | None = None) -> list[str]:
@@ -358,7 +358,7 @@ def schema_from_text(raw: str) -> tuple[str, list[str]] | None:
     return mt.group(1).split(".")[-1], cols
 
 
-def patron_bd(esquemas: list[str]) -> dict | None:
+def db_pattern(esquemas: list[str]) -> dict | None:
     """Table/column pattern measured from the project's DB_SCHEMA chunks.
 
     NOTE: Spanish name and argument kept: task_resolver.py calls it.
@@ -398,7 +398,7 @@ def _firm(x: dict) -> bool:
     return bool(x and x["value"] and x["share"] >= _FIRM and x["n"] >= 3)
 
 
-def revisar_tabla(nombre: str, pat: dict) -> list[str]:
+def review_table(nombre: str, pat: dict) -> list[str]:
     """What breaks the pattern in one NEW table name (NOTE: Spanish name kept: task_resolver/tests)."""
     if not pat:
         return []
@@ -422,7 +422,7 @@ def revisar_tabla(nombre: str, pat: dict) -> list[str]:
             + f" (p. ej. {', '.join(f'`{t}`' for t in pat['table_examples'][:3])})"]
 
 
-def revisar_columna(nombre: str, pat: dict) -> list[str]:
+def review_column(nombre: str, pat: dict) -> list[str]:
     """What breaks the pattern in one NEW column name (NOTE: Spanish name kept: task_resolver/tests)."""
     if not pat or nombre.lower() == "id":
         return []
@@ -525,7 +525,7 @@ def booleanas(esquemas: list[str]) -> list[str]:
     return out
 
 
-def patron_booleanas(cols: list[str]) -> dict | None:
+def booleans_pattern(cols: list[str]) -> dict | None:
     """Boolean naming pattern (NOTE: Spanish name kept: task_resolver.py)."""
     if len(cols) < 4:
         return None
@@ -564,7 +564,7 @@ def _folder(path: str) -> str:
     return path.rsplit("/", 2)[-2] if path.count("/") >= 1 else ""
 
 
-def patron_ficheros(paths: list[str]) -> dict:
+def files_pattern(paths: list[str]) -> dict:
     """Per language family: the file-name style; per folder: the kind suffix (`.dto`, `.service`).
 
     NOTE: Spanish name kept: task_resolver.py calls it.
@@ -587,7 +587,7 @@ def patron_ficheros(paths: list[str]) -> dict:
     return {"styles": styles, "suffixes": suffixes}
 
 
-def revisar_fichero(path: str, pat: dict) -> list[str]:
+def review_file(path: str, pat: dict) -> list[str]:
     """What breaks the pattern in one NEW file name (NOTE: Spanish name kept: task_resolver/tests)."""
     base = path.rsplit("/", 1)[-1]
     failures = []
@@ -612,7 +612,7 @@ def segment_style(seg: str) -> str:
         "camelCase" if seg[:1].islower() else "PascalCase")
 
 
-def patron_rutas(rutas: list[str]) -> dict | None:
+def routes_pattern(rutas: list[str]) -> dict | None:
     """HTTP route pattern (NOTE: Spanish name and argument kept: task_resolver.py)."""
     segs = [s for r in rutas for s in _segments(r)]
     est = Counter(e for e in (segment_style(s) for s in segs) if e != "una palabra")
@@ -623,7 +623,7 @@ def patron_rutas(rutas: list[str]) -> dict | None:
     return {"value": v, "share": p, "n": sum(est.values()), "examples": examples}
 
 
-def revisar_ruta(ruta: str, pat: dict | None) -> list[str]:
+def review_route(ruta: str, pat: dict | None) -> list[str]:
     """What breaks the pattern in one NEW route (NOTE: Spanish name kept: task_resolver/tests)."""
     if not pat or pat["share"] < _FIRM:
         return []
@@ -652,7 +652,7 @@ def _with_line(texto: str, rxs) -> list[tuple[str, int]]:
     return [(m.group(1), texto.count("\n", 0, m.start(1)) + 1) for rx in rxs for m in rx.finditer(texto)]
 
 
-def rutas_nuevas(texto: str) -> list[tuple[str, int]]:
+def new_routes(texto: str) -> list[tuple[str, int]]:
     """New routes declared in a file, with their line (NOTE: Spanish name kept: task_resolver)."""
     return _with_line(texto, _RX_NEW_ROUTE)
 

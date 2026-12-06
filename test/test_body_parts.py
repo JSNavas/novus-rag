@@ -2,24 +2,24 @@ import os as _os
 import sys as _sys
 
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
-"""Cuerpos partidos en `[parte k/N]`: se devuelven COMPLETOS (D8).
+    _os.path.abspath(__file__))))  # repository root: tests live in test/
+"""Split bodies marked `[parte k/N]` are returned COMPLETE (D8).
 
-El incidente real: `body of propagarNuevasEnCuenta` devolvia solo la parte
-1/2 y el resto quedaba [CUERPO NO INDEXADO], obligando a una segunda query
-para la mitad que es el nucleo de la feature.
+The real incident: `body of propagarNuevasEnCuenta` returned only part
+1/2 and the rest was left as [CUERPO NO INDEXADO], forcing a second query
+for the half that is the core of the feature.
 
-Las filas son sinteticas: lo que se prueba es el ensamblado puro, sin
-LanceDB. Cada fila imita lo que guarda el indice:
+The rows are synthetic: what is tested is pure assembly, without
+LanceDB. Each row mimics what the index stores:
     FILE: <path> (Line N)
     [parte k/N]
-    <cuerpo>
+    <body>
 """
 from body_parts import (
-    aviso_partes_faltantes,
-    parte_de,
-    partes_del_mismo_simbolo,
-    unir_partes,
+    missing_parts_notice,
+    part_of,
+    parts_of_same_symbol,
+    join_parts,
 )
 
 _1_DE_2 = (
@@ -57,20 +57,20 @@ _SIN_PARTIR = (
 )
 
 
-def test_parte_de_reconoce_cabeceras():
-    p = parte_de(_1_DE_2)
+def test_parte_de_recognizes_part_headers():
+    p = part_of(_1_DE_2)
     assert p["path"] == "src/novedades/novedades.service.ts"
     assert p["line"] == 120
     assert (p["k"], p["n"]) == (1, 2)
     assert p["body"].startswith("export function propagarNuevasEnCuenta")
-    q = parte_de(_SIN_PARTIR)
+    q = part_of(_SIN_PARTIR)
     assert q["k"] is None and q["n"] is None
     assert q["body"].startswith("export function pequeña")
 
 
-def test_funcion_1_de_2_mas_2_de_2_se_devuelve_entera():
-    """(a) Las dos mitades se unen en orden, sin duplicar cabecera."""
-    u = unir_partes(_1_DE_2, [_2_DE_2, _1_DE_2])
+def test_part_1_of_2_plus_2_of_2_is_returned_whole():
+    """(a) The two halves are joined in order, without duplicating the header."""
+    u = join_parts(_1_DE_2, [_2_DE_2, _1_DE_2])
     assert u["partido"] is True
     assert u["complete"] is True
     assert u["missing"] == []
@@ -79,47 +79,47 @@ def test_funcion_1_de_2_mas_2_de_2_se_devuelve_entera():
     assert u["text"].count("FILE: src/novedades/novedades.service.ts") == 1
     assert "actualizarListasDelTurno(lista, cuentaId);" in u["text"]
     assert u["text"].endswith("return { cuentaId, listas };")
-    # El orden importa: la parte 2 va DESPUES de la 1, no antes.
+    # Order matters: part 2 comes AFTER part 1, not before.
     assert u["text"].index("const turno = turnoActual();") < u["text"].index(
         "for (const lista of listas)")
 
 
-def test_si_falta_la_2_de_2_se_declara_una_vez_y_no_se_inventa_nada():
-    """(b) Falta una parte: se dice UNA vez, sin rellenar con codigo."""
-    u = unir_partes(_1_DE_2, [_1_DE_2])
+def test_missing_part_2_of_2_is_declared_once_and_nothing_is_invented():
+    """(b) A part is missing: it is stated ONCE, with no filler code."""
+    u = join_parts(_1_DE_2, [_1_DE_2])
     assert u["partido"] is True
     assert u["complete"] is False
     assert u["missing"] == [2]
     assert "for (const lista of listas)" not in u["text"]
-    aviso = aviso_partes_faltantes("propagarNuevasEnCuenta", u["missing"],
+    aviso = missing_parts_notice("propagarNuevasEnCuenta", u["missing"],
                                    u["total"])
     assert aviso.count("2/2") == 1
     assert 'search_novus_knowledge("body of propagarNuevasEnCuenta' in aviso
     assert 'type_filter="code"' in aviso
-    # El aviso es UNA linea: no se repite por cada parte ni por cada llamada.
+    # The notice is ONE line: it is not repeated per part or per call.
     assert len([l for l in aviso.splitlines() if l.strip()]) == 1
 
 
-def test_no_mezcla_dos_simbolos_partidos_del_mismo_fichero():
-    u = unir_partes(_1_DE_2, [_2_DE_2, _OTRO_1_DE_2, _OTRO_2_DE_2])
+def test_does_not_mix_two_split_symbols_from_the_same_file():
+    u = join_parts(_1_DE_2, [_2_DE_2, _OTRO_1_DE_2, _OTRO_2_DE_2])
     assert u["complete"] is True
     assert "otraFuncionGrande" not in u["text"]
-    u2 = unir_partes(_OTRO_1_DE_2, [_1_DE_2, _2_DE_2, _OTRO_2_DE_2])
+    u2 = join_parts(_OTRO_1_DE_2, [_1_DE_2, _2_DE_2, _OTRO_2_DE_2])
     assert u2["complete"] is True
     assert "propagarNuevasEnCuenta" not in u2["text"]
     assert u2["text"].endswith("return x;\n}")
 
 
-def test_simbolo_sin_partir_no_cambia():
-    u = unir_partes(_SIN_PARTIR, [_1_DE_2, _2_DE_2])
+def test_unsplit_symbol_is_unchanged():
+    u = join_parts(_SIN_PARTIR, [_1_DE_2, _2_DE_2])
     assert u["partido"] is False
     assert u["complete"] is True
     assert u["text"] == _SIN_PARTIR
-    assert aviso_partes_faltantes("pequeña", [], 1) == ""
+    assert missing_parts_notice("pequeña", [], 1) == ""
 
 
-def test_partes_del_mismo_simbolo_filtra_por_path_y_grupo():
+def test_partes_del_mismo_simbolo_filters_by_path_and_group():
     filas = [_1_DE_2, _2_DE_2, _OTRO_1_DE_2, _OTRO_2_DE_2, _SIN_PARTIR]
-    grupo = partes_del_mismo_simbolo(_1_DE_2, filas)
-    assert [parte_de(t)["k"] for t in grupo] == [1, 2]
+    grupo = parts_of_same_symbol(_1_DE_2, filas)
+    assert [part_of(t)["k"] for t in grupo] == [1, 2]
     assert all("otraFuncionGrande" not in t for t in grupo)

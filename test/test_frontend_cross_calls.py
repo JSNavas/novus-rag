@@ -98,3 +98,15 @@ class PayoutController {
             "line": 9,
         },
     ]
+
+
+def test_fetch_json_literal_paths_are_extracted():
+    source = '''
+const API_URL = 'http://localhost:8080';
+export function getOrder(id: number) { return fetchJson<Order>(`/orders/${id}`); }
+export function listShipments() { return fetchJson<Shipment[]>('/shipments'); }
+'''
+    calls = _frontend_http_calls("src/api/orders.ts", source)
+    paths = {(c["method"], c["path"], c["caller"]) for c in calls}
+    assert ("GET", "/orders/{id}", "getOrder") in paths
+    assert ("GET", "/shipments", "listShipments") in paths

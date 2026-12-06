@@ -157,7 +157,7 @@ def mcp(monkeypatch):
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_record_probe_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:2026-12-03")
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: {})
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: {})
     return M
 
 
@@ -234,7 +234,7 @@ def _recorded_probe(ticket, passed, project="proj"):
 def test_update_subtask_done_with_passing_probe(mcp, monkeypatch):
     import orchestrator as O
     calls = []
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: calls.append((a, k)) or {})
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
     _recorded_probe("P66-A", True)
 
     out = asyncio.run(mcp.update_subtask("P66-A", status="done", commit="abc123", project="proj"))
@@ -246,7 +246,7 @@ def test_update_subtask_done_with_passing_probe(mcp, monkeypatch):
 def test_update_subtask_done_with_failing_probe_is_blocked(mcp, monkeypatch):
     import orchestrator as O
     calls = []
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: calls.append((a, k)) or {})
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
     _recorded_probe("P66-B", False)
 
     out = asyncio.run(mcp.update_subtask("P66-B", status="done", commit="abc123", project="proj"))
@@ -260,7 +260,7 @@ def test_update_subtask_done_with_failing_probe_is_blocked(mcp, monkeypatch):
 def test_update_subtask_done_without_probe_needs_a_reason(mcp, monkeypatch):
     import orchestrator as O
     calls = []
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: calls.append((a, k)) or {})
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
 
     out = asyncio.run(mcp.update_subtask("P66-C", status="done", commit="abc123", project="proj"))
 
@@ -273,7 +273,7 @@ def test_update_subtask_done_without_probe_needs_a_reason(mcp, monkeypatch):
 def test_update_subtask_done_without_probe_and_with_reason_is_allowed(mcp, monkeypatch):
     import orchestrator as O
     calls = []
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: calls.append((a, k)) or {})
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
 
     out = asyncio.run(mcp.update_subtask("P66-D", status="done", reason="no verifiable",
                                         project="proj"))
@@ -285,7 +285,7 @@ def test_update_subtask_done_without_probe_and_with_reason_is_allowed(mcp, monke
 def test_update_subtask_other_statuses_do_not_need_a_probe(mcp, monkeypatch):
     import orchestrator as O
     calls = []
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: calls.append((a, k)) or {})
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
 
     out = asyncio.run(mcp.update_subtask("P66-E", status="in_progress", project="proj"))
 
@@ -307,7 +307,7 @@ def test_verify_task_records_probe_run_and_probe_block(monkeypatch):
     monkeypatch.setattr(T, "TELEMETRY_FILE", str(tmp / "telemetry.json"))
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:2026-12-03")
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: {})
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: {})
     monkeypatch.setattr(O, "MAX_INTENTOS", 1)
 
     asyncio.run(M.verify_task("P68-A", checks=[_check("command", "true")], project="proj"))
@@ -346,9 +346,9 @@ def review_env(tmp_path, monkeypatch):
         return "[VERIFY_OK]"
 
     monkeypatch.setattr(M, "verify_file", _ok)
-    monkeypatch.setattr(O, "_entrada", lambda *a, **k: None)
-    monkeypatch.setattr(O, "contar_intento", lambda *a, **k: 1)
-    monkeypatch.setattr(O, "actualizar", lambda *a, **k: {})
+    monkeypatch.setattr(O, "_input", lambda *a, **k: None)
+    monkeypatch.setattr(O, "count_attempt", lambda *a, **k: 1)
+    monkeypatch.setattr(O, "update_index", lambda *a, **k: {})
     return M
 
 
@@ -394,8 +394,8 @@ def cli_env(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(T, "TELEMETRY_FILE", str(tmp_path / "telemetry.json"))
     monkeypatch.setattr(C, "_repo", lambda: (str(tmp_path), "proj", "main"))
-    monkeypatch.setattr(C, "_lineas_anadidas", lambda *a, **k: {"a.py": {1}})
-    monkeypatch.setattr(C, "_tabla", lambda: None)
+    monkeypatch.setattr(C, "_added_lines", lambda *a, **k: {"a.py": {1}})
+    monkeypatch.setattr(C, "_table", lambda: None)
     monkeypatch.setattr(C, "_staged_paths", lambda raiz: ["a.py"])
     monkeypatch.setattr(task_resolver, "revisar", lambda *a, **k: ["- ✅ sin hallazgos"])
     monkeypatch.setattr(qa_review, "revisar", lambda *a, **k: [])

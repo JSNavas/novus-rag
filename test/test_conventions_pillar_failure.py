@@ -36,7 +36,7 @@ def _aislado(tmp_path, monkeypatch):
     monkeypatch.setattr(M, "_get_table", lambda: _Table())
     monkeypatch.setattr(M, "_get_current_branch", lambda: RAMA)
     monkeypatch.setattr(M, "_name_block", lambda _p: "")
-    monkeypatch.setattr(M, "_rama_se_movio", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_branch_moved", lambda *a, **k: None)
     M._lancedb_cache.clear()
 
     async def _emb(_q):

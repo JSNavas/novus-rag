@@ -97,7 +97,8 @@ for _k, _v in {
     "subir": ["upload", "attach"], "subio": ["upload", "attach"], "sube": ["upload"], "subida": ["upload"],
     "documento": ["document", "media"], "documentos": ["document", "media"], "requerido": ["required"],
     "requeridos": ["required"], "proveedores": ["supplier", "provider", "vendor"],
-    "listado": ["index", "list"], "lista": ["list", "index"], "envio": ["send", "sending", "notification"],
+    "listado": ["index", "list"], "lista": ["list", "index"], "envio": ["send", "sending", "shipment", "shipping", "delivery", "notification"],
+    "pedido": ["order"], "pedidos": ["order"], "detalle": ["detail"],
     "enviar": ["send", "notify"], "correo": ["mail", "email", "notification"], "correos": ["mail", "email"],
     "falla": ["fail", "failure", "error", "exception"], "fallo": ["fail", "failure", "error"],
     "save": ["save", "store"], "validez": ["valid", "validity", "validation"], "valido": ["valid"],
@@ -284,7 +285,7 @@ def terminos(task: str) -> dict[str, list[str]]:
     return out
 
 
-def _modelo_de_tabla(d: dict, tabla: str) -> str | None:
+def _table_model(d: dict, tabla: str) -> str | None:
     """Eloquent model of a table by convention (`record_required_document` ->
     `app/Models/RecordRequiredDocument.php`) or by a declared `$table = 'x'`."""
     t = tabla.lower()
@@ -299,7 +300,7 @@ def _modelo_de_tabla(d: dict, tabla: str) -> str | None:
     return None
 
 
-def _observers_de_tabla(d: dict, tabla: str) -> list[str]:
+def _table_observers(d: dict, tabla: str) -> list[str]:
     """Eloquent observer of that table's model (`invoices` -> `InvoiceObserver.php`)."""
     base = tabla.lower().rstrip("s")
     if tabla.lower().endswith("ies"):
@@ -350,17 +351,17 @@ def _lectores(d: dict, tabla: str, excluir: str) -> list[str]:
         res.append(f"`{n}` (`{c['path']}:{c['line']}`)")
         nombres.append((n, c["path"]))
     for n, pth in nombres[:6]:
-        for ll in llamadores(d, n, pth)[:2]:
+        for ll in callers(d, n, pth)[:2]:
             res.append(f"⬆️ vía `{n}`: `{ll}`")
     return list(dict.fromkeys(res))
 
 
-def _ruta_home(llamada: str, ruta: str) -> bool:
+def _home_route(llamada: str, ruta: str) -> bool:
     """`/api/client/payment/` (+ concatenated id) matches `/api/client/payment/{id}`."""
     a = [x for x in llamada.split("?")[0].strip("/").split("/")]
     b = [x for x in ruta.strip("/").split("/")]
     if llamada.endswith("/") and len(b) == len(a) + 1:
-        a = a + ["\0"]          # id concatenado en el front: solo casa con un parámetro
+        a = a + ["\0"]          # id concatenated in the front: matches only a parameter
     if len(a) != len(b):
         return False
     return all(y.startswith(("{", ":")) if x == "\0" else
@@ -377,7 +378,7 @@ _CACHE: dict[str, tuple[float, dict]] = {}
 _RX_MOUNT = re.compile(r"\b\w+\.use\(\s*['\"`](/[^'\"`]*)['\"`]\s*,\s*(?:[\w.]+\s*,\s*)*(\w+)\s*\)")
 
 
-def _prefijar_rutas_montadas(rutas: list[dict], codigo: list[dict]) -> None:
+def _prefix_mounted_routes(rutas: list[dict], codigo: list[dict]) -> None:
     """Express/Koa routers are written relative to where they are mounted:
     `app.use('/api/notes', notesRouter)` makes `GET /:id` of notes.routes.ts `GET /api/notes/:id`.
     Without the prefix a route could not be matched with the frontend call that uses it."""
@@ -397,7 +398,7 @@ def _prefijar_rutas_montadas(rutas: list[dict], codigo: list[dict]) -> None:
             r["route"] = pref + ("" if r["route"] == "/" else r["route"])
 
 
-def cargar(table, project: str) -> dict:
+def load_state(table, project: str) -> dict:
     hit = _CACHE.get(project)
     if hit and time.time() - hit[0] < 300:
         return hit[1]
@@ -485,7 +486,7 @@ def cargar(table, project: str) -> dict:
                            "body": txt[ml.end():] if ml else txt})
         elif t == "conventions":
             conv = txt
-    _prefijar_rutas_montadas(rutas, codigo)
+    _prefix_mounted_routes(rutas, codigo)
     data = {"project": project, "branch": rama, "metodos": metodos, "rutas": rutas, "bd": bd,
             "cruces": cruces, "tests": tests, "codigo": codigo, "conv": conv, "ctor": ctor,
             "identidad": list(dict.fromkeys(x for x in ident if x))[:8],
@@ -498,7 +499,7 @@ def cargar(table, project: str) -> dict:
 def _layer(path: str) -> str:
     try:
         import implementation_plan
-        return implementation_plan.capa_de_ruta(path)
+        return implementation_plan.route_layer(path)
     except Exception:  # noqa: BLE001 — optional module: no layer when absent
         return ""
 
@@ -540,7 +541,7 @@ def _project_ident_parts(d: dict) -> set:
     return _IDENT_CACHE[k]
 
 
-def _alias_del_indice(d: dict, base: str) -> list[str]:
+def _index_alias(d: dict, base: str) -> list[str]:
     """How THIS project names a business term, learned from its own code.
 
     If the task's word appears literally in texts or comments ("Power Ups" in a
@@ -578,20 +579,50 @@ def _alias_del_indice(d: dict, base: str) -> list[str]:
                     por_parte.setdefault(parte, set()).add(c["path"])
     alias = []
     if len(ficheros) >= 2:
-        minimo = max(2, -(-len(ficheros) * 2 // 5))      # en al menos el 40% de esos ficheros
+        minimo = max(2, -(-len(ficheros) * 2 // 5))      # in at least 40% of those files
         cand = sorted(((p_, len(fs)) for p_, fs in por_parte.items() if len(fs) >= minimo), key=lambda kv: -kv[1])
         alias = [p_ for p_, _ in cand[:2]]
     _ALIAS_CACHE[k] = alias
     return alias
 
 
-def resolver(table, projects: list[str], task: str) -> dict:
+_READ_TASK_RE = re.compile(
+    r"\b(show|display|expose|see|view|read|list|render|detail|mostrar|exponer|ver|listar|consultar|obtener|estado|detalle)\b",
+    re.IGNORECASE,
+)
+_READ_NAME_RE = re.compile(r"^(?:get|list|find|fetch|read|query|search)[A-Z_]")
+
+
+def _prefer_read_candidates(cands: list[dict], terms: dict[str, list[str]], task: str) -> list[dict]:
+    """A read/display task is served by the GET/LIST method, not by the event/write handler.
+
+    The shipment task named "status" and the event handler `prepareShipmentForPaidOrder`
+    contained that word in its body, so it won over `getOrderShipment` even though the
+    task asks to show data. Here the read verb and the concept in the NAME decide.
+    """
+    if not _READ_TASK_RE.search(task or ""):
+        return cands
+    for c in cands:
+        name = c.get("name") or ""
+        if _READ_NAME_RE.match(name):
+            hits = sum(1 for variants in terms.values()
+                       if any(v in name.lower() for v in variants))
+            if hits:
+                c["score"] = round(float(c.get("score") or 0) + 60.0 * hits, 2)
+                c["via"] = (c.get("via") + "; " if c.get("via") else "") + "read task: GET/LIST names the concept"
+        elif re.match(r"^(?:prepare|on|handle|mark|create|update|delete|cancel)[A-Z_]", name):
+            c["score"] = round(float(c.get("score") or 0) * 0.5, 2)
+    cands.sort(key=lambda c: -float(c.get("score") or 0))
+    return cands
+
+
+def resolve_symbol(table, projects: list[str], task: str) -> dict:
     terms = terminos(task)
     # Each project's jargon, learned from its index (no per-project glossary). Only for
     # terms the code does NOT use as identifiers (they live in texts: "Power Ups"), and without
     # aliases that already belong to another task concept ("billers" -> record is already "expediente").
     for p0 in projects:
-        d0 = cargar(table, p0)
+        d0 = load_state(table, p0)
         if not d0 or d0.get("vacio"):
             continue
         idents = _project_ident_parts(d0)
@@ -599,7 +630,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
             if any(v in idents for v in terms[b]):
                 continue
             de_otros = {v.rstrip("s") for o, vs in terms.items() if o != b for v in vs}
-            extra = [a for a in _alias_del_indice(d0, b) if a not in terms[b] and a.rstrip("s") not in de_otros]
+            extra = [a for a in _index_alias(d0, b) if a not in terms[b] and a.rstrip("s") not in de_otros]
             if extra:
                 terms[b] = terms[b] + extra
     # The words of a project's NAME that the task mentions ("in a NestJS microservice")
@@ -613,7 +644,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
     es_esquema = bool(set(terms) & {"tabla", "tablas", "entidad", "columna", "campo"})
     por_project = {}
     for p in projects:
-        d = cargar(table, p)
+        d = load_state(table, p)
         if not d or d.get("vacio"):
             continue
         cands = []
@@ -822,7 +853,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
                 if x.get("file") != c["path"]:
                     continue
                 for r in d["rutas"]:
-                    if r["verb"] == x["verb"] and _ruta_home(x["route"], r["route"]):
+                    if r["verb"] == x["verb"] and _home_route(x["route"], r["route"]):
                         for h in r["handlers"]:
                             via = f"{c['path'].rsplit('/', 1)[-1]} -> {x['verb']} {r['route']}"
                             if (h, r["path"]) in vistos_h:
@@ -952,6 +983,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
                         cands.append({"score": round(0.95 * top_sc, 2), "project": p, "name": h, "params": "",
                                       "ret": "", "cls": cls, "path": ruta_f, "hits": [], "capa": _layer(ruta_f), "via": via})
             cands.sort(key=lambda c: -c["score"])
+        cands = _prefer_read_candidates(cands, terms, task)
         # Diversity: at most 3 methods from the same file at the top. The rest go
         # to the bottom, they are not lost. Otherwise a controller with 6 handlers hid the Vue.
         por_fichero, arriba, abajo = {}, [], []
@@ -1011,7 +1043,7 @@ def resolver(table, projects: list[str], task: str) -> dict:
                        "front", "mostrar", "ocultar"}
     if ui:
         for p, v in por_project.items():
-            d = cargar(table, p)
+            d = load_state(table, p)
             rutas_c = [c["path"] for c in d.get("codigo", [])]
             n_ui = sum(1 for x in rutas_c if x.endswith((".tsx", ".vue", ".jsx")))
             if rutas_c and n_ui > 0.2 * len(rutas_c):
@@ -1093,7 +1125,7 @@ _NOMBRES_GENERICOS = {"validate", "create", "update", "delete", "remove", "save"
                       "build", "load", "store", "destroy", "all", "list", "__invoke", "invoke", "data", "mounted"}
 
 
-def llamadores(d: dict, nombre: str, def_path: str) -> list[str]:
+def callers(d: dict, nombre: str, def_path: str) -> list[str]:
     rx_call = re.compile(r"(?:\.|\b)" + re.escape(nombre) + r"\s*\(")
     rx_def = re.compile(r"\s*(?:export\s+)?(?:(?:public|private|protected|static|async|function|def)\s+)*"
                         + re.escape(nombre) + r"\s*[(<]")
@@ -1146,10 +1178,10 @@ def _routes_match(a: str, b: str) -> bool:
 # ── Propagation map (H12/H18/H14) ──────────────────────────────────────────
 def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -> list[str]:
     p, nombre, path = principal["project"], principal["name"], principal["path"]
-    d = cargar(table, p)
+    d = load_state(table, p)
     out = [f"**`{nombre}`** (`{path}`, {principal.get('capa') or 'sin capa'}) en `{p}`:"]
     # Upwards: callers, routes that expose it, who calls those routes
-    calls = llamadores(d, nombre, path)
+    calls = callers(d, nombre, path)
     if calls:
         out.append("- ⬆️ Lo llaman (literal): " + ", ".join(f"`{c}`" for c in calls[:8]))
     elif nombre == "validate" and path.rsplit("/", 1)[-1].split(".")[0].endswith("Validator"):
@@ -1175,12 +1207,12 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
         # Front of the SAME project (Symfony Encore: assets/js) that calls the route.
         for c in (d.get("cruces") or []):
             if re.search(r"\.(vue|tsx|jsx|js|ts)$", c.get("file") or "") and c["verb"] == r["verb"] \
-                    and (_ruta_home(c["route"], r["route"]) or _routes_match(c["route"], r["route"])):
+                    and (_home_route(c["route"], r["route"]) or _routes_match(c["route"], r["route"])):
                 out.append(f"  - ⬆️ La llama el front: `{c['file']}` (`{c['from']}`)")
         for q in todos:
             if q == p:
                 continue
-            dq = cargar(table, q)
+            dq = load_state(table, q)
             for c in (dq.get("cruces") or []):
                 if c["verb"] == r["verb"] and _routes_match(c["route"], r["route"]) and c["to"] in (None, p):
                     via = f"gateway `{c['from']}`" if c["from"].startswith("gateway:") else f"`{c['from']}`"
@@ -1188,7 +1220,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
     # Eloquent observer of the models it receives (`Invoice $invoice` -> InvoiceObserver):
     # route-model binding leaves no "write to the table" that the extractor can see.
     _params = next((m["params"] for m in d.get("metodos", []) if m["name"] == nombre and m["path"] == path), "") \
-        or " ".join(m["params"] for m in d.get("metodos", []) if m["path"] == path)   # símbolo = la clase
+        or " ".join(m["params"] for m in d.get("metodos", []) if m["path"] == path)   # symbol = the class
     for tipo in dict.fromkeys(re.findall(r"\b([A-Z]\w+)\s+\$\w+", _params or "")):
         _o = sorted({c["path"] for c in d.get("codigo", []) if c["path"].endswith(f"/{tipo}Observer.php")})
         if _o:
@@ -1228,7 +1260,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
         for tb in b["tables"][:4]:
             otros = []
             for q in todos:
-                for b2 in cargar(table, q).get("bd") or []:
+                for b2 in load_state(table, q).get("bd") or []:
                     if tb in b2["tables"] and not (q == p and b2["method"] == nombre):
                         if b2["kind"] == "DB_SCHEMA":
                             if q != p:
@@ -1239,7 +1271,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
             if otros:
                 compart = " — **tabla compartida entre proyectos**" if any(":" in o.split("`")[0] for o in otros) else ""
                 out.append(f"  - `{tb}` también la tocan: " + ", ".join(otros[:8]) + compart)
-            _obs = _observers_de_tabla(d, tb)
+            _obs = _table_observers(d, tb)
             if _obs:
                 out.append(f"  - `{tb}` tiene observer de modelo: " + ", ".join(f"`{o}`" for o in _obs)
                            + " (reacciona a created/updated/deleted: lógica de saldo o estado puede vivir ahí)")
@@ -1255,7 +1287,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
         for q in todos:
             if q == p:
                 continue
-            dq = cargar(table, q)
+            dq = load_state(table, q)
             for r in dq.get("rutas") or []:
                 if r["verb"] == c["verb"] and _routes_match(c["route"], r["route"]):
                     atiende = f" → atiende `{q}` `{r['path']}:{r['line']}` ({', '.join(r['handlers'][:2])})"
@@ -1263,7 +1295,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
                     for g in dq.get("cruces") or []:
                         if g["from"].startswith("gateway:") and g["verb"] == c["verb"] and \
                                 _routes_match("/" + g["from"].split(":", 1)[1], r["route"]) and g["to"]:
-                            destino = cargar(table, g["to"]) if g["to"] in todos else {}
+                            destino = load_state(table, g["to"]) if g["to"] in todos else {}
                             fin = next((x for x in destino.get("rutas") or []
                                         if x["verb"] == g["verb"] and _routes_match(g["route"], x["route"])), None)
                             atiende += (f" → `{g['to']}` `{g['verb']} {g['route']}`"
@@ -1290,7 +1322,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
 
 
 # ── Conventions by majority (H17) ──────────────────────────────────────────
-def _reglas_php(php: dict[str, str]) -> list[str]:
+def _php_rules(php: dict[str, str]) -> list[str]:
     def cuenta(rx, sobre=None):
         return [p for p, t in (sobre or php).items() if re.search(rx, t)]
     reglas = []
@@ -1361,10 +1393,10 @@ def _reglas_php(php: dict[str, str]) -> list[str]:
 
 
 def naming_patterns(d: dict) -> dict[str, dict]:
-    return _naming.patrones(d.get("metodos", []))
+    return _naming.patterns(d.get("metodos", []))
 
 
-def patrones_del_project(d: dict) -> dict:
+def project_patterns(d: dict) -> dict:
     """Every naming pattern of the project, measured on its own index (cached with `d`),
     with the user's own conventions from Engram on top (they win)."""
     if "_patrones" in d and time.time() - d.get("_patrones_t", 0) < 30:
@@ -1374,10 +1406,10 @@ def patrones_del_project(d: dict) -> dict:
     paths = [c["path"] for c in d.get("codigo", [])] + [m["path"] for m in d.get("metodos", [])]
     d["_patrones"] = {
         "metodos": naming_patterns(d),
-        "bd": _naming.patron_bd(esquemas),
-        "booleanas": _naming.patron_booleanas(_naming.booleanas(esquemas)),
-        "ficheros": _naming.patron_ficheros(paths),
-        "rutas": _naming.patron_rutas([r["route"] for r in d.get("rutas", [])]),
+        "bd": _naming.db_pattern(esquemas),
+        "booleanas": _naming.booleans_pattern(_naming.booleanas(esquemas)),
+        "ficheros": _naming.files_pattern(paths),
+        "rutas": _naming.routes_pattern([r["route"] for r in d.get("rutas", [])]),
     }
     try:
         import novus_memory as _mem
@@ -1387,8 +1419,8 @@ def patrones_del_project(d: dict) -> dict:
     return d["_patrones"]
 
 
-def _nombres(d: dict) -> list[str]:
-    P = patrones_del_project(d)
+def _names(d: dict) -> list[str]:
+    P = project_patterns(d)
     pats = P["metodos"]
     varios = len(pats) > 1
     out: list[str] = []
@@ -1427,7 +1459,7 @@ def conventions_por_mayoria(d: dict) -> list[str]:
     if len(php) * 2 >= len(fuentes):
         # PHP project (a Symfony monolith): `any` and `console.*` do not apply to the backend; measuring them
         # over the front .vue files gave "majority with console.*" to a Symfony app with Monolog.
-        return _reglas_php(php) + _nombres(d)
+        return _php_rules(php) + _names(d)
     reglas = []
     con_any = cuenta(r":\s*any\b|\bas any\b|<any>")
     reglas.append(f"- **Tipado:** {len(con_any)} de {n} ficheros usan `any` ({100 * len(con_any) // n}%). "
@@ -1473,7 +1505,7 @@ def conventions_por_mayoria(d: dict) -> list[str]:
     else:
         reglas.append("- **Swagger:** no se detectó `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger` en ningún "
                       "fichero indexado; no añadir decoradores Swagger si el proyecto no los usa.")
-    reglas += _nombres(d)
+    reglas += _names(d)
     return reglas
 
 
@@ -1505,7 +1537,7 @@ def tecnica(table, projects: list[str], task: str) -> list[str]:
     for pieza in piezas:
         filas = []
         for p in projects:
-            d = cargar(table, p)
+            d = load_state(table, p)
             if not d or d.get("vacio"):
                 continue
             rx = re.compile(_TECH[pieza])
@@ -1550,7 +1582,7 @@ def tecnica(table, projects: list[str], task: str) -> list[str]:
 
 
 # ── The task against the code (H11) ────────────────────────────────────────
-def tarea_vs_codigo(task: str, cuerpos: list[tuple[str, str]]) -> list[str]:
+def task_code_gap(task: str, cuerpos: list[tuple[str, str]]) -> list[str]:
     nums = re.findall(r"(\d+(?:[.,]\d+)?)\s*(%|por ciento|horas?|h\b|d[ií]as?|minutos?)", task.lower())
     if not nums or not cuerpos:
         return []
@@ -1624,7 +1656,7 @@ def comparison(table, res: dict, task: str) -> str:
            ("_La tarea pide comparar: abajo, lo que el índice tiene de cada proyecto. Lo que NO aparece "
             "en un lado se dice explícitamente (puede no existir allí)._\n")]
     for p in nombrados:
-        d = cargar(table, p)
+        d = load_state(table, p)
         v = pp[p]
         cubiertos = {h for c in v["cands"][:60] for h in c["hits"]} | {h for tv in v["tablas"].values() for h in tv["hits"]}
         faltan = [b for b in conceptos if b not in cubiertos]
@@ -1779,7 +1811,7 @@ def _body_query(project: str, qualified: str, path: str) -> str:
     return f'`search_novus_knowledge({query}, type_filter="code", projects=[{json.dumps(project)}])`'
 
 
-def secciones(table, res: dict, primary: str, projects: list[str], task: str) -> str:
+def sections(table, res: dict, primary: str, projects: list[str], task: str) -> str:
     pp = res.get("por_project") or {}
     if not pp:
         return ""
@@ -1788,7 +1820,7 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
     if cmp_:
         out.append(cmp_)
     top_ev = max((v["evidencia"] for v in pp.values()), default=0) or 1
-    datos = {p: cargar(table, p) for p in pp}
+    datos = {p: load_state(table, p) for p in pp}
 
     def ref(c):
         ln, _ = definicion(datos[c["project"]], c["name"], c["path"])
@@ -1821,7 +1853,7 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
         if tablas:
             _tb_txt = []
             for t in dict.fromkeys(tablas[:4]):
-                _m = next((_modelo_de_tabla(datos[p], t) for p in res["orden"][:2] if _modelo_de_tabla(datos[p], t)), None)
+                _m = next((_table_model(datos[p], t) for p in res["orden"][:2] if _table_model(datos[p], t)), None)
                 _tb_txt.append(f"`{t}`" + (f" (modelo `{_m}`)" if _m else ""))
             partes.append("tablas " + ", ".join(_tb_txt))
         en = [v for v in variantes if v != base][:3]
@@ -1872,7 +1904,7 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
         max_hits = max((len(v["hits"]) for _t, v in orden_t), default=0)
         for tb, v in orden_t[:6]:
             if max_hits > 1 and len(v["hits"]) < max_hits:
-                continue  # con tablas que reúnen varios conceptos, las de uno solo son ruido
+                continue  # when tables gather several concepts, single-concept ones are noise
             for b in v["lineas"]:
                 if b["kind"] == "DB_SCHEMA":
                     raw = b["raw"]
@@ -1933,7 +1965,7 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
         ln, body = definicion(datos[c["project"]], c["name"], c["path"])
         if ln and body:
             cuerpos.append((f"{c['path']}:{ln}", body, c))
-    tvc = tarea_vs_codigo(task, [(r, b) for r, b, _ in cuerpos])
+    tvc = task_code_gap(task, [(r, b) for r, b, _ in cuerpos])
     if tvc:
         out.append("## 📌 Lo que pide la tarea frente a lo que hace hoy el código\n\n" + "\n".join(tvc))
     if cuerpos:
@@ -1960,7 +1992,7 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
 
     # 6. Project rules by majority (H17)
     if primary in datos:
-        nombres = _nombres(datos[primary])
+        nombres = _names(datos[primary])
         if nombres:
             out.append(f"## ✍️ Cómo nombrar lo que crees en `{primary}` (patrón medido en su propio código)\n\n"
                        + "\n".join(nombres)
@@ -1981,7 +2013,7 @@ def secciones(table, res: dict, primary: str, projects: list[str], task: str) ->
 _LITERAL_VALUE = re.compile(r"""^(?:-?\d+(?:\.\d+)?|true|false|null|undefined|None|True|False|''|""|\[\]|\{\}|'[^']*'|"[^"]*")$""")
 
 
-def campos_repetidos(texto: str) -> list[tuple[int, str, str]]:
+def duplicate_fields(texto: str) -> list[tuple[int, str, str]]:
     """Keys of one object literal that get the very same value (`a: x.y, b: x.y`).
 
     An agent that does not know which name the code expects tends to return the
@@ -2011,7 +2043,7 @@ def campos_repetidos(texto: str) -> list[tuple[int, str, str]]:
 def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
     """Compares the edited files with the project's majority rules and
     with its impact map. Returns findings with `path:line`."""
-    d = cargar(table, project)
+    d = load_state(table, project)
     if not d or d.get("vacio"):
         return [f"⚠️ `{project}` no está indexado: no hay reglas contra las que revisar."]
     por_fichero: dict[str, str] = {}
@@ -2025,7 +2057,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
     serv = [t for p, t in fuentes.items() if ".service." in p]
     serv_sin_q = sum(1 for t in serv if not re.search(r"createQueryBuilder|\.query\(", t))
     repo_rule = serv and serv_sin_q * 3 >= len(serv) * 2
-    pats = patrones_del_project(d)["metodos"]
+    pats = project_patterns(d)["metodos"]
     existentes = {m["name"] for m in d.get("metodos", [])}
     conocidos = {c["path"] for c in d.get("codigo", [])}
     tablas_existentes = {t for b in d.get("bd", []) if b["kind"] == "DB_SCHEMA" for t in b["tables"]}
@@ -2046,26 +2078,26 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
                 hallazgos.append(f"- ❌ `{rel}:{i}` acceso a datos en el controller; va en service/repository.")
             if ".service." in path and repo_rule and re.search(r"createQueryBuilder|\.query\(", l):
                 hallazgos.append(f"- ⚠️ `{rel}:{i}` query en el service; en este proyecto las queries van en el repository.")
-        for ln, clave, otra in campos_repetidos(texto):
+        for ln, clave, otra in duplicate_fields(texto):
             hallazgos.append(f"- ❌ `{rel}:{ln}` `{clave}` repite el valor de `{otra}` en el mismo objeto: un dato, "
                              "un campo. Quita el duplicado y usa el nombre que ya existe (o uno solo nuevo).")
-        P = patrones_del_project(d)
+        P = project_patterns(d)
         if rel not in conocidos:
-            for f in _naming.revisar_fichero(rel, P["ficheros"]):
+            for f in _naming.review_file(rel, P["ficheros"]):
                 hallazgos.append(f"- ❌ {f}")
         tablas_n, cols_n = _naming.bd_nuevas(texto)
         for t, ln in tablas_n:
             if t not in tablas_existentes:
-                for f in _naming.revisar_tabla(t, P["bd"]):
+                for f in _naming.review_table(t, P["bd"]):
                     hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
         for c, ln in cols_n:
-            for f in _naming.revisar_columna(c, P["bd"]):
+            for f in _naming.review_column(c, P["bd"]):
                 hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
         for c, ln in _naming.booleanas_nuevas(texto):
             for f in _naming.revisar_booleana(c, P["booleanas"]):
                 hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
-        for r, ln in _naming.rutas_nuevas(texto):
-            for f in _naming.revisar_ruta(r, P["rutas"]):
+        for r, ln in _naming.new_routes(texto):
+            for f in _naming.review_route(r, P["rutas"]):
                 hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
         pat = pats.get(_naming.familia(path)) or pats.get("other")
         if pat:
@@ -2074,7 +2106,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
                     continue  # already in the index: renaming it is a different change
                 if nombre.startswith(("test_", "Test")) and re.search(r"(\.(spec|test)\.|(^|/)tests?/|test_\w+\.py$)", rel):
                     continue  # the test runner names tests, not the project's pattern
-                for f in _naming.revisar_nombre(nombre, pat):
+                for f in _naming.review_name(nombre, pat):
                     hallazgos.append(f"- ❌ `{rel}:{linea}` {f}")
         if ".dto." in path:
             props = re.findall(r"^\s*(\w+)\s*[?!]?\s*:\s*[^;]+;", texto, re.MULTILINE)
@@ -2088,7 +2120,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
         for nombre, ln_def in linea_de.items():
             if nombre in ("if", "for", "while", "switch", "constructor", "catch"):
                 continue
-            fuera = [c for c in llamadores(d, nombre, rel) if c.rsplit(":", 1)[0] not in archivos]
+            fuera = [c for c in callers(d, nombre, rel) if c.rsplit(":", 1)[0] not in archivos]
             if fuera:
                 hallazgos.append(f"- 🔎 `{nombre}` (en `{rel}:{ln_def}`) lo llaman también: " + ", ".join(f"`{c}`" for c in fuera[:5])
                                  + " — revisa que sigan funcionando con el cambio.")
@@ -2106,7 +2138,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
     return hallazgos or ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]
 
 
-def ficheros_de_configuracion(table, projects: list[str], task: str) -> list[tuple[str, str]]:
+def config_files(table, projects: list[str], task: str) -> list[tuple[str, str]]:
     """(project, file) of configuration for the technical pieces the task names."""
     out = []
     for l in tecnica(table, projects, task):

@@ -55,8 +55,8 @@ ip.save_hashes({})
     graph_result = run([sys.executable, "-c", """
 import novus_cli
 novus_cli.cmd_graph_build = lambda: 0
-novus_cli._hash_grafo = lambda: "changed"
-raise SystemExit(novus_cli._refrescar_grafo("project", "main"))
+novus_cli._graph_hash = lambda: "changed"
+raise SystemExit(novus_cli._refresh_graph("project", "main"))
 """])
     assert "No graph.json" in graph_result
     assert "Requesting summaries" not in graph_result
@@ -81,11 +81,11 @@ import json
 from pathlib import Path
 import novus_cli as cli
 Path("graph.json").write_text('{"nodes": [], "edges": []}')
-stamp = Path(cli._estampa_grafo("project", "main"))
+stamp = Path(cli._graph_stamp("project", "main"))
 stamp.parent.mkdir(parents=True, exist_ok=True)
-stamp.write_text(cli._hash_grafo())
+stamp.write_text(cli._graph_hash())
 Path(str(stamp) + ".sources").write_text(json.dumps({
-    "source": cli._graph_source_hash(), "graph": cli._hash_grafo()}))
+    "source": cli._graph_source_hash(), "graph": cli._graph_hash()}))
 """])
     import time
     started = time.perf_counter()

@@ -118,7 +118,7 @@ def migrations_folder(root: str) -> str | None:
     return None
 
 
-def rama_fuera_de_patron(root: str) -> str | None:
+def branch_off_pattern(root: str) -> str | None:
     """A finding when the current branch uses a prefix none of the project's branches use."""
     current = _git(["rev-parse", "--abbrev-ref", "HEAD"], root).strip()
     if not current or current == "HEAD":
@@ -219,7 +219,7 @@ def revisar(root: str, files: dict[str, str], rama: bool = False) -> list[str]:
     # Repo-wide findings with no line: the branch only once per commit (the pre-commit asks for it),
     # the .env only when this change touches .gitignore or an env file.
     if rama:
-        r = rama_fuera_de_patron(root)
+        r = branch_off_pattern(root)
         if r:
             out.append(r)
     out += review_docs(root, files, env=documented is None)

@@ -149,7 +149,7 @@ def _install_feature_mocks(monkeypatch, *, deps_hits: bool):
 def test_feature_with_zero_deps_hits_always_states_its_callers(monkeypatch):
     _install_feature_mocks(monkeypatch, deps_hits=False)
 
-    out = asyncio.run(M.analyze_feature("filtro por estado en clientes"))
+    out = asyncio.run(M.analyze_feature("filtro por state en clientes"))
 
     assert "sin llamadores indexados para" in out or "sin símbolos de edición" in out
     assert len(out) <= M._TOPE_ANALYZE

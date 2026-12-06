@@ -13,7 +13,7 @@ def _cfg(monkeypatch, tmp_path, user_toml=""):
     monkeypatch.delenv("NOVUS_TELEMETRY_ENABLED", raising=False)
     import novus_config
     c = importlib.reload(novus_config)
-    c.cargar.cache_clear()
+    c.load_state.cache_clear()
     # rebind telemetry's cfg reference
     telemetry.cfg = c
     monkeypatch.setattr(telemetry, "TELEMETRY_FILE", str(tmp_path / "telemetry.json"))

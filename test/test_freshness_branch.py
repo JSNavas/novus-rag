@@ -127,9 +127,9 @@ case("no verdict is invented: it validates by hash and they match",
 # that `_validate_answer_files` skips by design (`_FRESHNESS_SKIP`), so there
 # was NOTHING left to validate and they answered with a stale index. An
 # end-to-end test found it: with the tip moved, `analyze_feature` kept emitting
-# its CONVENTIONS section. `_rama_se_movio()` validates without looking at paths.
+# its CONVENTIONS section. `_branch_moved()` validates without looking at paths.
 def branch_case(name, rows, root, branch, *, expect_reason, cwd_proj="p"):
-    reason = M._rama_se_movio(rows, root, branch, cwd_proj)
+    reason = M._branch_moved(rows, root, branch, cwd_proj)
     ok = bool(reason) == expect_reason
     print(f"  {'✅' if ok else '❌'} {name}")
     print(f"      reason={(reason[0][:8] + ' -> ' + reason[1][:8]) if reason else '-'}")

@@ -37,9 +37,9 @@ def _recargar_config_tras_cada_test():
     """
     yield
     import novus_config
-    novus_config.cargar.cache_clear()
+    novus_config.load_state.cache_clear()
     importlib.reload(novus_config)
-    novus_config.cargar.cache_clear()
+    novus_config.load_state.cache_clear()
 
 
 @pytest.fixture

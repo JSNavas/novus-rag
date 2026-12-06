@@ -53,7 +53,7 @@ def test_status_groups_tasks_by_status(engram):
     engram("task", "Tarea A", "STATUS: done")
     engram("task", "Tarea B", "STATUS: pending")
     engram("relation", "shop-web es el front", "ROLE: front\nWITH: shop-web")
-    out = memory.estado("shop-api")
+    out = memory.state("shop-api")
     assert out.index("🟡 Pendiente") < out.index("✅ Hecho")
     assert "Relaciones entre proyectos" in out and "con shop-web" in out
 
@@ -63,7 +63,7 @@ def test_status_puts_status_first_and_trims_done_items(engram):
     for i in range(7):
         engram("task", f"Hecha {i}", "STATUS: done", fecha=f"2026-11-27 10:0{i}:00")
     engram("task", "Abierta", "STATUS: pending")
-    out = memory.estado("shop-api")
+    out = memory.state("shop-api")
     assert out.index("📡") < out.index("🟡 Pendiente")          # the status goes first
     assert "Hecha 6" in out and "Hecha 0" not in out           # the done archive is trimmed to the last 5
 
@@ -129,11 +129,11 @@ def test_user_convention_wins_over_measured_pattern(engram):
                                              ["editarUsuario", "crearUsuario", "listarUsuarios", "eliminarCliente",
                                               "obtenerPedido", "actualizarPedido", "crearPedido", "eliminarPedido",
                                               "validarPago", "enviarCorreo"]]}
-    pat = task_resolver.patrones_del_project(d)["metodos"]["TypeScript/JavaScript"]
-    assert naming.revisar_nombre("removeUser", pat) == []
-    failure = naming.revisar_nombre("eliminarUsuario", pat)[0]
+    pat = task_resolver.project_patterns(d)["metodos"]["TypeScript/JavaScript"]
+    assert naming.review_name("removeUser", pat) == []
+    failure = naming.review_name("eliminarUsuario", pat)[0]
     assert "convención del usuario" in failure and "→ `removeUser`" in failure
-    assert any("convención del usuario" in x for x in task_resolver._nombres(d))
+    assert any("convención del usuario" in x for x in task_resolver._names(d))
 
 
 def test_without_engram_everything_is_empty(tmp_path, monkeypatch):
@@ -197,10 +197,10 @@ def test_task_in_another_language_is_matched_by_meaning(engram, monkeypatch):
         assert "Compartir notas con enlace público" in prompt
         return R()
     monkeypatch.setattr(novus_mcp.llm, "complete", fake_complete)
-    warning = asyncio.run(novus_mcp._memoria_de_tarea(["shop-api"], "Add a public read-only link to share a note"))
+    warning = asyncio.run(novus_mcp._task_memory(["shop-api"], "Add a public read-only link to share a note"))
     assert "APLAZADA" in warning
     R.text = "NONE"
-    assert asyncio.run(novus_mcp._memoria_de_tarea(["shop-api"], "Sort notes by priority")) == ""
+    assert asyncio.run(novus_mcp._task_memory(["shop-api"], "Sort notes by priority")) == ""
 
 
 def test_guide_cache_keeps_memory_fresh_and_changes_with_the_index(monkeypatch, tmp_path):
@@ -209,10 +209,10 @@ def test_guide_cache_keeps_memory_fresh_and_changes_with_the_index(monkeypatch, 
     monkeypatch.setattr(novus_mcp, "_index_stamp", lambda ps: "idx-1")
     k1 = novus_mcp._guide_cache_key("Añadir X", ["notas"])
     assert k1 == novus_mcp._guide_cache_key("Añadir X", ["notas"])
-    novus_mcp._save_guide_cache(k1, {"cuerpo": "A\n<<NOVUS_MEMORIA>>B **Preparación:** <<NOVUS_ESTADO>>.", "estado": "LISTO"})
+    novus_mcp._save_guide_cache(k1, {"cuerpo": "A\n<<NOVUS_MEMORIA>>B **Preparación:** <<NOVUS_ESTADO>>.", "state": "LISTO"})
     hit = novus_mcp._read_guide_cache(k1)
-    assert novus_mcp._build_guide(hit["cuerpo"], hit["estado"], "") == "A\nB **Preparación:** LISTO."
-    postponed = novus_mcp._build_guide(hit["cuerpo"], hit["estado"], "- ⛔ aplazada\n", "⚡ caché\n\n")
+    assert novus_mcp._build_guide(hit["cuerpo"], hit["state"], "") == "A\nB **Preparación:** LISTO."
+    postponed = novus_mcp._build_guide(hit["cuerpo"], hit["state"], "- ⛔ aplazada\n", "⚡ caché\n\n")
     assert postponed.startswith("⚡ caché") and "⛔ CONFIRMAR CON EL USUARIO" in postponed and "- ⛔ aplazada" in postponed
     monkeypatch.setattr(novus_mcp, "_index_stamp", lambda ps: "idx-2")      # a merge re-indexed
     assert novus_mcp._guide_cache_key("Añadir X", ["notas"]) != k1

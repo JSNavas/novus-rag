@@ -268,7 +268,7 @@ _with_fake = ("- `filter`: [CUERPO LITERAL → src/server/notes.repo.ts:335, "
               "código en 📎 CUERPOS LITERALES]\n"
               "- `setReminder`: [CUERPO LITERAL → src/server/notes.repo.ts:335, "
               "código en 📎 CUERPOS LITERALES]\n")
-_val = M._validar_punteros(_with_fake, _used_ok)
+_val = M._validate_pointers(_with_fake, _used_ok)
 # V11.9.91 — THIS CASE FLIPS SIGN, and a measurement flips it. Until here the
 # `filter` pointer was accepted because the path:line pair existed in the
 # answer; the user found it again in the V11.9.90 run and was right: :335 is
@@ -281,12 +281,12 @@ ok(_val.count("PUNTERO DESCARTADO") == 1,
    "the pointer of a symbol foreign to the answer is discarded even if the pair exists")
 ok("DESCARTADO" not in next(ln for ln in _val.split("\n") if "`setReminder`" in ln),
    "and the one of the symbol that is from the answer is respected")
-_val2 = M._validar_punteros(
+_val2 = M._validate_pointers(
     "- `filter`: [CUERPO LITERAL → src/server/notes.repo.ts:999, "
     "código en 📎 CUERPOS LITERALES]\n", _used_ok)
 ok("PUNTERO DESCARTADO" in _val2 and "999" in _val2,
    "one that points elsewhere is discarded and it says where it pointed to")
-ok(M._validar_punteros("sin punteros aquí", {}) == "sin punteros aquí",
+ok(M._validate_pointers("sin punteros aquí", {}) == "sin punteros aquí",
    "a text with no pointers comes out the same")
 ok(M._simbolos_apuntados(_with_fake) == ["filter", "setReminder"],
    "and the pointed symbols are collected to try to rescue their body")
@@ -386,12 +386,12 @@ ok(M._declared_symbol("function update(a) {\n}") == "update",
 _with_notice = ("⚠️ **[CÓDIGO DEL MODELO, NO DEL ÍNDICE — `findAll` no está…]**\n"
                 "```ts\nfunction findAll() {\n"
                 "  [CUERPO LITERAL → notes.repo.ts:7, código en 📎]\n}\n```\n")
-ok("CÓDIGO DEL MODELO" not in M._quitar_avisos_respaldados(
+ok("CÓDIGO DEL MODELO" not in M._remove_backed_notices(
        _with_notice, {"findAll": {}}),
    "the macro removes the notice when the body WAS replaced")
 _without_ptr = ("⚠️ **[CÓDIGO DEL MODELO, NO DEL ÍNDICE — `findAll` no está…]**\n"
                 "```ts\nfunction findAll() { return []; }\n```\n")
-ok("CÓDIGO DEL MODELO" in M._quitar_avisos_respaldados(_without_ptr, {"otro": {}}),
+ok("CÓDIGO DEL MODELO" in M._remove_backed_notices(_without_ptr, {"otro": {}}),
    "and leaves it if there is no pointer NOR a literal elsewhere")
 
 print("\n[10-ter] The ONLY proof of provenance is the pointer")
@@ -417,10 +417,10 @@ ok("CÓDIGO DEL MODELO" not in M._marcar_cuerpos_del_llm(_with_ptr, {}, "📎"),
 _u = {"fetchNotes": {"path": "src/client/api/notes.ts", "line": 20}}
 _notice = ("⚠️ **[CÓDIGO DEL MODELO, NO DEL ÍNDICE — `fetchNotes` no está…]**\n"
            "```ts\nasync function fetchNotes(a) {\n  return 1;\n}\n```\n")
-_r = M._quitar_avisos_respaldados(_notice, _u)
+_r = M._remove_backed_notices(_notice, _u)
 ok("SÍ está en el índice" in _r and "notes.ts:20" in _r,
    "if the literal exists but was not replaced, the notice says where it is")
-ok("CÓDIGO DEL MODELO" not in M._quitar_avisos_respaldados(
+ok("CÓDIGO DEL MODELO" not in M._remove_backed_notices(
        _notice.replace("return 1;", "[CUERPO LITERAL → a.ts:1, código en 📎]"), _u),
    "and if it WAS replaced, the notice disappears")
 
@@ -462,30 +462,30 @@ ok(not any("src/server" in f or "src/shared" in f for f in _all),
 
 print("\n[10-sexies] A 'not recovered' list cannot lie")
 _u2 = {"setReminder": {}, "validateRemindAt": {}}
-_l1 = M._limpiar_no_recuperado(
+_l1 = M._remove_unrecovered(
     "- `setReminder`, `validateRemindAt`, `filter`: CUERPO NO RECUPERADO.", _u2)
 ok("CORRECCIÓN" in _l1 and "`filter`" not in _l1.split("CORRECCIÓN")[1],
    "if part of the list IS there, it is fixed naming only those")
 # Three markers on one line for a single fact, with a repeated name and the
 # verb in singular for a list: noise that spends the credibility of the marks
 # that do say something.
-_l1b = M._limpiar_no_recuperado(
+_l1b = M._remove_unrecovered(
     "- `setReminder`, `validateRemindAt`, `setReminder`: CUERPO NO RECUPERADO.",
     _u2)
 ok(_l1b.split("CUERPO DISPONIBLE")[1].count("`setReminder`") == 1,
    "without repeating a name that appears twice on the line")
 ok(" están" in _l1b, "and agreeing in plural")
-ok(" está" in M._limpiar_no_recuperado(
+ok(" está" in M._remove_unrecovered(
        "- `setReminder`: CUERPO NO RECUPERADO.", {"setReminder": {}}),
    "or in singular, as it fits")
 _already = ("- `setReminder`: CUERPO NO RECUPERADO.  ⚠️ **[DESMENTIDO POR EL ÍNDICE: "
             "`setReminder` …]**")
-ok(M._limpiar_no_recuperado(_already, _u2) == _already,
+ok(M._remove_unrecovered(_already, _u2) == _already,
    "and if the denial already fixed the line, a second mark is not stacked")
-_l2 = M._limpiar_no_recuperado("- `setReminder`: CUERPO NO RECUPERADO.", _u2)
+_l2 = M._remove_unrecovered("- `setReminder`: CUERPO NO RECUPERADO.", _u2)
 ok("CUERPO DISPONIBLE" in _l2,
    "if they are all there, the line is replaced by the fact")
-ok(M._limpiar_no_recuperado("- `filter`: CUERPO NO RECUPERADO.", _u2)
+ok(M._remove_unrecovered("- `filter`: CUERPO NO RECUPERADO.", _u2)
    == "- `filter`: CUERPO NO RECUPERADO.",
    "and if it really is not there, it is not touched")
 
@@ -522,9 +522,9 @@ _src_mac = inspect.getsource(M.analyze_feature)
 ok("_CAB_ESQUEMA" in _src_mac and "_CAB_RUTAS" in _src_mac,
    "the deduplicator uses the SAME constants that emit the titles")
 # Each block is emitted from its own function: the schema one lives apart
-# (`_bloque_esquema`) because it is computed BEFORE the synthesis.
+# (`_schema_block`) because it is computed BEFORE the synthesis.
 _src_inner = inspect.getsource(M._search_novus_knowledge_inner)
-_src_schema = inspect.getsource(M._bloque_esquema)
+_src_schema = inspect.getsource(M._schema_block)
 for _const, _src, _name in (("_CAB_ESQUEMA", _src_schema, "schema"),
                             ("_CAB_RUTAS", _src_inner, "routes"),
                             ("_CAB_SUPERFICIE", _src_inner, "surface")):
@@ -674,9 +674,9 @@ print("\n[15] The literal DDL is built before synthesising")
 # The order matters: if it is computed again AFTER launching the summarizer,
 # the model does not see it and can deny what the block proves.
 src = inspect.getsource(M._search_novus_knowledge_inner)
-i_block = src.find("_bloque_esquema(")
+i_block = src.find("_schema_block(")
 i_sum = src.find("summarize_with_api_async(")
-ok(i_block != -1, "the inner calls _bloque_esquema")
+ok(i_block != -1, "the inner calls _schema_block")
 ok(i_block != -1 and i_sum != -1 and i_block < i_sum,
    "and it does so BEFORE launching the synthesis",
    f"bloque@{i_block} < summarizer@{i_sum}")

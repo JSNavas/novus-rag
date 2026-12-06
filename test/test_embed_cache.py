@@ -42,7 +42,7 @@ V = ([0.5, -0.25, 1.0] * (IP.EMBED_DIM // 3)
 
 print("\n[1] Round trip, and without loading anything whole")
 c = cache()
-c.empezar_corrida("P")
+c.run_start("P")
 c.set("hola", V)
 c.flush()
 got = c.get("hola")
@@ -59,7 +59,7 @@ ok(c2.get("hola") is not None, "another instance hits without loading the file",
 
 print("\n[2] Size per entry")
 c = cache()
-c.empezar_corrida("P")
+c.run_start("P")
 for i in range(500):
     c.set(f"t{i}", V)
 c.flush()
@@ -75,16 +75,16 @@ print("\n[3] A project's old data is purged when it is reindexed")
 # so there is nothing to invalidate: only garbage to accumulate. A full sync
 # embeds ALL live texts, so what is not touched is code that no longer exists.
 c = cache()
-c.empezar_corrida("A")
+c.run_start("A")
 for i in range(5):
     c.set(f"A-{i}", V)
 c.flush()
-c.empezar_corrida("B")
+c.run_start("B")
 for i in range(3):
     c.set(f"B-{i}", V)
 c.flush()
 time.sleep(0.05)
-c.empezar_corrida("A")                       # A reindexed
+c.run_start("A")                       # A reindexed
 live = [c.get("A-0"), c.get("A-1")]         # two are still live
 c.set("A-nuevo", V)
 c.flush()
@@ -101,11 +101,11 @@ print("\n[4] `empezar_corrida` has to clear what was touched")
 # Without this, in the same process the previous run's entries stay marked as
 # used and the purge deletes nothing. This test caught it.
 c = cache()
-c.empezar_corrida("X")
+c.run_start("X")
 c.set("x1", V)
 c.flush()
 time.sleep(0.05)
-c.empezar_corrida("X")                        # new run, x1 is not touched
+c.run_start("X")                        # new run, x1 is not touched
 c.set("x2", V)
 c.flush()
 ok(c.purgar_project() == 1, "the new run does not inherit what the old one touched")
@@ -132,7 +132,7 @@ con.execute("INSERT INTO emb VALUES ('abc', X'00')")
 con.commit()
 con.close()
 c = IP.EmbeddingCache(os.path.join(d, "viejo.json"))
-c.empezar_corrida("P")
+c.run_start("P")
 c.set("nuevo", V)
 c.flush()
 ok(c.get("nuevo") is not None, "it keeps working over the old schema")

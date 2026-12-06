@@ -39,7 +39,7 @@ def test_jest_and_integration_with_evidence(tmp_path, monkeypatch):
         "import * as request from 'supertest';\n"
         "describe('orders e2e', () => { it('POST /orders', () => {}); });\n")
 
-    line, samples = ip._convenciones_de_tests(
+    line, samples = ip._test_conventions(
         [("src/orders.service.ts", "export class OrdersService {}")])
 
     assert "Jest" in line
@@ -56,7 +56,7 @@ def test_evidence_cap_is_respected(tmp_path, monkeypatch):
     for name in ("orders", "items", "users", "coupons"):
         _spec_with_jest(tmp_path, f"src/{name}.service.spec.ts")
 
-    line, samples = ip._convenciones_de_tests(
+    line, samples = ip._test_conventions(
         [(f"src/{n}.service.ts", "class X {}")
          for n in ("orders", "items", "users", "coupons")])
 
@@ -79,8 +79,8 @@ def test_other_stacks(tmp_path, monkeypatch):
         "<?php use PHPUnit\\Framework\\TestCase;\n"
         "class OrderServiceTest extends TestCase {}\n")
 
-    py, _ = ip._convenciones_de_tests([("core/audio.py", "def analyze(): pass")])
-    php, _ = ip._convenciones_de_tests([("app/OrderService.php", "class X {}")])
+    py, _ = ip._test_conventions([("core/audio.py", "def analyze(): pass")])
+    php, _ = ip._test_conventions([("app/OrderService.php", "class X {}")])
 
     assert "pytest" in py and "tests/test_audio.py" in py
     assert "PHPUnit" in php and "tests/Feature/OrderServiceTest.php" in php
@@ -90,7 +90,7 @@ def test_replaces_the_model_no_tests_line(tmp_path):
     original = ("TESTS: sin tests — no hay ficheros de test en la muestra\n"
                 "NAMING_CLASES: OrdersService")
     new = "TESTS: Jest — evidencia: src/orders.service.spec.ts"
-    output = ip._poner_linea_tests(original, new)
+    output = ip._set_test_line(original, new)
     assert output.splitlines()[0] == new
     assert output.count("TESTS:") == 1
     assert "NAMING_CLASES: OrdersService" in output

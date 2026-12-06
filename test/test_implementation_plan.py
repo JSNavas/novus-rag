@@ -22,16 +22,16 @@ describe('joinPrivateTournament', () => {});
 
 
 def test_layers():
-    assert ip.capa_de_ruta("src/a/a.controller.ts").startswith("adapter-in")
-    assert ip.capa_de_ruta("src/a/a.service.ts") == ip.DOMINIO
-    assert ip.capa_de_ruta("src/a/dto/x.dto.ts") == "dto/contrato"
-    assert ip.capa_de_ruta("src/infrastructure/repositories/x.repository.ts").startswith("adapter-out")
-    assert ip.capa_de_ruta("src/a/a.service.spec.ts") == "test"
-    assert ip.capa_de_ruta("assets/js/components/X.vue") == "ui (frontend)"
+    assert ip.route_layer("src/a/a.controller.ts").startswith("adapter-in")
+    assert ip.route_layer("src/a/a.service.ts") == ip.DOMINIO
+    assert ip.route_layer("src/a/dto/x.dto.ts") == "dto/contrato"
+    assert ip.route_layer("src/infrastructure/repositories/x.repository.ts").startswith("adapter-out")
+    assert ip.route_layer("src/a/a.service.spec.ts") == "test"
+    assert ip.route_layer("assets/js/components/X.vue") == "ui (frontend)"
 
 
 def test_service_beats_controller_and_test():
-    top = ip.candidatos_edicion(CTX, "unirse a torneo privado: joinPrivateTournament")[0]
+    top = ip.update_candidates(CTX, "unirse a torneo privado: joinPrivateTournament")[0]
     assert top[1] == "src/fantasy-team/fantasy-team.service.ts:120"
     assert top[2] == "joinPrivateTournament"
 
@@ -57,7 +57,7 @@ def test_task_file_hint_beats_the_domain_bonus():
     homonymous domain service (sample-domain.service.ts) because it is DOMINIO."""
     task = ("La tabla de calibración de v6 se repinta: v6Records (SampleView.vue) no lee "
             "sample_track y lineOf() cae a DEFAULT_LINE.")
-    top = ip.candidatos_edicion(SAMPLE_CTX, task)[0]
+    top = ip.update_candidates(SAMPLE_CTX, task)[0]
     assert top[1].startswith("apps/web/src/views/SampleView.vue:")
     assert top[2] == "v6Records"
 
@@ -105,7 +105,7 @@ def test_tool_is_registered_and_helpers_are_not():
     src = open(n.__file__).read()
     i = src.index("async def analyze_implementation_task(")
     assert "@mcp.tool()" in src[i - 90:i]
-    j = src.index("def _norm_ruta_ip(")
+    j = src.index("def _normalize_ip_path(")
     assert "@mcp.tool()" not in src[j - 40:j]
 
 

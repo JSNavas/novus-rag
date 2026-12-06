@@ -1,8 +1,8 @@
 # 🧠 NOVUS RAG
 
-**Dale a tu agente un mapa del código antes de que lo modifique.**
+**Ve lo que un cambio puede afectar — rutas, llamadores, tablas y reglas — antes de que tu agente edite.**
 
-NOVUS RAG es un servidor MCP que analiza tus repositorios y entrega a Codex, Claude Code, OpenCode,
+NOVUS RAG es un servidor MCP que analiza tus repositorios y entrega a OpenCode, Codex, Claude Code,
 Antigravity y otros agentes un mapa estructural del código: dependencias reales, rutas, tablas, reglas de negocio
 documentadas y las convenciones propias del proyecto. Las referencias `path:line` permiten comprobar
 la evidencia; algunas señalan un bloque de código en lugar de la sentencia exacta.
@@ -14,12 +14,26 @@ Empieza por el [Inicio rápido](#inicio-rápido).
 
 ![NOVUS RAG: instalación e impacto en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
 
-La grabación instala la CLI y después usa un índice aislado, preparado previamente, de los
-proyectos generados `bench-api` y `bench-web`. Reproduce una
-[respuesta real de impacto](https://github.com/JSNavas/novus-rag/blob/main/docs/examples/demo-impact-answer.md) y comprueba una referencia en
-el código. Una cita señala el bloque template en lugar de la sentencia exacta: ese límite se
-muestra. El [evaluador público](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md) mide cobertura de archivos y anclas de
-código sin depender de nuestro benchmark privado.
+La grabación instala la CLI, comprueba el entorno, configura OpenCode, sincroniza el gateway de
+ejemplo y lista los tres proyectos (`bench-web`, `bench-gateway`, `bench-api`); después ejecuta una
+tarea real a través del gateway. El índice del ejemplo está preparado para que la grabación sea
+rápida; `sync` es el mismo comando y lo informa, y el coste inicial de indexación se mide aparte. La
+respuesta es una guía consolidada con el contexto relevante disponible — no garantiza que un único
+fichero contenga todo; lista lo que encontró, lo que falta y la consulta para obtener el resto. La
+guía se reproduce desde caché para la misma tarea e índice (0 llamadas al LLM). La grabación usa
+`language=es`; el mismo flujo funciona en inglés. El [evaluador público](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md)
+mide cobertura de archivos y anclas de código sin depender de nuestro benchmark privado.
+
+## En qué somos mejores
+
+- **Impacto entre repositorios:** un cambio que empieza en una pantalla Vue, cruza el gateway y termina en un método de la API, su tabla y su regla.
+- **La cadena de rutas:** llamada del frontend → ruta pública del gateway → ruta del backend → handler, con evidencia `ruta:línea`.
+- **Base de datos y reglas:** qué tablas lee o escribe el cambio, la entidad/esquema y las reglas de negocio documentadas que lo condicionan.
+- **Convenciones del proyecto:** naming, capas, logging y DTOs medidos sobre el código real del proyecto.
+- **Memoria:** decisiones y tareas aplazadas recuperadas entre sesiones con Engram.
+- **Un modelo pequeño con mejor contexto:** un modelo barato puede planificar con el mapa en vez de pagar por redescubrirlo con grep y lecturas de archivos.
+
+No es un buscador de código genérico ni un trazador en ejecución: el mapa es estático y depende de un índice fresco. Para un repositorio pequeño y uniforme, leer directamente puede bastar. El valor crece con varios repositorios, rutas, tablas y convenciones.
 
 ## Ejemplo ilustrativo
 
@@ -57,28 +71,37 @@ pregunta antes de escribir nada.
 
 ## Inicio rápido
 
-**PyPI, sin clonar — ejecuta solo la línea de tu cliente:**
+**Qué necesitas:** `uv` (instala la CLI), `git` y un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Cline, Antigravity y Pi también funcionan. También necesitas un proveedor de modelos: **OpenCode es el valor por defecto y recomendado** porque una cuenta cubre el LLM y los embeddings Gemini. `novus-rag init` pide la clave.
+
+**Si no sabes qué opción elegir en `init`:** elige **1) OpenCode** y **1) OpenCode Gemini 3072d** en embeddings. Es el valor medido por defecto. Si no tienes clave de OpenCode, elige el perfil local (`nomic-local` + Ollama) cuando el asistente ofrezca embeddings.
+
+**PyPI, sin clonar — OpenCode primero:**
 
 ```bash
 uv tool install novus-rag
 novus-rag init
+novus-rag doctor
+novus-rag mcp-config opencode     # recomendado
 novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
-novus-rag mcp-config opencode     # OpenCode
 novus-rag mcp-config antigravity  # Antigravity
 novus-rag mcp-config pi           # Pi (pi.dev)
 # otros clientes: cursor, cline, gemini, claude-desktop
 cd /ruta/a/tu-proyecto && novus-rag sync
+novus-rag list
+novus-rag ask "¿qué afecta cambiar el endpoint de pedidos?"
 ```
+
+**Al terminar deberías ver:** `doctor` con todos los checks ✅; `list` mostrando tu proyecto y su rama; y `ask`/`task` devolviendo una respuesta con referencias `path:line`. Si `doctor` marca un ❌, imprime el comando exacto para corregirlo.
 
 **Desde el repo (desarrollo):**
 
 ```bash
 git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh
+novus-rag mcp-config opencode     # recomendado
 novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
-novus-rag mcp-config opencode     # OpenCode
 novus-rag mcp-config antigravity  # Antigravity
 novus-rag mcp-config pi           # Pi (pi.dev)
 cd /ruta/a/tu-proyecto && novus-rag sync

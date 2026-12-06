@@ -64,10 +64,10 @@ def ejecutores() -> dict:
     import novus_config as cfg
     # `cargar` is lru_cached: without clearing it, editing config.toml would not
     # reach an MCP server that is already running. The chain is cheap to rebuild.
-    _clear = getattr(cfg.cargar, "cache_clear", None)
+    _clear = getattr(cfg.load_state, "cache_clear", None)
     if _clear is not None:
         _clear()
-    sec = cfg.cargar().get("executors") or {}
+    sec = cfg.load_state().get("executors") or {}
     return {"max_parallel": int(sec.get("max_parallel", 0) or 0),
             "primary": list(sec.get("primary", []) or []),
             "fallback": list(sec.get("fallback", []) or []),
@@ -249,7 +249,7 @@ def modo(text: str = "") -> tuple[str, str]:
     if _RX_MULTI.search(text or ""):
         return "multi", "texto"
     import novus_config as cfg
-    m = str((cfg.cargar().get("executors") or {}).get("mode", "") or "").lower()
+    m = str((cfg.load_state().get("executors") or {}).get("mode", "") or "").lower()
     if m in ("solo", "multi"):
         return m, "config"
     e = ejecutores()
@@ -321,7 +321,7 @@ def register_plan(project: str, titulo: str, task: str, subtasks: list[dict]) ->
     asignados = [f"{plan}-{chr(65 + i)}" for i in range(len(subtasks))]
     alias: dict[str, str] = {}
 
-    def _letra_a_indice(letra: str) -> int | None:
+    def _letter_to_index(letra: str) -> int | None:
         n = 0
         for ch in letra:
             if not ("A" <= ch <= "Z"):
@@ -342,7 +342,7 @@ def register_plan(project: str, titulo: str, task: str, subtasks: list[dict]) ->
                 continue
             m = re.fullmatch(r"P\d+-([A-Z]+)", ref)
             if m:
-                idx = _letra_a_indice(m.group(1))
+                idx = _letter_to_index(m.group(1))
                 if idx is not None and 0 <= idx < len(asignados):
                     alias.setdefault(ref, asignados[idx])
     for st in subtasks:
@@ -516,15 +516,15 @@ def brief_for(project: str, plan: str, ticket: str, st: dict) -> str:
 _FIELDS = ("plan", "files", "why", "thread", "model", "commit", "workdir", "branch", "reason")
 
 
-def _entrada(project: str, ticket: str) -> dict | None:
+def _input(project: str, ticket: str) -> dict | None:
     # Always fresh: each MCP server caches the memory, and the planner and its sub-agents write the
     # same entry from different processes. A stale copy dropped the planner's thread and model.
     memory._CACHE.pop(memory._project(project), None)
     return next((e for e in memory.read(project) if e.get("title", "").startswith(ticket + ":")), None)
 
 
-def actualizar(project: str, ticket: str, status: str | None = None, **campos: str) -> dict:
-    e = _entrada(project, ticket)
+def update_index(project: str, ticket: str, status: str | None = None, **campos: str) -> dict:
+    e = _input(project, ticket)
     if not e:
         raise ValueError(f"no subtask {ticket} in the memory of {project}")
     keep = {k: e[k] for k in _FIELDS if e.get(k)}
@@ -553,7 +553,7 @@ def _close_plan_if_done(project: str, plan: str) -> None:
                         status="done", **extra)
 
 
-def estado_plan(project: str, plan: str) -> str:
+def plan_state(project: str, plan: str) -> str:
     """The summary: what each sub-agent did, which model, and what is left."""
     entries = [e for e in memory.read(project) if e.get("plan") == plan or e.get("title", "").startswith(plan + ":")]
     plan_entry = next((e for e in entries if e["title"].startswith(plan + ":")), None)
@@ -596,7 +596,7 @@ def _save_attempts(d: dict) -> None:
         pass
 
 
-def contar_intento(key: str, failure: bool) -> int:
+def count_attempt(key: str, failure: bool) -> int:
     """Consecutive failed reviews for a ticket (or a set of files). A pass resets it."""
     d = _read_attempts()
     now = time.time()

@@ -5,7 +5,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
+    os.path.abspath(__file__))))  # repository root: tests live in test/
 
 import pytest
 import novus_mcp as n
@@ -15,8 +15,8 @@ import task_resolver as _tr
 
 @pytest.fixture
 def guide_cache_race(monkeypatch):
-    """Reemplaza la capa de persistencia y los helpers pesados de la guía para poder
-    medir exclusivamente la carrera de caché / `_GUIA_EN_CURSO`."""
+    """Replaces the persistence layer and the heavy guide helpers so that only
+    the cache / `_GUIA_EN_CURSO` race is measured."""
     cache: dict[str, dict] = {}
 
     def _read(k: str) -> dict | None:
@@ -37,11 +37,11 @@ def guide_cache_race(monkeypatch):
     monkeypatch.setattr(n, "_read_guide_cache", _read)
     monkeypatch.setattr(n, "_save_guide_cache", _save)
     monkeypatch.setattr(n, "_GUIA_EN_CURSO", {})
-    monkeypatch.setattr(n, "_memoria_de_tarea", _fake_memoria)
+    monkeypatch.setattr(n, "_task_memory", _fake_memoria)
     monkeypatch.setattr(n, "_implementation_cross_project_context", _fake_cross_context)
     monkeypatch.setattr(n, "_definiciones_literales", lambda p, t: [])
-    monkeypatch.setattr(_tr, "resolver", lambda table, projects, task: None)
-    monkeypatch.setattr(_tr, "secciones", lambda table, res, primary, projects, task: "")
+    monkeypatch.setattr(_tr, "resolve_symbol", lambda table, projects, task: None)
+    monkeypatch.setattr(_tr, "sections", lambda table, res, primary, projects, task: "")
     monkeypatch.setattr(llm, "complete", _fake_llm)
 
     return cache
@@ -49,8 +49,8 @@ def guide_cache_race(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_concurrent_calls_wait_for_single_build(guide_cache_race, monkeypatch):
-    """Si una segunda llamada llega mientras la primera está construyendo la guía,
-    debe esperar (`_GUIA_EN_CURSO`) y no lanzar una segunda construcción."""
+    """If a second call arrives while the first is building the guide, it must
+    wait (`_GUIA_EN_CURSO`) and not start a second build."""
     entered = asyncio.Event()
     build_count = 0
 
@@ -83,8 +83,8 @@ async def test_concurrent_calls_wait_for_single_build(guide_cache_race, monkeypa
 
 @pytest.mark.asyncio
 async def test_second_call_uses_cache_after_first_finishes(guide_cache_race, monkeypatch):
-    """Una vez terminada la primera construcción, la segunda llamada debe encontrar
-    la guía en caché sin volver a construirla."""
+    """Once the first build finishes, the second call must find the guide in
+    cache without building it again."""
     build_count = 0
 
     async def counted_analyze_feature(task: str, projects=None):

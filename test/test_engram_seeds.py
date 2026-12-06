@@ -2,7 +2,7 @@
 
 Incident: a project memory entry named "Propagación de pistas nuevas del
 principal a todas las listas de cada cuenta" (with its files) was shown as a
-"posible relación", but the macro did not use that title or those files to
+"possible relation", but the macro did not use that title or those files to
 retrieve. The hints were already there and were ignored.
 
 The test uses a fake memory and a fake index: no real Engram or LanceDB.
@@ -49,7 +49,7 @@ def _install_mocks(monkeypatch, entries, files_indexed):
     monkeypatch.setattr(M, "_code_language_state", lambda *a, **k: _as_awaitable(None))
     monkeypatch.setattr(M, "_has_conventions", lambda *a, **k: _as_awaitable(False))
     monkeypatch.setattr(M, "_rescue_bodies", lambda *a, **k: _as_awaitable({}))
-    monkeypatch.setattr(M, "_probar_en_indice", lambda *a, **k: _as_awaitable({}))
+    monkeypatch.setattr(M, "_probe_index", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_duenos_de", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_firmas_reales", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_cuerpos_de_llamadas", lambda *a, **k: _as_awaitable({}))
@@ -57,7 +57,7 @@ def _install_mocks(monkeypatch, entries, files_indexed):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
-    monkeypatch.setattr(M, "_memoria_de_tarea", lambda *a, **k: _as_awaitable(""))
+    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
     # P16 seeds business rules too: this test is about Engram, not rules.
     monkeypatch.setattr(M, "_business_rule_seeds", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(MEM, "read", lambda _project: list(entries))

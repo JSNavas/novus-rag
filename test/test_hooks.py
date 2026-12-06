@@ -25,14 +25,14 @@ def _git(*a, cwd=None):
     return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, check=False).stdout.strip()
 
 
-def _leer(ruta):
+def _read_text_file(ruta):
     with open(ruta) as f:
         return f.read()
 
 
 def test_pre_push_saves_state_and_never_blocks(git_aislado):
     novus_hooks.instalar(lambda *a: None)
-    txt = _leer(os.path.join(novus_hooks.dir_global(), "pre-push"))
+    txt = _read_text_file(os.path.join(novus_hooks.dir_global(), "pre-push"))
     assert "memory push-state" in txt and "|| true" in txt and "indexed --any-branch" in txt
 
 
@@ -42,12 +42,12 @@ def test_install_sets_our_dir_chains_and_uninstalls_cleanly(git_aislado):
     d = novus_hooks.dir_global()
     assert d == novus_hooks.PROPIO
     for h in novus_hooks.HOOKS:
-        txt = _leer(os.path.join(d, h))
+        txt = _read_text_file(os.path.join(d, h))
         assert "novus-rag chain" in txt and f"novus-rag {h} >>>" in txt and os.access(os.path.join(d, h), os.X_OK)
-    assert "review --staged" in _leer(os.path.join(d, "pre-commit"))
-    assert "indexed --any-branch" in _leer(os.path.join(d, "pre-commit"))
+    assert "review --staged" in _read_text_file(os.path.join(d, "pre-commit"))
+    assert "indexed --any-branch" in _read_text_file(os.path.join(d, "pre-commit"))
     assert novus_hooks.instalar(out.append)          # idempotent
-    assert _leer(os.path.join(d, "pre-commit")).count("novus-rag pre-commit >>>") == 1
+    assert _read_text_file(os.path.join(d, "pre-commit")).count("novus-rag pre-commit >>>") == 1
     assert novus_hooks.desinstalar(out.append)
     assert novus_hooks.dir_global() is None and not os.listdir(d)
 
@@ -78,7 +78,7 @@ def test_added_lines_come_from_the_diff(tmp_path, monkeypatch):
     _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "a", cwd=r)
     (r / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
     _git("add", "a.py", cwd=r)
-    assert novus_cli._lineas_anadidas(str(r), staged=True) == {"a.py": {2, 3}}
+    assert novus_cli._added_lines(str(r), staged=True) == {"a.py": {2, 3}}
 
 
 def test_merge_closes_only_clearly_matching_tasks(tmp_path, monkeypatch):
@@ -103,8 +103,8 @@ def test_postmerge_can_be_turned_off_per_repo(git_aislado):
     novus_hooks.instalar(lambda *_: None)
     d = novus_hooks.dir_global()
     for h in ("post-merge", "post-rewrite"):
-        assert "git config --get novus-rag.postmerge" in _leer(os.path.join(d, h))
-    assert "novus-rag.postmerge" not in _leer(os.path.join(d, "pre-commit"))
+        assert "git config --get novus-rag.postmerge" in _read_text_file(os.path.join(d, h))
+    assert "novus-rag.postmerge" not in _read_text_file(os.path.join(d, "pre-commit"))
 
 
 def test_repo_hooks_work_without_global_and_respect_foreign_hooks(git_aislado):
@@ -125,12 +125,12 @@ def test_repo_hooks_work_without_global_and_respect_foreign_hooks(git_aislado):
 def test_commit_msg_hook_runs_the_message_review(tmp_path, monkeypatch):
     import novus_hooks as nh
     assert "commit-msg" in nh.HOOKS
-    assert 'review-msg "$1"' in nh._bloque("commit-msg")
+    assert 'review-msg "$1"' in nh._block("commit-msg")
 
 
 def test_merge_hooks_refresh_graph_only_through_update():
     for hook in ("post-merge", "post-rewrite"):
-        body = novus_hooks._bloque(hook)
+        body = novus_hooks._block(hook)
         assert " update;" in body
         assert " graph;" not in body
 

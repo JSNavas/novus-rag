@@ -83,7 +83,7 @@ def _base_state():
 def test_status_shows_level_per_pillar(capsys, monkeypatch):
     write_index_state("p", "b", phase="background",
                       pillars=_base_state()["pillars"], pid=999999)
-    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "b")
+    monkeypatch.setattr(novus_cli, "_require_branch", lambda: "b")
     monkeypatch.setattr(novus_cli, "_continuation_viva", lambda p, r: False)
     rc = novus_cli.cmd_status(type("A", (), {"proyecto": "p"}))
     output = capsys.readouterr().out
@@ -97,8 +97,8 @@ def test_status_shows_level_per_pillar(capsys, monkeypatch):
 
 def test_status_without_state_does_not_blow_up(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "main")
-    rc = novus_cli.cmd_status(type("A", (), {"proyecto": "sin-estado"}))
+    monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
+    rc = novus_cli.cmd_status(type("A", (), {"proyecto": "sin-state"}))
     output = capsys.readouterr().out
     assert rc == 0
     assert "No progressive sync state" in output
@@ -114,9 +114,9 @@ def isolated_sync(monkeypatch, tmp_path):
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: None)
     monkeypatch.setattr(novus_cli.pack, "empaquetar",
                         lambda _d: calls["pack"].append(_d) or 0)
-    monkeypatch.setattr(novus_cli, "_exigir_rama", lambda: "main")
+    monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
-    monkeypatch.setattr(novus_cli, "_limpiar_hashes",
+    monkeypatch.setattr(novus_cli, "_clear_hashes",
                         lambda p, r: calls.__setitem__("clean", calls["clean"] + 1))
     monkeypatch.setattr(novus_cli, "_indexer",
                         lambda *args: calls["indexer"].append(list(args)) or 0)

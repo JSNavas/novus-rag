@@ -46,7 +46,7 @@ def test_url_base_in_a_constant_and_generics():
 
 
 def test_chained_bases_and_host():
-    b = ip._bases_url_del_fichero(
+    b = ip._file_url_bases(
         "const API_URL = `${envs.baseUrlApiFlow}/customer/api`;\n"
         "const url = `${API_URL}/info/${id}`;\n"
         "const X = `${BASE_URL}/v1/a`;\nconst Y = `${foo}/no`;")

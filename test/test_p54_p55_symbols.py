@@ -1,7 +1,7 @@
 """P54/P55 — real symbols only, and a literal body from the answer's symbols.
 
 P54: `_feature_caller_symbols` used to take prose words (`filtro`, `cliente`,
-`estado`, `notas`) as edit-point symbols because they came backticked in the
+`state`, `notas`) as edit-point symbols because they came backticked in the
 answer or inside a drafted declaration, and the feature ended with callers for
 a word that exists in no index. Only code-shaped identifiers (CamelCase,
 snake_case with 2+ parts, dotted `Class.method`) or names the answer's
@@ -28,8 +28,8 @@ import novus_mcp as M
 
 def test_spanish_prose_words_are_never_caller_symbols():
     symbols = M._feature_caller_symbols(
-        "filtro por estado en clientes",
-        ("El `filtro` por `cliente` y `estado` mira las `notas`.",))
+        "filtro por state en clientes",
+        ("El `filtro` por `cliente` y `state` mira las `notas`.",))
 
     assert symbols == []
 
@@ -120,9 +120,9 @@ def test_feature_in_spanish_lists_no_prose_caller(monkeypatch):
         return {}
 
     _install(monkeypatch,
-             "El `filtro` por `estado` usa `cliente` y `notas`.", _rescue)
+             "El `filtro` por `state` usa `cliente` y `notas`.", _rescue)
 
-    out = asyncio.run(M.analyze_feature("filtro por estado en clientes"))
+    out = asyncio.run(M.analyze_feature("filtro por state en clientes"))
 
     assert "sin símbolos de edición en esta feature" in out
     assert "para `filtro`" not in out

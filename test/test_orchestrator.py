@@ -55,7 +55,7 @@ def test_role_from_the_text_and_explicit():
 
 def test_executor_never_gets_the_rules_to_launch_agents(monkeypatch):
     import novus_config as cfg
-    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {})          # no mode set: the chain decides
+    monkeypatch.setattr(cfg, "load_state", lambda *a, **k: {})          # no mode set: the chain decides
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
     executor_policy = orchestrator.politica("executor", "ticket P4-C")
     assert "P4-C" in executor_policy and "register_plan" not in executor_policy and (
@@ -77,18 +77,18 @@ def test_the_user_asks_for_a_plan_in_plain_words():
 def test_solo_mode_by_config_or_by_request(monkeypatch):
     import novus_config as cfg
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
-    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "solo"}})
+    monkeypatch.setattr(cfg, "load_state", lambda *a, **k: {"executors": {"mode": "solo"}})
     solo = orchestrator.politica("planner", "crea un plan")
     assert ("aislado" not in solo and "isolated" not in solo) and "register_plan" in solo and "update_subtask" in solo
     # the request wins over the configuration, both ways
     assert ("aislado" in (x := orchestrator.politica("planner", "crea un plan con subagentes")) or "isolated" in x)
-    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    monkeypatch.setattr(cfg, "load_state", lambda *a, **k: {"executors": {"mode": "multi"}})
     assert "isolated" not in (x := orchestrator.politica("planner", "crea un plan sin subagentes")) and "aislado" not in x
 
 
 def test_no_chain_and_no_mode_means_solo(monkeypatch):
     import novus_config as cfg
-    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {})
+    monkeypatch.setattr(cfg, "load_state", lambda *a, **k: {})
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 0, "primary": [], "fallback": []})
     assert orchestrator.modo("crea un plan") == ("solo", "config")
 
@@ -99,10 +99,10 @@ def test_plan_tickets_states_and_summary(engram):
         {"title": "Endpoint de actividad", "files": ["src/activity.routes.ts"], "depends_on": ["P1-A"]},
         {"title": "Exportar a PDF", "files": ["src/pdf.ts"]}])
     assert r["plan"] == "P1" and [t["ticket"] for t in r["tickets"]] == ["P1-A", "P1-B", "P1-C"]
-    orchestrator.actualizar("notas", "P1-A", status="in_progress", thread="t3://a", model="opencode-go/beam-free")
-    orchestrator.actualizar("notas", "P1-A", status="done", commit="abc123")
-    orchestrator.actualizar("notas", "P1-C", status="blocked")
-    out = orchestrator.estado_plan("notas", "P1")
+    orchestrator.update_index("notas", "P1-A", status="in_progress", thread="t3://a", model="opencode-go/beam-free")
+    orchestrator.update_index("notas", "P1-A", status="done", commit="abc123")
+    orchestrator.update_index("notas", "P1-C", status="blocked")
+    out = orchestrator.plan_state("notas", "P1")
     assert "1 de 3 subtareas hechas" in out or "1 of 3" in out
     assert "opencode-go/beam-free" in out and "abc123" in out and "t3://a" in out
     assert "P1-B: Endpoint de actividad" in out and "🧱" in out
@@ -127,7 +127,7 @@ def test_plan_remaps_depends_on_to_its_own_tickets(engram):
     assert "P1-A" in r["tickets"][1]["brief"] and "P10-A" not in r["tickets"][1]["brief"]
     assert "P1-B" in r["tickets"][2]["brief"]
     # the memory records the same remapped dependency
-    e = orchestrator._entrada("remap", "P1-B")
+    e = orchestrator._input("remap", "P1-B")
     assert "P1-A" in (e.get("why") or "") and "P10-A" not in (e.get("why") or "")
     # an explicit id the planner hands over is also mapped
     r2 = orchestrator.register_plan("remap2", "Otra", "x", [
@@ -137,9 +137,9 @@ def test_plan_remaps_depends_on_to_its_own_tickets(engram):
 
 
 def test_review_attempts_limit_and_reset(engram):
-    assert [orchestrator.contar_intento("p:P1-A", True) for _ in range(3)] == [1, 2, 3]
-    assert orchestrator.contar_intento("p:P1-A", False) == 0
-    assert orchestrator.contar_intento("p:P1-A", True) == 1
+    assert [orchestrator.count_attempt("p:P1-A", True) for _ in range(3)] == [1, 2, 3]
+    assert orchestrator.count_attempt("p:P1-A", False) == 0
+    assert orchestrator.count_attempt("p:P1-A", True) == 1
 
 
 def test_brief_is_written_by_the_rag(engram, tmp_path, monkeypatch):
@@ -183,16 +183,16 @@ def test_commit_style_without_history_is_generic(tmp_path):
 def test_update_reads_fresh_and_done_needs_commit_or_reason(engram):
     orchestrator.register_plan("notas", "X", "x", [{"title": "Uno", "workdir": "/tmp/wt-uno"},
                                                 {"title": "Dos"}])
-    orchestrator.actualizar("notas", "P1-A", status="in_progress", thread="t3:a", model="m/x")
+    orchestrator.update_index("notas", "P1-A", status="in_progress", thread="t3:a", model="m/x")
     # another process wrote it: a stale cache must not drop the planner's thread and model
     memory._CACHE["notas"] = (9e18, [dict(e, thread="", model="") for e in memory.leer("notas")])
-    orchestrator.actualizar("notas", "P1-A", status="done", commit="abc")
-    e = orchestrator._entrada("notas", "P1-A")
+    orchestrator.update_index("notas", "P1-A", status="done", commit="abc")
+    e = orchestrator._input("notas", "P1-A")
     assert (e["thread"], e["model"], e["commit"], e["workdir"]) == ("t3:a", "m/x", "abc", "/tmp/wt-uno")
     with pytest.raises(ValueError):
-        orchestrator.actualizar("notas", "P1-B", status="done")
-    orchestrator.actualizar("notas", "P1-B", status="done", reason="ya existía")
-    assert "— (ya existía)" in orchestrator.estado_plan("notas", "P1")
+        orchestrator.update_index("notas", "P1-B", status="done")
+    orchestrator.update_index("notas", "P1-B", status="done", reason="ya existía")
+    assert "— (ya existía)" in orchestrator.plan_state("notas", "P1")
 
 
 def test_brief_asks_for_absolute_paths(engram):
@@ -212,9 +212,9 @@ def test_generic_ui_words_reach_the_code_names():
 def test_the_plan_closes_when_its_last_subtask_does(engram):
     orchestrator.register_plan("notas", "Dos cosas", "x", [{"title": "Una"}, {"title": "Otra"}])
     header = lambda: next(e for e in memory.leer("notas") if e["title"].startswith("P1:"))
-    orchestrator.actualizar("notas", "P1-A", status="done", commit="a1")
+    orchestrator.update_index("notas", "P1-A", status="done", commit="a1")
     assert header().get("status") != "done"
-    orchestrator.actualizar("notas", "P1-B", status="cancelled")
+    orchestrator.update_index("notas", "P1-B", status="cancelled")
     assert header().get("status") == "done"
 
 
@@ -232,7 +232,7 @@ def test_the_playbook_says_nothing_is_written_before_approval():
 
 def test_the_mode_is_not_asked(monkeypatch):
     import novus_config as cfg
-    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    monkeypatch.setattr(cfg, "load_state", lambda *a, **k: {"executors": {"mode": "multi"}})
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": []})
     txt = orchestrator.politica("planner", "Usa el RAG para crear un plan para X")
     assert "no lo preguntes" in txt or "do not ask" in txt
@@ -267,7 +267,7 @@ def test_brief_has_no_model_step_when_there_is_no_chain(engram, monkeypatch):
 
 def test_the_launch_step_sets_the_first_model(monkeypatch):
     import novus_config as cfg
-    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    monkeypatch.setattr(cfg, "load_state", lambda *a, **k: {"executors": {"mode": "multi"}})
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": ["b/y"]})
     txt = orchestrator.politica("planner", "Usa el RAG para crear un plan para X")
     assert "hereda tu modelo" in txt or "inherits your model" in txt
@@ -275,7 +275,7 @@ def test_the_launch_step_sets_the_first_model(monkeypatch):
 
 def test_planner_policy_warns_about_model_chain(monkeypatch):
     import novus_config as cfg
-    monkeypatch.setattr(cfg, "cargar", lambda *a, **k: {"executors": {"mode": "multi"}})
+    monkeypatch.setattr(cfg, "load_state", lambda *a, **k: {"executors": {"mode": "multi"}})
     monkeypatch.setattr(orchestrator, "ejecutores", lambda: {"max_parallel": 3, "primary": ["a/x"], "fallback": ["b/y"]})
     txt = orchestrator.politica("planner", "Usa el RAG para crear un plan para X")
     # the formatted text has `**primer**` / `**first**` around the adjective

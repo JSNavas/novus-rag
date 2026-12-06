@@ -1,8 +1,8 @@
 # 🧠 NOVUS RAG
 
-**Give your coding agent a map of your codebase before it changes anything.**
+**See what a coding change can affect — routes, callers, tables and rules — before your agent edits.**
 
-NOVUS RAG is an MCP server that analyses your repositories and gives Codex, Claude Code, OpenCode,
+NOVUS RAG is an MCP server that analyses your repositories and gives OpenCode, Codex, Claude Code,
 Antigravity and other agents a structural map of the code: real dependencies, routes, tables, documented business
 rules and the project's own conventions. Source references use `path:line` so you can check
 the evidence; a reference can identify an enclosing block rather than an exact statement.
@@ -14,12 +14,26 @@ pending tasks from earlier sessions. Spanish README: [README.es.md](https://gith
 
 ![NOVUS RAG: install and check impact on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
 
-The recording installs the CLI, then uses a prebuilt, isolated index of the generated
-`bench-api` and `bench-web` projects. It replays a
-[real impact answer](https://github.com/JSNavas/novus-rag/blob/main/docs/examples/demo-impact-answer.md) and checks a cited source location.
-One citation identifies a template block rather than the exact statement; that limit is shown,
-not hidden. The [public evaluator](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md) measures file coverage and source anchors
-without requiring our private benchmark.
+The recording installs the CLI, checks the environment, configures OpenCode, syncs the sample
+gateway and lists the three sample projects (`bench-web`, `bench-gateway`, `bench-api`), then runs a
+real task through the gateway. The sample index is prebuilt so the recording stays fast; `sync` is
+the same command and reports it in sync, and the initial indexing cost is measured separately. The
+task answer is a consolidated guide with the relevant context available — not a guarantee that one
+file contains everything; it lists what it found, what is missing and the query to get the rest. The
+guide is replayed from cache for the same task and index (0 LLM calls). The recording uses
+`language=es`; the same flow works in English. The [public evaluator](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md)
+measures file coverage and source anchors without requiring our private benchmark.
+
+## What NOVUS is best at
+
+- **Cross-repository impact:** a change that starts in a Vue screen, crosses the gateway and lands in an API method, its table and its rule.
+- **The route chain:** frontend call → public gateway route → backend route → handler, with `path:line` evidence.
+- **Database and rules:** which tables the change reads or writes, the entity/schema and the documented business rules that constrain it.
+- **Project conventions:** the naming, layering, logging and DTO patterns measured from the project's own code.
+- **Memory:** decisions and postponed tasks recovered across sessions with Engram.
+- **A smaller model with better context:** a cheap model can plan with the map instead of paying to rediscover it with grep and file reads.
+
+It is not a generic code search engine, and it is not runtime tracing: the map is static and depends on a fresh index. For a tiny, uniform repository a direct read may be enough. The value grows with multiple repositories, routes, tables and conventions.
 
 ## Illustrative example
 
@@ -57,28 +71,37 @@ additional?"*. The agent asks you before writing anything.
 
 ## Quickstart
 
-**PyPI, no clone — run only your client's line:**
+**What you need:** `uv` (it installs the CLI), `git`, and an MCP client. **OpenCode is the recommended client**; Claude Code, Codex, Cursor, Cline, Antigravity and Pi work too. You also need a model provider: **OpenCode is the default and recommended** because one account covers the LLM and the Gemini embeddings. `novus-rag init` asks for the key.
+
+**If you don't know which option to choose in `init`:** choose **1) OpenCode** and **1) OpenCode Gemini 3072d** embeddings. That is the measured default. If you don't have an OpenCode key, choose the local profile (`nomic-local` + Ollama) when the wizard offers embeddings.
+
+**PyPI, no clone — OpenCode first:**
 
 ```bash
 uv tool install novus-rag
 novus-rag init
+novus-rag doctor
+novus-rag mcp-config opencode     # recommended
 novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
-novus-rag mcp-config opencode     # OpenCode
 novus-rag mcp-config antigravity  # Antigravity
 novus-rag mcp-config pi           # Pi (pi.dev)
 # other clients: cursor, cline, gemini, claude-desktop
 cd /path/to/your-project && novus-rag sync
+novus-rag list
+novus-rag ask "what does changing the orders endpoint affect?"
 ```
+
+**At the end you should see:** `doctor` with every check ✅; `list` showing your project and its branch; and `ask`/`task` returning an answer with `path:line` references. If `doctor` reports a ❌, it prints the exact command to fix it.
 
 **From the repo (development):**
 
 ```bash
 git clone https://github.com/JSNavas/novus-rag.git
 cd novus-rag && ./install.sh
+novus-rag mcp-config opencode     # recommended
 novus-rag mcp-config codex        # Codex
 novus-rag mcp-config claude       # Claude Code
-novus-rag mcp-config opencode     # OpenCode
 novus-rag mcp-config antigravity  # Antigravity
 novus-rag mcp-config pi           # Pi (pi.dev)
 cd /path/to/your-project && novus-rag sync

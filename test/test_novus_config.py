@@ -13,7 +13,7 @@ def _cfg(monkeypatch, tmp_path, user_toml="", project_toml=None):
         monkeypatch.delenv(v, raising=False)
     import novus_config
     c = importlib.reload(novus_config)
-    c.cargar.cache_clear()
+    c.load_state.cache_clear()
     proj = None
     if project_toml is not None:
         proj = tmp_path / "proj"; proj.mkdir(exist_ok=True)
@@ -33,7 +33,7 @@ def test_env_over_user_over_defaults_precedence(monkeypatch, tmp_path):
     c, proj = _cfg(monkeypatch, tmp_path, '[workspace]\nname = "acme"\n[output]\nlanguage = "en"\n',
                    project_toml='[output]\nlanguage = "es"\n')
     assert c.workspace() == "acme"
-    assert c.valor("output", "language", proyecto_dir=proj) == "es"   # the project overrides the user
+    assert c.field_value("output", "language", proyecto_dir=proj) == "es"   # the project overrides the user
     monkeypatch.setenv("NOVUS_WORKSPACE", "env-gana")
     assert c.workspace() == "env-gana"
 
@@ -55,7 +55,7 @@ def test_llm_and_embeddings_from_the_file_without_overriding_the_environment(mon
     for v in ("NOVUS_LLM_PROVIDER", "NOVUS_LLM_FALLBACK_MODELS"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setenv("NOVUS_EMBED_MODEL", "desde-env")
-    c.cargar.cache_clear()
+    c.load_state.cache_clear()
     c.apply_environment()
     assert os.environ["NOVUS_LLM_PROVIDER"] == "opencode"
     assert os.environ["NOVUS_LLM_FALLBACK_MODELS"] == "a,b"
@@ -83,7 +83,7 @@ def test_private_client_home_does_not_fork_storage_or_memory(monkeypatch, tmp_pa
                  "ENGRAM_DATA_DIR", "NOVUS_EMBED_PROVIDER", "NOVUS_EMBED_BASE_URL",
                  "NOVUS_EMBED_MODEL", "NOVUS_EMBED_DIM", "NOVUS_EMBED_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(cfg, "valor", lambda section, key, *_: cfg.DEFAULTS[section].get(key))
+    monkeypatch.setattr(cfg, "field_value", lambda section, key, *_: cfg.DEFAULTS[section].get(key))
     monkeypatch.setattr(cfg, "secrets", dict)   # no real .env keys in this test
     assert cfg._user_dir() == str(shared / ".novus-rag")
     assert cfg.db_path() == str(shared / ".novus_rag_db_nomic-embed-text")

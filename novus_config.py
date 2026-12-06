@@ -105,7 +105,7 @@ DEFAULTS = {
 }
 
 
-def _leer_toml(path: str) -> dict:
+def _load_toml(path: str) -> dict:
     """Read a TOML file ({} when it is missing or unreadable).
 
     NOTE: the name is kept in Spanish because test/test_novus_setup.py calls it.
@@ -136,18 +136,18 @@ def layers(project_dir: str | None = None) -> list[tuple[str, dict]]:
     """The configuration layers in order from weakest to strongest:
     user (~/.novus-rag/config.toml) < workspace/company (~/.novus-rag/workspaces/<name>.toml)
     < project (.novus.toml)."""
-    user = _leer_toml(USER_CONFIG)
+    user = _load_toml(USER_CONFIG)
     name = os.environ.get("NOVUS_WORKSPACE") or (user.get("workspace") or {}).get("name") or "default"
     out = [("user", user),
-           ("workspace", _leer_toml(os.path.join(WORKSPACES_DIR, f"{name}.toml")))]
+           ("workspace", _load_toml(os.path.join(WORKSPACES_DIR, f"{name}.toml")))]
     if project_dir:
         _pc = PROJECT_CONFIG_NAME if os.path.isfile(os.path.join(project_dir, PROJECT_CONFIG_NAME)) else PROJECT_CONFIG_LEGACY
-        out.append(("project", _leer_toml(os.path.join(project_dir, _pc))))
+        out.append(("project", _load_toml(os.path.join(project_dir, _pc))))
     return out
 
 
 @lru_cache(maxsize=8)
-def cargar(project_dir: str | None = None) -> dict:
+def load_state(project_dir: str | None = None) -> dict:
     """Effective configuration: defaults < user < workspace < project (env, in each getter).
 
     NOTE: the name is kept in Spanish because many modules and the tests call it.
@@ -158,7 +158,7 @@ def cargar(project_dir: str | None = None) -> dict:
     return cfg
 
 
-def valor(section: str, key: str, env: str | None = None, proyecto_dir: str | None = None):
+def field_value(section: str, key: str, env: str | None = None, proyecto_dir: str | None = None):
     """One configuration value, with the environment winning when present.
 
     NOTE: the name and the `proyecto_dir` argument are kept in Spanish because novus_cli.py and
@@ -166,16 +166,16 @@ def valor(section: str, key: str, env: str | None = None, proyecto_dir: str | No
     """
     if env and os.environ.get(env):
         return os.environ[env]
-    return cargar(proyecto_dir).get(section, {}).get(key)
+    return load_state(proyecto_dir).get(section, {}).get(key)
 
 
 # ── Embeddings and storage ───────────────────────────────────────────────────
 def embed_model() -> str:
     """Effective embedding model: explicit config/env, or the provider preset."""
-    explicit = valor("embeddings", "model", "NOVUS_EMBED_MODEL")
+    explicit = field_value("embeddings", "model", "NOVUS_EMBED_MODEL")
     if explicit:
         return str(explicit)
-    provider = str(valor("embeddings", "provider", "NOVUS_EMBED_PROVIDER") or "")
+    provider = str(field_value("embeddings", "provider", "NOVUS_EMBED_PROVIDER") or "")
     try:
         import novus_embeddings
         return novus_embeddings.resolve(provider or None).model
@@ -199,7 +199,7 @@ def storage_uri() -> str:
     """URI of the vector base. `file://...` by default."""
     if os.environ.get("NOVUS_RAG_DB"):
         return "file://" + expand_data_path(os.environ["NOVUS_RAG_DB"])
-    uri = str(valor("storage", "uri") or DEFAULTS["storage"]["uri"])
+    uri = str(field_value("storage", "uri") or DEFAULTS["storage"]["uri"])
     if uri.startswith("file://"):
         return "file://" + expand_data_path(_by_embed(uri[len("file://"):]))
     return uri
@@ -283,7 +283,7 @@ def apply_environment() -> None:
         # order); they are not copied into the process environment.
         if v and not k.startswith("OPENCODE_API_KEY") and not os.environ.get(k):
             os.environ[k] = v
-    cfg = cargar(os.getcwd())
+    cfg = load_state(os.getcwd())
     for (sec, key), var in _ENV_MAP.items():
         if os.environ.get(var):
             continue
@@ -297,12 +297,12 @@ def apply_environment() -> None:
 
 # ── Transport, workspace and language ────────────────────────────────────────
 def mcp_transport() -> str:
-    return str(valor("mcp", "transport", "NOVUS_MCP_TRANSPORT") or "stdio")
+    return str(field_value("mcp", "transport", "NOVUS_MCP_TRANSPORT") or "stdio")
 
 
 def query_timeout() -> int:
     """Search timeout in seconds: config/env override wins, 300s by default."""
-    raw = valor("mcp", "query_timeout", "NOVUS_RAG_QUERY_TIMEOUT")
+    raw = field_value("mcp", "query_timeout", "NOVUS_RAG_QUERY_TIMEOUT")
     try:
         return int(raw) if raw is not None and str(raw).strip() else 300
     except (TypeError, ValueError):
@@ -310,11 +310,11 @@ def query_timeout() -> int:
 
 
 def workspace() -> str:
-    return str(valor("workspace", "name", "NOVUS_WORKSPACE") or "default")
+    return str(field_value("workspace", "name", "NOVUS_WORKSPACE") or "default")
 
 
 def output_language() -> str:
-    lang = str(valor("output", "language", "NOVUS_OUTPUT_LANGUAGE") or "en").lower()
+    lang = str(field_value("output", "language", "NOVUS_OUTPUT_LANGUAGE") or "en").lower()
     return lang if lang in ("es", "en") else "en"
 
 

@@ -47,7 +47,7 @@ def _load_helpers(stack_prompt: str):
     fn = next(n for n in ast.walk(tree)
               if isinstance(n, ast.AsyncFunctionDef)
               and n.name == "index_conventions")
-    wanted = {"_norm_campo", "_es_plantilla", "_campos_rellenos", "_campos",
+    wanted = {"_normalize_field", "_es_plantilla", "_campos_rellenos", "_campos",
               "_marcar_sin_rellenar"}
     pieces, assignments = [], []
     for node in fn.body:
@@ -55,12 +55,12 @@ def _load_helpers(stack_prompt: str):
             pieces.append(ast.get_source_segment(
                 open(_SOURCE, encoding="utf-8").read(), node))
         if isinstance(node, ast.Assign) and any(
-                getattr(t, "id", "") == "_PLANTILLA" for t in node.targets):
+                getattr(t, "id", "") == "_TEMPLATE" for t in node.targets):
             assignments.append(ast.get_source_segment(
                 open(_SOURCE, encoding="utf-8").read(), node))
     assert pieces, "the helpers were not found in index_conventions"
     ns = {"re": re, "print": print, "_plantilla": stack_prompt}
-    # _PLANTILLA depends on _norm_campo, so it goes in between.
+    # _TEMPLATE depends on _normalize_field, so it goes in between.
     exec(textwrap.dedent(pieces[0]), ns)
     for a in assignments:
         exec(textwrap.dedent(a), ns)
@@ -70,7 +70,7 @@ def _load_helpers(stack_prompt: str):
 
 
 GENERIC = (
-    "Analiza estos archivos y extrae SOLO los patrones observados. "
+    "Analiza estos archivos y extrae SOLO los patterns observados. "
     "Responde en este formato exacto:\n"
     "IDIOMA_VARIABLES: [inglés/español/mixto — con ejemplo]\n"
     "IDIOMA_FUNCIONES: [inglés/español/mixto — con ejemplo]\n"
@@ -160,7 +160,7 @@ def main():
     # in its 60-word business vocabulary. The corrector that exists so a field
     # does not contradict its examples signed one that contradicts them.
     esc = _load_language()
-    must_be_es = ["_huella_build", "resellar_rama", "purgar_proyecto",
+    must_be_es = ["_huella_build", "reseat_branch", "purgar_proyecto",
                   "firmas", "diferencias", "reindexar", "empezar_corrida",
                   "_campos_rellenos", "cantidadVisible", "montoTotal"]
     failing = [i for i in must_be_es if not esc(i)]

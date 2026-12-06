@@ -7,7 +7,7 @@ import sys
 
 import novus_config
 from _version import NOVUS_RAG_VERSION
-from novus_banner import imprimir
+from novus_banner import display
 
 # (command, description es, description en) per section. Single source: if a subcommand is added to
 # the CLI, it is added here and shows up in both languages.
@@ -79,7 +79,7 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1:] not in (["--help"], ["-h"]):
         print(t["usage"], file=sys.stderr)
         return 2
-    imprimir()
+    display()
     print(f"  {t['tagline']}   {NOVUS_RAG_VERSION}\n")
     width = max(len(c) for _s, cmds in SECCIONES for c, _es, _en in cmds) + 2
     for (title_es, title_en), cmds in SECCIONES:

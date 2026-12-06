@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [11.9.230] — 2026-12-06
+
+- Quickstart states what you need, the recommended OpenCode option, and the result to expect;
+  OpenCode is listed first across the docs while every other MCP client keeps working.
+- `doctor` does not print the account home path when `NOVUS_HOME` isolates a demo.
+- Three-project demo (Vue frontend -> KrakenD gateway -> NestJS API): the guide shows the
+  cross-project route chain, and `fetchJson` calls are indexed like `apiFetcher`.
+- Read/display tasks prefer `GET`/`LIST` methods over event/write handlers; Spanish commerce
+  terms (`envío`, `pedido`, `detalle`, `seguimiento`) reach the English routes.
+- Internal function and test names, comments and docstrings are in English; localized strings,
+  `docs-es/`, i18n, glossary and bilingual test data stay in Spanish.
+- New demo GIF with install, doctor, OpenCode setup, sync, list and a real three-project guide;
+  the prebuilt sample index and consolidated-answer limit are stated in the README.
+
 ## [11.9.229] — 2026-12-05
 
 - Public test fixtures and comments no longer contain real project identifiers, routes,

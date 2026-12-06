@@ -7,7 +7,7 @@ An expectation is met if `fichero` appears among the first 12 candidates of its 
 or in the guide (propagation map, where each concept lives…). Without the file, nothing runs.
 
 Usage:  .venv/bin/python test/eval_local_cases.py [grupo|id ...]
-Rule: no resolver change is accepted if even one of these cases goes down.
+Rule: no resolve_symbol change is accepted if even one of these cases goes down.
 """
 import json
 import os
@@ -29,7 +29,7 @@ def main(filtros: list[str]) -> int:
     for c in casos:
         if filtros and not any(f in (c["id"], c.get("grupo")) for f in filtros):
             continue
-        r = tr.resolver(t, c["projects"], c["task"])
+        r = tr.resolve_symbol(t, c["projects"], c["task"])
         guia = None
         res = []
         for e in c["esperados"]:
@@ -38,15 +38,15 @@ def main(filtros: list[str]) -> int:
             if not hit and e["project"] in r["por_proyecto"]:
                 if guia is None:
                     prim = r["orden"][0] if r["orden"] else e["project"]
-                    guia = tr.secciones(t, r, prim, c["projects"], c["task"]).lower()
+                    guia = tr.sections(t, r, prim, c["projects"], c["task"]).lower()
                 hit = e["fichero"].lower() in guia
             res.append(hit)
-        estado = "✅" if all(res) else ("⚠️" if any(res) else "❌")
+        state = "✅" if all(res) else ("⚠️" if any(res) else "❌")
         if all(res):
             ok_total += 1
         else:
             fallos.append(c["id"])
-        print(f"{estado} [{c.get('grupo', '-')}] {c['id']}: "
+        print(f"{state} [{c.get('grupo', '-')}] {c['id']}: "
               + ", ".join(f"{e['fichero']}={'ok' if h else 'NO'}" for e, h in zip(c["esperados"], res)))
     total = ok_total + len(fallos)
     print(f"\n{ok_total}/{total} casos completos" + (f" — fallan: {', '.join(fallos)}" if fallos else ""))

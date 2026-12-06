@@ -211,4 +211,4 @@ def test_the_injection_recognises_every_language_declaration():
 def test_the_fix_goes_to_the_subject_of_the_line():
     _present = {"token_for": {"path": "p.py", "line": 1}}
     _l = "- `_keychain_get` — CUERPO NO DISPONIBLE — solo aparece como referencia en `token_for`."
-    assert m._limpiar_no_recuperado(_l, _present) == _l
+    assert m._remove_unrecovered(_l, _present) == _l

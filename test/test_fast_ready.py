@@ -435,7 +435,7 @@ def test_finished_core_reports_deferred_files_without_repeating_summaries(
     monkeypatch.setattr(index_project, "semantic_pillar", lambda *a: {"status": "done", "pct": 100})
     monkeypatch.setattr(index_project, "record_phase_pillar", lambda *a, **kw: {
         "status": "done" if conventions_done else "failed", "chunks": int(conventions_done)})
-    for name in ("save_hashes", "_refresh_fts_index", "resellar_rama", "_print_perf"):
+    for name in ("save_hashes", "_refresh_fts_index", "reseat_branch", "_print_perf"):
         monkeypatch.setattr(index_project, name, lambda *a: None)
 
     async def drain():

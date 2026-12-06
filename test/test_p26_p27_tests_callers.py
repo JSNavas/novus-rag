@@ -121,7 +121,7 @@ _ROWS = [
 
 
 def _deps(monkeypatch, query):
-    monkeypatch.setattr(M, "_rama_se_movio", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_branch_moved", lambda *a, **k: None)
     return asyncio.run(M._exact_symbol_answer(
         query, "deps", _Table(_ROWS), "probe", "main"))
 

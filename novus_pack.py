@@ -488,7 +488,7 @@ REPOMIX_DEFAULT_IGNORE = [
 
 
 def _is_binary_file(path: str) -> bool:
-    """Replica isbinaryfile (repomix) con MAX_BYTES=512."""
+    """Replicates isbinaryfile (repomix) with MAX_BYTES=512."""
     try:
         with open(path, "rb") as f:
             buf = f.read(512 + 3)

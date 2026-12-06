@@ -58,13 +58,13 @@ class _FakeTable:
 
 
 def _proofs_for(rows, **kwargs):
-    """Run _probar_en_indice against synthetic rows instead of LanceDB."""
+    """Run _probe_index against synthetic rows instead of LanceDB."""
     original = M._get_table
     fake = _FakeTable(rows)
     M._get_table = lambda: fake
     try:
         proofs = asyncio.run(
-            M._probar_en_indice("demo", "main", ["propagarNuevasEnCuenta"],
+            M._probe_index("demo", "main", ["propagarNuevasEnCuenta"],
                                 **kwargs)
         )
     finally:

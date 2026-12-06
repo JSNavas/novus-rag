@@ -3,11 +3,11 @@
 import asyncio
 import sys
 
-from novus_banner import imprimir
+from novus_banner import display
 
 
 def main() -> int:
-    imprimir()
+    display()
     try:
         from novus_mcp import list_indexed_projects
 

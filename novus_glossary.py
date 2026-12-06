@@ -102,7 +102,7 @@ GLOSSARY = {
     "póliza": "policy", "poliza": "policy", "cobertura": "coverage",
     "copago": "copay", "deducible": "deductible", "reclamo": "claim",
     "existencias": "stock", "almacén": "warehouse", "almacen": "warehouse",
-    "pedido": "order", "envío": "shipment", "envio": "shipment",
+    "pedido": "order", "envío": "shipment", "envio": "shipment", "detalle": "detail", "seguimiento": "tracking",
     "cliente": "customer client", "cuenta": "account",
     "contraseña": "password", "contrasena": "password",
     "sesión": "session", "sesion": "session",

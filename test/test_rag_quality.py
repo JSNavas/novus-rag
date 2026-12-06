@@ -84,9 +84,9 @@ def test_exact_body_warning_removed_but_modified_body_stays_marked():
     import novus_mcp as m
     literal = 'async run(\n id: string,\n) {\n return id;\n}'
     warning = '⚠️ **[CÓDIGO DEL MODELO — `run`]**\n```ts\n' + literal + '\n```'
-    assert 'CÓDIGO DEL MODELO' not in m._quitar_avisos_respaldados(warning, {'run': {'text': literal, 'path':'s.ts', 'line':1}})
+    assert 'CÓDIGO DEL MODELO' not in m._remove_backed_notices(warning, {'run': {'text': literal, 'path':'s.ts', 'line':1}})
     changed = warning.replace('return id;', 'return "inventado";')
-    assert 'CÓDIGO DEL MODELO' in m._quitar_avisos_respaldados(changed, {'run': {'text': literal, 'path':'s.ts', 'line':1}})
+    assert 'CÓDIGO DEL MODELO' in m._remove_backed_notices(changed, {'run': {'text': literal, 'path':'s.ts', 'line':1}})
 
 
 def test_module_constant_is_indexed_with_source_line_without_local_variables():

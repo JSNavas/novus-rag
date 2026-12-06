@@ -21,6 +21,8 @@ y verificación posterior con los problemas más comunes.
   PATH global.
 - Sin Docker, sin Postgres, sin Redis: todo lo demás corre embebido.
 
+**Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Cline, Antigravity y Pi también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks ✅, `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
+
 ## Instalación
 
 **El camino limpio (PyPI, sin tocar el shell rc):**
@@ -62,7 +64,7 @@ Después:
 
 ```bash
 novus-rag status                     # configuración efectiva
-novus-rag mcp-config claude          # registro del MCP (o codex / opencode)
+novus-rag mcp-config opencode        # registro del MCP (recomendado; o codex / claude)
 cd ~/mi-proyecto && novus-rag sync   # indexar
 novus-rag eval                       # tests + evaluaciones (sin regresiones)
 ```

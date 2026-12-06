@@ -22,7 +22,7 @@ T = {
     "es": {
         "hola": ("🧠 NOVUS RAG — configuración inicial (Enter = valor entre corchetes).\n"
                  "NOVUS RAG usa su propio LLM (summarizer) y embeddings; el cliente MCP "
-                 "(Claude, Cursor, Antigravity…) solo lo llama. OpenCode es la opción "
+                 "(OpenCode, Claude, Cursor, Antigravity…) solo lo llama. OpenCode es la opción "
                  "recomendada porque cubre los dos con una cuenta."),
         "existe": "Ya existe {f}. ¿Reconfigurar? Se guarda una copia .bak (s/N)",
         "llm": "¿Qué usas para los modelos?\n  1) OpenCode (gratis primero)\n  2) OpenRouter (clave API)\n  3) Claude (suscripción vía Clauxy/FCC, o clave API)\n  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)\n  5) Otro endpoint (URL)\nElige",
@@ -48,7 +48,7 @@ T = {
         "workspace": "Nombre del workspace (empresa o grupo de proyectos)",
         "ok": "✅ Configuración guardada en {c}",
         "ok_env": "🔐 Claves guardadas en {e} (permisos 600)",
-        "next": "Siguiente: `novus-rag mcp-config claude` (o codex / opencode) y `novus-rag sync` en un proyecto.",
+        "next": "Siguiente: `novus-rag mcp-config opencode` (o codex / claude) y `novus-rag sync` en un proyecto.",
         "nothing": "Sin cambios.",
         "no_tty": "Sin terminal interactiva: se escriben los valores por defecto en {c}.",
         "keep": "Se parte de tu configuración actual: Enter conserva cada valor y lo que no se pregunta no se toca.",
@@ -62,7 +62,7 @@ T = {
     "en": {
         "hola": ("🧠 NOVUS RAG — initial setup (Enter = value in brackets).\n"
                  "NOVUS RAG uses its own LLM (summarizer) and embeddings; the MCP client "
-                 "(Claude, Cursor, Antigravity…) only calls it. OpenCode is the "
+                 "(OpenCode, Claude, Cursor, Antigravity…) only calls it. OpenCode is the "
                  "recommended option because it covers both with one account."),
         "existe": "{f} already exists. Reconfigure? A .bak copy is kept (y/N)",
         "llm": "What do you use for models?\n  1) OpenCode (free first)\n  2) OpenRouter (API key)\n  3) Claude (subscription via Clauxy/FCC, or API key)\n  4) OpenAI / Codex (subscription via Clauxy/FCC, or API key)\n  5) Another endpoint (URL)\nChoose",
@@ -87,7 +87,7 @@ T = {
         "workspace": "Workspace name (company or group of projects)",
         "ok": "✅ Configuration saved to {c}",
         "ok_env": "🔐 Keys saved to {e} (mode 600)",
-        "next": "Next: `novus-rag mcp-config claude` (or codex / opencode) and `novus-rag sync` in a project.",
+        "next": "Next: `novus-rag mcp-config opencode` (or codex / claude) and `novus-rag sync` in a project.",
         "nothing": "No changes.",
         "no_tty": "No interactive terminal: writing defaults to {c}.",
         "keep": "Starting from your current configuration: Enter keeps each value and anything not asked is left untouched.",
@@ -101,7 +101,7 @@ T = {
 }
 
 
-def _preguntar(prompt: str, defecto: str = "") -> str:
+def _ask_question(prompt: str, defecto: str = "") -> str:
     """Ask one question with an optional default.
 
     NOTE: the name and its arguments are kept because they are injectable from novus_cli.py/tests.
@@ -193,7 +193,7 @@ def _current_profile(p_llm: dict) -> str:
     return "5"
 
 
-def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:
+def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:
     """Returns the chosen configuration and writes it. Without interaction: default values.
 
     NOTE: the name and its `preguntar`/`secreto`/`interactivo` arguments are kept because
@@ -215,7 +215,7 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
         salida(T["en"]["no_tty"].format(c=cfg.USER_CONFIG))
         return data
 
-    previous = cfg._leer_toml(cfg.USER_CONFIG)
+    previous = cfg._load_toml(cfg.USER_CONFIG)
     p_llm, p_emb = previous.get("llm") or {}, previous.get("embeddings") or {}
     lang = preguntar("Language / Idioma (en/es)", (previous.get("output") or {}).get("language", "en")).lower()
     lang = lang if lang in ("es", "en") else "en"
@@ -372,7 +372,7 @@ def assistant(preguntar=_preguntar, secreto=_secreto, salida=print, interactivo:
         data.setdefault("mcp", {}).setdefault("transport", "stdio")
     write_toml(cfg.USER_CONFIG, data)
     save_secrets(secrets_to_save)
-    cfg.cargar.cache_clear()
+    cfg.load_state.cache_clear()
     salida(t["ok"].format(c=cfg.USER_CONFIG))
     if secrets_to_save:
         salida(t["ok_env"].format(e=cfg.ENV_FILE))
@@ -437,13 +437,13 @@ def config_set(key: str, value: str) -> None:
     if "." not in key:
         raise ValueError("use section.key, e.g. output.language")
     section, k = key.split(".", 1)
-    data = cfg._leer_toml(cfg.USER_CONFIG)
+    data = cfg._load_toml(cfg.USER_CONFIG)
     data.setdefault(section, {})[k] = _parse_value(value)
     write_toml(cfg.USER_CONFIG, data)
-    cfg.cargar.cache_clear()
+    cfg.load_state.cache_clear()
 
 
 def config_get(key: str):
     """Reads one `section.key` value (NOTE: Spanish name kept: novus_cli.py and tests)."""
     section, _, k = key.partition(".")
-    return cfg.cargar(os.getcwd()).get(section, {}).get(k)
+    return cfg.load_state(os.getcwd()).get(section, {}).get(k)

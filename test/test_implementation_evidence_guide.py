@@ -1,6 +1,6 @@
 """Regressions for indexed operation and expiry evidence."""
 import novus_mcp as mcp
-import task_resolver as resolver
+import task_resolver as resolve_symbol
 
 
 def test_operation_evidence_uses_the_implementing_project_and_indexed_expiry():
@@ -28,7 +28,7 @@ def test_operation_evidence_uses_the_implementing_project_and_indexed_expiry():
                     "path": path, "ops": "INSERT", "tables": ["memberships"]}],
         },
     }
-    entries, ttl = resolver._operation_evidence(result, data, "Set a membership TTL")
+    entries, ttl = resolve_symbol._operation_evidence(result, data, "Set a membership TTL")
     assert "`backend` · `Membership.createMembership`" in entries
     assert "INSERT → memberships" in entries
     assert "`schema`" not in entries
@@ -46,13 +46,13 @@ def test_convention_follow_up_and_read_before_edit():
 
 
 def test_cache_named_http_setting_is_attributed_to_http(monkeypatch):
-    monkeypatch.setattr(resolver, "cargar", lambda table, project: {"codigo": [
+    monkeypatch.setattr(resolve_symbol, "load_state", lambda table, project: {"codigo": [
         {"path": "src/redis.ts", "line": 1,
          "body": "const redis = new Redis(process.env.REDIS_URL);"},
         {"path": "src/catalog.ts", "line": 8,
          "body": "constructor(http: HttpService) {\nconst raw = process.env.CACHE_API_URI;"},
     ]})
-    rows = resolver.tecnica(None, ["backend"], "ajustar redis")
+    rows = resolve_symbol.tecnica(None, ["backend"], "ajustar redis")
     http_row = next(row for row in rows if "CACHE_API_URI" in row)
     assert "cliente HTTP" in http_row and "src/catalog.ts:9" in http_row
     redis_row = next(row for row in rows if "REDIS_URL" in row)

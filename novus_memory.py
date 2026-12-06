@@ -350,7 +350,7 @@ def relations(project: str) -> list[dict]:
     return [e for e in read(project) if e["kind"] == "relation"]
 
 
-def estado(project: str, text: str | None = None) -> str:
+def state(project: str, text: str | None = None) -> str:
     """Where we left it: the live state first, then tasks by status, decisions, conventions and
     relations. The done history is capped: the agent of a new session needs the present, not the
     archive (the full history stays in Engram and any query matching it brings it back)."""

@@ -57,7 +57,7 @@ def banner() -> str:
     return "\n".join([""] + rows + [f"  {'─' * (width - 4)}", ""])
 
 
-def imprimir() -> None:
+def display() -> None:
     """Prints the banner. An encoding failure must not break an index run."""
     if os.environ.get("NOVUS_NO_BANNER") == "1":
         return
@@ -68,4 +68,4 @@ def imprimir() -> None:
 
 
 if __name__ == "__main__":
-    imprimir()
+    display()

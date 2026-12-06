@@ -2,18 +2,18 @@ import os as _os
 import sys as _sys
 
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo raiz: los tests viven en test/
-"""El presupuesto de las respuestas sintetizadas (D2 y D3).
+    _os.path.abspath(__file__))))  # repository root: tests live in test/
+"""The budget of synthesized responses (D2 and D3).
 
-D2: con 2.289 chunks y el índice fresco, `search_novus_knowledge` devolvía
-`NO_DATA` porque el summarizer gastó sus tokens en thinking (finish=length,
-max_tokens=12000) y la sección quedaba vacía. Había chunks: el fallback es un
-resumen extractivo determinista, no una disculpa.
+D2: with 2,289 chunks and a fresh index, `search_novus_knowledge` returned
+`NO_DATA` because the summarizer spent its tokens on thinking (finish=length,
+max_tokens=12000) and the section was left empty. There were chunks: the
+fallback is a deterministic extractive summary, not an apology.
 
-D3: `analyze_feature` devolvía 49 KB sobre un tope de 40 KB porque el aviso se
-añadía DESPUÉS de serializar; el cliente truncaba `### 📎 CUERPOS LITERALES`
-a mitad. El presupuesto se aplica antes y los cuerpos literales entran o se
-omiten ENTEROS.
+D3: `analyze_feature` returned 49 KB against a 40 KB cap because the notice was
+added AFTER serialization; the client truncated `### 📎 CUERPOS LITERALES` in
+the middle. The budget is applied beforehand and literal bodies are included
+or omitted WHOLE.
 """
 import asyncio
 
@@ -51,7 +51,7 @@ def _vacia(_prompt, **_kw):
 
 # --------------------------------------------------------------------- D2
 
-def test_vacio_dos_veces_cae_en_resumen_extractivo(monkeypatch):
+def test_empty_twice_falls_back_to_extractive_summary(monkeypatch):
     llamadas = []
 
     async def fake_complete(prompt, **_kw):
@@ -66,7 +66,7 @@ def test_vacio_dos_veces_cae_en_resumen_extractivo(monkeypatch):
     assert "NO_DATA" not in out
     assert "src/a.ts:10" in out
     assert "setReminder" in out
-    # Tres llamadas: original, más presupuesto y contexto reducido.
+    # Three calls: original, larger budget and reduced context.
     assert len(llamadas) == 3
     assert "Contexto reducido a los primeros 3 chunks" in llamadas[-1]
 
@@ -119,7 +119,7 @@ def test_large_empty_context_retries_with_reduced_context(monkeypatch):
     assert "ok" in out
 
 
-def test_sin_chunks_si_es_no_data(monkeypatch):
+def test_no_chunks_returns_no_data(monkeypatch):
     async def fake_complete(prompt, **_kw):
         return _llm.Completion("", "length", 12000)
 
@@ -161,7 +161,7 @@ def _instalar_mocks(monkeypatch):
     monkeypatch.setattr(M, "_latest_branch", lambda *a, **k: _as_awaitable(None))
     monkeypatch.setattr(M, "_has_conventions", lambda *a, **k: _as_awaitable(False))
     monkeypatch.setattr(M, "_rescue_bodies", lambda *a, **k: _as_awaitable(_fake_rescate(*a, **k)))
-    monkeypatch.setattr(M, "_probar_en_indice", lambda *a, **k: _as_awaitable({}))
+    monkeypatch.setattr(M, "_probe_index", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_duenos_de", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_firmas_reales", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_cuerpos_de_llamadas", lambda *a, **k: _as_awaitable({}))
@@ -169,7 +169,7 @@ def _instalar_mocks(monkeypatch):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
-    monkeypatch.setattr(M, "_memoria_de_tarea", lambda *a, **k: _as_awaitable(""))
+    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _as_awaitable(([], [])))
 
 
@@ -180,13 +180,13 @@ def _as_awaitable(value):
 
 
 def _bloques_de_cuerpos(texto: str) -> list[str]:
-    """Unidades `` `sym` @ `path:line` `` con su fence, ya serializadas."""
+    """Units `` `sym` @ `path:line` `` with their fence, already serialized."""
     if _CAB_CUERPOS not in texto:
         return []
     _sec = texto.split(_CAB_CUERPOS, 1)[1]
     import re
-    # Recortar el manifiesto de omitidos y el directivo de la tool: no son
-    # cuerpos y no deben entrar en la comprobación de cierre del fence.
+    # Trim the omitted-items manifest and the tool directive: they are not
+    # bodies and must not take part in the fence-closing check.
     _fin_sec = len(_sec)
     for _pat in (r"(?m)^_\*\*\d+ cuerpos omitidos", r"\n---\n⛔ NOVUS"):
         _m = re.search(_pat, _sec)
@@ -202,9 +202,9 @@ def _bloques_de_cuerpos(texto: str) -> list[str]:
     return _out
 
 
-def test_analyze_feature_respeta_el_tope_y_no_parte_cuerpos(monkeypatch):
-    # La salida se traduce según la config: en CI el default es inglés y los
-    # encabezados que comprueba el test son los del índice (español).
+def test_analyze_feature_respects_the_cap_and_does_not_split_bodies(monkeypatch):
+    # Output is translated per config: in CI the default is English, while the
+    # headers this test checks are the index ones (Spanish).
     monkeypatch.setattr(novus_config, "output_language", lambda: "es")
     _instalar_mocks(monkeypatch)
     out = asyncio.run(M.analyze_feature("propagación de pistas nuevas"))
@@ -215,14 +215,14 @@ def test_analyze_feature_respeta_el_tope_y_no_parte_cuerpos(monkeypatch):
     for _b in _bloques:
         _cuerpo = _b.split("\n", 1)[1]
         assert _cuerpo.lstrip().startswith("```"), _b[:120]
-        # Ningún bloque puede quedar abierto: empieza y termina en su marca.
+        # No block may be left open: it starts and ends with its marker.
         assert "```" in _cuerpo.rstrip().rsplit("\n", 1)[-1], _b[-120:]
-    # Lo omitido se declara con su path:line y su query.
+    # Omissions are declared with their path:line and query.
     if "cuerpos omitidos" in out:
         assert "body of" in out
 
 
-def test_ajuste_puro_omite_cuerpos_enteros():
+def test_pure_cap_adjustment_omits_whole_bodies():
     tick = "`"
     _unidades = "\n\n".join(
         f"{tick}sym{i}{tick} @ {tick}a/b{i}.ts:{i}{tick}\n```\n"

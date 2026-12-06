@@ -79,7 +79,9 @@ def cmd_clean(_a=None) -> int:
             subprocess.call(["rm", "-rf", item])
             print(f"  🗑️  Eliminado: {item}")
             n += 1
-    print("✨ Nada que limpiar. El entorno ya estaba impecable." if n == 0 else f"✅ Purga completada. {n} artefactos eliminados.")
+    plural = "s" if n != 1 else ""
+    print("✨ Nada que limpiar. El entorno ya estaba impecable." if n == 0
+          else f"✅ Purga completada. {n} artefacto{plural} eliminado{plural}.")
     return 0
 
 

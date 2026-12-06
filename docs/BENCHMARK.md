@@ -236,6 +236,26 @@ account's bucket is exhausted.
 estimates from the recorded tokens; the OpenCode usage page is the final source. On a harder task
 the spread can change (Result 4 already shows `deepseek` paid winning the hard task).
 
+## Result 8: the README shipment task, with and without RAG (2026-12-06)
+
+Same model (`opencode-go/deepseek-v4.1-flash`), the same three clean clones (`bench-web`,
+`bench-gateway`, `bench-api`), plan-only, one run per side. With RAG: one MCP
+`analyze_implementation_task` call with a warm guide and a prebuilt index. Without RAG: the
+MCP disabled, `read`/`grep`/`shell` only.
+
+| Metric | With RAG | Without RAG |
+|---|---:|---:|
+| Wall clock | 16 s | 32 s |
+| Input / output tokens | 18,391 / 398 | 15,262 / 1,601 |
+| Tool calls / files read | 1 / 0 | 23 / 18 |
+| Quality checks | 3/5 | 5/5 |
+
+RAG cut wall time and output tokens and made no file reads, but the without-RAG answer produced
+the more precise edit list: it found the missing controller endpoint and the exact Vue file. The
+16 s excludes the first index build and uses a warm guide; a cold guide on the same task took 28 s.
+MCP responses are capped (38 KB in that run). Prompts, commits and the full caveat list:
+[COMPARATIVE.md](COMPARATIVE.md).
+
 ## What the benchmark fixed in the RAG
 
 Running real agents found real bugs. All are fixed and covered by tests:

@@ -5297,7 +5297,7 @@ class _Progress:
     @classmethod
     def start(cls, total: int):
         cls.total, cls.facts, cls.started_at = total, 0, time.time()
-        cls.current = "preparando…"
+        cls.current = "preparing…"
         cls._render()
 
     @classmethod
@@ -5317,7 +5317,7 @@ class _Progress:
         if cls.facts >= cls.total:
             if getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
                 print(file=_PROGRESS_STREAM, flush=True)
-            print(f"  ✅ 100% — {cls.total}/{cls.total} archivos", file=_PROGRESS_STREAM,
+            print(f"  ✅ 100% — {cls.total}/{cls.total} files", file=_PROGRESS_STREAM,
                   flush=True)
             cls.total = 0
 

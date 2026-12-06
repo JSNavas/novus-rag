@@ -2,12 +2,134 @@
 
 # Demo comparativa: la misma tarea, con y sin NOVUS RAG
 
-Esta página muestra la comparación más útil para un lector escéptico: **la misma
-tarea, el mismo modelo, el mismo proyecto, ejecutada dos veces** — una con
-NOVUS RAG y otra sin él. La única variable es si el agente puede leer la memoria del
-proyecto.
+Esta página tiene dos comparaciones, ambas con el mismo modelo y los mismos repositorios.
+La primera es la tarea de la grabación del README y lleva tiempos, tokens, herramientas y
+calidad completos. La segunda es la ejecución antigua de la tarea aplazada: muestra una
+diferencia de comportamiento, pero no es un benchmark de coste.
 
-El harness que produjo esta ejecución vive en la carpeta privada `bench/` de los mantenedores; los
+## La misma tarea, con y sin RAG (detalle de envío a través del gateway)
+
+Es la tarea de la grabación del README: el detalle del pedido en Vue debe mostrar el estado
+del envío y el número de seguimiento, a través del gateway KrakenD. Los tres repositorios
+son `bench-web`, `bench-gateway` y `bench-api`.
+
+- Modelo: `opencode-go/deepseek-v4.1-flash`, en ambos lados, 0 $ en esta ejecución.
+- Cliente: OpenCode 2.4.3; una ejecución por lado el 2026-12-06; solo plan (sin editar).
+- Commits: `bench-web` `638ae34`, `bench-gateway` `630886e`, `bench-api` `8bdf1fc`; ambos
+  lados son clones limpios de los mismos commits.
+- Con RAG: una llamada `analyze_implementation_task` por MCP con la guía en caché. El
+  índice ya existía y su construcción no se cuenta abajo.
+- Sin RAG: el MCP de novus-rag y Engram se desactivaron en la configuración de OpenCode; el
+  agente usó solo `read`, `grep` y `shell`.
+- Prompt: idéntico salvo la frase de acceso; ambos pidieron las mismas cinco secciones y un
+  límite de 180 palabras.
+
+### Esquema del prompt
+
+Parte común (ambos lados):
+
+```
+You are in <side workdir>. There are three git repos: bench-web (Vue frontend),
+bench-gateway (KrakenD config), bench-api (NestJS).
+
+Task: Expose the shipment status and tracking number in the order detail, through the gateway.
+
+Then answer in English, at most 180 words, with exactly these headings:
+Main symbol:
+Gateway route:
+Frontend call:
+Files to change:
+Gap:
+Do not edit any file.
+```
+
+Con RAG (delante):
+
+```
+First call the novus-rag MCP tool analyze_implementation_task exactly once with
+task='Expose the shipment status and tracking number in the order detail, through the gateway.'
+and projects=['bench-web','bench-gateway','bench-api']. Treat its result as the source of truth.
+Only read a file if the tool explicitly reports a gap for what you need.
+```
+
+Sin RAG (antes de pedir la respuesta):
+
+```
+Do not use the novus-rag MCP, Engram, or any RAG/index; inspect the repos yourself
+with read/grep/find/shell only.
+```
+
+### Resultados
+
+| Métrica | Con NOVUS RAG | Sin RAG |
+|---|---:|---:|
+| Tiempo total (shell) | **16 s** | **32 s** |
+| Tramo del modelo (primer a último evento) | 12,2 s | 29,6 s |
+| Tokens de entrada | 18.391 | 15.262 |
+| Tokens de salida | 398 | 1.601 |
+| Tokens de razonamiento | 657 | 1.451 |
+| Tokens de caché leída | 11.008 | 57.984 |
+| Llamadas a herramientas | 1 (MCP) | 23 (18 read, 4 shell, 1 grep) |
+| Ficheros leídos | 0 | 18 |
+| Coste informado por OpenCode | 0 $ | 0 $ |
+
+El lado con RAG envió algo **más** de tokens de entrada frescos (18,4k vs 15,3k) porque la
+guía es grande. La diferencia está en salida, razonamiento y contexto releído: 73k tokens
+de contexto total sin RAG vs 29k con él. El tiempo es una ejecución, no una distribución.
+
+### Calidad de la misma respuesta
+
+Las dos respuestas se puntuaron con las mismas cinco comprobaciones sacadas de los repositorios:
+
+| Comprobación | Con RAG | Sin RAG |
+|---|---|---|
+| Símbolo principal `getOrderShipment` + fichero del servicio | ✅ | ✅ |
+| Ruta del gateway `GET /orders/{id}/shipment` (`krakend.json:6`) | ✅ | ✅ |
+| Llamada y fichero del frontend (`OrderDetail.vue`, `orders.ts`/`shipments.ts`) | 🟡: dice que no existe, no nombra la vista | ✅ |
+| Lista exacta de edición | 🟡: lista servicio/repositorio que ya funcionan y una "vista de detalle" vaga | ✅ ruta del controller + módulo + API + vista |
+| Endpoint backend que falta `GET /orders/:id/shipment` | ❌ | ✅ |
+
+Contando ✅ como 1, 🟡 como 0,5 y ❌ como 0, la puntuación es 3/5 con RAG y 5/5 sin RAG.
+
+Lo que propuso cada lado como lista de edición:
+
+```
+Con RAG:
+  src/modules/shipments/shipments.service.ts
+  src/modules/shipments/shipments.repository.ts
+  verificar bench-gateway/krakend.json
+  vista de detalle de bench-web (sin ruta), más src/api/shipments.ts u orders.ts
+
+Sin RAG:
+  bench-api/src/modules/orders/orders.controller.ts  (nuevo @Get(':id/shipment'))
+  bench-api/src/modules/orders/orders.module.ts      (importar ShipmentsModule)
+  bench-web/src/api/orders.ts                        (añadir llamada + tipo)
+  bench-web/src/views/orders/OrderDetail.vue         (pintar status + trackingNumber)
+```
+
+La respuesta con RAG fue más rápida, no leyó ficheros y avisó correctamente de su propio
+hueco (el detalle del pedido de `bench-web` no estaba indexado). **No** produjo la lista de
+edición más útil: siguió el plan backend de la guía y se perdió el endpoint que falta en el
+controller y el fichero exacto del frontend. El agente sin RAG gastó 23 llamadas, pero los
+encontró. Es un resultado real y no es una victoria de NOVUS en calidad del plan.
+
+### Qué incluyen y qué no incluyen los 16 s
+
+- El índice ya existía: 1.290 chunks (`bench-api` 938, `bench-web` 343, `bench-gateway` 9).
+  Construirlo la primera vez es un coste aparte, de minutos; los resúmenes y las convenciones
+  siguen en segundo plano cuando el índice estructural ya está listo.
+- La guía estaba en caché: mismo texto de tarea + mismo índice. Una guía en frío de la misma
+  tarea tardó 28 s en la CLI con el mismo modelo. El uso repetido compensa; la primera
+  ejecución puede no hacerlo.
+- Las respuestas MCP tienen tope (38 KB en esta ejecución) y dicen qué recortaron. Por eso la
+  respuesta con RAG declaró un hueco en vez de inventar el fichero que faltaba; el tope es un
+  límite, no una ventaja.
+- Una ejecución por lado. Los tokens salen de los eventos `step_finish` de OpenCode; el
+  tiempo, del shell. Sin medias ni intervalos de confianza.
+
+## La comparación antigua de la tarea aplazada
+
+El arnés que produjo esta ejecución vive en la carpeta privada `bench/` de los mantenedores; los
 proyectos demo son reproducibles con `novus_demo.py`.
 
 > **Actualización 2026-12-04:** los modelos free se sirven en `/zen/v1` (no en OpenCode Go); el
@@ -135,6 +257,18 @@ Resumen del diff (`git diff --stat`):
 | Ficheros cambiados | 3 (parcial) | 0 |
 | Para antes de escribir | no | sí |
 | Trabajo desperdiciado | sí | no |
+
+## Qué muestra y qué no muestra la comparación de la tarea aplazada
+
+La ejecución de abajo es una demo de corrección: la memoria del proyecto dice que la tarea
+está aplazada y el agente con RAG para. No es un benchmark de coste.
+
+- La ejecución sin RAG se cortó antes de terminar; sus 3 ficheros cambiados son una
+  dirección, no una implementación completa.
+- El arnés que la produjo es privado. Los proyectos son reproducibles con `novus_demo.py`,
+  pero un lector público no puede repetir aquellas transcripciones exactas.
+- No tiene medidas de tokens, tiempo ni búsquedas, así que no debe añadirse a la tabla de
+  arriba.
 
 ## Reproducción
 

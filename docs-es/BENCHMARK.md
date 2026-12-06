@@ -250,6 +250,26 @@ costes son estimaciones a partir de los tokens registrados; la página de usage 
 fuente final. En una tarea más dura el reparto puede cambiar (el Resultado 4 ya muestra a `deepseek`
 de pago ganando la tarea difícil).
 
+## Resultado 8: la tarea de envío del README, con y sin RAG (2026-12-06)
+
+Mismo modelo (`opencode-go/deepseek-v4.1-flash`), los mismos tres clones limpios (`bench-web`,
+`bench-gateway`, `bench-api`), solo plan, una ejecución por lado. Con RAG: una llamada MCP a
+`analyze_implementation_task` con la guía en caché y el índice preparado. Sin RAG: el MCP
+desactivado, solo `read`/`grep`/`shell`.
+
+| Métrica | Con RAG | Sin RAG |
+|---|---:|---:|
+| Tiempo total | 16 s | 32 s |
+| Tokens de entrada / salida | 18.391 / 398 | 15.262 / 1.601 |
+| Llamadas / ficheros leídos | 1 / 0 | 23 / 18 |
+| Comprobaciones de calidad | 3/5 | 5/5 |
+
+RAG recortó tiempo y tokens de salida e hizo cero lecturas, pero la respuesta sin RAG produjo la
+lista de edición más precisa: encontró el endpoint que falta en el controller y el fichero Vue
+exacto. Los 16 s no incluyen la primera indexación y usan una guía en caché; una guía en frío de la
+misma tarea tardó 28 s. Las respuestas MCP tienen tope (38 KB en esa ejecución). Prompts, commits y
+la lista completa de límites: [COMPARATIVE.md](COMPARATIVE.md).
+
 ## Lo que el benchmark corrigió en el RAG
 
 Ejecutar agentes reales destapó fallos reales. Todos están corregidos y cubiertos por tests:

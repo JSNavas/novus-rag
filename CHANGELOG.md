@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [11.9.231] — 2026-12-06
+
+- Demo and CLI messages are English end to end: `doctor`, `sync`, purge progress, Graphify
+  warnings and the bounded-answer notice now follow `output.language`, with singular/plural
+  fixed for the purge line.
+- New 60 s English demo: install, `doctor`, `mcp-config opencode`, the three indexed projects
+  and a real OpenCode run that calls `analyze_implementation_task` over the Novus MCP server.
+- README and `docs/COMPARATIVE.md` add the full same-task comparison for the shipment demo
+  (time, input/output/reasoning/cache tokens, tool calls, files read, quality checks), with
+  the prepared index, warm/cold guide cache, 38 KB response cap and the mixed quality result
+  stated explicitly. The older postponed-task run is labelled as a behaviour demo with a
+  private harness and a cut-short without-RAG run.
+- `docs-es/COMPARATIVE.md` and `README.es.md` carry the same comparison and transparency
+  section in Spanish.
+
 ## [11.9.230] — 2026-12-06
 
 - Quickstart states what you need, the recommended OpenCode option, and the result to expect;

@@ -12,16 +12,16 @@ agente qué debe modificar y qué puede romperse; con la memoria opcional de Eng
 decisiones y tareas pendientes de sesiones anteriores. README en inglés: [README.md](https://github.com/JSNavas/novus-rag/blob/main/README.md).
 Empieza por el [Inicio rápido](#inicio-rápido).
 
-![NOVUS RAG: instalación e impacto en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
+![NOVUS RAG: OpenCode llama al servidor MCP de Novus en la tienda de ejemplo](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
 
-La grabación instala la CLI, comprueba el entorno, configura OpenCode, sincroniza el gateway de
-ejemplo y lista los tres proyectos (`bench-web`, `bench-gateway`, `bench-api`); después ejecuta una
-tarea real a través del gateway. El índice del ejemplo está preparado para que la grabación sea
-rápida; `sync` es el mismo comando y lo informa, y el coste inicial de indexación se mide aparte. La
+La grabación instala la CLI, comprueba el entorno, configura OpenCode para el servidor MCP, lista
+los tres proyectos (`bench-web`, `bench-gateway`, `bench-api`) y ejecuta una tarea real: OpenCode
+llama a `analyze_implementation_task` y muestra la cadena entre proyectos. El índice del ejemplo está
+preparado para que la grabación sea rápida; el coste inicial de indexación se mide aparte. La
 respuesta es una guía consolidada con el contexto relevante disponible — no garantiza que un único
 fichero contenga todo; lista lo que encontró, lo que falta y la consulta para obtener el resto. La
-guía se reproduce desde caché para la misma tarea e índice (0 llamadas al LLM). La grabación usa
-`language=es`; el mismo flujo funciona en inglés. El [evaluador público](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md)
+guía se reproduce desde caché para la misma tarea e índice (0 llamadas al LLM). La grabación y los
+datos de ejemplo están en inglés. El [evaluador público](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md)
 mide cobertura de archivos y anclas de código sin depender de nuestro benchmark privado.
 
 ## En qué somos mejores
@@ -234,12 +234,33 @@ Son mediciones sobre las tareas demo del propio repositorio, no una promesa univ
 | Modelos que se detuvieron ante una tarea aplazada por la memoria (7 de 7) | 7 / 7 |
 | Feature de registro de actividad: 11 ficheros, compilada, revisada y fusionada, con un modelo pequeño | 0 $ en esa ejecución |
 | Modelos pequeños que alcanzaron la calidad de un modelo grande en las mismas tareas | los 7 |
+| Tarea de envío, solo plan: con vs sin RAG | 16 s / 398 tokens de salida vs 32 s / 1.601; calidad 3/5 vs 5/5 |
 
-Los modelos gratuitos de esas ejecuciones (`beam-free`, `hy4-flash-free`) los sirve OpenCode en su
+La última fila es un resultado real y mixto: RAG recortó tiempo y tokens de salida e hizo cero
+lecturas de ficheros, pero el agente sin RAG produjo la lista de edición más precisa. El índice
+estaba preparado y la guía en caché; una guía en frío de la misma tarea tardó 28 s. Prompts,
+commits y límites: [docs-es/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMPARATIVE.md).
+
+Las ejecuciones antiguas de esa tabla usaron modelos gratuitos (`beam-free`, `hy4-flash-free`) servidos por OpenCode en su
 ruta free (`/zen/v1`), no OpenCode Go; `beam-free` en concreto fue retirado (HTTP 410). El default es
 free primero: `hy4-flash-free` y después el de pago `hy4-flash`. La capa gratuita es un único cubo
 por máquina, así que la cadena lleva un solo modelo free; los embeddings locales siguen siendo
 gratis. Método y condiciones: [docs-es/BENCHMARK.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/BENCHMARK.md).
+
+### Límites y transparencia
+
+- El índice se prepara antes de la tarea. Los 16 s no incluyen la primera construcción, que cuesta
+  minutos; los resúmenes y las convenciones siguen en segundo plano cuando el índice estructural ya
+  está listo.
+- Las guías se cachean por texto de tarea e índice. En caliente es rápida; una guía en frío de la
+  misma tarea tardó 28 s. El uso repetido compensa; la primera ejecución puede no hacerlo.
+- Una respuesta MCP tiene tope (38 KB en esta comparación) y dice qué recortó. Una guía recortada
+  puede perder un fichero; el agente debe pedir el resto o declarar un hueco.
+- Algunas tareas normales no son más baratas en tokens. En esta ejecución RAG usó más tokens de
+  entrada frescos que sin RAG (18.391 vs 15.262) porque la guía es grande.
+- Una ejecución por lado, sin media. Los tokens salen de los eventos `step_finish` de OpenCode.
+- La comparación antigua de la tarea aplazada es una demo de comportamiento, no un benchmark de
+  coste: su ejecución sin RAG se cortó y el arnés es privado. No se usa para los números de arriba.
 
 ## Avanzado
 

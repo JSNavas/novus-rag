@@ -12,16 +12,16 @@ what to change and what can break; with the optional Engram memory it also recov
 pending tasks from earlier sessions. Spanish README: [README.es.md](https://github.com/JSNavas/novus-rag/blob/main/README.es.md). Start with the
 [Quickstart](#quickstart).
 
-![NOVUS RAG: install and check impact on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
+![NOVUS RAG: OpenCode calls the Novus MCP server on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo.gif)
 
-The recording installs the CLI, checks the environment, configures OpenCode, syncs the sample
-gateway and lists the three sample projects (`bench-web`, `bench-gateway`, `bench-api`), then runs a
-real task through the gateway. The sample index is prebuilt so the recording stays fast; `sync` is
-the same command and reports it in sync, and the initial indexing cost is measured separately. The
-task answer is a consolidated guide with the relevant context available — not a guarantee that one
-file contains everything; it lists what it found, what is missing and the query to get the rest. The
-guide is replayed from cache for the same task and index (0 LLM calls). The recording uses
-`language=es`; the same flow works in English. The [public evaluator](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md)
+The recording installs the CLI, checks the environment, configures OpenCode for the MCP server,
+lists the three sample projects (`bench-web`, `bench-gateway`, `bench-api`) and runs a real task:
+OpenCode calls `analyze_implementation_task` and shows the cross-project route. The sample index is
+prebuilt so the recording stays fast; the initial indexing cost is measured separately. The answer
+is a consolidated guide with the relevant context available — not a guarantee that one file contains
+everything; it lists what it found, what is missing and the query to get the rest. The guide is
+replayed from cache for the same task and index (0 LLM calls). The recording and the sample data are
+in English. The [public evaluator](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md)
 measures file coverage and source anchors without requiring our private benchmark.
 
 ## What NOVUS is best at
@@ -232,12 +232,33 @@ These are measurements on the repository's own demo tasks, not a universal claim
 | Models that stopped a task the memory had postponed (7 of 7) | 7 / 7 |
 | Activity-log feature: 11 files, compiled, reviewed, merged, by a small model | $0 in that run |
 | Small models reaching big-model quality on the same tasks | all 7 |
+| Shipment task, plan-only: with vs without RAG | 16 s / 398 output tokens vs 32 s / 1,601; quality 3/5 vs 5/5 |
 
-The free models used in those runs (`beam-free`, `hy4-flash-free`) are served by OpenCode on its
+The last row is a real, mixed result: RAG cut wall time and output tokens and made zero
+file reads, but the without-RAG agent produced the more precise edit list. The index was
+prebuilt and the guide was warm; a cold guide on the same task took 28 s. Prompts, commits
+and caveats: [docs/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMPARATIVE.md).
+
+The older runs in that table used free models (`beam-free`, `hy4-flash-free`) served by OpenCode on its
 free path (`/zen/v1`), not by OpenCode Go; `beam-free` itself was retired (HTTP 410). The default is
 free-first: `hy4-flash-free` and then the paid `hy4-flash`. The free tier is a single bucket per
 machine, so the chain carries one free model; local embeddings remain free. Method and conditions:
 [docs/BENCHMARK.md](https://github.com/JSNavas/novus-rag/blob/main/docs/BENCHMARK.md).
+
+### Limits and transparency
+
+- The index is prepared before a task. The 16 s above excludes the first build, which is a
+  minutes-scale cost; summaries and conventions continue in the background after the structural
+  index is ready.
+- Guides are cached by task text and index. Warm is fast; a cold guide on the same task took 28 s.
+  Repeated work benefits, the first run may not.
+- An MCP response is capped (38 KB in this comparison) and says what was cut. A capped guide can
+  miss a file; the agent must ask for the rest or declare a gap.
+- Some normal tasks are not cheaper in tokens. In this run RAG used more fresh input tokens than
+  no-RAG (18,391 vs 15,262) because the guide is large.
+- One run per side, no average. Token counts come from OpenCode `step_finish` events.
+- The older postponed-task comparison is a behaviour demo, not a cost benchmark: its without-RAG
+  run was cut short and the harness is private. It is not used for the numbers above.
 
 ## Advanced
 

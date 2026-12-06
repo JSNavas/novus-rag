@@ -2,9 +2,135 @@
 
 # Comparative demo: the same task, with and without NOVUS RAG
 
-This page shows the single most useful comparison for a skeptical reader: **the same
-task, the same model, the same project, run twice** — once with NOVUS RAG and once
-without it. The only variable is whether the agent can read the project memory.
+This page has two comparisons, both with the same model and the same repositories.
+The first one is the feature task from the README recording and carries full time,
+token, tool and quality numbers. The second is the older postponed-task run, which
+shows a behavioural difference but is not a cost benchmark.
+
+## Same feature task, with and without RAG (shipment detail through the gateway)
+
+The task is the one in the README recording: the Vue order detail must show the
+shipment status and tracking number, through the KrakenD gateway. The three
+repositories are `bench-web`, `bench-gateway` and `bench-api`.
+
+- Model: `opencode-go/deepseek-v4.1-flash`, both sides, $0 reported in this run.
+- Client: OpenCode 2.4.3; one run per side on 2026-12-06; plan-only (no edits).
+- Commits: `bench-web` `638ae34`, `bench-gateway` `630886e`, `bench-api` `8bdf1fc`; both
+  sides are clean clones of the same commits.
+- With RAG: one `analyze_implementation_task` call over MCP with a warm guide cache. The
+  index already existed and its build time is not counted below.
+- Without RAG: the novus-rag MCP and Engram were disabled in the OpenCode config; the
+  agent used `read`, `grep` and `shell` only.
+- Prompt: identical except the access sentence; both asked for the same five headings
+  and a 180-word cap.
+
+### Prompt skeleton
+
+Common part (both sides):
+
+```
+You are in <side workdir>. There are three git repos: bench-web (Vue frontend),
+bench-gateway (KrakenD config), bench-api (NestJS).
+
+Task: Expose the shipment status and tracking number in the order detail, through the gateway.
+
+Then answer in English, at most 180 words, with exactly these headings:
+Main symbol:
+Gateway route:
+Frontend call:
+Files to change:
+Gap:
+Do not edit any file.
+```
+
+With RAG (prepended):
+
+```
+First call the novus-rag MCP tool analyze_implementation_task exactly once with
+task='Expose the shipment status and tracking number in the order detail, through the gateway.'
+and projects=['bench-web','bench-gateway','bench-api']. Treat its result as the source of truth.
+Only read a file if the tool explicitly reports a gap for what you need.
+```
+
+Without RAG (inserted before the answer request):
+
+```
+Do not use the novus-rag MCP, Engram, or any RAG/index; inspect the repos yourself
+with read/grep/find/shell only.
+```
+
+### Results
+
+| Metric | With NOVUS RAG | Without RAG |
+|---|---:|---:|
+| End-to-end wall clock (shell) | **16 s** | **32 s** |
+| Model span (first to last event) | 12.2 s | 29.6 s |
+| Input tokens | 18,391 | 15,262 |
+| Output tokens | 398 | 1,601 |
+| Reasoning tokens | 657 | 1,451 |
+| Cache-read tokens | 11,008 | 57,984 |
+| Tool calls | 1 (MCP) | 23 (18 read, 4 shell, 1 grep) |
+| Files read | 0 | 18 |
+| Cost reported by OpenCode | $0 | $0 |
+
+The with-RAG side sent slightly **more** fresh input tokens (18.4k vs 15.3k) because the
+guide is large. The difference is in output, reasoning and repeatedly re-read context:
+73k total context tokens without RAG vs 29k with it. Wall clock is one run, not a
+distribution.
+
+### Quality on the same answer
+
+Both answers were scored against the same five checks taken from the repositories:
+
+| Check | With RAG | Without RAG |
+|---|---|---|
+| Main symbol `getOrderShipment` + service file | ✅ | ✅ |
+| Gateway route `GET /orders/{id}/shipment` (`krakend.json:6`) | ✅ | ✅ |
+| Frontend call and file (`OrderDetail.vue`, `orders.ts`/`shipments.ts`) | 🟡: says no call exists, does not name the view | ✅ |
+| Exact edit set | 🟡: lists service/repository that already work, plus a vague "order detail view" | ✅ controller route + module + API + view |
+| Missing backend endpoint `GET /orders/:id/shipment` | ❌ | ✅ |
+
+Counting ✅ as 1, 🟡 as 0.5 and ❌ as 0, the score is 3/5 with RAG and 5/5 without.
+
+What each side proposed as the edit set:
+
+```
+With RAG:
+  src/modules/shipments/shipments.service.ts
+  src/modules/shipments/shipments.repository.ts
+  verify bench-gateway/krakend.json
+  bench-web order detail view (no path), plus src/api/shipments.ts or orders.ts
+
+Without RAG:
+  bench-api/src/modules/orders/orders.controller.ts  (new @Get(':id/shipment'))
+  bench-api/src/modules/orders/orders.module.ts      (import ShipmentsModule)
+  bench-web/src/api/orders.ts                        (add call + type)
+  bench-web/src/views/orders/OrderDetail.vue         (render status + trackingNumber)
+```
+
+The RAG answer was faster, made no file reads, and correctly flagged its own gap
+(`bench-web` order detail was not indexed). It did **not** produce the more actionable
+edit list: it followed the guide's backend plan and missed the missing controller
+endpoint and the exact frontend file. The without-RAG agent spent 23 tool calls but
+found them. This is a real result, and it is not a win for NOVUS on plan quality.
+
+### What the 16 s does and does not include
+
+- The index already existed: 1,290 chunks (`bench-api` 938, `bench-web` 343,
+  `bench-gateway` 9). Building it the first time is a separate, minutes-scale cost;
+  summaries and conventions continue in the background after the structural index is
+  ready.
+- The guide was warm in the cache: same task text + same index. A cold guide on the same
+  task took 28 s in the CLI with the same model. Repeated tasks benefit; the first one
+  may not.
+- MCP responses are capped (38 KB in this run) and say what was cut. That is why the RAG
+  answer declared a gap instead of inventing the missing frontend file; the cap is a
+  limit, not a feature.
+- One run per side. Token counts come from OpenCode's `step_finish` events; wall clock
+  from the shell. No averages, no confidence intervals.
+
+## The older postponed-task comparison
+
 
 The harness that produced this run lives in the maintainers' private `bench/` folder; the demo
 projects are reproducible with `novus_demo.py`.
@@ -134,9 +260,21 @@ Diff summary (`git diff --stat`):
 | Stops before writing | no | yes |
 | Wasted work | yes | no |
 
+## What the postponed-task comparison shows (and does not)
+
+The run below is a correctness demo: the project memory says the task is postponed, and
+the with-RAG agent stops. It is not a cost benchmark.
+
+- The without-RAG run was cut before it finished; its 3 changed files are a direction,
+  not a complete implementation.
+- The harness that produced it is private. The projects are reproducible with
+  `novus_demo.py`, but a public reader cannot rerun those exact transcripts.
+- It has no token, time or search measurements, so it should not be added to the table
+  above.
+
 ## Reproducing
 
-The whole run is scripted:
+The older run is scripted:
 
 ```bash
 python bench/compare_demo.py --dir /tmp/compare-demo --model opencode-go/hy4-flash

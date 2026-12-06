@@ -261,10 +261,11 @@ def test_diagnostics_identify_home_and_database(tmp_path, monkeypatch, capsys):
     database = tmp_path / "primary-index"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("NOVUS_RAG_DB", str(database))
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
     novus_cli._print_index_runtime()
     out = capsys.readouterr().out
-    assert f"HOME proceso  {home}" in out
-    assert f"DB efectiva   {database}" in out
+    assert f"process HOME  {home}" in out
+    assert f"effective DB   {database}" in out
     assert "config dir" in out and "pylance" in out and "lancedb" in out
 
 

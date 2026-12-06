@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
+from i18n import cli as _cli
 import novus_embeddings
 from provider_errors import failure_kind, retry_after_seconds
 
@@ -5297,7 +5298,7 @@ class _Progress:
     @classmethod
     def start(cls, total: int):
         cls.total, cls.facts, cls.started_at = total, 0, time.time()
-        cls.current = "preparing…"
+        cls.current = _cli("preparando…")
         cls._render()
 
     @classmethod
@@ -5317,7 +5318,7 @@ class _Progress:
         if cls.facts >= cls.total:
             if getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
                 print(file=_PROGRESS_STREAM, flush=True)
-            print(f"  ✅ 100% — {cls.total}/{cls.total} files", file=_PROGRESS_STREAM,
+            print(f"  ✅ 100% — {cls.total}/{cls.total} {_cli('archivos')}", file=_PROGRESS_STREAM,
                   flush=True)
             cls.total = 0
 

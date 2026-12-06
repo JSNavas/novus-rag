@@ -1,0 +1,9 @@
+Main symbol: `getOrderShipment` (`bench-api`, `src/modules/shipments/shipments.service.ts:43`), backed by `ShipmentsRepository.getByOrder` (`shipments.repository.ts:30`); the `Shipment` entity already has `status` and `trackingNumber`.
+
+Gateway route: `GET /orders/{id}/shipment` → `bench` (`bench-gateway`, `krakend.json:6`). It already exists, so no new route is needed.
+
+Frontend call: none. `bench-web` only indexes `getOrder`/`listOrders` (`src/api/orders.ts:12,16`) and `getShipment`/`listShipments` (`src/api/shipments.ts:12,16`); nothing calls the order-shipment endpoint.
+
+Files to change: `src/modules/shipments/shipments.service.ts` and `src/modules/shipments/shipments.repository.ts`; verify (do not edit) `bench-gateway/krakend.json`; `bench-web` order detail view, plus `src/api/shipments.ts` or `orders.ts`.
+
+Gap: The `bench-web` order detail view is not indexed, so its path is unknown; the RAG flags `bench-web` only as a weak relation ("verify"), and no tests exist for the touched files.

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [11.9.231] — 2026-12-06
+## [11.9.232] — 2026-12-06
 
 - Demo and CLI messages are English end to end: `doctor`, `sync`, purge progress, Graphify
   warnings and the bounded-answer notice now follow `output.language`, with singular/plural
@@ -16,6 +16,8 @@
   private harness and a cut-short without-RAG run.
 - `docs-es/COMPARATIVE.md` and `README.es.md` carry the same comparison and transparency
   section in Spanish.
+- The diagnostics test now pins the English labels explicitly (CI starts with no user
+  config, so its default is English); this was the only failure in the 11.9.231 run.
 
 ## [11.9.230] — 2026-12-06
 

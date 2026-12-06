@@ -126,6 +126,7 @@ encontró. Es un resultado real y no es una victoria de NOVUS en calidad del pla
   límite, no una ventaja.
 - Una ejecución por lado. Los tokens salen de los eventos `step_finish` de OpenCode; el
   tiempo, del shell. Sin medias ni intervalos de confianza.
+- Prompts, respuestas finales y el JSON de métricas: [docs/evidence/shipment-compare/](evidence/shipment-compare/).
 
 ## La comparación antigua de la tarea aplazada
 

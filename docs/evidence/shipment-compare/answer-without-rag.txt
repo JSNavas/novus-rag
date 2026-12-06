@@ -1,0 +1,17 @@
+Main symbol:
+`ShipmentsService.getOrderShipment(orderId)` (shipments.service.ts), backed by `ShipmentsRepository.getByOrder`. It already returns `status` and `trackingNumber`; `Order` (order.entity.ts) has no shipment columns.
+
+Gateway route:
+`GET /orders/{id}/shipment` → backend `/orders/{id}/shipment`, auth required, `orders:read` (krakend.json line 6). It already exists, so no gateway edit is needed.
+
+Frontend call:
+`OrderDetail.vue` should call `GET ${API_URL}/orders/${id}/shipment` (localhost:8080), e.g. a new `getOrderShipment(id)` in `src/api/orders.ts`, then render `shipment.status` and `shipment.trackingNumber`.
+
+Files to change:
+- `bench-api/src/modules/orders/orders.controller.ts` — add `@Get(':id/shipment')` delegating to `ShipmentsService`
+- `bench-api/src/modules/orders/orders.module.ts` — import `ShipmentsModule`
+- `bench-web/src/api/orders.ts` — add call and shipment type
+- `bench-web/src/views/orders/OrderDetail.vue` — display the fields
+
+Gap:
+The controller endpoint is missing, so the gateway route 404s. The frontend only calls `/orders/:id` and dumps a raw `<pre>`.

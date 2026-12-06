@@ -439,6 +439,7 @@ CLI_ES_EN = [
     ("Dimensión incompatible: índice", "Incompatible dimension: index"),
     ("Modelo del índice: hay registros heredados sin identificador de modelo.",
      "Index model: there are legacy records without a model identifier."),
+    ("preparando…", "preparing…"), ("archivos", "files"),
     ("Respuesta acotada", "Bounded response"), ("entregados de", "delivered of"),
     ("un resultado de tool no puede llevarla entera", "a tool result cannot carry the whole answer"),
     ("Lo que falta está en el índice, no en un fichero local: se pide con las consultas de abajo.",

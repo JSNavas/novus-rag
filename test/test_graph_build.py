@@ -54,6 +54,7 @@ def test_graphify_update_is_preferred_over_llm_extract(monkeypatch, tmp_path):
 
 def test_graphify_failure_is_not_reported_as_done(monkeypatch, tmp_path, capsys):
     _sin_target(monkeypatch, tmp_path)
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
     monkeypatch.delenv("GRAPHIFY_NO_SEMANTIC", raising=False)
     monkeypatch.setattr(novus_cli.subprocess, "run", run_fake(
         "Usage: graphify extract <path> [--no-semantic]"))
@@ -63,8 +64,8 @@ def test_graphify_failure_is_not_reported_as_done(monkeypatch, tmp_path, capsys)
 
     assert rc != 0
     salida = capsys.readouterr().out
-    assert "el grafo no se actualizó" in salida
-    assert "sin comunidades" in salida  # no hay graph.json previo
+    assert "the graph was not updated" in salida
+    assert "without communities" in salida  # no previous graph.json
 
 
 def test_no_ast_mode_available_does_not_call_the_llm_backend(monkeypatch, tmp_path):

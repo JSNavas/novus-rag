@@ -1,0 +1,13 @@
+You are in /tmp/novus-p7/no-rag. There are three git repos: bench-web (Vue frontend), bench-gateway (KrakenD config), bench-api (NestJS).
+
+Task: Expose the shipment status and tracking number in the order detail, through the gateway.
+
+Do not use the novus-rag MCP, Engram, or any RAG/index; inspect the repos yourself with read/grep/find/shell only.
+
+Then answer in English, at most 180 words, with exactly these headings:
+Main symbol:
+Gateway route:
+Frontend call:
+Files to change:
+Gap:
+Do not edit any file.

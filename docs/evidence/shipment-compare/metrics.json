@@ -1,0 +1,67 @@
+{
+  "task": "Expose the shipment status and tracking number in the order detail, through the gateway.",
+  "date": "2026-12-06",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "client": "OpenCode 2.4.3",
+  "repositories": {
+    "bench-web": "638ae34",
+    "bench-gateway": "630886e",
+    "bench-api": "8bdf1fc"
+  },
+  "mode": "plan-only; one run per side",
+  "with_rag": {
+    "wall_seconds": 16,
+    "model_span_ms": 12232,
+    "tokens": {
+      "input": 18391,
+      "output": 398,
+      "reasoning": 657,
+      "cache_read": 11008,
+      "cache_write": 0
+    },
+    "tool_calls": {
+      "analyze_implementation_task": 1
+    },
+    "files_read": 0,
+    "quality": {
+      "score": "3/5",
+      "main_symbol": true,
+      "gateway_route": true,
+      "frontend_file": "partial",
+      "exact_edit_set": "partial",
+      "missing_backend_endpoint": false
+    }
+  },
+  "without_rag": {
+    "wall_seconds": 32,
+    "model_span_ms": 29561,
+    "tokens": {
+      "input": 15262,
+      "output": 1601,
+      "reasoning": 1451,
+      "cache_read": 57984,
+      "cache_write": 0
+    },
+    "tool_calls": {
+      "read": 18,
+      "shell": 4,
+      "grep": 1
+    },
+    "files_read": 18,
+    "quality": {
+      "score": "5/5",
+      "main_symbol": true,
+      "gateway_route": true,
+      "frontend_file": true,
+      "exact_edit_set": true,
+      "missing_backend_endpoint": true
+    }
+  },
+  "index_chunks": {
+    "bench-api": 938,
+    "bench-web": 343,
+    "bench-gateway": 9
+  },
+  "guide_cache": "warm; a cold guide on the same task took 28 s",
+  "mcp_response_cap_kb": 38
+}

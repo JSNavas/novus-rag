@@ -128,6 +128,7 @@ found them. This is a real result, and it is not a win for NOVUS on plan quality
   limit, not a feature.
 - One run per side. Token counts come from OpenCode's `step_finish` events; wall clock
   from the shell. No averages, no confidence intervals.
+- Raw prompts, final answers and the metrics JSON: [docs/evidence/shipment-compare/](evidence/shipment-compare/).
 
 ## The older postponed-task comparison
 

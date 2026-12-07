@@ -10,14 +10,29 @@ ruta no puede silenciar el estado del cuerpo verdadero.
 Sin LLM, sin índice y sin escrituras: sólo funciones puras y el texto de la
 respuesta congelada en bench/reproductions/q1-2026-12-07.
 """
-import json
 import re
-from pathlib import Path
 
 import novus_mcp as M
 
-ROOT = Path(__file__).resolve().parents[1]
-FROZEN = ROOT / "bench/reproductions/q1-2026-12-07" / "source" / "snippets.json"
+# Public, self-contained excerpt of the frozen Q1-3 answer. The full capture
+# lives in the private bench/reproductions tree; the public suite must not
+# depend on it (the export excludes bench/).
+FROZEN_Q1_TEXT = """⚠️ `cmd_task` NO estaba en el contexto recuperado de esta query: se trajo del índice por nombre exacto.
+_cuerpo no incluido — pedir con search_novus_knowledge("body of cmd_task", type_filter="code")_
+
+_**1 cuerpos omitidos por presupuesto** (están indexados y su path:line es real — pedirlos con search_novus_knowledge("body of <símbolo>", type_filter="code"):_
+  `cmd_task` @ `novus_cli.py:956`
+
+### 📎 CUERPOS LITERALES (literal del índice)
+_Byte a byte como están en el fichero._
+
+`cmd_task` @ `novus_cli.py:956`
+```python
+def cmd_task(a) -> int:
+    return _print_markdown(salida)
+```
+      cmd_task(a) -> int
+"""
 
 INCLUIDOS = ("incluido", "recuperado por nombre exacto")
 
@@ -171,9 +186,7 @@ def test_single_query_pipeline_drops_omission_from_the_literal_map():
 # --------------------------------------------------------------------------- 6
 
 def test_frozen_q1_answer_has_one_state_for_cmd_task():
-    data = json.loads(FROZEN.read_text(encoding="utf-8"))
-    output = data["tool_record"]["output"]
-    text = output[0]["text"] if isinstance(output, list) else output["result"]
+    text = FROZEN_Q1_TEXT
 
     states = M._body_status_states(text)
 

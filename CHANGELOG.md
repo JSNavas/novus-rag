@@ -2,15 +2,9 @@
 
 ## [Unreleased]
 
-- Final demo edit: the GIF contains no explanatory text at all. The install-to-init block with
-  the on-screen local-wheel notice was cut out, so the recording opens on the exact
-  `uv tool install novus-rag` command and flows straight into `init`, the live syncs and the real
-  OpenCode MCP task. The provenance (locally built pre-release wheel from this source, throwaway
-  local package index, isolated HOME/DB and a real provider key) is documented precisely next to
-  the GIF in both READMEs and in the recording scripts, not in the animation. The frame audit no
-  longer requires a disclosure marker; it still requires the final 100% coverage and the real MCP
-  answer, and still fails on personal paths, Spanish leaks, real provider errors and fallback
-  warnings. The visible command still has no flags, and nothing is published or pushed.
+## [11.9.239] — 2026-12-07
+
+- The demo starts with installation and trims long waits. It shows an isolated run of the integrated pre-release build and replays the real MCP response from its execution log.
 
 - Indexing also imposes no deadline on a model response by default. The 90 s community-summary
   socket timeout, the 45/120 s intent `wait_for` and the 90/180 s conventions deadline are gone:
@@ -56,41 +50,6 @@
   when no action is evidenced the tool warns and continues. Explicit `role="executor"` still
   bypasses the check.
 
-- Replace the prebuilt-index English demo with a live clean-install recording in an isolated
-  home, tool directory and database: exact `uv tool install novus-rag` (no flags), `init`, `doctor`
-  passing, three live `sync --wait` runs that complete the embeddings (semantic coverage ends at
-  100% with real API calls; a progressive sync can show a transient 0% until embeddings finish),
-  `status`, `list`, `mcp-config opencode` and one real
-  OpenCode `analyze_implementation_task` call. Graphify is pre-provisioned and a real provider key
-  is used; a real 429/quota error fails the sync and the recording visibly and is never reported as
-  a successful MCP call. The visible wheel is built locally from this source via
-  `bench/translate_demo_cli.py` (published PyPI can lag the English fixes), served through a
-  throwaway local index and disclosed on screen and in the README; nothing is published or pushed.
-  The frame inspector fails when OCR is unavailable (or takes an explicit, visible `--allow-skip`)
-  and detects real 429 / `resource_exhausted` / `insufficient_quota` errors instead of the wizard's
-  explanatory "429s and waits" text. No personal path appeared in the sampled frames; the visible
-  output is English apart from the wizard's bilingual labels and real identifiers.
-- Harden that recording: the isolated root defaults to a neutral `/tmp/novus-demo-en` path and
-  setup refuses roots under `/Users`, `/var/folders` or `/private/var`, so init/doctor/status and
-  mcp-config frames cannot leak a per-user temporary path. A preflight probes the provider under a
-  small parallel load and blocks the recording on a transient model-fallback warning. The hidden
-  Novus Rag LLM `opencode-go/hy4-flash` still fell back under a full bench-api sync even at 120 s;
-  the hidden `opencode-go/glm-5.3-flash` with 3 parallel calls completed the same sync with no
-  fallback. That hidden model is not the OpenCode agent model: the visible agent that calls the MCP
-  server uses its own `opencode-go/hy4-flash`, which the health preflight does not probe. Fallbacks
-  stay enabled, so a real failure is still visible instead of masked. The frame audit OCRs a sample
-  (304 of 6977 frames, every ~23rd, in the verified recording — not all frames), fails on fallback
-  warnings and on
-  missing honesty markers (local-wheel disclosure, final 100% coverage, real MCP answer and English
-  headings), and runs automatically after recording. The local-wheel disclosure stays.
-- The English demo now opens directly on the exact `uv tool install novus-rag` command: the
-  on-screen local-wheel disclosure moved to immediately after that install (never before it), while
-  the prominent disclosure next to the GIF in both READMEs stays. The visible command still has no
-  flags and still resolves to the locally built translated wheel through a throwaway local index, so
-  it never claims a published PyPI install. Recording and isolated setup now default to account 4
-  only (one real key, one client home). Tests check the tape's visible-command order and the
-  account-4 defaults; the frame audit still fails on personal paths, Spanish leaks, real provider
-  errors, fallback warnings and missing honesty markers.
 - Support Python 3.15 (wheels exist for every pinned dependency and the full suite is
   green): `requires-python` is now `>=3.13,<3.16`, and `doctor` accepts 3.13–3.15. This
   fixes `uv tool install novus-rag` picking a 3.15 interpreter on machines whose default

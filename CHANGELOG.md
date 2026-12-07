@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- Each code body now has a single state — included, cut, recovered by exact name
+  or absent — keyed by symbol and `path:line`. A body already delivered is never
+  also listed as omitted, and no `Lanzar:` query is suggested for it; homonyms in
+  other files keep their own state. The frozen Q1-3 case no longer reconciles to
+  a contradiction.
+- Local latency telemetry separates cache, retrieval, triage and provider time
+  plus response bytes, with one bounded sample per tool call. Cancelled calls
+  record nothing. Demonstrated duplicate rescue searches are deduplicated before
+  the lookup, not after. No automatic deadline or change to cancellation.
+- English and Spanish MCP-tool docs and translations describe the body states
+  and the latency accounting.
+
 - Framework conventions and test claims now state their provenance. NestJS/Swagger
   rules are emitted only when real TS/JS source exists, not from Python prompts or
   comments; a mixed project keeps the rule with its actual TS path. Test notices

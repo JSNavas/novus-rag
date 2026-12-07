@@ -114,6 +114,17 @@ def test_new_provenance_and_progress_messages_have_an_english_pair(monkeypatch):
         assert "solo núcleo" not in out and "calculando" not in out, out
 
 
+def test_fq4_body_status_messages_have_an_english_pair():
+    """By-name recovery pointers must not stay in Spanish for English clients."""
+    for es in (
+        "`novus_cli.py:956` ← traído por nombre exacto",
+        "recuperado por nombre exacto",
+    ):
+        out = i18n.traducir(es, "en")
+        assert "recovered by exact name" in out, out
+        assert "traído" not in out and "recuperado" not in out, out
+
+
 def test_only_the_outer_call_is_translated(monkeypatch):
     import asyncio
     monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")

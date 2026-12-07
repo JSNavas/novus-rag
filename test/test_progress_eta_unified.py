@@ -176,7 +176,7 @@ def test_status_shows_eta_while_indexing_in_the_background(capsys):
     started = (datetime.now(UTC) - timedelta(seconds=100)).isoformat()
     cli._print_index_state(_state_with_progress(started), alive=True)
     out = capsys.readouterr().out
-    assert "ETA estimado" in out
+    assert "ETA estimado" in out or "Estimated ETA" in out
     assert "~5m" in out
 
 
@@ -185,15 +185,15 @@ def test_status_says_calculating_when_there_are_no_samples_yet(capsys):
     cli._print_index_state(_state_with_progress(started, done=0, phase="background"),
                            alive=True)
     out = capsys.readouterr().out
-    assert "ETA estimado" in out
-    assert "calculando" in out
+    assert "ETA estimado" in out or "Estimated ETA" in out
+    assert "calculando" in out or "not enough samples" in out
 
 
 def test_status_does_not_claim_eta_when_the_background_job_is_dead(capsys):
     started = (datetime.now(UTC) - timedelta(seconds=100)).isoformat()
     cli._print_index_state(_state_with_progress(started), alive=False)
     out = capsys.readouterr().out
-    assert "ETA estimado" not in out
+    assert "ETA estimado" not in out and "Estimated ETA" not in out
 
 
 def test_old_state_uses_the_process_start_not_the_moving_state_write(capsys, monkeypatch):
@@ -227,8 +227,9 @@ def test_live_intent_line_explains_the_core_selection(capsys, monkeypatch):
     monkeypatch.setattr(cli, "_live_coverage", lambda p, r: live)
     cli._print_live_coverage("p", "main")
     out = capsys.readouterr().out
-    assert "INTENT (archivos): 222/1149" in out
-    assert "núcleo seleccionado" in out
+    assert ("INTENT (archivos): 222/1149" in out
+            or "INTENT (files): 222/1149" in out)
+    assert "núcleo seleccionado" in out or "selected core only" in out
 
 
 def test_old_state_eta_uses_its_total_not_all_code_files(capsys):

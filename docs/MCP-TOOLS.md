@@ -78,6 +78,13 @@ the index still describes the branch: between a merge and the end of the backgro
 `novus-rag update` it says at the top that the index is behind and which commits differ, so the agent
 re-reads the files it will touch. Guides older than a week are removed.
 
+**One state per body.** A code body is reported as included (literal body delivered), cut (signature
+only, with an exact `Lanzar:` query), recovered by exact name, or absent — keyed by symbol *and*
+`path:line`. A body already delivered is never listed again as omitted, and no follow-up query is
+suggested for it; a homonym in another file keeps its own state. Local latency telemetry records
+cache, retrieval, triage and provider time plus response bytes separately, one bounded sample per
+tool call; cancelled calls are not recorded. No automatic deadline is added.
+
 **Large guides are never cut silently.** When the report exceeds the client budget, the answer is
 compacted and the full report is written to a temporary file whose path is returned in the header
 (`⚠️ Respuesta compacta · Archivo completo: …`), so the agent can continue instead of losing the rest.

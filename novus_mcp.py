@@ -12,6 +12,8 @@ import time
 import traceback
 import unicodedata
 import warnings
+from contextlib import nullcontext
+from contextvars import ContextVar
 from datetime import datetime
 from typing import TypedDict
 
@@ -34,7 +36,8 @@ import novus_config
 import novus_deadlines
 import novus_embeddings
 import novus_probes as _probes
-from body_parts import missing_parts_notice, part_of, join_parts
+from body_parts import join_parts, missing_parts_notice, part_of
+from novus_telemetry import LatencyTracker, record_latency
 
 # NOTE: internal code names, comments and log messages are in English, but the
 # strings returned to the RAG user and the prompts sent to the LLM stay in
@@ -476,6 +479,21 @@ EMBEDDING_TIMEOUT = 60.0
 mcp = FastMCP("Novus-RAG-Engine", instructions=CORE_CONTRACT)
 
 
+# FQ.4 — one tracker per tool call, inherited by its inner awaits. Multi-project
+# calls disable spans: their subqueries share the same context and two concurrent
+# spans of the same dimension would corrupt the measurement. Response bytes and
+# the single persisted sample still work for every tool.
+_LATENCY_CTX: ContextVar = ContextVar("novus_latency", default=None)
+
+
+def _latency_span(dimension: str):
+    """Open a measured span only for the single-project tool path."""
+    ctx = _LATENCY_CTX.get()
+    if not ctx or not ctx[1]:
+        return nullcontext()
+    return ctx[0].measure(dimension)
+
+
 def _with_directive(fn):
     """
     Add TOOL_DIRECTIVE at the end of a query tool's answer.
@@ -488,9 +506,26 @@ def _with_directive(fn):
     """
     @functools.wraps(fn)
     async def _wrapped(*args, **kwargs):
-        out = await fn(*args, **kwargs)
+        _projects = kwargs.get("projects")
+        if _projects is None and len(args) > 1:
+            _projects = args[1]
+        _project = (_projects[0] if isinstance(_projects, (list, tuple)) and _projects
+                    else _projects if isinstance(_projects, str) else None)
+        _allow_spans = (getattr(fn, "__name__", "") != "analyze_feature"
+                        and not (isinstance(_projects, (list, tuple)) and len(_projects) > 1))
+        _lt = LatencyTracker()
+        _ctx_token = _LATENCY_CTX.set((_lt, _allow_spans))
+        try:
+            out = await fn(*args, **kwargs)
+        finally:
+            # A cancelled call propagates before reaching the recording below:
+            # interrupted work is never a completed measurement.
+            _LATENCY_CTX.reset(_ctx_token)
         if not isinstance(out, str):
             return out
+        _lt.set_response_bytes(_utf8_len(out))
+        record_latency(_lt, name=getattr(fn, "__name__", "tool"), project=_project)
+
         # The single hard cap lives here, at the OUTERMOST layer: every query
         # tool goes through this decorator, so no inner path (multi wrapper,
         # architecture map, cross-call, exact-symbol rescue or a compact
@@ -769,6 +804,7 @@ async def get_embedding_async(query: str) -> tuple[list[float], bool]:
     """Non-blocking embedding with persistent cache. Returns (embedding, cache_hit)."""
     key = hashlib.md5(query.encode()).hexdigest()
     if key in _embed_cache:
+      with _latency_span("cache"):
         print(f"⚡ [Cache HIT] query='{query[:60]}...' key={key[:8]}")
         return _embed_cache[key], True
     print(f"🌐 [Cache MISS] Llamando API — query='{query[:60]}...' key={key[:8]}")
@@ -826,6 +862,7 @@ async def get_all_scores(query: str, results: list, use_cache: bool = False) -> 
             pending_keys.append(chunk_key)
 
     if not pending_indices:
+      with _latency_span("cache"):
         return [cached_scores[i] for i in range(len(results))]
 
     # Build batch prompt: all pending chunks in a single request
@@ -877,6 +914,7 @@ Sin explicaciones."""
     _client = (_triage_client if _deadline is None else
                _triage_client.with_options(timeout=_deadline))
     try:
+      with _latency_span("triage"):
         async with _triage_sem:
             response = await _await_model(
                 llm.complete(
@@ -2261,7 +2299,8 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             if usage is not None:
                 usage["finish_reason"] = "cache"
                 usage["tokens"] = 0
-            return _cached_summary
+            with _latency_span("cache"):
+                return _cached_summary
 
     # NO deadline is inferred from prompt size or provider. The only finite
     # deadline is one the user explicitly configured. The semaphore wait is a
@@ -2280,6 +2319,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         return "⚠️ Summarizer ocupado (timeout esperando semáforo). Reintenta la query."
     try:
         async def _fetch_answer(_tope: int, _prompt: str | None = None):
+          with _latency_span("provider"):
             completion = await _await_model(
                 llm.complete(
                     prompt if _prompt is None else _prompt,
@@ -4575,9 +4615,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             else _empty()
         )
 
-        arch_chunks, vector_results, fts_results, conv_chunks, code_parallel_results = await asyncio.gather(
-            arch_task, vector_task, fts_task, conv_task, code_parallel_task
-        )
+        with _latency_span("retrieval"):
+            arch_chunks, vector_results, fts_results, conv_chunks, code_parallel_results = await asyncio.gather(
+                arch_task, vector_task, fts_task, conv_task, code_parallel_task
+            )
         if code_query:
             arch_chunks = filter_code_evidence(arch_chunks, code_query)
         print(f"🕸️ [Arch-Direct] {len(arch_chunks)} arch chunks fetched directly")
@@ -6385,11 +6426,15 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             _marked_budget = max(1_500, min(6_000, _TOPE_ANALYZE - 12_000
                                            - len(summary) - len(_cuerpos_block)))
             # Two independent rescues: the symbols named in the query and the
-            # ones the summary marked. Each used to wait for the other with a
-            # full index lookup; they share no state, so they run together.
+            # ones the summary marked. They run together, but a symbol already
+            # marked by the summary is excluded from the query-side search:
+            # otherwise the same `table.search()` runs twice before the
+            # results are deduplicated by (path, line).
+            _marked_syms = set(_marked_body_symbols(summary))
+            _q_syms = [s for s in _syms_q if s not in _marked_syms]
             _q_rescue_task = (asyncio.ensure_future(
-                _rescue_bodies(current_project, _syms_q, query_text=query))
-                if _syms_q else None)
+                _rescue_bodies(current_project, _q_syms, query_text=query))
+                if _q_syms else None)
             _marked_task = asyncio.ensure_future(_rescue_marked_bodies(
                 current_project, summary, query, presupuesto=_marked_budget))
             _q_rescatados = await _q_rescue_task if _q_rescue_task else {}
@@ -6429,6 +6474,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     _avisos_p_c.append(missing_parts_notice(
                         _s_m, _piece["missing"], _piece.get("total") or 1,
                         current_project))
+            # FQ.4 — the by-name rescue above may already have delivered a
+            # body that this second rescue marks omitted. Deduplicate against
+            # the REAL literal bodies by (symbol, path, line), never by name:
+            # a homonym in another file is a different body.
+            _omitted_marked = _dedup_omitted_by_literal(_omitted_marked, _lit_map)
             # P62 — a table/column from a DDL row is not an omitted body.
             _tablas_c = _table_column_names_in_text(summary)
             _omitted_marked = [
@@ -6524,6 +6574,26 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         summary = _strip_model_code(
             summary, _lit_map if _cuerpos_block else {}, "📎 CUERPOS LITERALES",
             contexto=raw_context)
+        # FQ.4 — the single-query path closes with the SAME one-state table as
+        # the feature path. Its by-name units use the header
+        # `` `path:line` ← traído por nombre exacto ``, invisible to the older
+        # truth table: that is how `cmd_task` came out included and omitted at
+        # once, with a `Lanzar` for a body the answer already carried.
+        _fq4_firmas: set[str] = set()
+        for _c in _surface_contracts:
+            _fq4_firmas.update(_CONTRACT_SYMBOL_RE.findall(_c.get("text") or ""))
+        _fq4_recortados: dict[str, tuple[str, str]] = {}
+        _fq4_ausentes: dict[str, tuple[str, str]] = {}
+        for _s_e, _p_e, _l_e in _omitted_marked:
+            _fq4_recortados[str(getattr(_s_e, "requested", _s_e))] = (
+                str(_p_e), str(_l_e))
+        for _s_m in _RE_FQ4_BODY_OF.findall(summary):
+            if _s_m in _lit_map or _s_m in _fq4_recortados:
+                continue
+            (_fq4_recortados if _s_m in _fq4_firmas else _fq4_ausentes)[_s_m] = ("", "")
+        summary = _reconcile_body_status(
+            summary, incluidos=_lit_map, recortados=_fq4_recortados,
+            ausentes=_fq4_ausentes)
         cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit else ""
         # D4 — numeric, structured triage summary. `candidates` is everything
         # triage scored, `limit` what survived the score cutoff, `used` what
@@ -11625,6 +11695,284 @@ def _finalize_body_states(text_value: str,
     return _strip_model_code(_text)
 
 
+# ── FQ.4 — ONE STATUS PER BODY, KEYED BY (SYMBOL, PATH:LINE) ────────────────
+#
+# Q1-3: `cmd_task` was delivered as a literal body and, in the same answer,
+# listed in "1 cuerpos omitidos por presupuesto" with a
+# `Lanzar: search_novus_knowledge("body of cmd_task")`. The old truth table
+# could not see the by-name units of the single-query path: their header is
+# `` `path:line` ← traído por nombre exacto ``, not `` `symbol` @ `path:line` ``.
+# So a body that WAS in the answer looked omitted, and the agent was told to
+# ask again for what it already had.
+#
+# The key is always (symbol, path, line): a homonym in another file is a
+# different body and must never silence the status of the real one.
+CUERPO_INCLUIDO = "incluido"
+CUERPO_RECORTADO = "recortado"
+CUERPO_NOMBRE_EXACTO = "recuperado por nombre exacto"
+CUERPO_AUSENTE = "ausente"
+_CUERPOS_ENTREGADOS = frozenset((CUERPO_INCLUIDO, CUERPO_NOMBRE_EXACTO))
+_RE_FQ4_UNIT = re.compile(
+    r"(?m)^`(?:(?P<sym>[^`\n]+?)`\s*@\s*`)?"
+    r"(?P<path>[^`\n]+?):(?P<line>\d+)`(?P<note>[^\n]*)$")
+_RE_FQ4_OMIT = re.compile(
+    r"\[CUERPO OMITIDO POR PRESUPUESTO[^\]]*?indexado en "
+    r"([^:\]\n]+):(\d+)[^\]]*?body of ([A-Za-z_$][\w$]*)")
+_RE_FQ4_BODY_OF = re.compile(r"body of ([A-Za-z_$][\w$]*)")
+# FQ.4 — the exact markers the summary emits. The same list drives both the
+# marked-body rescue and the exclusion from the query-symbol rescue, so one
+# symbol is never searched twice before the results are deduplicated.
+_RE_MARKED_BODY_RE = re.compile(
+    r"\[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge\(\"body of (\w+)")
+
+
+def _marked_body_symbols(summary: str) -> list[str]:
+    return list(dict.fromkeys(_RE_MARKED_BODY_RE.findall(summary or "")))
+# `_declared_symbol` recognises JS/TS declarations but not `def f(...):` in
+# Python — the language of the frozen Q1 case. Read the literal body itself.
+_RE_FQ4_PY_DECL = re.compile(
+    r"(?m)^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(|"
+    r"^\s*class\s+([A-Za-z_]\w*)\b")
+
+
+def _fq4_declared_symbol(body: str) -> str:
+    _m = _RE_FQ4_PY_DECL.match(body or "")
+    if _m:
+        return _m.group(1) or _m.group(2) or ""
+    return _declared_symbol(body or "") or ""
+
+
+def query_body_status(symbol: str, project: str | None = None) -> str:
+    """The exact, copyable query that retrieves a body by its declared name."""
+    _s = re.sub(r"[^\w$]", "", str(symbol or "")) or "<símbolo>"
+    _p = f', projects=["{project}"]' if project else ""
+    return f'search_novus_knowledge("body of {_s}", type_filter="code"{_p})'
+
+
+def _emitted_literal_statuses(text_value: str) -> dict[tuple[str, str, str], str]:
+    """(symbol, path, line) -> status for bodies the answer REALLY emits.
+
+        Both header forms of the literal appendix are read: the ``symbol @
+        path:line`` one and the by-name one (``path:line ← traído por nombre
+        exacto``). The declaration inside the fence is authoritative whenever
+        the header carries no symbol. An empty fence is not a delivered body.
+    """
+    if not text_value or _BODY_MARKER not in text_value:
+        return {}
+    _i = text_value.find(_BODY_MARKER)
+    _sec = text_value[_i + len(_BODY_MARKER):]
+    _fin = re.search(r"(?m)^#{2,3} ", _sec)
+    if _fin:
+        _sec = _sec[:_fin.start()]
+    _por_nombre = set(re.findall(
+        r"`([A-Za-z_$][\w$]*)`[^\n]*traído por nombre exacto", _sec))
+    out: dict[tuple[str, str, str], str] = {}
+    lines = _sec.split("\n")
+    i = 0
+    while i < len(lines):
+        _m = _RE_FQ4_UNIT.match(lines[i])
+        if not _m:
+            i += 1
+            continue
+        _j = i + 1
+        while _j < len(lines) and not lines[_j].lstrip().startswith("```"):
+            _j += 1
+        if _j >= len(lines):
+            i += 1
+            continue
+        _k = _j + 1
+        _buffer = []
+        while _k < len(lines) and not lines[_k].lstrip().startswith("```"):
+            _buffer.append(lines[_k])
+            _k += 1
+        _body = "\n".join(_buffer).strip()
+        if not _body:
+            i = _k + 1
+            continue
+        _decl = _fq4_declared_symbol(_body)
+        _sym = (_m.group("sym") or "").strip()
+        # A header that is just a path, or a label that is not a declaration,
+        # is resolved by what the literal body itself declares.
+        if _decl and (not _sym or "/" in _sym or
+                      _sym.endswith((".py", ".ts", ".tsx", ".js", ".jsx"))):
+            _sym = _decl
+        if not _sym:
+            _sym = _decl
+        if not _sym:
+            i = _k + 1
+            continue
+        _path, _line = _m.group("path").strip(), str(_m.group("line"))
+        _status = (CUERPO_NOMBRE_EXACTO
+                   if "nombre exacto" in (_m.group("note") or "")
+                   or _sym in _por_nombre else CUERPO_INCLUIDO)
+        out.setdefault((_sym, _path, _line), _status)
+        i = _k + 1
+    return out
+
+
+def _body_status_states(text_value: str, *,
+                        incluidos: dict[str, dict] | None = None,
+                        recortados: dict | None = None,
+                        ausentes: dict | None = None,
+                        ) -> dict[tuple[str, str, str], str]:
+    """One status per key: incluido / recortado / nombre exacto / ausente.
+
+        Delivered bodies win for their EXACT key; an omission marker for the
+        same (symbol, path, line) cannot add a second state. A different path
+        keeps its own state, so a homonym never silences the real body.
+
+    """
+    states: dict[tuple[str, str, str], str] = {}
+    for _k, _st in _emitted_literal_statuses(text_value).items():
+        states[_k] = _st
+    for _s, _r in (incluidos or {}).items():
+        if not isinstance(_r, dict):
+            continue
+        _p, _l = str(_r.get("path") or ""), str(_r.get("line") or "")
+        if not (_p and _l):
+            continue
+        _st = (CUERPO_NOMBRE_EXACTO if _r.get("por_nombre")
+               else CUERPO_INCLUIDO)
+        states.setdefault((_s, _p, _l), _st)
+        _d = _fq4_declared_symbol(_r.get("text") or "") or ""
+        if _d and _d != _s:
+            states.setdefault((_d, _p, _l), _st)
+    # Indexed but not delivered (manifest or inline marker): a real signature
+    # exists, so the honest state is `recortado` with its recoverable query.
+    for _s, _p, _l in _omitted_manifest_entries(text_value):
+        states.setdefault((str(_s), str(_p), str(_l)), CUERPO_RECORTADO)
+    for _p, _l, _s in _RE_FQ4_OMIT.findall(text_value or ""):
+        states.setdefault((_s, _p, _l), CUERPO_RECORTADO)
+
+    def _put_all(mapping: dict | None, status: str) -> None:
+        for _s, _pl in (mapping or {}).items():
+            _p, _l = (_pl if isinstance(_pl, (tuple, list)) and len(_pl) == 2
+                      else ("", ""))
+            states.setdefault((str(_s), str(_p or ""), str(_l or "")), status)
+
+    _put_all(recortados, CUERPO_RECORTADO)
+    _put_all(ausentes, CUERPO_AUSENTE)
+    # A marker with no evidence at all is an unrecovered symbol. Only when the
+    # name has no other key: an omitted homonym must stay a separate state.
+    _known = {_k[0] for _k in states}
+    for _s in _RE_FQ4_BODY_OF.findall(text_value or ""):
+        if _s not in _known:
+            states[(_s, "", "")] = CUERPO_AUSENTE
+            _known.add(_s)
+    _no_simbolo = {"search_novus_knowledge", "analyze_feature", "query",
+                   "type_filter", "projects", "Lanzar"}
+    for _m in re.finditer(r"\[CUERPO NO INDEXADO[^\]\n]*\]", text_value or ""):
+        _line = text_value[max(0, _m.start() - 120):_m.end()]
+        for _s in re.findall(r"`([A-Za-z_$][\w$]*)`", _line):
+            if _s not in _no_simbolo and _s not in _known:
+                states[(_s, "", "")] = CUERPO_AUSENTE
+                _known.add(_s)
+    return states
+
+
+def _dedup_omitted_by_literal(omitidos, incluidos: dict[str, dict] | None):
+    """Drop omissions only when the SAME (symbol, path, line) was delivered.
+
+        The declared symbol of the body and the prose label that requested it
+        are both checked: P47 may render the manifest under the declared name
+        while the rescue was keyed by the requested one. Matching by name
+        alone would silence a homonym living at another path.
+    """
+    _keys: set[tuple[str, str, str]] = set()
+    for _s, _r in (incluidos or {}).items():
+        if not isinstance(_r, dict):
+            continue
+        _p, _l = str(_r.get("path") or ""), str(_r.get("line") or "")
+        if not (_p and _l):
+            continue
+        _keys.add((_s, _p, _l))
+        _d = _fq4_declared_symbol(_r.get("text") or "") or ""
+        if _d:
+            _keys.add((_d, _p, _l))
+    out = []
+    for _e in (omitidos or []):
+        _s, _p, _l = str(_e[0]), str(_e[1]), str(_e[2])
+        if (_s, _p, _l) in _keys:
+            continue
+        _req = str(getattr(_e, "requested", "") or "")
+        if _req and (_req, _p, _l) in _keys:
+            continue
+        out.append(_e)
+    return out
+
+
+def _reconcile_body_status(text_value: str, *,
+                           incluidos: dict[str, dict] | None = None,
+                           recortados: dict | None = None,
+                           ausentes: dict | None = None,
+                           project: str | None = None) -> str:
+    """Render every body claim from the one state table, once.
+
+        A delivered body gets a pointer and NEVER a `Lanzar: ... body of`
+        query. A signature-only or unrecovered body keeps an executable query
+        and no invented code. The omission manifest is rebuilt from the same
+        table, so a delivered body cannot be listed as omitted.
+    """
+    if not text_value:
+        return text_value
+    states = _body_status_states(text_value, incluidos=incluidos,
+                                 recortados=recortados, ausentes=ausentes)
+    entregados: dict[str, list[tuple[str, str]]] = {}
+    for (_s, _p, _l), _st in states.items():
+        if _st in _CUERPOS_ENTREGADOS and _p and _l:
+            entregados.setdefault(_s, []).append((_p, _l))
+    out_lines: list[str] = []
+    en_fence = False
+    for line_value in text_value.split("\n"):
+        if line_value.lstrip().startswith("```"):
+            en_fence = not en_fence
+            out_lines.append(line_value)
+            continue
+        if en_fence:
+            out_lines.append(line_value)
+            continue
+        if not ("_cuerpo no incluido" in line_value
+                or "CUERPO NO INDEXADO" in line_value
+                or "CUERPO OMITIDO POR PRESUPUESTO" in line_value):
+            out_lines.append(line_value)
+            continue
+        _syms = list(dict.fromkeys(_RE_FQ4_BODY_OF.findall(line_value)))
+        for _s in {k[0] for k in states}:
+            if (re.search(r"(?<![\w$])" + re.escape(_s) + r"(?![\w$])",
+                          line_value) and _s not in _syms):
+                _syms.append(_s)
+        _target = ""
+        for _s in _syms:
+            if _s not in entregados:
+                continue
+            # A non-delivered homonym keeps the body's real state alive.
+            if any(s == _s and st not in _CUERPOS_ENTREGADOS
+                   for (s, _p, _l), st in states.items()):
+                continue
+            _p, _l = entregados[_s][0]
+            _target = (f"[CUERPO LITERAL → {_p}:{_l}, código en "
+                       "📎 CUERPOS LITERALES]")
+            break
+        if _target:
+            if out_lines and out_lines[-1].strip() == _target:
+                continue
+            out_lines.append(_target)
+            continue
+        for _s in _syms:
+            _st = next((st for (s, _p, _l), st in states.items() if s == _s),
+                       None)
+            if _st in (CUERPO_RECORTADO, CUERPO_AUSENTE):
+                if not re.search(r"search_novus_knowledge\([^\n]*body of "
+                                 + re.escape(_s), line_value):
+                    line_value = (line_value.rstrip() + " "
+                                  + query_body_status(_s, project))
+        out_lines.append(line_value)
+    out = "\n".join(out_lines)
+    _entries = [(s, p, l) for (s, p, l), st in states.items()
+                if st == CUERPO_RECORTADO and p and l]
+    return _rebuild_omitted_manifest(out, _entries)
+
+
 def _clarify_client_routes(text_value: str, n_rutas: int) -> str:
     """Disambiguates the `RUTAS:` of the conventions catalog when the same
         answer also carries server routes.
@@ -13282,9 +13630,7 @@ async def _rescue_marked_bodies(project: str, summary: str, query: str,
     """
     if not summary:
         return [], []
-    _marker = (r"\[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge\("
-               r"\"body of (\w+)")
-    symbols = list(dict.fromkeys(re.findall(_marker, summary)))
+    symbols = _marked_body_symbols(summary)
     if not symbols:
         return [], []
     if hints is None:
@@ -18530,7 +18876,8 @@ async def analyze_feature(feature_name: str,
             _nombrados_resp = _feature_answer_symbols(
                 _text, _simb_clave, known=_known_symbols, limit=6)
             _faltan_cuerpo = [_s for _s in _nombrados_resp
-                              if _s not in _usados]
+                              if _s not in _usados
+                              and not (_rescatados.get(_s) or {}).get("text")]
             if _faltan_cuerpo:
                 _por_nombre = await _rescue_bodies(
                     _project_hint, _faltan_cuerpo, presupuesto=4000,

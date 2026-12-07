@@ -81,6 +81,14 @@ la rama: entre un merge y el final del `novus-rag update` en segundo plano, avis
 índice va por detrás y de qué commits difieren, para que el agente relea los ficheros que va a tocar.
 Las guías de más de una semana se borran.
 
+**Un solo estado por cuerpo.** Un cuerpo de código se declara incluido (cuerpo literal entregado),
+recortado (solo firma, con una query `Lanzar:` exacta), recuperado por nombre exacto o ausente, con
+clave (símbolo, `ruta:línea`). Un cuerpo ya entregado nunca se vuelve a listar como omitido y no se
+sugiere otra consulta para él; un homónimo en otro fichero conserva su propio estado. La telemetría
+local registra por separado caché, recuperación, triage y proveedor, además de los bytes de la
+respuesta, con una muestra acotada por llamada; las llamadas canceladas no se registran. No se añade
+ningún plazo automático.
+
 **Las guías largas no se cortan en silencio.** Cuando el informe supera el presupuesto del cliente, la
 respuesta se compacta y el informe completo se escribe en un fichero temporal cuya ruta va en la
 cabecera (`⚠️ Respuesta compacta · Archivo completo: …`), para que el agente pueda continuar sin perder

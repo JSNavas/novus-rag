@@ -283,3 +283,68 @@ def resolve_feature_scope(feature, contracts):
     if len(services) == 1 and all(identity in services or identity.split('.')[0].endswith('Controller') for identity in matches):
         return next(iter(services))
     return next(iter(matches)) if len(matches) == 1 else None
+
+
+# ------------------------------------------------------------------------- FQ.4
+# Provenance of evidence, inferred only from in-memory signals supplied by the
+# caller. These helpers never open a project file, never call a provider and
+# never infer provenance from the text of a chunk: a quoted path is not evidence
+# that the file was read.
+
+EVIDENCE_ORIGINS = ("cache", "index", "model")
+ORIGIN_KEYS = EVIDENCE_ORIGINS + ("unknown",)
+
+_ORIGIN_ALIASES = {
+    "cache": "cache", "cached": "cache", "caché": "cache", "cache_hit": "cache",
+    "index": "index", "indice": "index", "índice": "index", "lancedb": "index",
+    "rag": "index", "search": "index",
+    "model": "model", "modelo": "model", "provider": "model",
+    "proveedor": "model", "llm": "model",
+}
+
+
+def _has_rows(rows):
+    if rows is None:
+        return False
+    if isinstance(rows, (str, bytes)):
+        return bool(rows)
+    try:
+        return len(rows) > 0
+    except TypeError:
+        # A generator would be consumed by inspection: require a materialized
+        # sequence so this classifier stays free of side effects.
+        raise TypeError("index_rows must be sized (pass a materialized sequence)") from None
+
+
+def evidence_origin(*, cache_hit=False, index_rows=None, model_text=None, source=None):
+    """Classify one piece of evidence as cache / index / model / unknown.
+
+    The caller supplies signals from the actual work performed: `cache_hit` for
+    an answered cache lookup, `index_rows` for rows returned by a retrieval,
+    `model_text` for provider output. Explicit `source` (a canonical origin or
+    an alias) wins; otherwise cache beats index, index beats model, and no
+    signal at all is `unknown` rather than a guess.
+    """
+    if source is not None:
+        key = str(source).strip().lower()
+        if key not in _ORIGIN_ALIASES:
+            raise ValueError(f"unknown evidence origin: {source}")
+        return _ORIGIN_ALIASES[key]
+    if cache_hit:
+        return "cache"
+    if _has_rows(index_rows):
+        return "index"
+    if model_text is not None and str(model_text).strip():
+        return "model"
+    return "unknown"
+
+
+def origin_counts(origins):
+    """Deterministic counts with every key present, for redundancy reports."""
+    counts = {key: 0 for key in ORIGIN_KEYS}
+    for value in origins:
+        label = str(value).strip().lower()
+        key = label if label in ORIGIN_KEYS else evidence_origin(source=label)
+        counts[key] += 1
+    return counts
+

@@ -199,6 +199,7 @@ _ES_EN = [
     ("INYECCIÓN NO CONFIRMADA", "INJECTION NOT CONFIRMED"),
     ("[CUERPO LITERAL →", "[LITERAL BODY →"), (", código en 📎", ", code in 📎"), ("[CUERPO NO INDEXADO]", "[BODY NOT INDEXED]"),
     ("CUERPO NO RECUPERADO", "BODY NOT RECOVERED"), ("CUERPO NO DISPONIBLE — solo se indexó la firma.", "BODY NOT AVAILABLE — only the signature was indexed."),
+    ("traído por nombre exacto", "recovered by exact name"), ("recuperado por nombre exacto", "recovered by exact name"),
     ("Lanzar: ", "Run: "), ("RESPUESTA CORTADA POR PRESUPUESTO", "ANSWER CUT BY BUDGET"),
     ("DESMENTIDO POR EL ÍNDICE", "CONTRADICTED BY THE INDEX"), ("FIRMA INCOMPLETA", "INCOMPLETE SIGNATURE"),
     ("CÓDIGO DEL MODELO, NO DEL ÍNDICE", "MODEL CODE, NOT FROM THE INDEX"), ("CÓDIGO DEL MODELO", "MODEL CODE"),

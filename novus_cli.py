@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -646,8 +647,8 @@ def _phase_epoch(estado: dict) -> float:
     if started:
         try:
             return datetime.fromisoformat(str(started)).timestamp()
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            logging.getLogger(__name__).debug("Invalid phase start in index state: %s", exc)
     pid = estado.get("pid")
     if pid:
         try:
@@ -660,8 +661,8 @@ def _phase_epoch(estado: dict) -> float:
                 # current offset instead would shift a historical start.
                 return datetime.strptime(  # noqa: DTZ007 - local time on purpose
                     line, "%a %b %d %H:%M:%S %Y").timestamp()
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            logging.getLogger(__name__).debug("Could not read the indexing process start: %s", exc)
     return 0.0
 
 
@@ -681,8 +682,8 @@ def _index_eta(estado: dict, live: dict | None = None) -> str:
     if isinstance(res, dict) and res.get("status") in ("running", "partial"):
         try:
             state_done, state_total = int(res.get("done") or 0), int(res.get("total") or 0)
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            logging.getLogger(__name__).debug("Invalid summary progress in index state: %s", exc)
     candidates = []
     if state_done > 0 and state_total > 0:
         candidates.append((state_done, state_total))

@@ -26,8 +26,8 @@ jobs:
     if: github.repository == 'JSNavas/novus-rag'
     runs-on: ubuntu-latest
     permissions:
-      id-token: write   # OIDC — the only permission trusted publishing needs
-      contents: read
+      id-token: write   # OIDC — trusted publishing
+      contents: write   # Create GitHub Release for new PyPI versions
     steps:
       - uses: actions/checkout@v4
 
@@ -40,6 +40,7 @@ jobs:
         id: version
         run: |
           VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if curl -sf https://pypi.org/pypi/novus-rag/json | grep -q "\"$VERSION\""; then
             echo "new=false" >> "$GITHUB_OUTPUT"
             echo "$VERSION is already on PyPI — nothing to publish."
@@ -88,3 +89,29 @@ jobs:
       - name: Publish to PyPI
         if: steps.version.outputs.new == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: Create GitHub Release
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "Release v${VERSION} already exists."
+            exit 0
+          fi
+          NOTES_FILE="$(mktemp)"
+          uv run python - "$VERSION" "$NOTES_FILE" <<'PY'
+          import re, sys
+          from pathlib import Path
+          version, out_path = sys.argv[1], Path(sys.argv[2])
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8") if Path("CHANGELOG.md").is_file() else ""
+          pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.M | re.S)
+          match = pattern.search(text)
+          out_path.write_text((match.group(1).strip() if match else ""), encoding="utf-8")
+          PY
+          if [ -s "$NOTES_FILE" ]; then
+            gh release create "v${VERSION}" dist/* --target "${{ github.sha }}" --title "v${VERSION}" --notes-file "$NOTES_FILE"
+          else
+            gh release create "v${VERSION}" dist/* --target "${{ github.sha }}" --title "v${VERSION}" --generate-notes
+          fi

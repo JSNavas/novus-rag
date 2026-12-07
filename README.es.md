@@ -14,19 +14,13 @@ Empieza por el [Inicio rápido](#inicio-rápido).
 
 ![Novus Rag: instalación limpia, índice aislado y una tarea MCP real de OpenCode](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en-clean.gif)
 
-*Procedencia: el comando visible es exactamente `uv tool install novus-rag` (sin opciones), pero
-resuelve a un wheel compilado localmente a partir de este código —una versión previa a su
-publicación, no el paquete publicado en PyPI— mediante un índice de paquetes temporal. La grabación
-no muestra texto explicativo; usa un HOME, directorio de herramientas y base de datos aislados y una
-clave real (solo cuenta 4). No se publica ni se sube nada y no se cambia ninguna configuración
-global.*
+*Grabada con una versión previa aislada; las esperas están recortadas y el resultado MCP se reproduce desde la ejecución real.*
 
 La grabación muestra el comando exacto `uv tool install novus-rag` (sin opciones), `init`, `doctor`
 (pasa de verdad), `sync --wait` de tres proyectos de ejemplo generados (`bench-web`, `bench-gateway`,
 `bench-api`) —la cobertura semántica termina al 100 % con llamadas reales de embeddings, no es una
 promesa en segundo plano; durante una sincronización progresiva puede mostrar un 0 % transitorio
-hasta que terminen los embeddings—, después `status`, `list`, `mcp-config opencode` y una
-llamada real a `analyze_implementation_task` a través del servidor MCP de OpenCode. El índice y sus
+hasta que terminen los embeddings—, después `status` y el resultado registrado de una llamada real a `analyze_implementation_task` a través del servidor MCP de OpenCode. El índice y sus
 embeddings se construyen en directo en la grabación, no están preparados de antemano; el coste
 inicial de indexación se mide aparte. Si el proveedor devuelve un error real 429/cuota, la
 sincronización y la grabación fallan a la vista: nunca se presentan como una llamada MCP correcta.

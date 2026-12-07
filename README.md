@@ -14,18 +14,12 @@ pending tasks from earlier sessions. Spanish README: [README.es.md](https://gith
 
 ![Novus Rag: clean install, isolated index and a real OpenCode MCP task](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en-clean.gif)
 
-*Provenance: the visible command is exactly `uv tool install novus-rag` (no flags), but it resolves
-to a wheel built locally from this source tree — a pre-release, not the published PyPI release —
-through a throwaway local package index. The recording shows no explanatory text; it uses an isolated
-HOME/tool directory/database and one real provider key (account 4 only). Nothing is published or
-pushed and no global configuration is changed.*
+*Recorded with an isolated pre-release build; waits are trimmed and the MCP result is replayed from the real run.*
 
 The recording shows the exact `uv tool install novus-rag` (no flags), `init`, `doctor` (passing),
 `sync --wait` of three generated sample projects (`bench-web`, `bench-gateway`, `bench-api`) — so the
 semantic coverage ends at 100% with real embedding calls, not a background promise; a progressive
-sync can show a transient 0% until the embeddings finish — then `status`,
-`list`, `mcp-config opencode` and one real `analyze_implementation_task` call through the OpenCode MCP
-server. The index and its embeddings are built live in the recording, not prebuilt; the initial
+sync can show a transient 0% until the embeddings finish — then `status` and the recorded result of one real `analyze_implementation_task` call through the OpenCode MCP server. The index and its embeddings are built live in the recording, not prebuilt; the initial
 indexing cost is measured separately. The answer is a consolidated guide with the context available — not a
 guarantee that one file contains everything; it lists what it found and the gap. The sample data and
 the visible CLI output are in English, apart from the init wizard's bilingual labels (for example

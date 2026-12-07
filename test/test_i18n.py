@@ -83,6 +83,37 @@ def test_en_translates_headings_and_not_code():
     assert "Implementation plan" in out and "Main symbol to edit" in out and "`crearPedido` in `src/a.ts:3`" in out
 
 
+def test_new_provenance_and_progress_messages_have_an_english_pair(monkeypatch):
+    """Every FQ.3 / progress string added for this work is bilingual."""
+    guia = [
+        ("- **Swagger:** no se detectó `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger` en ningún fichero TS/JS indexado; no añadir decoradores Swagger si el proyecto no los usa.",
+         "do not add Swagger decorators"),
+        ("No se localizaron tests hermanos para este fichero en el índice; créalos siguiendo la convención TESTS del proyecto.",
+         "No sibling tests for this file were found in the index"),
+        ("NO_DATA: no se localizaron tests para este símbolo; el índice sí registra la convención TESTS del proyecto. framework `pytest`. ficheros: `test/test_a.py`. Créalos o actualízalos junto al símbolo.",
+         "Add or update them next to the symbol."),
+        ("no se localizaron tests para este símbolo (el índice sí registra su convención TESTS); créalos antes de cerrar",
+         "add them before closing"),
+    ]
+    for es, expected in guia:
+        out = i18n.traducir(es, "en")
+        assert expected in out, out
+        assert "créalos" not in out and "fichero" not in out and "detectó" not in out, out
+
+    import novus_config
+    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
+    cli = [
+        ("  INTENT (archivos): 222/1149 — solo núcleo seleccionado; el resto se consulta por código",
+         "selected core only"),
+        ("  ⏳ ETA estimado: calculando… (aún sin muestras suficientes)",
+         "not enough samples yet"),
+    ]
+    for es, expected in cli:
+        out = i18n.cli(es)
+        assert expected in out, out
+        assert "solo núcleo" not in out and "calculando" not in out, out
+
+
 def test_only_the_outer_call_is_translated(monkeypatch):
     import asyncio
     monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")

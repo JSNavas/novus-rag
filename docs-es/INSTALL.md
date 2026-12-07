@@ -77,8 +77,11 @@ ejecutes `novus-rag init`.
 `novus-rag sync` es **progresivo**: el índice estructural (AST, esquema, reglas de negocio) se puede
 consultar en torno a un minuto (READY), mientras los embeddings, resúmenes, grafo y convenciones
 terminan en segundo plano (COMPLETE) y se reanudan donde se quedaron si se interrumpen. Usa
-`novus-rag sync --wait` para esperar a las fases LLM, o `--force` para reindexar desde cero. Antes de
-indexar, `sync` recomienda excluir directorios de ruido (`backtest/`, `research/`…) y
+`novus-rag sync --wait` para esperar a las fases LLM, o `--force` para reindexar desde cero. El indexado
+muestra una sola barra de progreso en todas las fases (el mismo diseño incluso si se captura la salida)
+con una estimación de cuándo termina; `novus-rag status` muestra ese mismo ETA mientras el trabajo en
+segundo plano sigue activo. Antes de indexar, `sync` recomienda excluir directorios de ruido
+(`backtest/`, `research/`…) y
 `novus-rag config --exclude <ruta>` lo aplica.
 
 **Reinstalar o actualizar es seguro.** Con una instalación existente, `install.sh` reutiliza el venv,

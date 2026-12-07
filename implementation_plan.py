@@ -243,6 +243,74 @@ def conventions_by_category(feature_context: str) -> str:
     return "\n".join(out_lines)
 
 
+_TEST_EVIDENCE_RX = re.compile(
+    r"^(?:[-*]\s*)?(?:\*\*)?TESTS?\*{0,2}\s*:\s*(?:\*\*)?\s*(.+)$", re.IGNORECASE)
+# Only real runners are frameworks; a test title starting with "should" or a
+# path such as `app/test_core_selector.py` is not a framework declaration.
+_TEST_FRAMEWORKS = frozenset(
+    ("pytest", "unittest", "jest", "vitest", "mocha", "jasmine", "phpunit",
+     "rspec", "minitest", "junit", "xunit", "karma", "cypress", "playwright",
+     "nose", "nose2", "tox", "testng", "avocado", "nose3"))
+_TEST_FILE_RX = re.compile(
+    r"[\w./\-]+\.(?:py|tsx?|jsx?|php|go|java|rb)\b")
+_TEST_NO_EVIDENCE_RX = re.compile(
+    r"(?i)\b(?:sin tests|no hay tests|NO_DATA|no se detect\w*|no disponible)\b")
+
+
+def _indexed_test_evidence(feature_context: str, reglas: list[str] | None = None,
+                           extra: str = "") -> tuple[str, list[str]]:
+    """Only test evidence actually present in the report, never an assumption."""
+    framework = ""
+    paths: list[str] = []
+    for source in [feature_context or "", extra or ""] + [str(r) for r in (reglas or [])]:
+        for raw in source.splitlines():
+            match = _TEST_EVIDENCE_RX.match(raw.strip())
+            if not match:
+                continue
+            value = match.group(1).strip()
+            if _TEST_NO_EVIDENCE_RX.search(value):
+                continue
+            paths += [p for p in _TEST_FILE_RX.findall(value)
+                      if re.search(r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)test_|\.(?:spec|test)\.", p)]
+            lead = re.match(r"([A-Za-z][\w-]*)", value)
+            if lead and lead.group(1).lower() in _TEST_FRAMEWORKS:
+                framework = framework or lead.group(1).lower()
+    return framework, list(dict.fromkeys(paths))
+
+
+def tests_provenance_note(test_paths: list[str], feature_context: str = "",
+                          reglas: list[str] | None = None,
+                          test_evidence_context: str = "") -> str:
+    """Point 8: tests localized for this symbol vs tests known in the project.
+
+    `test_evidence_context` is the literal sections of the guide; in the normal
+    path the `## 📏 Reglas` block is filtered out of `feature_context`, so the
+    indexed `TESTS:` line would otherwise be lost and a contradiction printed.
+    """
+    if test_paths:
+        return "Tests existentes: " + ", ".join(f"`{t}`" for t in test_paths[:6])
+    framework, paths = _indexed_test_evidence(feature_context, reglas, test_evidence_context)
+    if framework or paths:
+        detail = (f"framework `{framework}`. " if framework else "")
+        if paths:
+            detail += "ficheros: " + ", ".join(f"`{p}`" for p in paths[:3]) + ". "
+        return ("NO_DATA: no se localizaron tests para este símbolo; el índice sí registra "
+                "la convención TESTS del proyecto. " + detail
+                + "Créalos o actualízalos junto al símbolo.")
+    return ("NO_DATA: no se localizó evidencia de tests en el índice para esta tarea; "
+            "créalos junto al símbolo principal.")
+
+
+def tests_status_suffix(feature_context: str = "", reglas: list[str] | None = None,
+                        test_evidence_context: str = "") -> str:
+    """Status continuation using the same provenance distinction as point 8."""
+    framework, paths = _indexed_test_evidence(feature_context, reglas, test_evidence_context)
+    if framework or paths:
+        return ("no se localizaron tests para este símbolo (el índice sí registra "
+                "su convención TESTS); créalos antes de cerrar")
+    return "no se localizó evidencia de tests en el índice; créalos antes de cerrar"
+
+
 def project_order(primary: str, impact: str, related: list[str] | None = None,
                        evidencia: dict[str, str] | None = None) -> str:
     """Edit order: providers of `primary` → `primary` → its consumers.
@@ -286,7 +354,8 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
               reglas: list[str] | None = None,
               evidencia: dict[str, str] | None = None,
               impact_tecnico: bool = False,
-              file_candidates: list[tuple[int, str, str]] | None = None) -> str:
+              file_candidates: list[tuple[int, str, str]] | None = None,
+              test_evidence_context: str = "") -> str:
     cands = candidatos if candidatos else update_candidates(feature_context, task)
     # FQ.2 — final backstop: whatever the extractor supplied, a keyword or a
     # bare builtin call is not an editable declaration. The occurrence is not
@@ -325,8 +394,8 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
     layer_txt = ("La lógica va en la capa **dominio/aplicación**; el adapter-in (controlador) solo delega y "
                 "la persistencia va en el adapter-out (repositorio)." if DOMINIO in layers else
                 "No se recuperó fichero de dominio: no metas lógica de negocio en el controlador sin confirmarlo.")
-    tests_text = ("Tests existentes: " + ", ".join(f"`{t}`" for t in test_paths[:6])) if test_paths else \
-        "NO_DATA: no hay tests indexados para esta tarea; créalos junto al símbolo principal."
+    tests_text = tests_provenance_note(test_paths, feature_context, reglas,
+                                       test_evidence_context)
     return (
         "## 🗺️ Plan de implementación\n\n"
         f"**1. Resumen:** {task}\n\n"

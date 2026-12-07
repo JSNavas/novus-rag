@@ -553,10 +553,19 @@ def read_index_state(project: str, branch: str) -> dict:
 
 def write_index_state(project: str, branch: str, *, phase: str,
                       pillars: dict | None = None, pid: int | None = None,
-                      commit_sha: str | None = None) -> None:
+                      commit_sha: str | None = None,
+                      phase_started_at: str | None = None) -> None:
     state = read_index_state(project, branch)
+    previous_phase = state.get("phase")
     state.update({"project": project, "branch": branch, "phase": phase,
                   "updated_at": datetime.now(UTC).isoformat()})
+    # A phase change starts a new estimate; progress updates within the same
+    # phase must keep the original start so `status` can project an ETA. The
+    # continuation passes the bar's own start, so both quote the same clock.
+    if phase_started_at:
+        state["phase_started_at"] = phase_started_at
+    elif previous_phase != phase or not state.get("phase_started_at"):
+        state["phase_started_at"] = datetime.now(UTC).isoformat()
     if pid is not None or phase in {"ready", "done", "degraded"}:
         state["pid"] = pid
     if commit_sha:
@@ -5374,44 +5383,85 @@ def _llm_caido_ahora() -> bool:
 _PROGRESS_STREAM = sys.__stdout__
 
 
-class _Progress:
-    """One-line ASCII bar for the file phase, plus the verbose log.
+def _format_duration(seconds: float) -> str:
+    """Readable remaining time: seconds, minutes or hours, never a promise."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m {seconds % 60:02d}s"
+    return f"{seconds // 3600}h {(seconds % 3600) // 60:02d}m"
 
-    The terminal shows only the current file and the overall count; every
-    detailed line goes to the per-run log. `mark()` is kept for callers that
-    still build a prefix, but the per-file Done/Processing messages use the
-    bar and never scroll.
+
+_MIN_ETA_SAMPLES = 3
+_MIN_ETA_SECONDS = 3
+
+
+def estimate_eta(done: int, total: int, started_at: float, *,
+                 now: float | None = None) -> str:
+    """Evidence-based time remaining, or '' when there is not enough evidence.
+
+    Shared by the indexing bar and `novus-rag status` so both quote the same
+    projection of the observed rate. A handful of samples over a few seconds
+    is required: one file in two seconds cannot justify second-level precision.
+    It is never a deadline: cancellation and explicit opt-in timeouts stand.
+    """
+    if (not started_at or total <= 0 or done < _MIN_ETA_SAMPLES
+            or done >= total):
+        return ""
+    current = time.time() if now is None else now
+    elapsed = current - started_at
+    if elapsed < _MIN_ETA_SECONDS:
+        return ""
+    return _format_duration(elapsed / done * (total - done))
+
+
+class _Progress:
+    """One-line ASCII bar for EVERY indexing phase, plus the verbose log.
+
+    The demo design is used in a terminal and when stdout is captured: a single
+    physical line overwritten with ``\\r``, whatever the caller is.  Checking
+    ``isatty()`` used to make captured output print one bar per file, so the
+    user saw several bars while the demo showed one.  Every detailed line still
+    goes to the per-run log. ``mark()`` is kept for callers that still build a
+    prefix, but the per-file Done/Processing messages use the bar and never
+    scroll.
     """
     total = 0
     facts = 0
     started_at = 0.0
     current = ""
+    _wrote_bar = False
 
     @classmethod
     def _eta(cls) -> str:
-        if cls.facts < 8 or cls.facts >= cls.total:
-            return ""
-        elapsed = time.time() - cls.started_at
-        if elapsed <= 5:
-            return ""
-        rest = elapsed / cls.facts * (cls.total - cls.facts)
-        return f" · ETA {int(rest // 60)}m" if rest >= 60 else f" · ETA {int(rest)}s"
+        estimate = estimate_eta(cls.facts, cls.total, cls.started_at)
+        return f" · ETA ~{estimate}" if estimate else ""
 
     @classmethod
-    def _render(cls, path: str = ""):
-        if not cls.total:
-            return
+    def _render_line(cls, path: str = "") -> str:
         cls.current = path or cls.current
         pct = 100 * cls.facts // cls.total
         width = 24
         filled = min(width, width * cls.facts // cls.total)
         bar = "█" * filled + "░" * (width - filled)
         name = cls.current if len(cls.current) <= 64 else "…" + cls.current[-63:]
-        line = f"  [{bar}] {pct:3d}% {cls.facts}/{cls.total} · {name}{cls._eta()}"
-        if getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
-            print("\r" + line + "\033[K", end="", file=_PROGRESS_STREAM, flush=True)
-        else:
-            print(line, file=_PROGRESS_STREAM, flush=True)
+        return f"  [{bar}] {pct:3d}% {cls.facts}/{cls.total} · {name}{cls._eta()}"
+
+    @classmethod
+    def _render(cls, path: str = ""):
+        if not cls.total:
+            return
+        print("\r" + cls._render_line(path) + "\033[K", end="",
+              file=_PROGRESS_STREAM, flush=True)
+        cls._wrote_bar = True
+
+    @classmethod
+    def _newline(cls):
+        """End the single bar before a final success/failure line, in any mode."""
+        if cls._wrote_bar:
+            print(file=_PROGRESS_STREAM, flush=True)
+            cls._wrote_bar = False
 
     @classmethod
     def start(cls, total: int):
@@ -5442,9 +5492,8 @@ class _Progress:
             return
         cls.facts += 1
         cls._render(path)
-        # The final status belongs to published()/abort().
-        if cls.facts >= cls.total and getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
-            print(file=_PROGRESS_STREAM, flush=True)
+        # The final status belongs to published()/abort(), in every output mode.
+        # The bar itself is overwritten, never scrolled.
 
     @classmethod
     def published(cls):
@@ -5452,6 +5501,7 @@ class _Progress:
         if not cls.total and not cls.facts:
             return
         total = cls.total or cls.facts
+        cls._newline()
         print(f"  ✅ 100% — {total}/{total} {_cli_value('archivos')}", file=_PROGRESS_STREAM,
               flush=True)
         cls._close()
@@ -5463,6 +5513,7 @@ class _Progress:
             return
         done, total = cls.facts, (cls.total or cls.facts)
         suffix = f" — {reason}" if reason else ""
+        cls._newline()
         print(f"  ⛔ {done}/{total} {_cli_value('archivos')} {_cli_value('pendiente')}"
               f"{suffix}", file=_PROGRESS_STREAM, flush=True)
         cls._close()
@@ -5472,6 +5523,7 @@ class _Progress:
         cls.total = 0
         cls.facts = 0
         cls.current = ""
+        cls._wrote_bar = False
 
     @classmethod
     def mark(cls) -> str:
@@ -5481,6 +5533,12 @@ class _Progress:
         cls.facts += 1
         pct = 100 * cls.facts // cls.total
         return f"[{cls.facts}/{cls.total} {pct}%] "
+
+
+def _progress_print(*args, **kwargs) -> None:
+    """Diagnostic while the bar is active: end its line before printing."""
+    _Progress._newline()
+    print(*args, **kwargs)
 
 
 def _frontend_http_calls(path: str, content: str) -> list[dict[str, str | int]]:
@@ -5881,8 +5939,9 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             raise
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError, KeyError, IndexError, re.error) as e:
             import traceback
-            print(f"    ⚠️ Error in {path}: {e}")
-            print(f"    🔍 Traceback: {traceback.format_exc()[-300:]}")
+            # A plain print here would concatenate onto the overwritten bar.
+            _progress_print(f"    ⚠️ Error in {path}: {e}")
+            _progress_print(f"    🔍 Traceback: {traceback.format_exc()[-300:]}")
 
 # --- UTILITIES ---
 # Third-party dependency and build-artifact directories. They NEVER contain
@@ -7418,6 +7477,12 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
         print(f"\n🧠 [Continuation] {total} files pending summary/embeddings — "
               "resuming, not restarting.")
         _Progress.start(total)
+        # `status` and the bar must quote the same clock: publish the bar's own
+        # start, not the moment the continuation was spawned (core selection and
+        # pre-embedding can take minutes before the bar exists).
+        write_index_state(
+            project_name, branch, phase="llm-continuation",
+            phase_started_at=datetime.fromtimestamp(_Progress.started_at, UTC).isoformat())
         _default_workers = "16" if _provider == "opencode" else "8"
         workers = max(1, int(os.getenv("NOVUS_INTENT_WORKERS", _default_workers)))
         async def _one(path):
@@ -7447,6 +7512,15 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
                             batch.extend(records)
                     _require_disk_headroom(disk_reserve)
                     _publish_file_records(table, batch)
+                    # `novus-rag status` must advance with the same numbers and
+                    # quote the same ETA as the bar. Persist the count on each
+                    # published batch, not only at the end of the continuation.
+                    write_index_state(
+                        project_name, branch, phase="llm-continuation",
+                        pillars={"summaries": {
+                            "done": min(_Progress.facts, total),
+                            "total": total,
+                            "status": "partial" if _Progress.facts < total else "done"}})
         except LLMCaidoError as exc:
             # Embeddings do not need the LLM: finish them even when summaries
             # could not be produced, so the semantic coverage advances.
@@ -7469,6 +7543,10 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
                   "(or this again) to RESUME, not restart.")
             _print_perf()
             return 2
+        finally:
+            # Unexpected errors (branch moved, disk headroom, DB failure) must
+            # not leave the single bar open without a terminating newline.
+            _Progress._newline()
         # Safety net: anything still zero (a file process_file skipped or an
         # embedding that failed) is re-embedded without touching its text.
         replaced = await embed_pending_rows(table, project_name, branch)

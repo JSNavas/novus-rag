@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- Framework conventions and test claims now state their provenance. NestJS/Swagger
+  rules are emitted only when real TS/JS source exists, not from Python prompts or
+  comments; a mixed project keeps the rule with its actual TS path. Test notices
+  distinguish "no tests localized for this symbol" (the index does record a TESTS
+  convention) from "no test evidence in the index".
+- Indexing draws the same single progress bar in every phase, in a terminal and
+  when stdout is captured, and shows an ETA projected from observed progress. The
+  continuation persists its counts, so `novus-rag status` shows the same advancing
+  progress and ETA, or says it is still calculating when there are no samples. The
+  ETA is an estimate, not a deadline: cancellation and explicit timeouts are unchanged.
+
 - The implementation guide now recommends an edit symbol only when the index or a
   snippet shows a real declaration. Calls (`print(...)`), handlers (`except:`),
   keywords and words that appear only in prose stay in the map as labelled

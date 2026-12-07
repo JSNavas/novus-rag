@@ -15559,7 +15559,7 @@ async def analyze_implementation_task(
                     literal_tests = _tl[:3000]
                     consumers += "\nTests existentes del fichero (actualizarlos): " + _tl[:1500]
                 elif _reg:
-                    consumers += ("\nEl fichero principal NO tiene tests hermanos (verificado en el sync): "
+                    consumers += ("\nNo se localizaron tests hermanos para este fichero en el índice; "
                                   "créalos siguiendo la convención TESTS del proyecto.")
                 _bd = await asyncio.get_running_loop().run_in_executor(None, _writes_of, primary, _sym)
                 # Generic name (`handle`, `__invoke`): only writes from ITS file, not the
@@ -15617,13 +15617,14 @@ async def analyze_implementation_task(
                                  reuse_notes, test_plan, project_impact,
                                  related_projects, candidatos=_cands, reglas=_rules, evidencia=_evid,
                                  impact_tecnico="## ⚙️" in (_secciones or ""),
-                                 file_candidates=_cfg + _cross_cands)
+                                 file_candidates=_cfg + _cross_cands,
+                                  test_evidence_context=_secciones or "")
 
         status = "LISTO PARA EMPEZAR"
         if "TIMEOUT" in feature_context or "Error subquery" in feature_context:
             status = "CONTEXTO PARCIAL — hay secciones que fallaron; no asumir que están vacías"
         elif not test_paths:
-            status += "; no hay tests indexados para esta tarea, añadirlos antes de cerrar"
+            status += "; " + _ip.tests_status_suffix(feature_context, _rules, _secciones or "")
         try:
             import novus_memory as _mem
             _routes = list(dict.fromkeys(re.findall(r"`([\w./\-]+\.\w+)(?::\d+)?`", _secciones or "")))[:60]

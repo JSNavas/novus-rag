@@ -1446,20 +1446,41 @@ def _names(d: dict) -> list[str]:
     return out
 
 
+_JS_SOURCE_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
+_SWAGGER_DECL = re.compile(
+    r"(?m)^\s*@Api(?:Property|Operation|Response|Body|Tags?|Param|Query|Header|BearerAuth)\w*\b")
+_SWAGGER_IMPORT = re.compile(
+    r"(?m)^\s*(?:import\b[^\n]*['\"]@nestjs/swagger['\"]"
+    r"|const\s+\w+\s*=\s*require\(['\"]@nestjs/swagger['\"]\))")
+
+
+def _source_without_literals(text: str) -> str:
+    """Strip comments and template literals before looking for declarations."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = re.sub(r"`(?:\\.|[^`\\])*`", "", text, flags=re.DOTALL)
+    return re.sub(r"(?m)^\s*//.*$", "", text)
+
+
 def conventions_por_mayoria(d: dict) -> list[str]:
     por_fichero: dict[str, str] = {}
     for c in d.get("codigo", []):
         por_fichero[c["path"]] = por_fichero.get(c["path"], "") + "\n" + c["body"]
     fuentes = {p: t for p, t in por_fichero.items() if not re.search(r"\.(spec|test)\.|/migrations?/", p)}
-    n = len(fuentes) or 1
-
-    def cuenta(rx):
-        return [p for p, t in fuentes.items() if re.search(rx, t)]
     php = {p: t for p, t in fuentes.items() if p.endswith(".php")}
     if len(php) * 2 >= len(fuentes):
         # PHP project (a Symfony monolith): `any` and `console.*` do not apply to the backend; measuring them
         # over the front .vue files gave "majority with console.*" to a Symfony app with Monolog.
         return _php_rules(php) + _names(d)
+    # FQ.3: framework rules only vote on sources where that framework is real
+    # code; naming Swagger/NestJS in a Python prompt is not evidence (Q1-2).
+    js = {p: t for p, t in fuentes.items() if p.lower().endswith(_JS_SOURCE_EXT)}
+    if not js:
+        return _names(d)
+    n = len(js)
+
+    def cuenta(rx):
+        return [p for p, t in js.items() if re.search(rx, t)]
+
     reglas = []
     con_any = cuenta(r":\s*any\b|\bas any\b|<any>")
     reglas.append(f"- **Tipado:** {len(con_any)} de {n} ficheros usan `any` ({100 * len(con_any) // n}%). "
@@ -1472,14 +1493,14 @@ def conventions_por_mayoria(d: dict) -> list[str]:
         reglas.append(f"- **Logging:** logger del proyecto en {len(logger)} ficheros, `console.*` en {len(consola)}. "
                       + ("Regla: usar el **logger del proyecto**; `console.*` es deuda." if len(logger) >= len(consola)
                          else "Mayoría con `console.*`; si existe un logger, preferirlo."))
-    serv = {p: t for p, t in fuentes.items() if re.search(r"\.service\.", p)}
+    serv = {p: t for p, t in js.items() if re.search(r"\.service\.", p)}
     serv_q = [p for p, t in serv.items() if re.search(r"createQueryBuilder|\.query\(|\bSELECT\b", t)]
     if serv:
         reglas.append(f"- **Capas:** {len(serv) - len(serv_q)} de {len(serv)} servicios no arman queries. "
                       + ("Regla: **las queries van en el repository**; el service orchestrator; el controller solo "
                          "recibe el DTO y delega." if len(serv_q) * 3 < len(serv) else
                          "Varios servicios arman queries; seguir el patrón del módulo que se toca."))
-    ctrl = {p: t for p, t in fuentes.items() if re.search(r"\.controller\.", p)}
+    ctrl = {p: t for p, t in js.items() if re.search(r"\.controller\.", p)}
     ctrl_mal = [p for p, t in ctrl.items() if re.search(r"Repository|createQueryBuilder|\.query\(", t)]
     if ctrl:
         reglas.append(f"- **Controllers:** {len(ctrl) - len(ctrl_mal)} de {len(ctrl)} sin acceso a datos. "
@@ -1489,22 +1510,23 @@ def conventions_por_mayoria(d: dict) -> list[str]:
     reglas.append(f"- **Errores:** `throw new …Exception` en {len(excs)} ficheros, `try/catch` en {len(trycatch)}. "
                   + ("Regla: lanzar las excepciones del proyecto y dejar el filtro global; try/catch solo para "
                      "recursos externos." if len(excs) >= len(trycatch) else "Seguir el patrón del módulo."))
-    dtos = [p for p in fuentes if re.search(r"\.dto\.", p)]
-    valid = [p for p in dtos if re.search(r"@Is[A-Z]\w*\(", fuentes[p])]
+    dtos = [p for p in js if re.search(r"\.dto\.", p)]
+    valid = [p for p in dtos if re.search(r"@Is[A-Z]\w*\(", _source_without_literals(js[p]))]
     if dtos:
         reglas.append(f"- **DTOs:** {len(valid)} de {len(dtos)} con class-validator. Regla: todo DTO de entrada valida "
                       "con decoradores `@Is*`.")
-    # P9-B: Swagger is measured on EVERY indexed file, not assumed from a DTO sample.
-    swagger = [p for p, t in fuentes.items()
-               if re.search(r"@Api(?:Property|Operation|Response|Body|Tags?|Param|Query|Header|BearerAuth)\w*\b"
-                            r"|@nestjs/swagger", t)]
+    # P9-B/FQ.3: measured on every TS/JS source, but a decorator must be a
+    # declaration, not a token inside a prompt, string or comment.
+    swagger = [p for p, t in js.items()
+               if _SWAGGER_DECL.search(_source_without_literals(t))
+               or _SWAGGER_IMPORT.search(t)]
     if swagger:
         reglas.append(f"- **Swagger:** sí — {len(swagger)} fichero(s) usan decoradores o `@nestjs/swagger` "
                       f"(p. ej. `{swagger[0]}`). Regla: documentar DTOs/endpoints nuevos con "
                       "`@ApiProperty`/`@ApiOperation`.")
     else:
         reglas.append("- **Swagger:** no se detectó `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger` en ningún "
-                      "fichero indexado; no añadir decoradores Swagger si el proyecto no los usa.")
+                      "fichero TS/JS indexado; no añadir decoradores Swagger si el proyecto no los usa.")
     reglas += _names(d)
     return reglas
 

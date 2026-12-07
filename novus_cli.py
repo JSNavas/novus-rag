@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
@@ -478,22 +479,40 @@ def _print_index_runtime() -> None:
     print(f"  modelo/dim.   {cfg.embed_model()} ({dimension}d)")
 
 
-def _print_live_coverage(project: str, branch: str) -> None:
+def _live_coverage(project: str, branch: str) -> dict | None:
+    """Read the DB once so status and its ETA quote the same live numbers."""
     import index_project as indexer
 
     try:
         table = indexer.lancedb.connect(cfg.db_path()).open_table("code_index")
         coverage = indexer.index_coverage(table, project, branch)
         dimension = table.schema.field("vector").type.list_size
-    except (AttributeError, FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
-        print(f"  Cobertura del índice no disponible ({exc})")
+    except (AttributeError, FileNotFoundError, OSError, RuntimeError, ValueError):
+        return None
+    return {"table": table, "coverage": coverage, "dimension": dimension}
+
+
+def _print_live_coverage(project: str, branch: str, *, live: dict | None = None) -> None:
+    import index_project as indexer
+
+    if live is None:
+        live = _live_coverage(project, branch)
+    if live is None:
+        print("  Cobertura del índice no disponible")
         return
+    table, coverage, dimension = live["table"], live["coverage"], live["dimension"]
     print(f"  Snapshot LanceDB: {table.version}")
     print(f"  Evidencia estructural: {coverage['structural_files']} archivos publicados")
     for label, key in (("Código (archivos)", "code_files"), ("Código (chunks)", "code_chunks"),
                        ("INTENT (archivos)", "intent_files")):
         done, total = coverage[key]
-        print(f"  {label}: {done}/{total}")
+        if key == "intent_files":
+            # Only the selected core receives an LLM summary; the denominator
+            # is all code files, so a raw 222/1149 looked like a failure.
+            print(f"  {label}: {done}/{total} — solo núcleo seleccionado; "
+                  "el resto se consulta por código")
+        else:
+            print(f"  {label}: {done}/{total}")
     if dimension != indexer.EMBED_DIM:
         print(f"  Dimensión incompatible: índice {dimension}d, configuración {indexer.EMBED_DIM}d")
     if "embedding_model" not in table.schema.names or table.count_rows(
@@ -595,10 +614,12 @@ def cmd_status(a) -> int:
         if not estado:
             print(f"\n📊 [Index level] No progressive sync state for '{proyecto}' ({rama}).\n"
                   "    Run `novus-rag sync` there to get one (or it indexed before P7).")
-            _print_live_coverage(proyecto, rama)
+            _print_live_coverage(proyecto, rama, live=_live_coverage(proyecto, rama))
             return 0
-        _print_index_state(estado, alive=_continuation_viva(proyecto, rama))
-        _print_live_coverage(proyecto, rama)
+        vivo = _continuation_viva(proyecto, rama)
+        live = _live_coverage(proyecto, rama)
+        _print_index_state(estado, alive=vivo, live=live)
+        _print_live_coverage(proyecto, rama, live=live)
         return 0
     estados = _ip.list_index_states()
     if not estados:
@@ -606,13 +627,83 @@ def cmd_status(a) -> int:
               "    Run `novus-rag sync` in a project to get one.")
         return 0
     for estado in estados:
-        _print_index_state(estado, alive=_continuation_viva(
-            estado.get("project", ""), estado.get("branch", "")))
-        _print_live_coverage(estado["project"], estado["branch"])
+        proyecto_estado, rama_estado = estado.get("project", ""), estado.get("branch", "")
+        vivo = _continuation_viva(proyecto_estado, rama_estado)
+        live = _live_coverage(proyecto_estado, rama_estado)
+        _print_index_state(estado, alive=vivo, live=live)
+        _print_live_coverage(proyecto_estado, rama_estado, live=live)
     return 0
 
 
-def _print_index_state(estado: dict, *, alive: bool) -> None:
+def _phase_epoch(estado: dict) -> float:
+    """When this phase began: persisted stamp, then the live process, then the state write.
+
+    `updated_at` changes on every progress write, so it is never used as a
+    start. Old states (no `phase_started_at`) with a running pid use the process
+    start; states with neither cannot give an ETA.
+    """
+    started = estado.get("phase_started_at")
+    if started:
+        try:
+            return datetime.fromisoformat(str(started)).timestamp()
+        except (TypeError, ValueError):
+            pass
+    pid = estado.get("pid")
+    if pid:
+        try:
+            out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)],
+                                 capture_output=True, text=True, timeout=3, check=False)
+            line = (out.stdout or "").strip()
+            if line:
+                # `ps lstart` is local time. A naive timestamp resolves the
+                # offset in force at that date, including DST; attaching the
+                # current offset instead would shift a historical start.
+                return datetime.strptime(  # noqa: DTZ007 - local time on purpose
+                    line, "%a %b %d %H:%M:%S %Y").timestamp()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    return 0.0
+
+
+def _index_eta(estado: dict, live: dict | None = None) -> str:
+    """Estimated time left for a running index, from observed progress.
+
+    Uses the same estimator as the indexing bar. The state written by the
+    continuation is preferred; states created before progress was persisted fall
+    back to the live INTENT coverage already shown by `status`. With no start
+    timestamp or no samples, it returns '' — never a fabricated ETA.
+    """
+    epoch = _phase_epoch(estado)
+    if not epoch:
+        return ""
+    res = (estado.get("pillars") or {}).get("summaries") or {}
+    state_done = state_total = 0
+    if isinstance(res, dict) and res.get("status") in ("running", "partial"):
+        try:
+            state_done, state_total = int(res.get("done") or 0), int(res.get("total") or 0)
+        except (TypeError, ValueError):
+            pass
+    candidates = []
+    if state_done > 0 and state_total > 0:
+        candidates.append((state_done, state_total))
+    elif live and state_total > 0:
+        # States written before the continuation persisted progress have a
+        # total but no done. Count the live summaries against that total; using
+        # all code files as the denominator would promise 1149 INTENT rows
+        # when only the selected core (~250) is ever summarized.
+        candidates.append((live["coverage"]["intent_files"][0], state_total))
+    try:
+        import index_project as _ip
+        for done, total in candidates:
+            estimate = _ip.estimate_eta(int(done or 0), int(total or 0), epoch)
+            if estimate:
+                return estimate
+    except (ImportError, OSError, TypeError, ValueError):
+        return ""
+    return ""
+
+
+def _print_index_state(estado: dict, *, alive: bool, live: dict | None = None) -> None:
     """P7 — the indexing level of ONE state (project+branch)."""
     pillar = estado.get("pillars", {})
     proyecto = estado.get("project", "?")
@@ -654,6 +745,9 @@ def _print_index_state(estado: dict, *, alive: bool) -> None:
             vivo = False
     if vivo:
         print("  ⏳ Background indexing: RUNNING — the index completes on its own.")
+        eta = _index_eta(estado, live)
+        print(f"  ⏳ ETA estimado: ~{eta}" if eta else
+              "  ⏳ ETA estimado: calculando… (aún sin muestras suficientes)")
     elif estado.get("phase") in ("background", "llm-continuation"):
         print("  ⚠️ Background indexing STOPPED before finishing. Resume it from this "
               "project with `novus-rag update` (it continues, it does not restart).")

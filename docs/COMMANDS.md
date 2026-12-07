@@ -12,7 +12,7 @@ CLI messages follow `[output] language` (or `NOVUS_OUTPUT_LANGUAGE`): English by
 | Command | What it does |
 |---|---|
 | `novus-rag` / `novus-rag help` | Help: commands and contract. |
-| `novus-rag sync [project]` | Full index. Default is progressive: the structural index is queryable in about a minute (READY) and the embeddings plus LLM phases continue in the background until COMPLETE. `--wait` waits for them; `--force` reindexes from zero; `--no-hints` silences the exclusion recommendations. |
+| `novus-rag sync [project]` | Full index. Default is progressive: the structural index is queryable in about a minute (READY) and the embeddings plus LLM phases continue in the background until COMPLETE. Every phase draws the same single progress bar, including when output is captured, with an ETA projected from observed progress. `--wait` waits for them; `--force` reindexes from zero; `--no-hints` silences the exclusion recommendations. |
 | `novus-rag update` | Incremental: only the files that changed (needs an initial sync). Also writes the hooks into the repo, so an agent with another HOME is reviewed and re-indexes. |
 | `novus-rag ask "<question>" [-p a,b]` | Free questions about the project answered with the index + the LLM, in the language of the question ("what is this project about", "how does X work"): it cites the file paths it used and says when the context is not enough. |
 | `novus-rag task "<task>" -p a,b` | The same query an agent makes over MCP (`analyze_implementation_task`), from the terminal: where to change the code for a task and what else can break. The executable done-probe is MCP-only: `verify_task(ticket)` (there is no `novus-rag verify` command). |
@@ -26,7 +26,7 @@ CLI messages follow `[output] language` (or `NOVUS_OUTPUT_LANGUAGE`): English by
 | `novus-rag graph` | Rebuilds the graph and its communities and updates the index graph. |
 | `novus-rag watch` | Incremental updates in a loop while you edit. |
 | `novus-rag pack [--dry-run]` | Builds the pack (or shows what would go in and which exclusions apply). |
-| `novus-rag status` | Effective configuration and indexed projects, with the READY/COMPLETE milestone and the semantic coverage per project. |
+| `novus-rag status` | Effective configuration and indexed projects, with the READY/COMPLETE milestone and the semantic coverage per project. While indexing is running it also shows an ETA estimated from the same progress as the bar; it says so when there are not enough samples yet, instead of inventing a deadline. |
 | `novus-rag eval` | Test suite + repo evaluation + your local real tasks: the regression check. |
 | `novus-rag mcp-config <client>` | MCP registration for `claude`, `codex`, `opencode`, `cursor`, `antigravity`, `gemini`, `claude-desktop` or `pi`; `--home <dir>` for a second account of the client. |
 | `novus-rag init` | **Interactive wizard**: language, LLM provider, keys (hidden; stored in `~/.novus-rag/.env`, mode 600), embeddings and workspace. Without an interactive terminal (or with `--defaults`) it writes the commented template. |

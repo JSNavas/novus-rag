@@ -5343,6 +5343,16 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
 # and a final threshold.
 _INTENTS_REQUESTED = 0
 _INTENTS_WITHOUT_LLM = 0
+# A provider failure is per-file, but the abort that follows is per-run: keep the
+# narrow reason (429, exhausted quota, no answer) so the final error names it.
+# Without this, the user only saw a bare list of paths and had no idea whether to
+# wait, lower parallelism or add a key (measured on .novus-reindex.log:25869).
+_SUMMARY_FAILURES: dict[str, str] = {}
+# One bounded retry per file when the provider reports a transient failure.  The
+# configured chain already rotates accounts inside llm.complete(); a second call
+# is still needed when that first call leaves a short cooldown (account1 -> #2)
+# and the fallback only becomes usable a moment later.
+_SUMMARY_RETRIES = 2
 _CORTE_TEMPRANO_MIN = 25      # attempts before judging
 _CORTE_TEMPRANO_FRAC = 0.9    # if nearly everything fails from the start, stop
 _FINAL_THRESHOLD_FRAC = 0.2      # more than this without a summary: do not replace the index
@@ -5418,17 +5428,50 @@ class _Progress:
 
     @classmethod
     def done(cls, path: str, chunks: int = 0):
+        """A file was PARSED.  This is not a published index — never claim success here.
+
+        The old code printed ``✅ 100% — N/N archivos`` the moment the last file
+        was processed.  In ``novus-rag update`` the summary check and the LanceDB
+        commit happen afterwards, so a run that aborted on ``Summaries
+        unavailable`` still showed a green 100%.  Processing all files and
+        publishing an index are two different events; only the latter is a
+        success.  ``published()``/``abort()`` emit the real final line.
+        """
         if not cls.total:
             print(f"    ✅ Done: {path} ({chunks} chunks)")
             return
         cls.facts += 1
         cls._render(path)
-        if cls.facts >= cls.total:
-            if getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
-                print(file=_PROGRESS_STREAM, flush=True)
-            print(f"  ✅ 100% — {cls.total}/{cls.total} {_cli_value('archivos')}", file=_PROGRESS_STREAM,
-                  flush=True)
-            cls.total = 0
+        # The final status belongs to published()/abort().
+        if cls.facts >= cls.total and getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
+            print(file=_PROGRESS_STREAM, flush=True)
+
+    @classmethod
+    def published(cls):
+        """Final SUCCESS line: call only after the index commit/publication."""
+        if not cls.total and not cls.facts:
+            return
+        total = cls.total or cls.facts
+        print(f"  ✅ 100% — {total}/{total} {_cli_value('archivos')}", file=_PROGRESS_STREAM,
+              flush=True)
+        cls._close()
+
+    @classmethod
+    def abort(cls, reason: str = ""):
+        """Final FAILURE line: parsing finished but the index was NOT published."""
+        if not cls.total and not cls.facts:
+            return
+        done, total = cls.facts, (cls.total or cls.facts)
+        suffix = f" — {reason}" if reason else ""
+        print(f"  ⛔ {done}/{total} {_cli_value('archivos')} {_cli_value('pendiente')}"
+              f"{suffix}", file=_PROGRESS_STREAM, flush=True)
+        cls._close()
+
+    @classmethod
+    def _close(cls):
+        cls.total = 0
+        cls.facts = 0
+        cls.current = ""
 
     @classmethod
     def mark(cls) -> str:
@@ -5639,7 +5682,6 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                 table.delete(f"project = '{project_name}' AND branch = '{branch}' AND path = '{path}'")
                 table.add([record])
             hashes[path] = file_hash
-            _Progress.done(path, 1)
             return
 
         _Progress.processing(path)
@@ -5691,7 +5733,16 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                         f"{_INTENTS_WITHOUT_LLM} de {_INTENTS_REQUESTED} resumenes sin LLM")
                 _INTENTS_REQUESTED += 1
                 async with intent_semaphore:
-                    for attempt_context in [content[:8000], content[:2000], content[:500]]:
+                    # Contexts shrink only for a truncated answer.  A provider
+                    # failure is independent of context length: it is retried
+                    # with the SAME prompt so the configured model/account chain
+                    # gets another chance (hy4 #1 -> #2 in .novus-reindex.log).
+                    contexts = [content[:8000], content[:2000], content[:500]]
+                    provider_failures = 0
+                    context_index = 0
+                    _SUMMARY_FAILURES.pop(path, None)
+                    while context_index < len(contexts):
+                        attempt_context = contexts[context_index]
                         try:
                             # No Novus timer by default: only a deadline the
                             # user explicitly configured creates a wait_for.
@@ -5713,21 +5764,42 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                                 # hash would claim a complete summary that the
                                 # model never produced.
                                 intent_without_llm = True
+                                context_index += 1
                                 continue
                             summary = response.text.strip() or None
                             if summary:
+                                intent_without_llm = False
                                 break
+                            context_index += 1
                         except llm.LLMUnavailableError as exc:
-                            # Retrying with shorter contexts does not fix a down provider.
+                            provider_failures += 1
+                            kind = failure_kind(exc)
+                            # Quota/auth do not recover inside this run and an
+                            # explicit deadline is a hard user bound: burning an
+                            # extra attempt only delays the abort.  A rate limit
+                            # is short-lived and the account chain may switch on
+                            # the next call, so it is worth one retry.
+                            retryable = (kind not in ("quota", "auth")
+                                         and not llm._is_timeout(exc)
+                                         and getattr(exc, "cause", None) != "timeout")
+                            if retryable and provider_failures < _SUMMARY_RETRIES:
+                                delay = min(retry_after_seconds(exc, 0.2), 1.0)
+                                if delay > 0:
+                                    await asyncio.sleep(delay)
+                                continue
                             intent_without_llm = True
                             _INTENTS_WITHOUT_LLM += 1
+                            _SUMMARY_FAILURES[path] = str(exc)
                             print(f"    ⚠️ Summary of {path} skipped, no LLM: {exc}")
                             break
                         except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
+                            context_index += 1
                             continue
 
             # Without INTENT the file is still indexed, but without a hash:
             # the next re-index sees it as changed and asks for the summary again.
+            if not _FAST_PHASE and not is_swagger_decorator(path) and not summary:
+                intent_without_llm = True
             stored_hash = "" if intent_without_llm else file_hash
 
             # Build the list of texts to embed and embed IN PARALLEL via
@@ -7242,7 +7314,16 @@ async def _stage_incremental_records(table, project_name, branch, stack, *,
         raise RuntimeError(f"Files could not be prepared: {', '.join(missing)}")
     incomplete = [path for path in code_paths if staged_hashes.get(path) == ""]
     if incomplete and not (_PROGRESSIVE_SMART or os.environ.get("NOVUS_DEMO") == "1"):
-        raise llm.LLMUnavailableError("Summaries unavailable for: " + ", ".join(incomplete))
+        # Keep the narrow provider reason in the abort: the old message named
+        # only the paths, so a 429 looked identical to an exhausted account and
+        # the user had nothing actionable (.novus-reindex.log:25869).
+        reasons = []
+        for path in incomplete:
+            cause = _SUMMARY_FAILURES.get(path, "no summary produced")
+            reasons.append(f"{path}: {cause}")
+        raise llm.LLMUnavailableError(
+            "Summaries unavailable for: " + ", ".join(incomplete)
+            + " (" + "; ".join(reasons) + ")")
     if test_paths:
         staged_hashes.update(await index_test_files(
             project_name, branch, table, records_sink=records, only=set(test_paths)))
@@ -7381,6 +7462,8 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
                                                                    branch),
                                        "graph": {"status": "pending"},
                                        "conventions": {"status": "pending"}})
+            # Parsing finished but this phase ended degraded, not published.
+            _Progress.abort("LLM down")
             print(f"⚠️ [Continuation] LLM down ({exc}): {remaining} files stay pending. "
                   "Everything already indexed stays in the index — run `novus-rag update` "
                   "(or this again) to RESUME, not restart.")
@@ -7793,6 +7876,9 @@ async def index_project():
         except (APIError, llm.LLMUnavailableError, LLMCaidoError, RuntimeError,
                 OSError, ValueError, TypeError) as exc:
             _embed_cache.flush()
+            # Parsing finished but nothing was published: close the bar with a
+            # failure, never a ✅ 100% success claim.
+            _Progress.abort(failure_kind(exc))
             kind = failure_kind(exc)
             print(f"❌ Incremental update could not be prepared ({kind}: {exc}). "
                   "The previous file index is preserved; retry when the provider is available.")
@@ -7817,6 +7903,8 @@ async def index_project():
         # Runs even when `changed` is empty: the tip may have moved with files the
         # index does not cover, and the seal describes the run.
         reseat_branch(table, project_name, branch, _COMMIT_SHA)
+        # The index is committed and sealed: now, and only now, success.
+        _Progress.published()
         print(f"✅ Smart-All done: {len(changed)} indexed, {len(deleted)} deleted.")
         if _PROGRESSIVE_SMART:
             # The graph is off the critical path in `sync`: if graph.json changed
@@ -7970,6 +8058,8 @@ async def index_project():
                 if os.environ.get("NOVUS_DEMO") == "1":
                     print(_cli("\n⚠️ [Demo] LLM no available: se indexa sin resumenes (solo AST)."))
                 else:
+                    # Files may all be parsed, but the index is NOT published.
+                    _Progress.abort("LLM down")
                     print(f"\n❌ [LLM down] {exc}: the LLM provider does not answer "
                           f"({llm.endpoint_base_url() or 'OpenRouter'}). The sync is ABORTED "
                           "and the previous index is kept intact: indexing now would "
@@ -8055,6 +8145,8 @@ async def index_project():
         table.delete(f"project = '{project_name}' AND branch = '{branch}' "
                      f"AND indexed_at < '{_run_start}'")
     else:
+        # No publication happened: close the bar as a failure, not a success.
+        _Progress.abort("no chunks")
         print("⚠️ The run produced no chunks: the previous index "
               "is kept as it was.")
         sys.exit(1)
@@ -8065,6 +8157,8 @@ async def index_project():
     with _Phase("LanceDB full-text index (FTS)", perf="write"):
         table.create_fts_index('text', replace=True)
     print("🔍 [FTS] Full-text index updated.")
+    # The new index is written and queryable: only now is success truthful.
+    _Progress.published()
 
     if _FAST_PHASE:
         _sem = semantic_coverage(table, project_name, branch)
@@ -8134,6 +8228,7 @@ async def index_project():
             except LLMCaidoError as exc:
                 # The main index is already written; only these loose files are lost, and
                 # the next sync will detect them again.
+                _Progress.abort("LLM down")
                 print(f"    ⚠️ AUTO-PATCH stopped, LLM down ({exc}): these files "
                       "are left for the next sync.")
                 patch_records.clear()
@@ -8142,6 +8237,7 @@ async def index_project():
             _embed_cache.flush()
             if patch_records:
                 table.add(patch_records)
+                _Progress.published()
         all_hashes[hash_key] = project_hashes
         save_hashes(all_hashes)
         _refresh_fts_index(table)

@@ -549,10 +549,10 @@ CLI_ES_EN = [
     (" (Enter = conservar)", " (Enter = keep)"),
     ("Clave OPENCODE_API_KEY_{n} — se crea en OpenCode: Settings → Account → Personal API keys (no se muestra)",
      "OPENCODE_API_KEY_{n} key — create it in OpenCode: Settings → Account → Personal API keys (hidden)"),
-    # Deliberately NOT in this table: bare "archivos", "patrones" and
-    # "no instalado". They used to be global replacements, so a user path,
-    # branch or model id containing those words was rewritten in English. The
-    # three call sites that print them as standalone literals now call
+    # Deliberately NOT in this table: bare "archivos", "patrones",
+    # "no instalado" and "pendiente". They used to be global replacements, so a
+    # user path, branch or model id containing those words was rewritten in
+    # English. The call sites that print them as standalone literals now call
     # cli_value() explicitly (see below).
 ]
 
@@ -563,6 +563,7 @@ CLI_VALUES_ES_EN = {
     "archivos": "files",
     "patrones": "patterns",
     "no instalado": "not installed",
+    "pendiente": "pending",
 }
 
 

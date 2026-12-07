@@ -68,6 +68,7 @@ RUNTIME_VALUE_ASSERTIONS = (
     ("archivos", "files"),
     ("patrones", "patterns"),
     ("no instalado", "not installed"),
+    ("pendiente", "pending"),
 )
 
 

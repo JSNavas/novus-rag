@@ -14,6 +14,8 @@ running `git commit` and `git merge`, so that is where the brain checks the hand
   shared index, no task closing); the pre-commit review stays on.
   post-rewrite  the same re-index after a rebase (`git pull --rebase`), which moves
               the branch without running post-merge. Not on `commit --amend`.
+  pre-push   refreshes the current indexed branch after the remote confirms
+              the pushed commit; it never blocks the push itself.
 
 ONE install per machine, no project inside: each hook asks `novus-rag indexed`
 whether this project::branch is in the index and does nothing otherwise, so
@@ -31,9 +33,13 @@ Spanish names because novus_cli.py, novus_setup.py and test/test_hooks.py call t
 from __future__ import annotations
 
 import os
+import shlex
+import signal
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 import novus_config as cfg
 
@@ -58,6 +64,32 @@ fi
 # <<< novus-rag chain <<<
 '''
 
+# Preserve the pre-push ref list for both an existing hook and Novus Rag.
+# Reading it only in our block is too late when the existing hook consumed it.
+_PUSH_INPUT_START = "# >>> novus-rag push input >>>"
+_PUSH_INPUT_END = "# <<< novus-rag push input <<<"
+_PUSH_INPUT = '''# >>> novus-rag push input >>>
+_novus_refs_file="$(mktemp "${{TMPDIR:-/tmp}}/novus-push-refs.XXXXXX" 2>/dev/null)"
+_novus_push_refs=""
+if [ -n "$_novus_refs_file" ]; then
+  cat > "$_novus_refs_file"
+  _novus_push_refs="$(cat "$_novus_refs_file")"
+  exec < "$_novus_refs_file"
+  rm -f "$_novus_refs_file"
+fi
+# <<< novus-rag push input <<<
+'''.replace("{{", "{").replace("}}", "}")
+
+
+def _capture_push_input(text: str) -> str:
+    """Capture refs before a foreign hook can consume its stdin."""
+    if _PUSH_INPUT_START in text:
+        return text
+    if text.startswith("#!") and "\n" in text:
+        first, rest = text.split("\n", 1)
+        return first + "\n" + _PUSH_INPUT + rest
+    return "#!/bin/sh\n" + _PUSH_INPUT + text
+
 _BODIES = {
     "pre-commit": '''{ini}
 # NOVUS RAG: compiler + the project's own naming pattern on the staged files.
@@ -80,16 +112,11 @@ fi
 # NOVUS RAG: re-index in the background and close remembered tasks the merge delivered.
 if [ "$(git config --get novus-rag.postmerge || git config --get novus.postmerge)" != "off" ] && {cli} indexed >/dev/null 2>&1; then
   _novus_root="$(git rev-parse --show-toplevel)"
-  _novus_lock="$(git rev-parse --git-dir)/novus-reindex.lock"
+  _novus_start="$(git rev-parse HEAD)"
+  _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
   {cli} telemetry record merge --kind fs >/dev/null 2>&1 || true
   {cli} memory close-merged >/dev/null 2>&1 || true
-  if mkdir "$_novus_lock" 2>/dev/null; then
-    echo "🧠 [Novus] merge: re-indexing in the background (log: $_novus_root/.novus-reindex.log)"
-    ( cd "$_novus_root" && {{ echo "=== $(date) ==="; {cli} update; echo "=== end ==="; }} \\
-        >> "$_novus_root/.novus-reindex.log" 2>&1; rmdir "$_novus_lock" 2>/dev/null ) &
-  else
-    echo "⏭️  [Novus] a re-index is already running"
-  fi
+  {runner} request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 &
 fi
 {fin}
 ''',
@@ -98,15 +125,10 @@ fi
 # post-merge never runs. Same re-index, only for rebases (not for `commit --amend`).
 if [ "$1" = "rebase" ] && [ "$(git config --get novus-rag.postmerge || git config --get novus.postmerge)" != "off" ] && {cli} indexed >/dev/null 2>&1; then
   _novus_root="$(git rev-parse --show-toplevel)"
-  _novus_lock="$(git rev-parse --git-dir)/novus-reindex.lock"
+  _novus_start="$(git rev-parse HEAD)"
+  _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
   {cli} telemetry record rebase --kind fs >/dev/null 2>&1 || true
-  if mkdir "$_novus_lock" 2>/dev/null; then
-    echo "🧠 [Novus] rebase: re-indexing in the background (log: $_novus_root/.novus-reindex.log)"
-    ( cd "$_novus_root" && {{ echo "=== $(date) ==="; {cli} update; echo "=== end ==="; }} \\
-        >> "$_novus_root/.novus-reindex.log" 2>&1; rmdir "$_novus_lock" 2>/dev/null ) &
-  else
-    echo "⏭️  [Novus] a re-index is already running"
-  fi
+  {runner} request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 &
 fi
 {fin}
 ''',
@@ -115,6 +137,22 @@ fi
 # refs being pushed on stdin; the memory saves the project's rolling state and NEVER blocks.
 if [ "$(git config --get novus-rag.pushstate || git config --get novus.pushstate)" != "off" ] && {cli} indexed --any-branch >/dev/null 2>&1; then
   {cli} memory push-state >/dev/null 2>&1 || true
+fi
+# Git has no post-push hook. Wait in the background until the remote actually
+# contains the pushed commit; failed/rejected pushes never start an update.
+if [ "$(git config --get novus-rag.pushupdate)" != "off" ]; then
+  _novus_root="$(git rev-parse --show-toplevel 2>/dev/null)"
+  _novus_head="$(git rev-parse HEAD 2>/dev/null)"
+  _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
+  _novus_remote="$1"
+  _novus_push_pid="$PPID"
+  while IFS=' ' read -r _novus_local _novus_sha _novus_target _novus_old; do
+    case "$_novus_target" in refs/heads/*) ;; *) continue ;; esac
+    [ -n "$_novus_branch" ] && [ "$_novus_sha" = "$_novus_head" ] || continue
+    {runner} watch-push "$_novus_root" "$_novus_remote" "$_novus_target" "$_novus_branch" "$_novus_sha" "$_novus_push_pid" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 &
+  done <<_NOVUS_PUSH_REFS_
+$_novus_push_refs
+_NOVUS_PUSH_REFS_
 fi
 {fin}
 ''',
@@ -127,8 +165,19 @@ def _read(path: str) -> str:
 
 
 def _write(path: str, text: str) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
+    # Git can execute a hook while it is being refreshed. Publish the complete
+    # script at once so that it never reads a partially written shell command.
+    target = os.path.realpath(path)
+    mode = stat.S_IMODE(os.stat(target).st_mode) if os.path.exists(target) else 0o644
+    fd, temporary = tempfile.mkstemp(prefix=".novus-hook-", dir=os.path.dirname(target))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(temporary, mode)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def _git(args, cwd=None):
@@ -152,7 +201,10 @@ def _block(h: str) -> str:
     ini, end = _mark(h)
     # The CLI runs with the HOME of the user who installed the hooks: an agent with another
     # HOME would otherwise look for ~/.novus and the index in the wrong place.
-    return _BODIES[h].format(ini=ini, fin=end, cli=f'HOME="{os.path.expanduser("~")}" "{CLI}"')
+    home = shlex.quote(os.path.expanduser("~"))
+    return _BODIES[h].format(ini=ini, fin=end, cli=f'HOME={home} {shlex.quote(CLI)}',
+                             runner=f'HOME={home} {shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(__file__))}',
+                             cli_path=shlex.quote(CLI))
 
 
 def _put(path: str, h: str, chain: bool) -> str:
@@ -168,6 +220,8 @@ def _put(path: str, h: str, chain: bool) -> str:
     else:
         new = "#!/bin/sh\n" + (_CHAIN.format(h=h) if chain else "") + block
         action = "installed"
+    if h == "pre-push":
+        new = _capture_push_input(new)
     if new != previous:
         _write(path, new)
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -210,6 +264,8 @@ def instalar_repo(raiz: str = ".", salida=print) -> bool:
                    + body + f"fi\n{end}\n")
         else:
             new = "#!/bin/sh\n" + _REPO_GUARD + block
+        if h == "pre-push":
+            new = _capture_push_input(new)
         if new != previous:
             _write(path, new)
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -261,6 +317,9 @@ def desinstalar(salida=print) -> bool:
         if ini not in txt:
             continue
         txt = txt[:txt.index(ini)] + txt[txt.index(end) + len(end):]
+        if h == "pre-push" and _PUSH_INPUT_START in txt and _PUSH_INPUT_END in txt:
+            a, b = txt.index(_PUSH_INPUT_START), txt.index(_PUSH_INPUT_END) + len(_PUSH_INPUT_END)
+            txt = txt[:a] + txt[b:].lstrip("\n")
         if os.path.exists(_DUENO) and "# >>> novus-rag chain >>>" in txt:
             a, b = "# >>> novus-rag chain >>>", "# <<< novus-rag chain <<<"
             txt = txt[:txt.index(a)] + txt[txt.index(b) + len(b):]
@@ -293,8 +352,160 @@ def state(salida=print) -> bool:
     return ok
 
 
+def _read_text_or_empty(path: str) -> str:
+    try:
+        return _read(path).strip()
+    except OSError:
+        return ""
+
+
+def _write_atomic(path: str, value: str) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=".novus-reindex-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            output.write(value + "\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def update_stop(process: subprocess.Popen) -> None:
+    """Stop only the update's own process group, including its indexer."""
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+    # A child may outlive its parent. Do not start a second writer until the
+    # whole dedicated group has stopped.
+    for _ in range(50):
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def update_request(root: str, branch: str, sha: str, cli: str) -> None:
+    """Coalesce requests; interrupt an older automatic update for the latest."""
+    gitdir = _git(["rev-parse", "--absolute-git-dir"], cwd=root)
+    if (not gitdir or _git(["rev-parse", "HEAD"], cwd=root) != sha
+            or _git(["symbolic-ref", "-q", "HEAD"], cwd=root) != branch):
+        return
+    request = f"{branch}\t{sha}"
+    desired = os.path.join(gitdir, "novus-reindex-desired")
+    completed = os.path.join(gitdir, "novus-reindex-head")
+    lock = os.path.join(gitdir, "novus-reindex.lock")
+    _write_atomic(desired, request)
+    while True:
+        if _read_text_or_empty(desired) != request or _read_text_or_empty(completed) == request:
+            return
+        try:
+            os.mkdir(lock)
+            break
+        except FileExistsError:
+            time.sleep(0.2)
+    process = None
+    previous_handlers = {}
+    def stop_manager(signum, _frame):
+        raise SystemExit(128 + signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        previous_handlers[sig] = signal.signal(sig, stop_manager)
+    try:
+        while True:
+            target = _read_text_or_empty(desired)
+            if "\t" not in target:
+                return
+            target_branch, target_sha = target.split("\t", 1)
+            if (_git(["rev-parse", "HEAD"], cwd=root) != target_sha
+                    or _git(["symbolic-ref", "-q", "HEAD"], cwd=root) != target_branch):
+                return
+            if _read_text_or_empty(completed) == target:
+                return
+            print(f"[Novus Rag] updating {target_branch} {target_sha[:12]}", flush=True)
+            env = dict(os.environ, NOVUS_REINDEX_MANAGED="1")
+            process = subprocess.Popen([cli, "update"], cwd=root, stdin=subprocess.DEVNULL,
+                                       start_new_session=True, env=env)
+            cancelled = False
+            while process.poll() is None:
+                if _read_text_or_empty(desired) != target:
+                    print("[Novus Rag] superseded by a newer push; stopping the older update", flush=True)
+                    update_stop(process)
+                    cancelled = True
+                    break
+                time.sleep(0.2)
+            latest = _read_text_or_empty(desired)
+            if (not cancelled and process.returncode == 0 and latest == target
+                    and _git(["rev-parse", "HEAD"], cwd=root) == target_sha
+                    and _git(["symbolic-ref", "-q", "HEAD"], cwd=root) == target_branch):
+                _write_atomic(completed, target)
+            if latest == target:
+                return
+    finally:
+        if process is not None and process.poll() is None:
+            update_stop(process)
+        os.rmdir(lock)
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
+
+
+def _watch_push(root: str, remote: str, ref: str, branch: str, sha: str, parent: int, cli: str) -> None:
+    """Wait for the remote ref, then schedule only a confirmed push."""
+    try:
+        indexed = subprocess.run([cli, "indexed"], cwd=root, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return
+    if indexed.returncode:
+        return
+    after_exit = 0
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    while (_git(["rev-parse", "HEAD"], cwd=root) == sha
+           and _git(["symbolic-ref", "-q", "HEAD"], cwd=root) == branch):
+        try:
+            result = subprocess.run(["git", "ls-remote", "--refs", "--", remote, ref],
+                                    cwd=root, env=env, capture_output=True, text=True,
+                                    timeout=15, check=False)
+            actual = result.stdout.split()[0] if result.returncode == 0 and result.stdout else ""
+        except (OSError, subprocess.SubprocessError):
+            actual = ""
+        if actual == sha:
+            update_request(root, branch, sha, cli)
+            return
+        try:
+            os.kill(parent, 0)
+        except ProcessLookupError:
+            after_exit += 1
+            if after_exit >= 5:
+                return
+        except PermissionError:
+            return
+        time.sleep(0.5)
+
+
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else "install"
+    if action == "request" and len(sys.argv) == 6:
+        update_request(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+        sys.exit(0)
+    if action == "watch-push" and len(sys.argv) == 9:
+        _watch_push(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], int(sys.argv[7]), sys.argv[8])
+        sys.exit(0)
     fn = {"install": instalar, "uninstall": desinstalar, "remove": desinstalar, "status": state}.get(action)
     if not fn:
         print("usage: novus_hooks.py install|status|uninstall")

@@ -91,6 +91,32 @@ print(json.dumps(ip.read_index_state("project", "main")))
     return json.loads(out.strip().splitlines()[-1])
 
 
+def test_graph_replacement_is_atomic_and_scoped(isolated_env, tmp_path):
+    _run(isolated_env, tmp_path, '''
+import lancedb
+import index_project as ip
+table = ip._open_or_create_table(lancedb.connect(ip.DB_PATH))
+def row(project, branch, kind, text, path):
+    return ip.CodeIndex(vector=[0.5] * ip.EMBED_DIM, text=text, path=path,
+                        project=project, branch=branch, type=kind,
+                        indexed_at="2026-12-07T00:00:00Z", commit_sha="old")
+table.add([row("project", "main", "architecture", "old graph", "graph.json"),
+           row("other", "main", "architecture", "other graph", "graph.json"),
+           row("project", "main", "code", "source", "main.py")])
+new = row("project", "main", "architecture", "new graph", "graph.json")
+ip._publish_graph_records(table, [new], project_name="project", branch="main")
+assert {r["text"] for r in table.to_arrow().to_pylist()} == {"new graph", "other graph", "source"}
+try:
+    ip._publish_graph_records(table, [row("other", "main", "architecture", "wrong", "graph.json")],
+                              project_name="project", branch="main")
+except ValueError:
+    pass
+else:
+    raise AssertionError("wrong-project graph must be rejected")
+assert {r["text"] for r in table.to_arrow().to_pylist()} == {"new graph", "other graph", "source"}
+''')
+
+
 def test_successful_noop_update_replaces_stale_background_state(isolated_env, tmp_path):
     repo = tmp_path / "project"
     repo.mkdir()

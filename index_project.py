@@ -13,8 +13,9 @@ from pathlib import Path
 
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
 import novus_deadlines
-from i18n import cli as _cli, cli_value as _cli_value
 import novus_embeddings
+from i18n import cli as _cli
+from i18n import cli_value as _cli_value
 from provider_errors import failure_kind, retry_after_seconds
 
 try:
@@ -7204,6 +7205,22 @@ def _publish_file_records(table, records: list[CodeIndex], *, paths=None,
      .execute(data))
 
 
+def _publish_graph_records(table, records: list[CodeIndex], *, project_name, branch) -> None:
+    """Replace graph communities in one LanceDB transaction."""
+    if not records:
+        return
+    if any(row.project != project_name or row.branch != branch or row.type != "architecture"
+           for row in records):
+        raise ValueError("Graph records must belong to one project and branch")
+    scope = project_branch_filter(project_name, branch)
+    data = list({(row.path, row.type, row.text): row.model_dump() for row in records}.values())
+    (table.merge_insert(["project", "branch", "path", "type", "text"])
+     .when_matched_update_all()
+     .when_not_matched_insert_all()
+     .when_not_matched_by_source_delete(f"{scope} AND type = 'architecture'")
+     .execute(data))
+
+
 async def _stage_incremental_records(table, project_name, branch, stack, *,
                                      code_paths, test_paths, business_paths, hashes):
     """Finish every provider operation before changing the published file set."""
@@ -7398,10 +7415,7 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
             project_name, table, branch, stack, symbols_map=symbols_map
         )
     if arch_records:
-        # Same as --graph-only: old data is deleted ONLY after inserting the new.
-        table.delete(f"project = '{project_name}' AND branch = '{branch}' "
-                     f"AND type = 'architecture'")
-        table.add(arch_records)
+        _publish_graph_records(table, arch_records, project_name=project_name, branch=branch)
         _mark_graph_indexed(project_name, branch)
     await embedder.drain()
     _embed_cache.flush()
@@ -7618,11 +7632,8 @@ async def index_project():
             return
         await embedder.drain()
         _embed_cache.flush()
-        # Only now is the old data deleted: if anything failed above, the index
-        # keeps the previous communities instead of none.
-        table.delete(f"project = '{project_name}' AND branch = '{branch}' "
-                     f"AND type = 'architecture'")
-        table.add(arch_records)
+        # Publish in one transaction so cancellation cannot leave an empty graph.
+        _publish_graph_records(table, arch_records, project_name=project_name, branch=branch)
         _refresh_fts_index(table)
         _mark_graph_indexed(project_name, branch)
         print(f"✅ Graph re-indexed: {len(arch_records)} community chunks.")

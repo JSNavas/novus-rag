@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- After a successful push of the current indexed branch, update the index in the
+  background once the remote confirms the pushed commit. Failed pushes do not
+  trigger an update. A newer confirmed push stops an older automatic update;
+  merge and rebase use the same coordinator and skip commits already indexed.
+  Graph communities are replaced in one transaction so cancellation cannot
+  leave an empty graph.
+
 ## [11.9.239] — 2026-12-07
 
 - The demo starts with installation and trims long waits. It shows an isolated run of the integrated pre-release build and replays the real MCP response from its execution log.

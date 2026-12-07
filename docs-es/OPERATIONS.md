@@ -40,6 +40,14 @@ repos presentes y futuros y nunca bloquean un repo que no usa el RAG.
   push» que la sesión siguiente lee primero. Nunca bloquea un push; `git config novus-rag.pushstate off`
   lo apaga en un repo.
 
+  Cuando se sube a una rama el commit seleccionado de una rama indexada, el hook también espera
+  en segundo plano a que el remoto confirme ese commit y ejecuta `novus-rag update`. Un push
+  rechazado no actualiza el índice. Un push confirmado más reciente detiene una actualización
+  automática anterior e inicia la del último commit; nunca escriben dos a la vez. Merge y rebase
+  usan el mismo coordinador, que omite un commit ya indexado. Una actualización iniciada manualmente
+  conserva su bloqueo hasta terminar. `git config novus-rag.pushupdate off` desactiva solo la
+  actualización por push.
+
 **Agentes con otro `HOME`.** Una segunda cuenta de un agente (o cualquier herramienta lanzada con
 otro `HOME`) lee otro `~/.gitconfig`, no tiene el `core.hooksPath` global y se saltaría los hooks
 globales. Por eso `novus-rag sync` y `novus-rag update` también los escriben en el `.git/hooks` del propio proyecto (si

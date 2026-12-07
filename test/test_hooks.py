@@ -131,7 +131,7 @@ def test_commit_msg_hook_runs_the_message_review(tmp_path, monkeypatch):
 def test_merge_hooks_refresh_graph_only_through_update():
     for hook in ("post-merge", "post-rewrite"):
         body = novus_hooks._block(hook)
-        assert " update;" in body
+        assert " request " in body
         assert " graph;" not in body
 
 

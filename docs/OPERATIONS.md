@@ -40,6 +40,13 @@ repos and never block a repo that does not use the RAG.
   the next session reads first. It never blocks a push; `git config novus-rag.pushstate off` turns it
   off for a repo.
 
+  When the checked-out commit of an indexed branch is pushed to a branch, the hook also waits in the
+  background until the remote confirms that commit, then runs `novus-rag update`. A rejected
+  push does not update the index. A newer confirmed push stops an older automatic update and
+  starts the latest commit; only one writer runs at a time. Merge and rebase use the same
+  coordinator, which skips a commit already indexed. A manually started update retains its
+  lock until it finishes. `git config novus-rag.pushupdate off` disables only the push update.
+
 **Agents with another `HOME`.** A second account of an agent (or any tool run with another `HOME`)
 reads another `~/.gitconfig`, has no global `core.hooksPath` and would skip the global hooks. So
 `novus-rag sync` and `novus-rag update` also write them into the project's own `.git/hooks` (when you installed the

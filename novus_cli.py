@@ -45,6 +45,8 @@ import novus_pack as pack
 import novus_telemetry as telemetry
 from i18n import (
     cli_value,  # — exact literals chosen by the code, never user data
+)
+from i18n import (
     print_i18n as print,  # — messages in the configured language
 )
 
@@ -387,6 +389,26 @@ def cmd_sync(a) -> int:
 
 
 def cmd_update(_a) -> int:
+    """Keep manual and hook-driven updates from writing concurrently."""
+    import novus_hooks
+    if os.environ.get("NOVUS_REINDEX_MANAGED") == "1":
+        return _run_update(_a)
+    gitdir = novus_hooks._git(["rev-parse", "--absolute-git-dir"], cwd=os.getcwd())
+    if not gitdir:
+        return _run_update(_a)
+    lock = os.path.join(gitdir, "novus-reindex.lock")
+    try:
+        os.mkdir(lock)
+    except FileExistsError:
+        print("⏳ Another update is already running for this project.")
+        return 1
+    try:
+        return _run_update(_a)
+    finally:
+        os.rmdir(lock)
+
+
+def _run_update(_a) -> int:
     from novus_banner import display as _banner
     _banner()
     os.environ["NOVUS_NO_BANNER"] = "1"

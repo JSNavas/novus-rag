@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- The implementation guide now recommends an edit symbol only when the index or a
+  snippet shows a real declaration. Calls (`print(...)`), handlers (`except:`),
+  keywords and words that appear only in prose stay in the map as labelled
+  context occurrences instead of being promoted to the main symbol. Cross-project
+  and configuration files are kept as context, not turned into invented symbols.
+- With `role="planner"`, broad strategy requests (strategy, roadmap, trending,
+  stars, launch plan) with no concrete file or implementation verb return a
+  planning context with no edit symbol, using their own guide cache key. English
+  and Spanish MCP-tool documentation describe both behaviours.
+
 ## [11.9.240] — 2026-12-07
 
 - Keep test dependencies out of normal installations. Development extras,

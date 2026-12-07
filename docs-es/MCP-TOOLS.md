@@ -24,6 +24,7 @@ Recibe el texto del ticket tal cual. Devuelve, en este orden:
 | 🔁 Mapa de propagación | llamadores (anclados a la clase si el nombre es ambiguo), ruta expuesta, quién la llama desde el front del mismo proyecto y de otros (o vía gateway), tablas y quién más las escribe y las **lee**, eventos (emisor, listeners, orden y registro), observers, componentes usados, llamadas salientes, dependencias del constructor, tests |
 | 📌 Tarea frente a código | porcentajes y plazos de la tarea frente a las líneas actuales |
 | 📄 Cuerpos literales | los métodos a modificar, del índice |
+| 🔎 Ocurrencias de contexto (no son declaraciones) | llamadas, palabras clave y palabras en prosa halladas en los snippets; se conservan en el mapa como evidencia, pero nunca se ofrecen como símbolo principal a editar |
 | ✍️ Cómo nombrar lo que crees | el patrón de nombres propio del proyecto (métodos, tablas, columnas, ficheros, rutas) y las convenciones del usuario, que mandan |
 | 🕰️ Por qué el código es así | commits de los ficheros de la tarea que explican algo (un cuerpo o un porqué; una PR mergeada con squash trae su descripción), leídos de git al consultar |
 | 📏 Reglas por mayoría | tipado, logging, capas, errores, DTOs, idioma — medidos sobre todo el proyecto y propios del framework (NestJS, Symfony, Laravel) |
@@ -49,6 +50,19 @@ devuelve el símbolo, la evidencia literal y la pregunta *«¿es esto lo que que
 — sin guía. Enseña al usuario la pregunta bloqueante; si es adicional, vuelve a llamar con la parte
 que falta como tarea nueva. Con `role="executor"` la guía se construye siempre, porque el ticket ya
 está aprobado. El rol explícito manda sobre un ticket en el texto.
+
+**El símbolo a editar debe ser una declaración.** La guía solo recomienda un símbolo principal
+cuando un snippet o el índice muestran una declaración real (`def`/`class`, una función/clase/variable
+de JS/TS, una función de PHP/Go). Una llamada como `print(...)`, un manejador como `except:`, una
+palabra clave o una palabra que solo aparece en prosa se conserva en el mapa como ocurrencia de
+contexto: es evidencia sobre el código, no un punto de edición. Los ficheros de otros proyectos y los
+de configuración también se conservan como contexto, sin inventar símbolos con ellos.
+
+**Peticiones estratégicas.** Con `role="planner"`, una petición amplia (estrategia, roadmap, trending,
+estrellas, plan de lanzamiento) sin fichero concreto ni verbo de implementación devuelve
+`🗺️ Contexto para el plan` en lugar del plan de 9 puntos: evidencia y pendientes, sin símbolo de
+edición. Estas guías usan su propia clave de caché, así que no reutilizan una guía de edición anterior
+para el mismo texto.
 
 **Planificador: plan ya existente.** Antes de construir la guía de 9 puntos, la tool busca un plan
 indexado bajo `docs/` cuyo nombre de fichero termine en `plan`, `roadmap` o `propuesta` y cuya ruta

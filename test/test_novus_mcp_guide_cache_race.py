@@ -1,15 +1,16 @@
 """Verify that concurrent analyze_implementation_task calls for the same guide
 share the in-progress build instead of computing it twice."""
 import asyncio
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))  # repository root: tests live in test/
 
 import pytest
-import novus_mcp as n
+
 import llm
+import novus_mcp as n
 import task_resolver as _tr
 
 
@@ -107,3 +108,23 @@ async def test_second_call_uses_cache_after_first_finishes(guide_cache_race, mon
     assert len(guide_cache_race) == 1
     assert "dummy-backend" in r1 and "add user profile endpoint" in r1
     assert "dummy-backend" in r2 and "add user profile endpoint" in r2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task", [
+    "Arma un plan para conseguir estrellas y ser trending",
+    "Plan a launch strategy to get GitHub stars",
+])
+async def test_strategy_guide_does_not_select_edit_symbol(guide_cache_race, monkeypatch, task):
+    async def no_plan(*args, **kwargs):
+        return None
+
+    async def snippets(*args, **kwargs):
+        return ("## 📦 SNIPPETS\n`app.py:1` `print`\n"
+                "```python\nprint('hello')\n```\n")
+
+    monkeypatch.setattr(n, "_existing_plan_notice", no_plan)
+    monkeypatch.setattr(n, "analyze_feature", snippets)
+    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    assert "Símbolo principal a editar" not in result
+    assert "Contexto para el plan" in result

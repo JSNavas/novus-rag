@@ -14728,10 +14728,12 @@ def _definiciones_literales(project: str, task: str) -> list[tuple[int, str, str
             m = re.match(r"FILE:[^()\n]+\(Line\s+(\d+)\)\n(.*)", f["text"] or "", re.S)
             if not m:
                 continue
+            if not _ip.is_edit_symbol(n, m.group(2), f["path"]):
+                continue
             for i, l in enumerate(m.group(2).splitlines()):
                 if re.match(r"\s*(?:export\s+)?(?:(?:public|private|protected|static|async|function|def|const)\s+)*"
                             + re.escape(n)
-                            + r"\s*(?:=\s*(?:async\s*)?(?:\(|[A-Za-z_$][\w$.]*\s*\()|[(<])", l):
+                            + r"\s*(?:=\s*(?:async\s*)?(?:\(|[A-Za-z_$][\w$.]*\s*\()|[(<])", l) and _ip.is_edit_symbol(n, l, f["path"]):
                     _capa = _ip_layer(f["path"])
                     _sc = 10 + (2 if _capa.startswith("dominio") else -2 if _capa.startswith("adapter-in") else 0)
                     _low = f["path"].replace("\\", "/").lower()
@@ -14830,6 +14832,20 @@ _RX_IMPLEMENT = re.compile(
 
 def _wants_implementation(task: str) -> bool:
     return bool(_RX_IMPLEMENT.search(task or ""))
+
+
+def _is_strategy_request(task: str, role: str) -> bool:
+    """Recognize broad planning requests without a concrete code target."""
+    if role != "planner":
+        return False
+    text = task or ""
+    if re.search(r"(?i)\b(?:fix|arregla|corrige|implementa|implement|refactor|"
+                 r"modifica|modify|edit|editar)\b", text):
+        return False
+    if re.search(r"(?i)\b[\w./-]+\.(?:py|tsx?|jsx?|php|go|java|rs|rb)\b", text):
+        return False
+    return bool(re.search(r"(?i)\b(?:estrategia|strategy|roadmap|trending|"
+                          r"estrellas|stars|plan de lanzamiento|launch plan)\b", text))
 
 
 _PLAN_DOC_RX = re.compile(r"(?:^|/)[^/]*(?:plan|roadmap|propuesta)[^/]*\.(?:md|txt)$", re.I)
@@ -15305,7 +15321,7 @@ async def analyze_implementation_task(
             _record_telemetry("existing_plan", primary)
             return _plan_hit
     _existing_weak = ""
-    if _rol == "planner" and _wants_implementation(task):
+    if _rol == "planner" and _wants_implementation(task) and not _is_strategy_request(task, _rol):
         try:
             _existing, _existing_weak = await _existing_implementation_scan(primary, task)
         except Exception as _e:
@@ -15318,6 +15334,8 @@ async def analyze_implementation_task(
     _memory_text = _existing_weak + await _task_memory([primary] + (related_projects or []), task)
     _projects_guia = [primary] + (related_projects or [])
     _clave_guia = _guide_cache_key(task, _projects_guia)
+    if _is_strategy_request(task, _rol):
+        _clave_guia += ":strategy"
     _hit = _read_guide_cache(_clave_guia)
     if _hit:
         # The planner already asked this exact question on this exact index: every agent that
@@ -15476,6 +15494,8 @@ async def analyze_implementation_task(
             _dp = _tr.load_state(_get_table(), primary)
             for _c in _res["por_project"][primary]["cands"][:6]:
                 _ln, _b = _tr.definicion(_dp, _c["name"], _c["path"])
+                if not _ip.is_edit_symbol(_c["name"], (_b or "").split("\n", 1)[0], _c["path"]):
+                    continue
                 _res_c.append((int(_c["score"] * 10), f"{_c['path']}:{_ln or 1}", _c["name"]))
                 _hits_por_nombre.setdefault(_c["name"], set()).update(_c.get("hits") or [])
         # H20: if the task concerns a technical piece (logs, redis, cognito, postgres…) the
@@ -15487,39 +15507,19 @@ async def analyze_implementation_task(
                     _tr.config_files(_get_table(), [primary], task)][:4]
         except Exception:
             _cfg = []
-        if _cfg:
-            _res_c = _cfg + _res_c
         _vistos = {d[1] for d in _defs}
         _cands = _defs + [c for c in _res_c if c[1] not in _vistos]
         _vistos |= {c[1] for c in _cands}
         _cands += [c for c in _ip.update_candidates(feature_context, task)
                    if c[0] > 0 and c[1] not in _vistos]
         _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
+        _occurrences = _ip.call_occurrences(feature_context, task)
+        _occurrence_notes = ("## 🔎 Ocurrencias de contexto (no son declaraciones)\n\n"
+                             + "\n".join(f"- `{symbol}` — {kind} en `{ref}`"
+                                         for kind, symbol, ref in _occurrences[:15])
+                             if _occurrences else "")
         _cross_note, _cross_cands = await _cross_project_file_candidates(
             primary, related_projects, task, project_impact)
-        if _cross_cands:
-            _known = {c[1] for c in _cands}
-            _known_paths = [c[1].rsplit(":", 1)[0] for c in _cands]
-            for _cand in _cross_cands:
-                _path = _cand[1].rsplit(":", 1)[0]
-                if any(_path.endswith(k) or k.endswith(_path) for k in _known_paths):
-                    continue
-                _cands.append(_cand)
-                _known_paths.append(_path)
-            _main_edit = re.search(r"Add the handler in `([^`]+)`", _cross_note or "")
-            if _main_edit:
-                _ctrl = _main_edit.group(1)
-                _class = re.sub(r"\.controller\.[^.]+$", "", os.path.basename(_ctrl)).title().replace("-", "") + "Controller"
-                _sym = _cands[0][2].split(".")[-1] if _cands else "endpoint"
-                _module = next((c for c in _cands if c[1].rsplit(":", 1)[0].endswith(".module.ts")), None)
-                _rest = [c for c in _cands
-                         if c[1] != f"{_ctrl}:1"
-                         and (not _module or c[1] != _module[1])
-                         and not c[1].startswith("bench-api/" + _ctrl)]
-                _cands = [(99, f"{_ctrl}:1", f"{_class}.{_sym}")]
-                if _module:
-                    _cands.append(_module)
-                _cands += _rest
         consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
         if _cands:
             _sym = _cands[0][2].split(".")[-1]
@@ -15608,10 +15608,16 @@ async def analyze_implementation_task(
             _rules = _tr.conventions_por_mayoria(_tr.load_state(_get_table(), primary)) or None
         except Exception:
             _rules = None
-        plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
-                             reuse_notes, test_plan, project_impact,
-                             related_projects, candidatos=_cands, reglas=_rules, evidencia=_evid,
-                             impact_tecnico="## ⚙️" in (_secciones or ""))
+        if _is_strategy_request(task, _rol):
+            plan = ("## 🗺️ Contexto para el plan\n\n"
+                    "La solicitud es estratégica; revisa la evidencia y los pendientes "
+                    "antes de definir tareas concretas. No se selecciona un símbolo de edición.")
+        else:
+            plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
+                                 reuse_notes, test_plan, project_impact,
+                                 related_projects, candidatos=_cands, reglas=_rules, evidencia=_evid,
+                                 impact_tecnico="## ⚙️" in (_secciones or ""),
+                                 file_candidates=_cfg + _cross_cands)
 
         status = "LISTO PARA EMPEZAR"
         if "TIMEOUT" in feature_context or "Error subquery" in feature_context:
@@ -15652,6 +15658,7 @@ async def analyze_implementation_task(
             "reporte; los bloques de modelo no son código fuente.\n\n"
             f"{_cross_note}\n\n"
             f"{_secciones}\n"
+            f"{_occurrence_notes}\n\n"
             f"{_historia_txt}"
             f"{plan}\n"
             "## Relaciones e impacto entre proyectos\n\n"

@@ -23,6 +23,7 @@ Takes the ticket text as written. Returns, in this order:
 | 🔁 Propagation map | callers (anchored to the class when the name is ambiguous), exposed route, who calls it from the frontend of the same project and from others (or through a gateway), tables and who else writes and **reads** them, events (emitter, listeners, order and registration), observers, components used, outgoing calls, constructor dependencies, tests |
 | 📌 Task vs code | percentages and deadlines in the task against the current lines |
 | 📄 Literal bodies | the methods to change, from the index |
+| 🔎 Context occurrences (not declarations) | calls, keywords and words in prose found in the snippets; they stay in the map as evidence, but they are never offered as the main symbol to edit |
 | ✍️ How to name what you create | the project's own naming pattern (methods, tables, columns, files, routes) and the user's conventions, which win |
 | 🕰️ Why the code is like this | commits of the task's files that explain something (a body or a reason; a PR merged with squash brings its description), read from git when asked |
 | 📏 Rules by majority | typing, logging, layers, errors, DTOs, language — measured over the whole project and specific to the framework (NestJS, Symfony, Laravel) |
@@ -49,6 +50,17 @@ wanted or something additional?"* — no guide. Show a blocking question to the 
 additional, call the tool again with the missing part as the new task. With `role="executor"` the
 guide is always built, because the ticket is already approved. An explicit `role` wins over a ticket
 in the text.
+
+**Edit symbols must be declarations.** The guide only recommends a main symbol when a snippet or the
+index shows a real declaration (`def`/`class`, a JS/TS function/class/variable, a PHP/Go function).
+A call such as `print(...)`, a handler such as `except:`, a keyword or a word that only appears in
+prose stays in the map as a context occurrence: it is evidence about the code, not an edit point.
+Cross-project files and configuration files are likewise kept as context, never invented as symbols.
+
+**Strategy requests.** With `role="planner"`, a broad request (strategy, roadmap, trending, stars,
+launch plan) with no concrete file or implementation verb returns `🗺️ Contexto para el plan` instead
+of the 9-point plan: evidence and open items, with no edit symbol. These guides use their own cache
+key, so they do not reuse an earlier edit guide for the same text.
 
 **Planner: existing plan document.** Before building the 9-point guide, the tool looks for an
 indexed plan under `docs/` whose file name ends in `plan`, `roadmap` or `propuesta` and whose path

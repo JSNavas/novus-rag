@@ -92,6 +92,7 @@ py-modules = [
     "novus_rules",
     "novus_rules_en",
     "novus_setup",
+    "novus_symbol_selection",
     "novus_telemetry",
     "novus_watch",
     "orchestrator",

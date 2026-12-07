@@ -11,13 +11,20 @@ novus_mcp.py and the tests call them; the layer labels and the emitted prose are
 import os
 import re
 
+from novus_symbol_selection import (
+    _JS_NON_SYMBOLS,
+    _PY_NON_SYMBOLS,
+    classify_symbol_occurrence,
+    is_editable_declaration,
+)
+
 DOMINIO = "dominio/aplicación (lógica de negocio)"
 _LAYER_PATHS = (
     ("test", r"(?:^|/)(?:tests?|__tests__|spec)/|\.(?:spec|test)\.\w+$|(?:^|/)test_\w+\.py$"),
     ("adapter-in (HTTP/entrada)", r"controller|(?:^|/)(?:routes?|handlers?|resolvers?|http|api)/|/adapters?/in|views?\.py$|(?:^|/)(?:main|app|server)\.py$"),
     ("dto/contrato", r"/dtos?/|\.dto\.|/contracts?/|/schemas?/|/interfaces?/|\.interface\.|/ports?/"),
-    ("adapter-out (persistencia/externo)", r"repositor|/infrastructure/|/adapters?/out|/persistence/|/clients?/|"
-                                           r"/gateways?/|/migrations?/|\.entity\.|/entit(?:y|ies)/|/models?/"),
+    ("adapter-out (persistencia/externo)", (r"repositor|/infrastructure/|/adapters?/out|/persistence/|/clients?/|"
+                                            r"/gateways?/|/migrations?/|\.entity\.|/entit(?:y|ies)/|/models?/")),
     ("dominio/aplicación (lógica de negocio)", r"service|(?:^|/)(?:core|domain|application|use-?cases?|services?|lib|actions?)/"),
     ("eventos/colas (listeners, observers, jobs, notificaciones)",
      r"(?:^|/)(?:listeners?|observers?|jobs?|notifications?|events?|subscribers?|messagehandler)/"),
@@ -92,6 +99,50 @@ def _task_file_hints(task: str) -> set[str]:
     return {h for h in hints if len(h) >= 4}
 
 
+def _declarable_name(symbol: str) -> bool:
+    """Name-level veto for words that cannot be an edit symbol in any stack.
+
+    A user-defined `def print(...)` would still pass the AST check in
+    `is_edit_symbol`; this guard is only the final backstop for candidates that
+    arrive from index helpers with no snippet body attached.
+    """
+    name = (symbol or "").strip().strip("`").split(".")[-1].lower()
+    if not name:
+        return False
+    return name not in _PY_NON_SYMBOLS and name not in _JS_NON_SYMBOLS
+
+
+def is_edit_symbol(sym: str, body: str, path: str) -> bool:
+    """FQ.2 — only a declared symbol may be recommended as an edit point.
+
+    A backticked `print`/`except` in a snippet tail, a call expression, or a
+    keyword inside a string is evidence about the code but not a declaration.
+    It stays in the map; it just cannot become the "símbolo principal a editar".
+    Reuses the FQ.2 classifier (stdlib `ast` for Python).
+    """
+    return is_editable_declaration(body, sym, path)
+
+
+def call_occurrences(feature_context: str, task: str) -> list[tuple[str, str, str]]:
+    """FQ.2 — (kind, symbol, path:line) for non-definitions in the snippets.
+
+    The occurrences are NOT deleted from the map: callers can still show that
+    `print` is called or `except` handles an error. They are simply labelled so
+    they are never confused with editable declarations.
+    """
+    words = task_words(task)
+    out: list[tuple[str, str, str]] = []
+    for m in _SNIPPET_RE.finditer(feature_context or ""):
+        path, line, tail, body = m.groups()
+        mc = re.search(r"`([A-Za-z_$][\w$.]*)`", tail)
+        sym = mc.group(1) if mc else os.path.basename(path)
+        kind = classify_symbol_occurrence(body, sym, path)
+        if kind in ("call", "keyword", "text") and any(
+                w in (sym + " " + path).lower() for w in words):
+            out.append((kind, sym, f"{path}:{line}"))
+    return out
+
+
 def update_candidates(feature_context: str, task: str) -> list[tuple[int, str, str]]:
     """(score, path:line, symbol) of the literal snippets, best first.
     The business service beats the homonymous controller; tests lose.
@@ -114,6 +165,10 @@ def update_candidates(feature_context: str, task: str) -> list[tuple[int, str, s
                     sym = candidate
                     break
         sym = sym or os.path.basename(path)
+        # FQ.2 — a call/keyword/text occurrence is not an edit symbol. Keep it
+        # in the map (call_occurrences) but do not offer it for editing.
+        if not is_edit_symbol(sym, body, path):
+            continue
         haystack = (sym + " " + path).lower()
         score = sum(3 if w in sym.lower() else 1 for w in words if w in haystack)
         low_path = path.replace("\\", "/").lower()
@@ -230,8 +285,21 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
               candidatos: list[tuple[int, str, str]] | None = None,
               reglas: list[str] | None = None,
               evidencia: dict[str, str] | None = None,
-              impact_tecnico: bool = False) -> str:
+              impact_tecnico: bool = False,
+              file_candidates: list[tuple[int, str, str]] | None = None) -> str:
     cands = candidatos if candidatos else update_candidates(feature_context, task)
+    # FQ.2 — final backstop: whatever the extractor supplied, a keyword or a
+    # bare builtin call is not an editable declaration. The occurrence is not
+    # erased (see call_occurrences); it simply cannot become the main symbol.
+    observed = {}
+    for match in _SNIPPET_RE.finditer(feature_context or ""):
+        path, line, tail, body = match.groups()
+        named = re.search(r"`([A-Za-z_$][\w$.]*)`", tail)
+        if named:
+            symbol = named.group(1)
+            observed[(f"{path}:{line}", symbol)] = is_edit_symbol(symbol, body, path)
+    cands = [c for c in cands if _declarable_name(c[2])
+             and observed.get((c[1], c[2]), True)]
     relevant = [c for c in cands if c[0] > 0]
     if relevant:
         top = relevant[0]
@@ -247,7 +315,8 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
                      "configuración nueva." if "## ⚙️" in feature_context or impact_tecnico else
                      "NO_DATA: ningún snippet literal coincide con la tarea. Lanzar "
                      f"`analyze_feature(\"<NombreExacto>\", projects=[\"{primary}\"])`.")
-    paths = list(dict.fromkeys(c[1].rsplit(":", 1)[0] for c in relevant))[:10]
+    paths = list(dict.fromkeys(c[1].rsplit(":", 1)[0]
+                               for c in relevant + (file_candidates or [])))[:10]
     modify = "\n".join(f"- `{r}` — {route_layer(r)}" for r in paths) or "- NO_DATA."
     create = ("- Ninguno obligatorio: el símbolo principal ya existe. Un endpoint/DTO/test nuevo va junto a "
              "sus homólogos de la lista anterior." if relevant else

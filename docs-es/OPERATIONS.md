@@ -227,14 +227,15 @@ respuesta válida se devuelve en cuanto llega. Según el error, esa clave/modelo
 | 429 `FreeUsageLimitError` | cubo free de la máquina agotado | 1 h, **para todas las entradas free** (un 429 basta: el cubo es compartido) |
 | 429 `GoUsageLimitError` | cuota semanal/mensual de la cuenta agotada | 1 h |
 | 401 / 403 | clave inválida o revocada | 1 h |
-| sin respuesta en el plazo | modelo lento o caído | **120 s** (`NOVUS_LLM_TIMEOUT_COOLDOWN`), incluso si el presupuesto de quien llama es menor que `PRIMARY_TIMEOUT` |
+| sin respuesta en el plazo explícito | modelo lento o caído | **120 s** (`NOVUS_LLM_TIMEOUT_COOLDOWN`), incluso si el presupuesto de quien llama es menor que `PRIMARY_TIMEOUT` |
 
-**Un timeout no es cuota agotada.** Un modelo que no responde dentro del presupuesto de quien llama
-queda enfriado; la siguiente consulta falla en milisegundos con "the whole model chain is cooling
-down" en vez de pagar otra vez los mismos 30–90 s. El mensaje distingue `did not answer within the
-timeout (not a quota error)` de una cuota agotada real. Los lotes del triage escalan su presupuesto
-de socket con el tamaño del lote (8 s base, hasta 45 s en los grandes), así que un prompt de 48–63
-chunks no se corta a los 8 s.
+**Un timeout del proveedor no es cuota agotada.** Un modelo que no responde dentro de un plazo
+explícito queda enfriado; la siguiente consulta falla en milisegundos con "the whole model chain is
+cooling down" en vez de pagar otra vez los mismos 30–90 s. El mensaje distingue `did not answer
+within the timeout (not a quota error)` de una cuota agotada real. El triage ya no escala el plazo
+del socket ni del `wait_for` con el tamaño del lote: el modelo configurado se espera todo lo que
+tarde, y la cancelación del cliente sigue llegando al llamador. Véase `docs-es/TIMEOUTS.md` para
+los plazos opcionales y los límites concretos del proveedor y del cliente.
 
 **Hay dos cubos free distintos.** Para las claves API del RAG, la cuota free es un único cubo
 compartido por todas las claves de la máquina: rotar claves o listar varios modelos free no da más
@@ -283,6 +284,36 @@ respuestas, credenciales ni mensajes de error. Un coste ausente es **desconocido
 no significa gratis. Una respuesta de Go puede reportar coste API cero y consumir el plan;
 sin allowance reportado o lecturas de Console antes/después, esa cuota es desconocida.
 El log tiene permisos 0600 y no se envía a ningún servicio.
+
+Cada fila lleva además `caller_consumed`: `false` cuando el proveedor respondió pero
+quien llamó ya había abandonado por un plazo o una cancelación (sus tokens siguen
+contando: el gasto ocurrió, pero el resultado de quien llamó no es un éxito), y `null`
+cuando el worker no puede probar que se consumió. El código de producción **no** escribe
+`true` actualmente: sólo lo registran pruebas o simulaciones explícitas, así que un
+`caller_consumed_requests` distinto de cero marca procedencia, no demuestra que las
+respuestas reales se consumieron. La atribución es mejor esfuerzo: un worker que registró
+antes de ver la cancelación no puede reclasificarse después.
+
+`summarize()` informa `coverage.caller_consumed_requests` y
+`coverage.caller_abandoned_requests`. Avisa cuando hay respuestas abandonadas, cuando no
+se reportó consumo, cuando los tokens cubren sólo algunas peticiones y cuando coste o
+allowance están parciales. Un campo ausente es **desconocido**, nunca cero ni gratis;
+compara ejecuciones sólo después de leer esos avisos. Un lote cuyas respuestas se
+abandonaron no es el mismo resultado que uno cuyas respuestas se consumieron, aunque los
+totales de tokens coincidan.
+
+El triage de consultas registra su resultado de forma explícita: un plazo explícito del
+usuario o un timeout de proveedor envuelto es `TRIAGE_TIMEOUT` — un timeout que llega a
+`llm.complete` conserva `cause=timeout` en el error agregado, incluso cuando la cadena
+termina en una pausa por timeout —; un modelo no disponible o rechazado es
+`TRIAGE_SIN_LLM`, y cualquier otra excepción es `TRIAGE_ERROR`. Una cadena que mezcla
+timeouts con fallos de cuota, ritmo o autenticación no es un timeout puro y no se informa
+como tal. Los tres marcan el lote como baja confianza y nunca se guardan como score. Una
+fila correcta de `TRIAGE_USAGE` registra el tamaño del lote y del prompt, `max_tokens` y
+`timeout=none` (`timeout=<valor>s` sólo si el usuario lo definió). `TRIAGE_RESULT` registra
+los tokens de salida reportados y el tiempo transcurrido, para atribuir la latencia desde
+tu propio log. Aquí no se afirma ningún tiempo ni resultado de A/B, no se impone plazo al
+modelo y ninguna línea de log contiene el prompt ni el texto crudo del error del proveedor.
 
 Las pruebas simuladas/offline usan `NOVUS_USAGE_MODE=simulated` y un log separado de
 las peticiones reales: sus tokens ficticios no representan consumo facturado.

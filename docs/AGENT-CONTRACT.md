@@ -249,7 +249,7 @@ query → detect_type_hint() → type filter in LanceDB
           · conv_chunks:    vector WHERE type='conventions' (top 1) — ALWAYS
       → general search fallback if < 5 results
       → in parallel:
-          · triage (fast LLM, bounded concurrency and timeout)
+          · triage (fast LLM, bounded concurrency; no model deadline by default)
           · arch scoring (exact member match against file names)
       → conventions first if they did not arrive by vector
       → conflict detector: community crossings without EXTERNAL_DEP + convention violations

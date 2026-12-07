@@ -3,7 +3,7 @@
 # 🧭 Planner and sub-agents
 
 A planner (your agent, on the model you choose) breaks a task into short pieces and hands them to
-sub-agents running cheaper models. NOVUS RAG gives all of them the same brain (the guide), the same
+sub-agents running cheaper models. Novus Rag gives all of them the same brain (the guide), the same
 memory (Engram) and the same rules. It **does not launch agents**: your client does (T3, Claude
 Code, OpenCode…).
 
@@ -71,7 +71,7 @@ series).
 
 ## What the planner receives
 
-NOVUS RAG is the brain and the memory; the hands are your agents. The playbook says **what** it
+Novus Rag is the brain and the memory; the hands are your agents. The playbook says **what** it
 takes for a plan to go well, never **how**: tools, isolation (worktree, clone, your client's own)
 and integration (merge, PR, squash) are the agent's and the team's. You do not need a skill or a
 prompt of your own. Ask for it in plain words ("use the RAG to plan

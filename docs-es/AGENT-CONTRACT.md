@@ -266,7 +266,7 @@ query → detect_type_hint() → filtro tipo en LanceDB
           · conv_chunks:    vectorial WHERE type='conventions' (top 1) — SIEMPRE
       → fallback a búsqueda general si < 5 resultados (en parallel gather)
       → asyncio.gather() lanza en paralelo:
-          · triage (LLM rápido, concurrencia y plazo acotados)
+          · triage (LLM rápido, concurrencia acotada; sin plazo para el modelo por defecto)
           · arch scoring (member match exacto contra filenames) — CPU en executor
       → conventions prepended en posición 0 si no llegó por vector
       → Conflict Detector: cruces de comunidad sin EXTERNAL_DEP + violaciones de convención

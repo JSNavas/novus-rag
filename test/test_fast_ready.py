@@ -161,8 +161,9 @@ def test_status_text_distinguishes_ready_from_complete(capsys):
                                       "status": "running"}}}
     novus_cli._print_index_state(ready, alive=True)
     out = capsys.readouterr().out
-    assert "listo para programar" in out
-    assert "Cobertura del último checkpoint: 30% (3/10" in out
+    assert ("listo para programar" in out or "ready to code" in out)
+    assert ("Cobertura del último checkpoint: 30% (3/10" in out
+            or "Last-checkpoint coverage: 30% (3/10" in out)
 
     done = {"project": "p", "branch": "main", "phase": "done",
             "pillars": {"structural": {"status": "done"},
@@ -170,8 +171,9 @@ def test_status_text_distinguishes_ready_from_complete(capsys):
                                      "status": "done"}}}
     novus_cli._print_index_state(done, alive=False)
     out = capsys.readouterr().out
-    assert "completo" in out
-    assert "Cobertura del último checkpoint: 100% (10/10" in out
+    assert ("completo" in out or "complete" in out)
+    assert ("Cobertura del último checkpoint: 100% (10/10" in out
+            or "Last-checkpoint coverage: 100% (10/10" in out)
 
 
 # ── default excludes: backtests are not product code ────────────────────────

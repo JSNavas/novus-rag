@@ -11,6 +11,12 @@ Answers are checked as citations, and the three metric families stay separate:
   * existing references    — does the cited path:line exist at all?
   * anchor coverage        — is the pinned source text on the cited line?
 
+Additive integrity metrics keep shotgun answers from looking better: duplicates
+are counted once, empty submissions are reported apart from answered ones, and
+valid citations outside the expected set are counted as *unlisted* (not wrong:
+the expected set is curated, not exhaustive). `--strict` fails only on empty
+submissions and duplicate citations, never on unlisted ones.
+
 An existing location never proves that the claim written around it is correct;
 the anchor metric only proves that the exact pinned text sits on the cited line,
 which is still not a judgement of the prose.
@@ -333,8 +339,10 @@ def resolve_case(case_id: str, raw_references: list[str],
 
 
 def missing_case(case: dict) -> dict:
-    return {"id": case["id"], "status": "missing", "references": [],
-            "paths": {"covered": [], "missing": list(case["expected_paths"])},
+    return {"id": case["id"], "status": "missing", "empty": False, "references": [],
+            "duplicates": [],
+            "paths": {"covered": [], "missing": list(case["expected_paths"]),
+                      "unlisted": []},
             "anchors": {"matched": [], "missing": [reference["id"]
                                                    for reference in case["expected_references"]]}}
 
@@ -344,10 +352,13 @@ def evaluate(dataset: dict, answers_by_id: dict[str, list[str]],
     """Score every case, including the unanswered ones, which are penalized."""
     cases: list[dict] = []
     errors: list[dict] = []
-    counts = {"answered": 0, "paths_total": 0, "paths_covered": 0,
+    counts = {"answered": 0, "empty": 0, "paths_total": 0, "paths_covered": 0,
               "anchors_total": 0, "anchors_matched": 0,
               "references_total": 0, "references_existing": 0,
-              "references_invalid": 0, "references_ambiguous": 0}
+              "references_invalid": 0, "references_ambiguous": 0,
+              "references_resolved": 0, "references_unique": 0,
+              "references_duplicate": 0, "references_existing_unique": 0,
+              "references_unlisted": 0, "cases_with_unlisted": 0}
     for case in dataset["cases"]:
         raw_references = answers_by_id.get(case["id"])
         counts["paths_total"] += len(case["expected_paths"])
@@ -356,6 +367,9 @@ def evaluate(dataset: dict, answers_by_id: dict[str, list[str]],
             cases.append(missing_case(case))
             continue
         counts["answered"] += 1
+        empty = not raw_references
+        if empty:
+            counts["empty"] += 1
         entries, case_errors = resolve_case(case["id"], raw_references, tree)
         errors.extend(case_errors)
         counts["references_total"] += len(raw_references)
@@ -364,6 +378,29 @@ def evaluate(dataset: dict, answers_by_id: dict[str, list[str]],
                                             if error["code"] == "invalid_reference")
         counts["references_ambiguous"] += sum(1 for error in case_errors
                                               if error["code"] == "ambiguous_reference")
+        # Repeated citations are counted only once below: a shotgun answer must not
+        # look better merely because it repeats a real path:line.
+        resolved = [entry for entry in entries if entry["path"]]
+        seen: set[tuple] = set()
+        unique: list[dict] = []
+        duplicates: list[dict] = []
+        for entry in resolved:
+            key = (entry["path"], entry["line"])
+            if key in seen:
+                duplicates.append(entry)
+            else:
+                seen.add(key)
+                unique.append(entry)
+        counts["references_resolved"] += len(resolved)
+        counts["references_unique"] += len(unique)
+        counts["references_duplicate"] += len(duplicates)
+        counts["references_existing_unique"] += sum(1 for entry in unique
+                                                    if entry["existing"])
+        expected = set(case["expected_paths"])
+        unlisted = [entry for entry in unique if entry["path"] not in expected]
+        counts["references_unlisted"] += len(unlisted)
+        if unlisted:
+            counts["cases_with_unlisted"] += 1
         cited = {entry["path"] for entry in entries if entry["path"]}
         covered = [path for path in case["expected_paths"] if path in cited]
         cited_lines = {(entry["path"], entry["line"]) for entry in entries
@@ -373,10 +410,14 @@ def evaluate(dataset: dict, answers_by_id: dict[str, list[str]],
                           and anchor_at(tree, reference["path"],
                                         alternative["line"], alternative["anchor"])
                           for alternative in reference["alternatives"])]
-        cases.append({"id": case["id"], "status": "answered", "references": entries,
+        cases.append({"id": case["id"], "status": "answered", "empty": empty,
+                      "references": entries,
+                      "duplicates": [entry["ref"] for entry in duplicates if entry["ref"]],
                       "paths": {"covered": covered,
                                 "missing": [path for path in case["expected_paths"]
-                                            if path not in cited]},
+                                            if path not in cited],
+                                "unlisted": sorted({entry["path"]
+                                                    for entry in unlisted})},
                       "anchors": {"matched": matched,
                                   "missing": [reference["id"]
                                               for reference in case["expected_references"]
@@ -387,6 +428,8 @@ def evaluate(dataset: dict, answers_by_id: dict[str, list[str]],
         "cases_total": len(dataset["cases"]),
         "cases_answered": counts["answered"],
         "cases_missing": len(dataset["cases"]) - counts["answered"],
+        "cases_empty": counts["empty"],
+        "cases_answered_with_references": counts["answered"] - counts["empty"],
         "expected_paths_total": counts["paths_total"],
         "expected_paths_covered": counts["paths_covered"],
         "expected_path_coverage": ratio(counts["paths_covered"], counts["paths_total"]),
@@ -396,6 +439,18 @@ def evaluate(dataset: dict, answers_by_id: dict[str, list[str]],
         "references_ambiguous": counts["references_ambiguous"],
         "references_existing_ratio": ratio(counts["references_existing"],
                                            counts["references_total"]),
+        "references_resolved": counts["references_resolved"],
+        "references_unique": counts["references_unique"],
+        "references_duplicate": counts["references_duplicate"],
+        "references_duplicate_ratio": ratio(counts["references_duplicate"],
+                                            counts["references_total"]),
+        "references_existing_unique": counts["references_existing_unique"],
+        "references_existing_unique_ratio": ratio(counts["references_existing_unique"],
+                                                  counts["references_unique"]),
+        "references_unlisted": counts["references_unlisted"],
+        "references_unlisted_ratio": ratio(counts["references_unlisted"],
+                                           counts["references_unique"]),
+        "cases_with_unlisted": counts["cases_with_unlisted"],
         "expected_anchors_total": counts["anchors_total"],
         "expected_anchors_matched": counts["anchors_matched"],
         "anchor_coverage": ratio(counts["anchors_matched"], counts["anchors_total"]),
@@ -403,7 +458,24 @@ def evaluate(dataset: dict, answers_by_id: dict[str, list[str]],
     return cases, metrics, errors
 
 
-def run(root: str, answers_path: str, dataset_path: str) -> tuple[dict, int]:
+def strict_violations(metrics: dict) -> list[dict]:
+    """Strict-mode failures that are unambiguous without extra ground truth.
+
+    Unlisted citations are deliberately NOT a failure: `expected_paths` is a
+    curated set, not proof that every other file is irrelevant. Calling those
+    extras wrong would claim a precision this dataset cannot establish.
+    """
+    violations: list[dict] = []
+    if metrics["cases_empty"]:
+        violations.append({"code": "empty_submission", "count": metrics["cases_empty"]})
+    if metrics["references_duplicate"]:
+        violations.append({"code": "duplicate_reference",
+                           "count": metrics["references_duplicate"]})
+    return violations
+
+
+def run(root: str, answers_path: str, dataset_path: str,
+        strict: bool = False) -> tuple[dict, int]:
     """Build the evaluation report and the exit code that goes with it."""
     dataset, dataset_error = load_json(dataset_path, "dataset_unreadable")
     answers, answers_error = load_json(answers_path, "answers_unreadable")
@@ -418,11 +490,17 @@ def run(root: str, answers_path: str, dataset_path: str) -> tuple[dict, int]:
     if fatal:
         return error_report(dataset_path, fatal), 1
     cases, metrics, reference_errors = evaluate(dataset, answers_by_id, tree)
+    violations = strict_violations(metrics) if strict else []
+    status = ("scored_with_errors" if reference_errors
+              else "strict_failed" if violations else "ok")
     report = {"schema": OUTPUT_SCHEMA, "dataset": IMPACT_SCHEMA,
               "dataset_sha256": hashlib.sha256(json.dumps(dataset, sort_keys=True).encode()).hexdigest(),
-              "status": "scored_with_errors" if reference_errors else "ok", "metrics": metrics, "cases": cases,
+              "status": status, "metrics": metrics, "cases": cases,
               "errors": reference_errors}
-    return report, (1 if reference_errors else 0)
+    if strict:
+        report["strict"] = {"enabled": True, "passed": not violations,
+                            "violations": violations}
+    return report, (1 if reference_errors or violations else 0)
 
 
 def error_report(dataset_path: str, errors: list[dict]) -> dict:
@@ -442,10 +520,13 @@ def print_summary(report: dict) -> None:
         print(f"evaluation failed: {len(report['errors'])} error(s)")
         return
     metrics = report["metrics"]
-    print(f"cases {metrics['cases_answered']}/{metrics['cases_total']}, "
+    print(f"cases {metrics['cases_answered']}/{metrics['cases_total']} "
+          f"({metrics['cases_empty']} empty), "
           f"paths {metrics['expected_paths_covered']}/{metrics['expected_paths_total']}, "
           f"anchors {metrics['expected_anchors_matched']}/{metrics['expected_anchors_total']}, "
-          f"references {metrics['references_existing']}/{metrics['references_total']} existing, "
+          f"references {metrics['references_existing']}/{metrics['references_total']} existing "
+          f"({metrics['references_duplicate']} duplicate, "
+          f"{metrics['references_unlisted']} unlisted), "
           f"errors {len(report['errors'])}")
 
 
@@ -459,8 +540,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, help="where to write the report JSON")
     parser.add_argument("--dataset", default=str(DEFAULT_DATASET),
                         help="dataset JSON (default: evaluation/demo-impact.json)")
+    parser.add_argument("--strict", action="store_true",
+                        help="fail on empty submissions and repeated citations; "
+                             "unlisted citations never fail (the expected set is not exhaustive)")
     args = parser.parse_args(argv)
-    report, code = run(args.root, args.answers, args.dataset)
+    report, code = run(args.root, args.answers, args.dataset, strict=args.strict)
     try:
         write_report(args.output, report)
     except OSError:

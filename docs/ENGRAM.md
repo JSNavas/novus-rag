@@ -3,14 +3,14 @@
 # 🧠 Engram — persistent memory (optional)
 
 [Engram](https://github.com/Gentleman-Programming/engram) is an MCP memory server that survives
-across sessions. NOVUS RAG knows the code; Engram knows the history of decisions, bugs found and
-agreed conventions. It is optional: NOVUS RAG works without it.
+across sessions. Novus Rag knows the code; Engram knows the history of decisions, bugs found and
+agreed conventions. It is optional: Novus Rag works without it.
 
-## NOVUS RAG is the brain, Engram is the memory
+## Novus Rag is the brain, Engram is the memory
 
 The code cannot say that a phase was postponed until a date, that a Spanish project is moving to
 English, or that `shop-web` is the front of `shop-api`. Only you can, and it has to hold in every
-new chat. NOVUS RAG keeps that in Engram through three tools:
+new chat. Novus Rag keeps that in Engram through three tools:
 
 | Tool | What it does |
 |---|---|
@@ -52,7 +52,7 @@ Without Engram installed, all of this is simply absent and the RAG works as befo
 
 ### Setup in Claude Code
 
-**Optional.** NOVUS RAG already exposes `remember`, `forget` and `project_memory` and uses the `engram` binary, so you do not need Engram's own MCP for the RAG. Register it only if you also want Engram's generic tools (`mem_search`, session summaries, and so on).
+**Optional.** Novus Rag already exposes `remember`, `forget` and `project_memory` and uses the `engram` binary, so you do not need Engram's own MCP for the RAG. Register it only if you also want Engram's generic tools (`mem_search`, session summaries, and so on).
 
 Engram runs as an MCP server. To avoid manual approvals, allow its tools in
 `~/.claude/settings.json`:
@@ -95,7 +95,7 @@ When the session ends:
 ```
 
 `mem_search` and `mem_session_summary` belong to Engram's **optional** MCP. The same memory is
-already available from NOVUS RAG through `project_memory`, `remember` and `forget`; register Engram's
+already available from Novus Rag through `project_memory`, `remember` and `forget`; register Engram's
 MCP only if you also want its generic tools.
 
 The agent contract (`novus_rules.py`, delivered by the MCP) makes `analyze_feature` the default

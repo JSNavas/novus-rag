@@ -1,9 +1,11 @@
 [← Back to README](../README.md)
 
-# NOVUS RAG commands
+# Novus Rag commands
 
 Type `novus-rag` in a terminal to see the command menu. Run the indexing commands from the
 project directory, on the branch you want to index.
+
+CLI messages follow `[output] language` (or `NOVUS_OUTPUT_LANGUAGE`): English by default, Spanish when set to `es`. The init wizard asks for the language and saves it in the config; commands, paths and model identifiers are unchanged. `doctor`'s check and fix hints stay in English in both languages (its index-runtime lines still follow the language); the translated messages cover init, pack, config, status, list and review checks.
 
 ## Daily use
 
@@ -48,7 +50,7 @@ project directory, on the branch you want to index.
 | `novus-rag clean` | Removes the project's local artifacts. |
 | `novus-rag clean-cache` | Clears the caches of the active database without deleting the index. |
 | `novus-rag clean-db --yes` | **Destructive**: deletes the active database and its caches (without `--yes` it only warns). |
-| `novus-rag doctor` | Checks the environment: Python of the venv, venvs, native packer, graphify, the active embedding provider (OpenCode Gemini, nomic/Ollama, etc.), `~/.novus-rag/.env` and its permissions. Prints the exact fix command for each failure (✅/⚠️/❌). |
+| `novus-rag doctor` | Checks the environment: Python of the venv (3.13–3.15), venvs, native packer, graphify, the active embedding provider (OpenCode Gemini, nomic/Ollama, etc.), `~/.novus-rag/.env` and its permissions. Prints the exact fix command for each failure (✅/⚠️/❌); missing graphify is a warning because it is optional (no graph communities). |
 | `novus-rag demo [--dir NEW_DIRECTORY]` | Creates a demo in a new temporary directory with its own index, caches and memory. Existing directories are preserved. Uses your configured model providers (provider charges may apply), waits only for its own projects and exits non-zero on failure. Only the synthetic `bench-api`/`bench-web` projects enter its index. Child output redacts known checkout/workspace names and personal paths, including paths in tracebacks, while keeping relative source citations, progress, failures and exit codes. |
 
 ## Graph and packing

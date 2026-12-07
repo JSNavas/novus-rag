@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
-from i18n import cli as _cli
+import novus_deadlines
+from i18n import cli as _cli, cli_value as _cli_value
 import novus_embeddings
 from provider_errors import failure_kind, retry_after_seconds
 
@@ -261,13 +262,17 @@ def business_logic_files(root: str = ".") -> list[str]:
                 candidates.append(rel)
     return out + candidates[:BUSINESS_DOCS_MAX_FILES]
 
-# Explicit timeouts — without them, a TCP connection that OpenRouter leaves
-# open without answering hangs the whole indexing (the asyncio.gather never
-# resolves). The SDK retries automatically when the timeout expires.
-API_TIMEOUT = 90.0      # chat.completions for communities
-INTENT_TIMEOUT = float(os.getenv("NOVUS_INTENT_TIMEOUT", "120" if llm.opencode_directo() else "45"))
-CONVENTIONS_TIMEOUT = float(os.getenv("NOVUS_CONVENTIONS_TIMEOUT", "180" if llm.opencode_directo() else "90"))
-EMBED_TIMEOUT = 60.0    # embeddings batch
+# MODEL RESPONSES HAVE NO NOVUS DEADLINE BY DEFAULT — in indexing as in the
+# query path. A slow model is awaited for as long as it needs; nothing here is
+# scaled to the file count, prompt size, provider or SDK retry count. These
+# three values are OPT-IN deadlines the user actually configured, resolved by
+# the same parser as the query deadlines. None means unbounded.
+API_TIMEOUT = novus_deadlines.indexing_timeout("api")           # community summaries
+INTENT_TIMEOUT = novus_deadlines.indexing_timeout("intent")    # file summaries
+CONVENTIONS_TIMEOUT = novus_deadlines.indexing_timeout("conventions")
+# Embeddings are a retrieval call, not a chat answer: this local safety limit
+# stays finite (as do semaphores, probes and subprocess timeouts).
+EMBED_TIMEOUT = 60.0
 API_MAX_RETRIES = 3
 
 # Dedicated key (NOVUS_OPENROUTER_KEY) so it does not collide with an
@@ -278,11 +283,14 @@ NOVUS_OPENROUTER_KEY = os.getenv("NOVUS_OPENROUTER_KEY") or os.getenv("OPENROUTE
 # instead of breaking at import time.
 _NO_KEY = "sin-configurar"
 
+# No socket deadline on the chat client: a finite deadline is applied per call
+# only when the user explicitly configured one (see `_model_client`). SDK
+# retries remain under the caller's control and are unchanged.
 client = AsyncOpenAI(
     base_url="https://openrouter.ai/api/v1",
     api_key=NOVUS_OPENROUTER_KEY or _NO_KEY,
     default_headers={"HTTP-Referer": "https://github.com/JSNavas/novus-rag", "X-Title": "NOVUS RAG"},
-    timeout=API_TIMEOUT,
+    timeout=None,
     max_retries=API_MAX_RETRIES,
 )
 
@@ -298,6 +306,41 @@ embed_client = AsyncOpenAI(
     timeout=EMBED_TIMEOUT,
     max_retries=0,
 )
+
+
+def _model_client(deadline: float | None):
+    """Chat client for one indexing model call.
+
+    With no explicit deadline the shared client (no socket timeout) is used as
+    is. A finite deadline derives a per-call client instead of changing the
+    shared one, so one caller's opt-in never leaks into another's wait.
+    """
+    return client if deadline is None else client.with_options(timeout=deadline)
+
+
+async def _model_call(awaitable, deadline: float | None, *, grace: float = 0.0):
+    """Await an indexing model response without a Novus deadline by default.
+
+    Cancellation is always re-raised as `CancelledError` and provider errors
+    keep their own classification. Only an explicit, user-configured deadline
+    creates a timer; `grace` covers the SDK's own retries on that one call. A
+    deadline that expires is a timeout, never a completed summary.
+    """
+    if deadline is None:
+        return await awaitable
+    try:
+        return await asyncio.wait_for(awaitable, timeout=deadline + grace)
+    except TimeoutError as exc:
+        raise llm.LLMUnavailableError(
+            f"model response deadline ({deadline:g}s) exhausted", cause="timeout") from exc
+
+
+def _summaries_parallel_message() -> str:
+    """Status line for the file phase: it must not promise a default deadline."""
+    _limit = ("no response deadline by default" if API_TIMEOUT is None
+              else f"explicit response deadline: {API_TIMEOUT:g}s")
+    return f"⏳ Requesting summaries from the LLM in parallel ({_limit})."
+
 
 semaphore = asyncio.Semaphore(llm.parallel_limit(MAX_CONCURRENT_API_CALLS))
 # The intent cap is computed ONCE and the file cap cannot be lower than it:
@@ -584,6 +627,70 @@ def record_phase_pillar(project: str, branch: str, kind: str, rows, *,
     pillar = phase_pillar(kind, written, reason=reason)
     write_index_state(project, branch, phase=phase, pillars={kind: pillar})
     return pillar
+
+
+# The detached continuation writes `llm-continuation` with its own pid before
+# touching the DB, so a running enrichment always has a live pid to check. The
+# fast phase's `ready` state has pid=None: it is a milestone (structural index
+# queryable), not evidence that a process is still working.
+def _state_is_running(state: dict) -> bool:
+    """True when the state belongs to an enrichment process that is still alive.
+
+    `--smart-all` must never overwrite a running continuation's milestone: its
+    final write is the authoritative one. A pid that no longer exists (a
+    crashed/killed sync) is stale, not running, and may be replaced after the
+    DB has been verified.
+    """
+    if state.get("phase") not in ("ready", "background", "llm-continuation"):
+        return False
+    pid = state.get("pid")
+    if pid is None:
+        return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _finalize_incremental_state(table, project_name: str, branch: str) -> None:
+    """Persist the milestone a successful `--smart-all` actually verified.
+
+    `novus-rag update` is synchronous, but only the progressive `sync` path used
+    to write the state. After an interrupted sync, a successful update left the
+    old phase/commit behind and `status` kept suggesting another update. Here
+    the state is derived from the DB, not from the previous file: complete only
+    when no file still waits for a summary, embeddings cover every non-test
+    chunk, the graph is current and conventions exist. Anything less is
+    `degraded`, never `done`; a live continuation is left alone.
+    """
+    state = read_index_state(project_name, branch)
+    if _state_is_running(state):
+        return
+    hashes = get_indexed_hashes(table, project_name, branch)
+    pending = [path for path, digest in hashes.items()
+               if digest == "" and os.path.isfile(path) and not should_ignore(path)]
+    indexed = [path for path in hashes
+               if os.path.isfile(path) and not should_ignore(path)]
+    semantic = semantic_pillar(table, project_name, branch)
+    graph_due = _graph_needs_refresh(project_name, branch)
+    graph_rows = count_table_rows(table, "architecture", project_name, branch)
+    conventions = phase_pillar(
+        "conventions", count_table_rows(table, "conventions", project_name, branch))
+    complete = (not pending and semantic.get("status") == "done"
+                and not graph_due and conventions["status"] in ("done", "skipped"))
+    graph = ({"status": "pending"} if graph_due
+             else {"status": "done" if graph_rows else "empty"})
+    write_index_state(
+        project_name, branch, phase="done" if complete else "degraded",
+        pillars={"structural": {"status": "done"},
+                 "semantic": semantic,
+                 "summaries": {"done": max(len(indexed) - len(pending), 0),
+                               "total": len(indexed),
+                               "status": "done" if not pending else "partial"},
+                 "graph": graph,
+                 "conventions": conventions},
+        pid=None, commit_sha=_COMMIT_SHA)
 
 
 def list_index_states() -> list[dict]:
@@ -1642,12 +1749,12 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
             prompt = f"Comunidad {stable_ids[comm_id]}: {members_str}\nDeps externas: {deps_str}"
             async with semaphore:
                 try:
-                    result = await llm.complete(
+                    result = await _model_call(llm.complete(
                         prompt,
                         system=STACK_GRAPH_PROMPTS.get(stack, STACK_GRAPH_PROMPTS["generic"]) + _language_indexed("graph"),
                         usage_phase="graph_summaries",
                         timeout=API_TIMEOUT,
-                        openrouter=client,
+                        openrouter=_model_client(API_TIMEOUT),
                         openrouter_model=SYNTH_MODEL_COMMUNITY,
                         # The community summary does not need reasoning. With
                         # deepseek it could be turned off entirely; GLM does not
@@ -1657,7 +1764,7 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
                         # apply here.
                         openrouter_extra={"reasoning": SYNTH_REASONING},
                         openrouter_temperature=0.1,
-                    )
+                    ), API_TIMEOUT)
                     summary = result.text.strip()
                     stats["llm"] += 1
                 except llm.LLMUnavailableError as exc:
@@ -5318,7 +5425,7 @@ class _Progress:
         if cls.facts >= cls.total:
             if getattr(_PROGRESS_STREAM, "isatty", lambda: False)():
                 print(file=_PROGRESS_STREAM, flush=True)
-            print(f"  ✅ 100% — {cls.total}/{cls.total} {_cli('archivos')}", file=_PROGRESS_STREAM,
+            print(f"  ✅ 100% — {cls.total}/{cls.total} {_cli_value('archivos')}", file=_PROGRESS_STREAM,
                   flush=True)
             cls.total = 0
 
@@ -5585,23 +5692,27 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                 async with intent_semaphore:
                     for attempt_context in [content[:8000], content[:2000], content[:500]]:
                         try:
-                            # The SDK timeout is per attempt: its retries can
-                            # multiply it and leave the phase silent for
-                            # minutes. This limit covers the whole call,
-                            # retries included.
-                            try:
-                                response = await asyncio.wait_for(llm.complete(
-                                    f"Archivo: {path}\nContexto:\n{attempt_context}",
-                                    system=STACK_INTENT_PROMPT + _language_indexed("intent"),
-                                    usage_phase="file_summaries",
-                                    timeout=INTENT_TIMEOUT,
-                                    openrouter=client,
-                                    openrouter_model=SYNTH_MODEL_INTENT,
-                                    openrouter_extra={"reasoning": SYNTH_REASONING},
-                                ), timeout=INTENT_TIMEOUT + 2)
-                            except TimeoutError as exc:
-                                raise llm.LLMUnavailableError(
-                                    f"total wait time exhausted ({INTENT_TIMEOUT:g}s)") from exc
+                            # No Novus timer by default: only a deadline the
+                            # user explicitly configured creates a wait_for.
+                            # The grace covers the SDK's own retries on that
+                            # one call; with no deadline the model is simply
+                            # awaited, and caller cancellation still wins.
+                            response = await _model_call(llm.complete(
+                                f"Archivo: {path}\nContexto:\n{attempt_context}",
+                                system=STACK_INTENT_PROMPT + _language_indexed("intent"),
+                                usage_phase="file_summaries",
+                                timeout=INTENT_TIMEOUT,
+                                openrouter=_model_client(INTENT_TIMEOUT),
+                                openrouter_model=SYNTH_MODEL_INTENT,
+                                openrouter_extra={"reasoning": SYNTH_REASONING},
+                            ), INTENT_TIMEOUT, grace=2)
+                            if getattr(response, "finish_reason", "") == "length":
+                                # A cut answer is not a summary. Retry with a
+                                # shorter context and leave no hash: a stored
+                                # hash would claim a complete summary that the
+                                # model never produced.
+                                intent_without_llm = True
+                                continue
                             summary = response.text.strip() or None
                             if summary:
                                 break
@@ -6725,16 +6836,16 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                       f"{_attempt}/3 in {_wait}s…")
                 await asyncio.sleep(_wait)
             try:
-                _r = await llm.complete(
+                _r = await _model_call(llm.complete(
                     sample_text,
                     system=conventions_prompt + extra,
                     max_tokens=cap,
                     timeout=CONVENTIONS_TIMEOUT,
                     usage_phase="conventions",
-                    openrouter=client,
+                    openrouter=_model_client(CONVENTIONS_TIMEOUT),
                     openrouter_model="google/gemini-2.5-flash-lite",
                     openrouter_temperature=0.1,
-                )
+                ), CONVENTIONS_TIMEOUT, grace=2)
                 return (_r.text.strip(), _r.finish_reason)
             except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
                 _last = _e
@@ -7338,10 +7449,10 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
                                "conventions": conv_pillar},
                       pid=None, commit_sha=_COMMIT_SHA)
     milestone = "Index complete" if complete else "Index partially enriched"
-    print(f"\n[Continuation] {milestone}: summaries {max(total - remaining, 0)}/{total}"
-          + (f" (+{deferred} deferred)" if deferred else "") + ", "
-          f"graph done, conventions {conv_pillar['status']} "
-          f"(cobertura semántica {sem_pillar['pct']}%).")
+    print(_cli(f"\n[Continuation] {milestone}: summaries {max(total - remaining, 0)}/{total}"
+               + (f" (+{deferred} deferred)" if deferred else "") + ", "
+               f"graph done, conventions {conv_pillar['status']} "
+               f"(cobertura semántica {sem_pillar['pct']}%)."))
     _print_perf()
     return 0
 
@@ -7432,9 +7543,9 @@ async def index_project():
         except (AttributeError, RuntimeError, OSError, ImportError):
             _keys = []
         if not _keys:
-            print("⛔ LLM no available: no hay OPENCODE_API_KEY configurada.")
-            print("   Indexado abortado para no degradar el indice.")
-            print("   Añade una key en ~/.novus-rag/.env (OPENCODE_API_KEY=...) o usa --progressive para fase AST-only.")
+            print(_cli("⛔ LLM no available: no hay OPENCODE_API_KEY configurada."))
+            print(_cli("   Indexado abortado para no degradar el indice."))
+            print(_cli("   Añade una key en ~/.novus-rag/.env (OPENCODE_API_KEY=...) o usa --progressive para fase AST-only."))
             return
 
     # P7 — the detached LLM phase: resumes pending work from the DB and closes.
@@ -7649,16 +7760,11 @@ async def index_project():
                                       pid=None, commit_sha=_COMMIT_SHA)
                     _spawn_llm_continuation()
                 else:
-                    # P8 — nothing ran this time; `done` still needs a real row.
-                    conv_pillar = phase_pillar(
-                        "conventions",
-                        count_table_rows(table, "conventions", project_name, branch))
-                    write_index_state(project_name, branch, phase="done",
-                                      pillars={"structural": {"status": "done"},
-                                               "summaries": {"status": "done"},
-                                               "graph": {"status": "done"},
-                                               "conventions": conv_pillar},
-                                      pid=None, commit_sha=_COMMIT_SHA)
+                    _finalize_incremental_state(table, project_name, branch)
+            else:
+                # `novus-rag update` (synchronous --smart-all): the DB it just
+                # sealed is the truth, so retire the previous sync milestone.
+                _finalize_incremental_state(table, project_name, branch)
             return
 
         br_changed = [path for path in changed if path in _business]
@@ -7726,14 +7832,11 @@ async def index_project():
                 _spawn_llm_continuation()
             else:
                 # P8 — no phase ran: verify the index before claiming `done`.
-                conv_pillar = phase_pillar(
-                    "conventions",
-                    count_table_rows(table, "conventions", project_name, branch))
-                write_index_state(project_name, branch, phase="done",
-                                  pillars={"summaries": {"status": "done"},
-                                           "graph": {"status": "done"},
-                                           "conventions": conv_pillar},
-                                  pid=None, commit_sha=_COMMIT_SHA)
+                _finalize_incremental_state(table, project_name, branch)
+        else:
+            # `novus-rag update` (synchronous --smart-all) also refreshes the
+            # milestone: it just verified the branch seal and the changed files.
+            _finalize_incremental_state(table, project_name, branch)
         _print_perf()
         return
 
@@ -7848,14 +7951,13 @@ async def index_project():
             ))
         if file_tasks:
             _Progress.start(len(file_tasks))
-            print(f"⏳ Requesting summaries from the LLM in parallel "
-                  f"(max wait per model: {API_TIMEOUT:g}s, retries included).")
+            print(_summaries_parallel_message())
             try:
                 with _Phase(f"files: AST + LLM summary ({len(file_tasks)})", perf="parse"):
                     await asyncio.gather(*file_tasks)
             except LLMCaidoError as exc:
                 if os.environ.get("NOVUS_DEMO") == "1":
-                    print("\n⚠️ [Demo] LLM no available: se indexa sin resumenes (solo AST).")
+                    print(_cli("\n⚠️ [Demo] LLM no available: se indexa sin resumenes (solo AST)."))
                 else:
                     print(f"\n❌ [LLM down] {exc}: the LLM provider does not answer "
                           f"({llm.endpoint_base_url() or 'OpenRouter'}). The sync is ABORTED "
@@ -7955,8 +8057,8 @@ async def index_project():
 
     if _FAST_PHASE:
         _sem = semantic_coverage(table, project_name, branch)
-        print(f"\n✅ READY — listo para programar | cobertura semántica: {_sem['pct']}% "
-              f"({_sem['done']}/{_sem['total']} chunks)")
+        print(_cli(f"\n✅ READY — listo para programar | cobertura semántica: {_sem['pct']}% "
+                   f"({_sem['done']}/{_sem['total']} chunks)"))
         print("⏳ Embeddings, summaries, graph and conventions continue in the background; "
               "`novus-rag status` shows the coverage.")
 

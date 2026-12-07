@@ -1,9 +1,11 @@
 [← Volver al README](../README.es.md)
 
-# Comandos de NOVUS RAG
+# Comandos de Novus Rag
 
 Escribe `novus-rag` en la terminal para ver el menú de comandos. Ejecuta los comandos de indexado
 desde el directorio del proyecto, en la rama que quieras indexar.
+
+Los mensajes de la CLI siguen `[output] language` (o `NOVUS_OUTPUT_LANGUAGE`): inglés por defecto y español cuando vale `es`. El asistente de init pregunta el idioma y lo guarda en la configuración; los comandos, las rutas y los identificadores de modelo no cambian. Las comprobaciones y consejos de `doctor` permanecen en inglés en ambos idiomas (las líneas del índice sí siguen el idioma); los mensajes traducidos cubren init, pack, config, status, list y review-checks.
 
 ## Uso diario
 
@@ -48,7 +50,7 @@ desde el directorio del proyecto, en la rama que quieras indexar.
 | `novus-rag clean` | Elimina los artefactos locales del proyecto. |
 | `novus-rag clean-cache` | Limpia las cachés de la base activa sin borrar el índice. |
 | `novus-rag clean-db --yes` | **Destructivo**: borra la base activa y sus cachés (sin `--yes` solo avisa). |
-| `novus-rag doctor` | Verifica el entorno: Python del venv, venvs, packer nativo, graphify, el proveedor de embeddings activo (OpenCode Gemini, nomic/Ollama, etc.), `~/.novus-rag/.env` y sus permisos. Por cada fallo imprime el comando exacto de arreglo (✅/⚠️/❌). |
+| `novus-rag doctor` | Verifica el entorno: Python del venv (3.13–3.15), venvs, packer nativo, graphify, el proveedor de embeddings activo (OpenCode Gemini, nomic/Ollama, etc.), `~/.novus-rag/.env` y sus permisos. Por cada fallo imprime el comando exacto de arreglo (✅/⚠️/❌); que falte graphify es un aviso porque es opcional (sin comunidades del grafo). |
 | `novus-rag demo [--dir DIRECTORIO_NUEVO]` | Crea la demo en un directorio temporal nuevo con índice, cachés y memoria propios. Conserva directorios existentes. Usa tus proveedores de modelos configurados (puede consumir cuota), espera solo sus proyectos y termina con error si falla algún paso. Solo se indexan los proyectos sintéticos `bench-api`/`bench-web`. La salida de los hijos oculta los nombres conocidos del checkout/workspace y las rutas personales, incluidas las de tracebacks; conserva las citas relativas, el progreso, los fallos y los códigos de salida. |
 
 ## Grafo y empaquetado

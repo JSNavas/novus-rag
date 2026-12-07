@@ -13,7 +13,10 @@ import pytest
 
 import llm
 import novus_cli
+import novus_deadlines
 import novus_mcp
+
+_REAL_REPHRASE = novus_cli._rephrase   # the autouse fixture replaces it below
 
 
 @pytest.fixture(autouse=True)
@@ -148,6 +151,48 @@ def test_without_variant_only_one_search(monkeypatch):
     _capture(monkeypatch)
     asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
     assert len(searches) == 1
+
+
+def test_ask_answer_has_no_internal_model_deadline(monkeypatch):
+    """`ask` no longer imposes a Novus answer deadline: only the explicit user
+    query_timeout is passed to the model, whatever the host config says."""
+    seen = []
+
+    async def _complete(prompt, **k):
+        seen.append(k.get("timeout"))
+        return llm.Completion("respuesta", "stop", 10)
+
+    monkeypatch.setattr(llm, "complete", _complete)
+    monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
+    monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
+    monkeypatch.setattr(novus_deadlines, "query_timeout", lambda: None)
+    asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    assert seen == [None]
+
+    monkeypatch.setattr(novus_deadlines, "query_timeout", lambda: 77.0)
+    asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    assert seen == [None, 77.0]
+
+
+def test_rephrase_has_no_internal_model_deadline(monkeypatch):
+    """The rephrase helper awaits the model; it does not wrap it in wait_for
+    and does not carry a hard-coded 15/20 s Novus deadline."""
+    seen = []
+
+    async def _complete(prompt, **k):
+        seen.append(k.get("timeout"))
+        return llm.Completion("variante tecnica de la pregunta", "stop", 10)
+
+    monkeypatch.setattr(novus_cli, "_rephrase", _REAL_REPHRASE)
+    monkeypatch.setattr(llm, "complete", _complete)
+    monkeypatch.setattr(novus_deadlines, "query_timeout", lambda: None)
+    out = asyncio.run(novus_cli._rephrase("pregunta vaga"))
+    assert out == "variante tecnica de la pregunta"
+    assert seen == [None]
+
+    monkeypatch.setattr(novus_deadlines, "query_timeout", lambda: 77.0)
+    asyncio.run(novus_cli._rephrase("pregunta vaga"))
+    assert seen == [None, 77.0]
 
 
 def test_rephrase_failure_returns_none(monkeypatch):

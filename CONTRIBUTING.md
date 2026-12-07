@@ -1,4 +1,4 @@
-# Contributing to NOVUS RAG
+# Contributing to Novus Rag
 
 Thanks for helping. The most valuable contribution is a **real task the RAG got wrong**: that is how
 every rule in this project was born.

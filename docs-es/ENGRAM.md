@@ -3,14 +3,14 @@
 # 🧠 Engram — memoria persistente (opcional)
 
 [Engram](https://github.com/Gentleman-Programming/engram) es un servidor MCP de memoria que
-sobrevive entre sesiones. NOVUS RAG conoce el código; Engram conoce el historial de decisiones, los
-bugs encontrados y las convenciones acordadas. Es opcional: NOVUS RAG funciona sin él.
+sobrevive entre sesiones. Novus Rag conoce el código; Engram conoce el historial de decisiones, los
+bugs encontrados y las convenciones acordadas. Es opcional: Novus Rag funciona sin él.
 
-## NOVUS RAG es el cerebro, Engram la memoria
+## Novus Rag es el cerebro, Engram la memoria
 
 El código no puede decir que una fase se aplazó hasta una fecha, que un proyecto en español está
 migrando al inglés o que `shop-web` es el front de `shop-api`. Solo tú puedes, y tiene que valer en
-cada chat nuevo. NOVUS RAG lo guarda en Engram con tres tools:
+cada chat nuevo. Novus Rag lo guarda en Engram con tres tools:
 
 | Tool | Qué hace |
 |---|---|
@@ -52,7 +52,7 @@ Sin Engram instalado, todo esto simplemente no aparece y el RAG funciona como an
 
 ### Configuración en Claude Code
 
-**Opcional.** NOVUS RAG ya expone `remember`, `forget` y `project_memory` y usa el binario `engram`, así que no necesitas el MCP propio de Engram para el RAG. Regístralo solo si además quieres las herramientas genéricas de Engram (`mem_search`, resúmenes de sesión, etc.).
+**Opcional.** Novus Rag ya expone `remember`, `forget` y `project_memory` y usa el binario `engram`, así que no necesitas el MCP propio de Engram para el RAG. Regístralo solo si además quieres las herramientas genéricas de Engram (`mem_search`, resúmenes de sesión, etc.).
 
 Engram corre como servidor MCP. Para no aprobar cada llamada a mano, permite sus tools en
 `~/.claude/settings.json`:
@@ -95,7 +95,7 @@ Al terminar la sesión:
 ```
 
 `mem_search` y `mem_session_summary` son del MCP **opcional** de Engram. La misma memoria ya está
-disponible desde NOVUS RAG con `project_memory`, `remember` y `forget`; registra el MCP de Engram solo
+disponible desde Novus Rag con `project_memory`, `remember` y `forget`; registra el MCP de Engram solo
 si además quieres sus herramientas genéricas.
 
 El contrato del agente (`novus_rules.py`, entregado por el MCP) hace de `analyze_feature` la ruta por

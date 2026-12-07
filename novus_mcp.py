@@ -31,6 +31,7 @@ from openai import AsyncOpenAI
 
 import i18n as _i18n
 import novus_config
+import novus_deadlines
 import novus_embeddings
 import novus_probes as _probes
 from body_parts import missing_parts_notice, part_of, join_parts
@@ -306,7 +307,24 @@ def _render_analyze_trace(entries: list[dict]) -> str:
 # NOTE: multi-project no longer needs special caps. The wrapper
 # search_novus_knowledge splits multi into N internal single calls;
 # each subquery uses the normal MAX_CHARS=30000 and max_tokens=5000.
-TRIAGE_TIMEOUT = 5  # Gemini Flash Lite answers in <1s — 5s is a wide margin
+# NOVUS imposes NO deadline on a model response. These names stay for old
+# callers: None means the configured model is awaited until it answers, fails
+# on its own, or the caller cancels. A finite deadline exists only when the user
+# explicitly configured one (novus_deadlines).
+TRIAGE_TIMEOUT = None
+
+
+async def _await_model(awaitable, deadline: float | None):
+    """Wait for a model response; use wait_for ONLY for an explicit deadline.
+
+    With no deadline we await directly: no hidden timer, no inferred budget,
+    and an external cancellation propagates as CancelledError. Resource
+    cleanup (semaphores, gather children, ledger rows) stays in the callers'
+    ``finally``/exception handlers in both cases.
+    """
+    if deadline is None:
+        return await awaitable
+    return await asyncio.wait_for(awaitable, timeout=deadline)
 
 # Valid RAG types (12 types — see _version.py for the current version)
 VALID_TYPES = {"architecture", "summary", "code", "contract", "dependencies", "health", "db_impact", "conventions", "flow", "error_path", "cross_call", "business_rule", "documentation"}
@@ -420,25 +438,35 @@ _default_headers = {
     "X-Title": "NOVUS RAG",
 }
 
-SUMMARIZER_SOCKET_TIMEOUT = 65.0  # Gemini 2.5 Flash is much faster than Qwen — 65s is a wide margin
+# Compatibility aliases: None = no socket deadline on a chat client. The SDK
+# (and the provider behind it) may still impose its own limits; see
+# docs/TIMEOUTS.md. Embeddings are not a chat response and keep a finite client
+# timeout for local safety.
+SUMMARIZER_SOCKET_TIMEOUT = None
 
-# Async client for embedding, triage and summarizer — does not block the event loop
+# Async client for triage and summarizer — does not block the event loop.
+# timeout=None disables the OpenAI SDK request timeout: the configured model is
+# awaited until it answers, fails, or the caller cancels it.
 async_client = AsyncOpenAI(
     base_url="https://openrouter.ai/api/v1",
     api_key=OPENROUTER_API_KEY or _NO_KEY,
     default_headers=_default_headers,
-    timeout=SUMMARIZER_SOCKET_TIMEOUT,
+    timeout=None,
 )
 
-TRIAGE_SOCKET_TIMEOUT = 8.0  # 3s on top of TRIAGE_TIMEOUT=5s — if the socket does not answer within 8s, cut
-
-# Dedicated client for triage — short socket-level timeout, avoids OpenRouter throttling hanging the process
+# Dedicated client for triage and the quick business-query helper.
 _triage_client = AsyncOpenAI(
     base_url="https://openrouter.ai/api/v1",
     api_key=OPENROUTER_API_KEY or _NO_KEY,
     default_headers=_default_headers,
-    timeout=TRIAGE_SOCKET_TIMEOUT,
+    timeout=None,
 )
+
+# Local semaphore wait, NOT a model-response deadline: a bounded wait here
+# prevents a queued summarizer from hanging behind a stuck local task.
+SUMMARIZER_QUEUE_TIMEOUT = 240.0
+# Embeddings are a retrieval operation, not a model answer: keep the SDK bound.
+EMBEDDING_TIMEOUT = 60.0
 
 # instructions= travels in the MCP protocol initialize: the client receives it
 # once per session, without depending on files in the project. Only the CORE goes here,
@@ -755,7 +783,7 @@ async def get_embedding_async(query: str) -> tuple[list[float], bool]:
         base_url=_embed_base,
         api_key=_MCP_EMBED.api_key or OPENROUTER_API_KEY or _NO_KEY,
         default_headers=_embed_headers,
-        timeout=SUMMARIZER_SOCKET_TIMEOUT,
+        timeout=EMBEDDING_TIMEOUT,
     )
     resp = await llm._observed_request(_embed_client.embeddings.create(
         model=EMBED_MODEL,
@@ -779,13 +807,18 @@ async def get_all_scores(query: str, results: list, use_cache: bool = False) -> 
         return []
 
     query_key = hashlib.md5(query.encode()).hexdigest()[:8]
+    # A score produced under a short, user-set deadline may be a fallback from
+    # a truncated batch. The explicit-deadline policy is part of the key so
+    # removing or changing that deadline recomputes instead of reusing it.
+    deadline_tag = novus_deadlines.signature()
     cached_scores: dict[int, int] = {}
     pending_indices: list[int] = []
     pending_keys: list[str] = []
 
     for i, res in enumerate(results):
         res.pop("_triage_low_confidence", None)
-        chunk_key = f"{query_key}::{hashlib.md5(res.get('text', '').encode()).hexdigest()[:8]}"
+        chunk_key = (f"{deadline_tag}::{query_key}::"
+                     f"{hashlib.md5(res.get('text', '').encode()).hexdigest()[:8]}")
         if use_cache and chunk_key in _triage_score_cache:
             cached_scores[i] = _triage_score_cache[chunk_key]
         else:
@@ -835,31 +868,39 @@ Sin explicaciones."""
     if llm.endpoint_base_url():
         max_scores_tokens = max(2048, max_scores_tokens)
     _triage_started = time.perf_counter()
-    # A 48-63 chunk prompt is not a 3-chunk prompt. A flat 8 s socket budget timed
-    # out on every large batch at once (2026-12-04 13:20:26: 48/35/63/56 chunks)
-    # and the generic message blamed quota. Scale with the batch, cap at 45 s.
-    _batch_budget = TRIAGE_TIMEOUT + len(pending_indices) * 0.5  # margin per additional chunk
-    _call_timeout = max(TRIAGE_SOCKET_TIMEOUT, min(45.0, _batch_budget))
-    batch_timeout = _call_timeout + 2
+    # NO deadline is imposed here by default: neither an outer wait_for nor a
+    # socket deadline on the client. A 48-63 chunk prompt used to die at the
+    # client's 8 s while wait_for waited up to 45 s; both timers are gone. The
+    # only finite deadline is one the user explicitly configured, and client
+    # cancellation still reaches the caller through _await_model.
+    _deadline = novus_deadlines.query_timeout()
+    _client = (_triage_client if _deadline is None else
+               _triage_client.with_options(timeout=_deadline))
     try:
         async with _triage_sem:
-            response = await asyncio.wait_for(
+            response = await _await_model(
                 llm.complete(
                     prompt,
                     max_tokens=max_scores_tokens,
-                    timeout=_call_timeout,
-                    openrouter=_triage_client,
+                    timeout=_deadline,
+                    openrouter=_client,
                     openrouter_model=TRIAGE_MODEL,
                     usage_phase="query_triage",
                     openrouter_temperature=0.0,
                     openrouter_extra={"provider": {"order": TRIAGE_PROVIDERS}},
                 ),
-                timeout=batch_timeout
+                _deadline
             )
         raw = response.text.strip()
         _mcp_log(f"TRIAGE_USAGE chunks={len(pending_indices)} input_chars={len(prompt)} "
-                 f"output_tokens={getattr(response, 'completion_tokens', None)} "
-                 f"finish={response.finish_reason} dt={time.perf_counter()-_triage_started:.2f}s")
+                 f"max_tokens={max_scores_tokens} "
+                 f"timeout={novus_deadlines.label(_deadline)} "
+                 f"socket_timeout={novus_deadlines.label(_deadline)} "
+                 f"batch_timeout={novus_deadlines.label(_deadline)} "
+                 f"deadline={'explicit' if _deadline is not None else 'none'}")
+        _mcp_log(f"TRIAGE_RESULT output_tokens={getattr(response, 'completion_tokens', None)} "
+                 f"finish={response.finish_reason} "
+                 f"dt={time.perf_counter()-_triage_started:.2f}s")
         # Parse "CHUNK N: score" — fall back to 2 if any is missing
         parsed: dict[int, int] = {}
         for match in re.finditer(r'CHUNK\s+(\d+)\s*:\s*([1-5])', raw):
@@ -874,9 +915,15 @@ Sin explicaciones."""
             if idx not in parsed:
                 _without_score += 1
                 results[i]["_triage_low_confidence"] = True
-            if idx in parsed:
-                _triage_score_cache[chunk_key] = score
             cached_scores[i] = score
+        # A truncated batch (missing scores or finish=length) is NOT cached:
+        # writing its parsed scores would turn a partial answer into a complete
+        # one on the next cache hit. Only a fully parsed, uncut batch is stored.
+        _finish = str(getattr(response, "finish_reason", "") or "")
+        if not _without_score and _finish not in ("length", "content_filter"):
+            for idx, (i, chunk_key) in enumerate(zip(pending_indices, pending_keys)):
+                if idx in parsed:
+                    _triage_score_cache[chunk_key] = parsed[idx]
         if _without_score:
             _fin = response.finish_reason
             _mcp_log(f"TRIAGE_FALLBACK {_without_score}/{len(pending_indices)} "
@@ -884,17 +931,39 @@ Sin explicaciones."""
             print(f"⚠️ [Triage] {_without_score}/{len(pending_indices)} chunks without "
                   f"score → low confidence (at most 2 peripheral; finish={_fin})")
     except asyncio.TimeoutError:
+        # Only an EXPLICIT deadline can fire here. A timeout is not "no model":
+        # log it as such, and never cache the degraded scores.
+        _mcp_log(f"TRIAGE_TIMEOUT {len(pending_indices)} chunks after explicit "
+                 f"deadline {novus_deadlines.label(_deadline)} → low confidence")
         for i, chunk_key in zip(pending_indices, pending_keys):
             results[i]["_triage_low_confidence"] = True
             cached_scores[i] = 2 if pending_indices.index(i) < 2 else 1
+    except asyncio.CancelledError:
+        # An MCP client cancellation is not a slow model and not a timeout.
+        # Re-raise so the caller sees the cancellation and no fallback is cached.
+        raise
     except llm.LLMUnavailableError as exc:
         # Without an LLM, triage scores 2 so the search does not fail. That 2 does NOT
-        # go into _triage_score_cache: a failure must not be cached.
-        _mcp_log(f"TRIAGE_SIN_LLM {len(pending_indices)} chunks: {exc}")
+        # go into _triage_score_cache: a failure must not be cached. llm.complete
+        # surfaces provider timeouts wrapped in LLMUnavailableError with a timeout
+        # cause; classify them with the same predicate the retry path uses instead
+        # of reporting every one of them as "no LLM".
+        if llm._is_timeout(exc):
+            _mcp_log(f"TRIAGE_TIMEOUT {len(pending_indices)} chunks: wrapped provider "
+                     f"timeout (deadline={novus_deadlines.label(_deadline)}) → low confidence")
+        else:
+            # Only the class and the narrow cause: never the raw provider error,
+            # which can carry prompt fragments or credentials from an upstream body.
+            _cause = getattr(exc, "cause", None) or "none"
+            _mcp_log(f"TRIAGE_SIN_LLM {len(pending_indices)} chunks: "
+                     f"{type(exc).__name__} cause={_cause} → low confidence")
         for i, chunk_key in zip(pending_indices, pending_keys):
             results[i]["_triage_low_confidence"] = True
             cached_scores[i] = 2 if pending_indices.index(i) < 2 else 1
-    except Exception:
+    except Exception as exc:
+        # Never hide an unexpected failure behind a generic "no LLM" message.
+        _mcp_log(f"TRIAGE_ERROR {len(pending_indices)} chunks: {type(exc).__name__} "
+                 "→ low confidence")
         for i, chunk_key in zip(pending_indices, pending_keys):
             results[i]["_triage_low_confidence"] = True
             cached_scores[i] = 2 if pending_indices.index(i) < 2 else 1
@@ -2182,6 +2251,10 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
     CONSULTA: {query}
     """
     if cache_key:
+        # An answer produced under a short, user-set deadline can be cut. The
+        # explicit-deadline policy is part of the key: removing/changing that
+        # deadline recomputes instead of serving a truncated answer as complete.
+        cache_key = f"{cache_key}-b{novus_deadlines.signature()}"
         _cached_summary = _summarizer_cache_get(cache_key)
         if _cached_summary is not None:
             print(f"⚡ [Summarizer Cache HIT] key={cache_key[:16]}")
@@ -2190,8 +2263,16 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                 usage["tokens"] = 0
             return _cached_summary
 
+    # NO deadline is inferred from prompt size or provider. The only finite
+    # deadline is one the user explicitly configured. The semaphore wait is a
+    # LOCAL safety limit, not a wait on the model, and stays bounded.
+    _deadline = novus_deadlines.query_timeout()
+    _client = async_client if _deadline is None else async_client.with_options(timeout=_deadline)
+    _mcp_log(f"SUMMARIZER_WAIT input_chars={len(prompt)} "
+             f"deadline={novus_deadlines.label(_deadline)} "
+             f"queue={SUMMARIZER_QUEUE_TIMEOUT:g}s intent={intent}")
     try:
-        await asyncio.wait_for(_summarizer_sem.acquire(), timeout=240)
+        await asyncio.wait_for(_summarizer_sem.acquire(), timeout=SUMMARIZER_QUEUE_TIMEOUT)
     except asyncio.TimeoutError:
         if usage is not None:
             usage["finish_reason"] = "busy"
@@ -2199,13 +2280,13 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         return "⚠️ Summarizer ocupado (timeout esperando semáforo). Reintenta la query."
     try:
         async def _fetch_answer(_tope: int, _prompt: str | None = None):
-            completion = await asyncio.wait_for(
+            completion = await _await_model(
                 llm.complete(
                     prompt if _prompt is None else _prompt,
                     system="Eres un arquitecto de software senior. Solo extraes lógica y arquitectura real.",
                     max_tokens=_tope,
-                    timeout=SUMMARIZER_SOCKET_TIMEOUT,
-                    openrouter=async_client,
+                    timeout=_deadline,
+                    openrouter=_client,
                     openrouter_model=SUMMARIZER_MODEL,
                     usage_phase="query_summary",
                 # V11.9.60 — Haiku 5.5 rejects `temperature` with a non-default value
@@ -2221,7 +2302,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                         "reasoning": {"effort": "low"},
                     },
                 ),
-                timeout=120
+                _deadline
             )
             if usage is not None:
                 usage["finish_reason"] = completion.finish_reason
@@ -2515,15 +2596,30 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
                         result = result[:gi].rstrip() + "\n\n" + grest[gnm.start():]
                     else:
                         result = result[:gi].rstrip() + "\n"
-        if cache_key:
+        # A cut answer (finish=length / the declared truncation banner) is a
+        # signal that this budget was too short, not a complete summary. Never
+        # promote it to a cache entry that a later caller would read as whole.
+        _fin_final = str(getattr(response, "finish_reason", "") or "")
+        _truncation_notice = "⚠️ **[RESPUESTA CORTADA POR PRESUPUESTO]**"
+        _cacheable = (_fin_final not in ("length", "content_filter")
+                      and _truncation_notice not in result
+                      and not result.startswith("NO_DATA —"))
+        if cache_key and _cacheable:
             _summarizer_cache_put(cache_key, result)
             await _save_summarizer_cache()
         return result
     except asyncio.TimeoutError:
+        # Only an explicit, user-configured deadline can fire here. No finite
+        # limit is invented and no answer is fabricated from a partial result.
         if usage is not None:
             usage["finish_reason"] = "timeout"
             usage["tokens"] = 0
-        return "⚠️ Summarizer timeout (>60s). Intenta con una query más específica."
+        return (f"⚠️ Summarizer timeout ({novus_deadlines.label(_deadline)}, "
+                f"deadline configured explicitly). Intenta con una query más específica.")
+    except asyncio.CancelledError:
+        # Client cancellation must reach the caller; `finally` still releases
+        # the semaphore and no cache entry is written.
+        raise
     except llm.LLMUnavailableError as e:
         # Not cached: a failure must not survive the provider going down.
         _mcp_log(f"SUMMARIZER_SIN_LLM intent={intent} {e}")
@@ -2864,9 +2960,12 @@ async def _generate_business_query_variant(original_query: str) -> str | None:
     failure — the caller falls back to the single-query behaviour.
 
     """
+    _deadline = novus_deadlines.query_timeout()
+    _client = (_triage_client if _deadline is None else
+               _triage_client.with_options(timeout=_deadline))
     try:
         async with _triage_sem:
-            res = await asyncio.wait_for(
+            res = await _await_model(
                 llm.complete(
                     f"Query técnica: {original_query}\n\n"
                     "Variante en español de negocio:",
@@ -2883,23 +2982,26 @@ async def _generate_business_query_variant(original_query: str) -> str | None:
                                 "'service', 'controller', 'repository'."
                     ),
                     max_tokens=60,
-                    timeout=TRIAGE_SOCKET_TIMEOUT,
+                    timeout=_deadline,
                     # V11.9.61 — it was 0.2. This variant is turned into an
                     # EMBEDDING: two different words are two different vector
                     # searches, so the same query returned different business
                     # chunks between runs. Triage already runs at 0.0 for this reason; this was the
                     # only point in the pipeline that rolled the dice.
 
-                    openrouter=_triage_client,
+                    openrouter=_client,
                     openrouter_model=TRIAGE_MODEL,
                     openrouter_temperature=0.0,
                 ),
-                timeout=TRIAGE_TIMEOUT,
+                _deadline,
             )
         variant = res.text.strip()
         # Sanitization: a single line, no quotes, no prefixes
         variant = variant.splitlines()[0].strip(' "\'.,')
         return variant if variant and len(variant) >= 5 else None
+    except asyncio.CancelledError:
+        # Never turn a client cancellation into "no variant".
+        raise
     except llm.LLMUnavailableError as exc:
         _mcp_log(f"BUSINESS_VARIANT_SIN_LLM {exc}")
         return None
@@ -4587,7 +4689,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         matched_filenames = {os.path.basename(r.get('path', '')) for r in non_arch_chunks}
 
         # Parallel triage with Gemini Flash Lite + arch scoring launched concurrently
-        print(f"🧠 [Triage] {len(non_arch_chunks)} chunks → Gemini Flash Lite (semaphore=40, timeout={TRIAGE_TIMEOUT}s)...")
+        print(f"🧠 [Triage] {len(non_arch_chunks)} chunks → Gemini Flash Lite "
+              f"(semaphore=40, no fixed model deadline)...")
 
         GENERIC_STEMS = {'service', 'repository', 'module', 'entity', 'controller', 'guard', 'interceptor', 'filter', 'dto', 'enum', 'interface', 'utils', 'util', 'helper', 'constant', 'config', 'index', 'main', 'spec'}
 
@@ -6630,7 +6733,7 @@ def _sanitize_llm_output(txt: str, project: str | None = None) -> str:
     return _RE_NO_BODY_TAG.sub(_annotate, txt)
 
 
-async def _run_single(query: str, type_filter: str, project: str, timeout: int,
+async def _run_single(query: str, type_filter: str, project: str, timeout: float | None,
                        map_only: bool = False,
                        intent: str | None = None,
                        todos: list[str] | None = None,
@@ -6650,16 +6753,17 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: int,
 
     """
     try:
-        result = await asyncio.wait_for(
+        result = await _await_model(
             _search_novus_knowledge_inner(
                 query, type_filter, projects=[project],
                 map_only=map_only, intent=intent, multi_block=todos,
                 candidates=candidates, depth=depth,
             ),
-            timeout=timeout,
+            timeout,
         )
     except asyncio.TimeoutError:
-        result = f"⚠️ [TIMEOUT {timeout}s] subquery a '{project}'"
+        result = (f"⚠️ [TIMEOUT {novus_deadlines.label(timeout)}] "
+                  f"subquery a '{project}'")
     except Exception as e:
         result = f"⚠️ Error en '{project}': {e}"
     else:
@@ -6864,6 +6968,10 @@ def _engram_cache_tag(projects: list[str], type_filter: str,
         base += f"-intent-{intent}"
     if query is not None:
         base += f"-q-{_query_keywords_hash(query)}"
+    # A change to an EXPLICIT deadline can turn a complete answer into a cut
+    # one: include that policy so an answer produced under a short user-set
+    # deadline is not served after the deadline is removed or changed.
+    base += f"-b-{novus_deadlines.signature()}"
     # P2.9 — MCP version in the tag: bump = automatic cache invalidation
     base += f"-v-{NOVUS_VER}"
     return base
@@ -7278,13 +7386,17 @@ async def _engram_save_map(loop, tag: str, content: str, project_hint: str) -> b
     return await loop.run_in_executor(None, _save)
 
 
-def _search_timeout() -> int:
-    """Search timeout in seconds (P10-B): config/env override, 180s default."""
+def _search_timeout() -> float | None:
+    """Explicit search deadline per subquery; None = no deadline by default.
+
+    Only a timeout the user wrote in [mcp] query_timeout / NOVUS_RAG_QUERY_TIMEOUT
+    becomes a finite limit. Nothing is inferred from the number of projects or
+    the size of the query.
+    """
     try:
-        import novus_config
-        return novus_config.query_timeout()
-    except (ImportError, AttributeError, TypeError, ValueError, OSError):
-        return 180
+        return novus_deadlines.query_timeout()
+    except (AttributeError, TypeError, ValueError, OSError):
+        return None
 
 
 async def _indexed_project_names() -> list[str]:
@@ -7422,12 +7534,12 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
 
     # === MULTI-PROJECT = N INTERNAL SINGLES IN PARALLEL ===
     if _n >= 2:
-        # Proportional timeout, capped at 2x the base. Each subquery can take
-        # ~30-40s like a normal single; in parallel they take ~max, not the sum.
-        # P10-B — the default lives in novus_config (180s); the overrides
-        # NOVUS_RAG_QUERY_TIMEOUT / [mcp] query_timeout still take precedence.
+        # NO deadline is derived from the project count. Parallel subqueries
+        # take about the time of the slowest one, but Novus does not cut them
+        # off: only an explicit [mcp] query_timeout / NOVUS_RAG_QUERY_TIMEOUT
+        # bounds the whole multi query and each subquery.
         _timeout_each = _search_timeout()
-        _timeout_total = min(_timeout_each + 15 * (_n - 1), _timeout_each * 2)
+        _timeout_total = _timeout_each
 
         # P1.5 — INTENT IN MULTI: if the query carries a compact intent
         # (snippets/deps/urls/tables/gaps), each subquery returns ONLY
@@ -7441,7 +7553,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         _mode_label = f"intent={_multi_intent}" if _use_intent_mode else "MAPA"
         _mcp_log(
             f"RECV  multi query='{_q_short}' type={type_filter} projects={_valid} "
-            f"mode={_mode_label} timeout={_timeout_total}s"
+            f"mode={_mode_label} timeout={novus_deadlines.label(_timeout_total)}"
         )
 
         # === ENGRAM AUTO-CACHE: check BEFORE processing ===
@@ -7477,7 +7589,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                              _cap_multi_project_answer(_cached_answer, _valid))
 
         try:
-            results = await asyncio.wait_for(
+            results = await _await_model(
                 asyncio.gather(*[
                     _run_single(query, type_filter, p, _timeout_each,
                                  map_only=_sub_map_only, intent=_sub_intent,
@@ -7485,7 +7597,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                                  depth=depth)
                     for p in _valid
                 ]),
-                timeout=_timeout_total,
+                _timeout_total,
             )
             # Combine answers into a single block with per-project headers.
             sections = []
@@ -7552,8 +7664,9 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             return _con_nota(_nota_intent_multi, combined)
         except asyncio.TimeoutError:
             _dt = time.perf_counter() - _t0
-            _mcp_log(f"TIMEOUT multi query='{_q_short}' dt={_dt:.1f}s timeout={_timeout_total}s")
-            return (f"⚠️ [RAG MULTI TIMEOUT {_timeout_total}s] {_n} proyectos en paralelo. "
+            _label = novus_deadlines.label(_timeout_total)
+            _mcp_log(f"TIMEOUT multi query='{_q_short}' dt={_dt:.1f}s timeout={_label}")
+            return (f"⚠️ [RAG MULTI TIMEOUT {_label}] {_n} proyectos en paralelo. "
                     f"Reduce la lista o usa type_filter más específico.")
         except asyncio.CancelledError:
             # P10-B — client cancellation is NOT disguised as a timeout or
@@ -7565,7 +7678,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             return f"⚠️ Error Crítico multi: {str(e)}"
 
     # === SINGLE (no projects, or 1 explicit project) ===
-    # P10-B — same helper as multi: default 180s, overrides intact.
+    # No deadline by default: only an explicit query_timeout bounds the call.
     _timeout = _search_timeout()
     # Effective project of the single (for the tag)
     _single_proj = _valid[0] if _valid else os.path.basename(os.getcwd())
@@ -7577,7 +7690,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     # distinguish (see the note at the top of the file). Now every call that
     # comes in is recorded, and REJECT reads as what it is: an answer,
     # not an absence.
-    _mcp_log(f"RECV  query='{_q_short}' type={type_filter} projects={projects} timeout={_timeout}s")
+    _mcp_log(f"RECV  query='{_q_short}' type={type_filter} projects={projects} "
+             f"timeout={novus_deadlines.label(_timeout)}")
 
     # Strict INTENT: the query must carry an English keyword indicating
     # which section it wants, OR an explicit type_filter that says so (see
@@ -7624,7 +7738,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     # answer from the old index (GAPs for chunks that already exist).
     _idx_tag = _index_stamp([_single_proj]) if _single_proj else ""
     _single_tag = (f"#single-{_single_proj}-{_intent}-{_tf_tag}-{_q_hash}"
-                   f"{'-idx-' + _idx_tag if _idx_tag else ''}{_pool_tag}-v-{NOVUS_VER}")
+                   f"{'-idx-' + _idx_tag if _idx_tag else ''}{_pool_tag}"
+                   f"-b-{novus_deadlines.signature()}-v-{NOVUS_VER}")
     _mcp_log(f"INTENT query='{_q_short}' intent={_intent} type={type_filter}"
              + (f" nota={_nota_intent}" if _nota_intent else ""))
 
@@ -7653,10 +7768,10 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         ))
 
     try:
-        result = await asyncio.wait_for(
+        result = await _await_model(
             _search_novus_knowledge_inner(query, type_filter, projects, intent=_intent,
                                           candidates=candidates, depth=depth),
-            timeout=_timeout,
+            _timeout,
         )
         # V11.9.123 — normalize BEFORE auto-save: the cache inherits the
         # titled section and future reads look consistent even when the
@@ -7680,8 +7795,9 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         return _con_nota(_nota_intent, result)
     except asyncio.TimeoutError:
         _dt = time.perf_counter() - _t0
-        _mcp_log(f"TIMEOUT query='{_q_short}' dt={_dt:.1f}s timeout={_timeout}s")
-        return (f"⚠️ [RAG TIMEOUT {_timeout}s] Query demasiado amplia. Usa type_filter "
+        _label = novus_deadlines.label(_timeout)
+        _mcp_log(f"TIMEOUT query='{_q_short}' dt={_dt:.1f}s timeout={_label}")
+        return (f"⚠️ [RAG TIMEOUT {_label}] Query demasiado amplia. Usa type_filter "
                 f"más específico o query más corta.")
     except asyncio.CancelledError:
         # P10-B — client cancellation is propagated; it is not a timeout or
@@ -14708,6 +14824,7 @@ def _literal_consumers(project: str, symbol: str, def_path: str) -> tuple[list[s
 _RX_IMPLEMENT = re.compile(
     r"(?i)\b(añad\w*|agreg\w*|implement\w*|cre[ao]\w*|hac\w*|permit\w*|cambi\w*|corrig\w*|"
     r"arregl\w*|descont\w*|registr\w*|export\w*|mostr\w*|valid\w*|evit\w*|rechaz\w*|"
+    r"actualiz\w*|updat\w*|edit\w*|view\w*|ver|leer|read\w*|list\w*|consult\w*|expon\w*|"
     r"add\w*|implement\w*|creat\w*|chang\w*|fix\w*|allow\w*|export\w*|show\w*|validat\w*)\b")
 
 
@@ -14863,31 +14980,215 @@ async def _existing_plan_notice(project: str, task: str) -> str | None:
     return _head + _body_txt + _ask
 
 
-async def _existing_implementation_notice(project: str, task: str) -> str | None:
-    """Before building a guide: does a domain body already do what the task asks?
+# The ACTION of a task, grouped in *small, same-direction* synonym families. A family must
+# never contain two opposite operations: `approve` and `reject`, `refund` and `charge`, or
+# `send` and `receive` live in separate groups so a candidate doing the opposite action can
+# never satisfy the gate by sharing a coarse label. The list is bilingual because the task may
+# be Spanish and the identifier English (and vice versa). Words that `terminos()` drops as
+# stopwords (`update`, `view`, `ver`) are still actions and are read straight from the task text.
+_IMPL_ACTION_FAMILIES: dict[str, tuple[str, ...]] = {
+    "read": ("get", "got", "list", "find", "fetch", "read", "query", "search", "show", "display",
+             "render", "expose", "see", "view", "retrieve", "load", "consult", "detail",
+             "mostrar", "muestra", "ver", "visualizar", "consultar", "obtener", "listar",
+             "detalle", "leer", "exponer"),
+    "create": ("create", "add", "insert", "register", "save", "store", "persist", "upsert",
+               "crear", "crea", "agregar", "anadir", "registrar", "guardar", "almacenar",
+               "insertar"),
+    "update": ("update", "edit", "change", "modify", "set", "patch", "replace", "actualizar",
+               "actualiza", "editar", "edita", "cambiar", "cambia", "modificar", "modifica",
+               "reemplazar"),
+    "delete": ("delete", "remove", "destroy", "drop", "clear", "eliminar", "borrar", "quitar",
+               "vaciar"),
+    "charge": ("charge", "deduct", "debit", "purchase", "buy", "checkout", "spend", "cobrar",
+               "descontar", "descontarse", "comprar", "compra", "gastar"),
+    "refund": ("refund", "reimburse", "reembolsar", "devolver"),
+    "send": ("send", "upload", "export", "notify", "emit", "publish", "dispatch", "enviar",
+             "subir", "exportar", "notificar", "publicar", "despachar"),
+    "receive": ("receive", "download", "import", "consume", "listen", "recibir", "descargar",
+                "importar"),
+    "approve": ("approve", "confirm", "accept", "grant", "aprobar", "confirmar", "aceptar"),
+    "reject": ("reject", "decline", "deny", "rechazar", "rechazarse", "denegar"),
+    "cancel": ("cancel", "cancelar", "anular"),
+    "complete": ("complete", "fulfill", "finish", "completar", "finalizar"),
+    "open": ("open", "activate", "enable", "start", "abrir", "activar", "habilitar", "iniciar"),
+    "close": ("close", "deactivate", "disable", "stop", "cerrar", "desactivar", "deshabilitar",
+              "detener"),
+    "validate": ("validate", "verify", "check", "ensure", "validar", "verificar", "comprobar"),
+    "calculate": ("calculate", "compute", "count", "calcular", "computar", "contar"),
+    "process": ("process", "handle", "manage", "assign", "prepare", "mark", "schedule",
+                "procesar", "gestionar", "asignar", "preparar", "marcar", "programar"),
+    "sync": ("sync", "reconcile", "restore", "backup", "migrate", "seed", "reset", "refresh",
+             "reload", "merge", "sincronizar", "conciliar", "restaurar", "migrar"),
+}
+_IMPL_ACTION_WORDS = {w: fam for fam, words in _IMPL_ACTION_FAMILIES.items() for w in words}
 
-    Deterministic: the candidate's NAME must carry at least two of the task's salient terms
-    and its BODY at least three, plus an implementation call/transaction/SQL. The evidence
-    is copied verbatim from the body. The planner asks the user instead of planning a duplicate.
+# Terms that describe where the work is shown (UI/transport context), not an attribute the
+# implementation must prove. They still count as overlap; they are not required for blocking.
+_IMPL_CONTEXT_WORDS = {
+    "detail", "details", "page", "screen", "panel", "front", "backend", "gateway", "endpoint",
+    "api", "ui", "web", "frontend", "backoffice", "detalle", "pantalla", "vista", "pagina",
+    "interfaz",
+}
+
+# Spanish business vocabulary the generic glossary does not bridge yet. Variants are matched
+# as exact tokens, so "número de seguimiento" is evidenced by `trackingNumber`, not by a
+# loose substring of an unrelated word.
+_IMPL_EXTRA_VARIANTS = {
+    "seguimiento": ("tracking", "trace", "followup"),
+    "numero": ("number", "num"),
+    "consumible": ("consumable", "item"),
+    "movimiento": ("movement", "transaction"),
+    "descontar": ("deduct",),
+    "descontarse": ("deduct",),
+    "saldo": ("balance", "funds", "wallet"),
+    "credito": ("credit", "wallet"),
+    "creditos": ("credit", "wallet"),
+}
+
+
+def _impl_norm(text: str) -> str:
+    import task_resolver as _tr
+    return _tr._strip_accents(text or "").lower()
+
+
+def _impl_tokens(text: str) -> set[str]:
+    """Words and identifier parts of a text. Exact tokens: `already` never yields `read`."""
+    import task_resolver as _tr
+    out: set[str] = set()
+    for ident in re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ_][A-Za-z0-9_ÁÉÍÓÚÜÑáéíóúüñ]*", text or ""):
+        out.add(_impl_norm(ident))
+        out.update(_impl_norm(part) for part in _tr._partes(ident))
+    return out
+
+
+def _impl_term_forms(value: str) -> set[str]:
+    import task_resolver as _tr
+    base = _impl_norm(value)
+    return {base} | set(_tr._partes(base))
+
+
+def _impl_action_families(text: str) -> set[str]:
+    """Action families the text asks for (or the identifier expresses)."""
+    import task_resolver as _tr
+    families: set[str] = set()
+    for token in _impl_tokens(text):
+        fam = _IMPL_ACTION_WORDS.get(token)
+        if fam:
+            families.add(fam)
+        # Conjugated Spanish verb (actualizando -> actualizar): the noun `envío` must not
+        # become the verb `enviar`, so this widening is only for the action side.
+        for suffix in ("ando", "iendo", "aron", "ieron", "ado", "ido", "an", "en", "a", "e"):
+            if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+                root = token[: -len(suffix)]
+                for infinitive in ("ar", "er", "ir"):
+                    fam = _IMPL_ACTION_WORDS.get(root + infinitive)
+                    if fam:
+                        families.add(fam)
+                break
+        key = _tr._glossary_key(token)
+        if key:
+            for variant in _tr.GLOSSARY_ES_EN.get(key, []):
+                fam = _IMPL_ACTION_WORDS.get(_impl_norm(variant))
+                if fam:
+                    families.add(fam)
+    return families
+
+
+def _impl_main_action(text: str) -> str | None:
+    """The task's primary action family, or None when no action is evidenced.
+
+    Only the FIRST action word in task order counts. This keeps object nouns that are
+    themselves action-family words (`charge` in "Refund the charge", `envío` in "Mostrar
+    el estado del envío") from widening the requested action. Later action words are not
+    part of the request's main verb; a candidate must match this one family to block. With
+    no action word at all the request is ambiguous, so the caller warns and continues.
+    """
+    import task_resolver as _tr
+    for match in re.finditer(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ_][A-Za-z0-9_ÁÉÍÓÚÜÑáéíóúüñ]*", text or ""):
+        token = _impl_norm(match.group(0))
+        fam = _IMPL_ACTION_WORDS.get(token)
+        if fam is None:
+            for suffix in ("ando", "iendo", "aron", "ieron", "ado", "ido", "an", "en", "a", "e"):
+                if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+                    root = token[: -len(suffix)]
+                    for infinitive in ("ar", "er", "ir"):
+                        candidate = _IMPL_ACTION_WORDS.get(root + infinitive)
+                        if candidate:
+                            fam = candidate
+                            break
+                    break
+        if fam is None:
+            key = _tr._glossary_key(token)
+            if key:
+                for variant in _tr.GLOSSARY_ES_EN.get(key, []):
+                    fam = _IMPL_ACTION_WORDS.get(_impl_norm(variant))
+                    if fam:
+                        break
+        if fam:
+            return fam
+    return None
+
+
+def _impl_term_covered(variants: list[str], tokens: set[str], key: str = "") -> bool:
+    candidates = list(variants) + list(_IMPL_EXTRA_VARIANTS.get(key, ()))
+    return any(_impl_term_forms(v) & tokens for v in candidates if len(v) >= 3)
+
+
+def _impl_warning(name: str, path: str, line: int | None, missing: list[str]) -> str:
+    detail = ""
+    if missing:
+        shown = ", ".join(f"`{m}`" for m in missing[:4])
+        if _language_output() == "es":
+            detail = f" No cubre estos atributos pedidos: {shown}."
+        else:
+            detail = f" It does not cover these requested attributes: {shown}."
+    if _language_output() == "es":
+        return ("⚠️ **Aviso — hay código relacionado, pero no bloquea la guía.**\n\n"
+                f"`{name}` en `{path}:{line or 1}` comparte términos con la tarea, pero no "
+                "confirma que ya haga lo que pides." + detail + " La guía de abajo sigue: "
+                "revisa si falta algo antes de reutilizarlo.\n\n")
+    return ("⚠️ **Warning — related code exists, but this does not block the guide.**\n\n"
+            f"`{name}` at `{path}:{line or 1}` shares terms with the task, but it does not "
+            "confirm that it already does what you ask." + detail + " The guide below "
+            "continues: check what is missing before reusing it.\n\n")
+
+
+async def _existing_implementation_scan(
+        project: str, task: str) -> tuple[str | None, str | None]:
+    """(blocking notice, non-blocking warning) for a task that may already be implemented.
+
+    A blocking notice needs ALL of: the task's primary action family in the candidate's
+    NAME, the task's terms in the name and body (two/three for long tasks, all of them for
+    short ones), real body evidence, and every requested attribute term covered by the
+    candidate (name or body). Term matching is by exact token, never by substring (`read`
+    does not match `already`). A candidate that covers only part of the request — the
+    shipment status but not its tracking number — is returned as a warning that never stops
+    the guide.
     """
     try:
-        import task_resolver as _tr
         import implementation_plan as _ip
+        import task_resolver as _tr
         table = _get_table()
         res = _tr.resolve_symbol(table, [project], task)
         cands = (res.get("por_project") or {}).get(project, {}).get("cands", [])
         d = _tr.load_state(table, project)
     except Exception:
-        return None
+        return None, None
 
+    main_action = _impl_main_action(task)
+    if not main_action:
+        return None, None
     stop = _tr._GENERIC_VERBS | _tr._CONCEPT_NOISE | _tr._STOP
     terms = {b: v for b, v in _tr.terminos(task).items() if b not in stop and len(b) >= 4}
-    if len(terms) < 3:
-        return None
-
-    def _hit(term: str, text: str) -> bool:
-        return any(v.lower() in text for v in terms[term] if len(v) >= 4)
-
+    attributes = {
+        b: v for b, v in terms.items()
+        if b not in _IMPL_CONTEXT_WORDS and not _IMPL_ACTION_WORDS.get(b)
+        and not any(_IMPL_ACTION_WORDS.get(x) for x in _tr._partes(b))
+    }
+    if not attributes:
+        return None, None
+    need_name, need_body = min(2, len(terms)), min(3, len(terms))
+    weak: str | None = None
     for c in cands[:8]:
         if _ip.route_layer(c["path"]) != _ip.DOMINIO:
             continue
@@ -14897,26 +15198,41 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
             continue
         if not body:
             continue
-        name_low, body_low = c["name"].lower(), body.lower()
-        in_name = [b for b in terms if _hit(b, name_low)]
-        in_body = [b for b in terms if _hit(b, body_low)]
-        if len(in_name) < 2 or len(in_body) < 3:
+        name_tokens = _impl_tokens(c["name"])
+        body_tokens = _impl_tokens(body)
+        in_name = [b for b in terms if _impl_term_covered(terms[b], name_tokens, b)]
+        in_body = [b for b in terms if _impl_term_covered(terms[b], body_tokens, b)]
+        if len(in_name) < need_name or len(in_body) < need_body:
             continue
-        if not re.search(r"\b(?:transaction|insert|update|delete|save|create|deduct|add|throw)\b", body_low):
+        body_low = body.lower()
+        if not re.search(r"[.(]|\b(?:return|await|new|throw|transaction|select|insert|update|delete)\b",
+                         body_low):
+            continue
+        name_actions = _impl_action_families(c["name"])
+        if main_action not in name_actions:
+            weak = weak or _impl_warning(c["name"], c["path"], line, [])
+            continue
+        missing = [b for b, v in attributes.items()
+                   if not _impl_term_covered(v, name_tokens | body_tokens, b)]
+        if missing:
+            weak = weak or _impl_warning(c["name"], c["path"], line, missing)
             continue
         evidence = []
+        matched = in_name + in_body
         for raw_line in body.splitlines():
-            low = raw_line.lower()
-            if not any(v.lower() in low for b in (in_name + in_body) for v in terms[b] if len(v) >= 4):
-                continue
-            if not re.search(r"[.(]|transaction|deduct|insert|update|add", low):
+            line_tokens = _impl_tokens(raw_line)
+            if not any(_impl_term_covered(terms[b], line_tokens, b) for b in matched):
                 continue
             clean = raw_line.strip()
-            if clean and clean not in evidence:
-                evidence.append(clean[:160])
+            if not clean or clean in evidence:
+                continue
+            if not re.search(r"[.(=]|\b(?:return|await|throw|new)\b", clean):
+                continue
+            evidence.append(clean[:160])
             if len(evidence) >= 4:
                 break
         if not evidence:
+            weak = weak or _impl_warning(c["name"], c["path"], line, missing)
             continue
         if _language_output() == "es":
             head = ("⚠️ **Posible implementación existente — no preparo guía todavía.**\n\n"
@@ -14930,8 +15246,14 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
             ask = ("\nIs this what you wanted to implement, or is it something additional on top of this flow? "
                    "If it is additional, tell me exactly what is missing and I will use it as the new task.\n\n"
                    "I have not generated the 9-point guide or touched any code.")
-        return head + "\n".join(f"- `{e}`" for e in evidence) + ask
-    return None
+        return head + "\n".join(f"- `{e}`" for e in evidence) + ask, weak
+    return None, weak
+
+
+async def _existing_implementation_notice(project: str, task: str) -> str | None:
+    """Blocking notice only; partial matches are surfaced by `_existing_implementation_scan`."""
+    notice, _warning = await _existing_implementation_scan(project, task)
+    return notice
 
 @mcp.tool()
 @_with_directive
@@ -14982,12 +15304,18 @@ async def analyze_implementation_task(
         if _plan_hit:
             _record_telemetry("existing_plan", primary)
             return _plan_hit
+    _existing_weak = ""
     if _rol == "planner" and _wants_implementation(task):
-        _existing = await _existing_implementation_notice(primary, task)
+        try:
+            _existing, _existing_weak = await _existing_implementation_scan(primary, task)
+        except Exception as _e:
+            _mcp_log(f"EXISTING_IMPLEMENTATION preflight error={_e}")
+            _existing, _existing_weak = None, ""
         if _existing:
             _record_telemetry("existing_implementation", primary)
             return _existing
-    _memory_text = await _task_memory([primary] + (related_projects or []), task)
+        _existing_weak = _existing_weak or ""
+    _memory_text = _existing_weak + await _task_memory([primary] + (related_projects or []), task)
     _projects_guia = [primary] + (related_projects or [])
     _clave_guia = _guide_cache_key(task, _projects_guia)
     _hit = _read_guide_cache(_clave_guia)
@@ -15008,332 +15336,350 @@ async def analyze_implementation_task(
     # The same guide already being built (register_plan warms each subtask's guide while the
     # planner launches the sub-agents): wait for it instead of computing it twice. A sub-agent
     # started a second build of its own guide and waited 49 s for what was 10 s away.
-    _en_curso = _GUIA_EN_CURSO.get(_clave_guia)
-    if _en_curso is not None and not _en_curso.done():
+    # No deadline on a model-backed guide. Wait for the build in progress (if
+    # any) and, if it ended without publishing a guide (it was cancelled or
+    # raised), look again for a replacement build another caller may have
+    # started; otherwise this caller becomes the builder. shield() keeps the
+    # shared build alive if THIS caller cancels, and CancelledError still
+    # reaches the caller instead of starting a second build in a cancelled task.
+    for _intento in range(8):
+        _en_curso = _GUIA_EN_CURSO.get(_clave_guia)
+        if _en_curso is None or _en_curso.done():
+            break
         try:
-            await asyncio.wait_for(asyncio.shield(_en_curso), 180)
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            _mcp_log(f"guide build in progress did not finish in time; building it here ({_clave_guia[:8]})")
+            await asyncio.shield(_en_curso)
+        except asyncio.CancelledError:
+            raise
         if _read_guide_cache(_clave_guia):
             return await analyze_implementation_task(task, projects, role)
-    _GUIA_EN_CURSO[_clave_guia] = asyncio.get_running_loop().create_future()
-    _rutas_guia: list[str] = []
-
-    # H1/H13: the task is resolved against the index of ALL projects in the
-    # query, without LLM, and the main one comes from evidence, not order.
-    _res = None
-    _secciones = ""
+    _fut_build = _GUIA_EN_CURSO[_clave_guia] = asyncio.get_running_loop().create_future()
     try:
-        import task_resolver as _tr
-        _res = await asyncio.get_running_loop().run_in_executor(
-            None, _tr.resolve_symbol, _get_table(), valid_projects or [primary], task)
-        if valid_projects and _res["orden"] and _res["por_project"][_res["orden"][0]]["evidencia"] > 0:
-            primary = _res["orden"][0]
-            related_projects = [p for p in valid_projects if p != primary] or None
-        _secciones = await asyncio.get_running_loop().run_in_executor(
-            None, _tr.sections, _get_table(), _res, primary, valid_projects or [primary], task)
-    except Exception as _e:
-        _secciones = f"_⚠️ Resolución de la tarea contra el índice incompleta: {_e}_\n"
+        _rutas_guia: list[str] = []
 
-    # COMPARISON question ("how was it done before in X vs how it is done now in Y"):
-    # it is not an implementation task. A "main symbol to edit" and a 9-step
-    # plan were noise that also pointed at a Swagger decorator. What is returned is the
-    # comparison per project and where each concept lives, with no plan.
-    if "## ⚖️ Comparación entre proyectos" in (_secciones or ""):
-        _corte = _secciones.find("## 🎯 Proyectos a tocar")
-        _body = _secciones[:_corte] if _corte > 0 else _secciones
-        _f = _GUIA_EN_CURSO.pop(_clave_guia, None)
-        if _f is not None and not _f.done():
-            _f.set_result(False)
-        return (f"# Comparación — {', '.join(valid_projects or [primary])}\n\n**Pregunta:** {task}\n\n"
-                + _body.rstrip()
-                + "\n\n_Es una pregunta, no una tarea: no hay plan de implementación. Para el cuerpo completo "
-                  "de un método, `search_novus_knowledge(\"show me the snippet of <método> in <fichero>\", "
-                  "projects=[\"<proyecto>\"])`._\n")
-
-    # `analyze_feature` is single-project by design; the explicit cross-project
-    # map below adds related services without mixing their code snippets.
-    feature_context = await analyze_feature(
-        task,
-        projects=[primary] if valid_projects else None,
-    )
-    feature_context = _compact_implementation_context(feature_context)
-    if _secciones:
-        # H2/H3/H6/H8: with the literal sections above, all that remains of analyze_feature are
-        # its LITERAL blocks (tables/DDL, routes, surface, edit points).
-        # Its prose (sampled catalog, unconfirmed "dependencies",
-        # commented snippets) added noise and contradicted the literal.
-        _bloques = re.split(r"(?m)^(?=#{2,3} )", feature_context)
-        _keep = [b for b in _bloques if re.match(r"#{2,3} .*(literal del índice|Puntos de edición)", b)]
-        # The "edit points" of analyze_feature come from a broad semantic
-        # search: in a Symfony monolith it brought 16 Vue `data()`/`mounted()` unrelated to the task.
-        # Only those falling in files the resolver already flagged remain.
+        # H1/H13: the task is resolved against the index of ALL projects in the
+        # query, without LLM, and the main one comes from evidence, not order.
+        _res = None
+        _secciones = ""
         try:
-            _fich_res = {c["path"] for _pp in (_res.get("por_project") or {}).values() for c in _pp["cands"][:30]}
-        except Exception:
-            _fich_res = set()
-        _filtrados = []
-        for b in _keep:
-            if b.lstrip("#").strip().startswith("Puntos de edición"):
-                _lin = b.splitlines()
-                _items = [l for l in _lin if l.startswith("- `")]
-                _buenos = [l for l in _items if l[3:].split(":", 1)[0] in _fich_res]
-                if not _buenos:
-                    continue
-                b = "\n".join([l for l in _lin if not l.startswith("- `") and not l.startswith("Mostrando ")]
-                              + _buenos) + "\n\n"
-            _filtrados.append(b)
-        _keep = _filtrados
-        feature_context = ("_De `analyze_feature` solo se conservan sus bloques literales; la prosa del "
-                           "modelo se omite (lo verificado va arriba)._\n\n" + "".join(_keep)) if _keep else ""
-    if _secciones and len(feature_context) > 12000:
-        _nota_ctx = ("\n\n_… contexto de feature recortado: lo "
-                     "esencial está arriba, literal; entero con "
-                     "`analyze_feature`._\n")
-        _corte = _safe_cut_index(feature_context, 12000 - len(_nota_ctx))
-        _omitidos_ctx = _omitted_fence_notes(feature_context, _corte)
-        feature_context = (feature_context[:_corte].rstrip() + _nota_ctx
-                           + _omitidos_ctx)
-
-    # Tests come from the index, literally: each source file registers its
-    # sibling tests and cases at sync time (TESTS: contract). Before, we launched
-    # a "show me the snippet of tests" query through the LLM: it brought 340 lines
-    # of snippets, model-written code, and doubled the size (B1).
-    test_paths: list[str] = []
-    literal_tests = ("NO_DATA: el fichero principal no tiene tests registrados en el índice "
-                     "(ver el punto 8 del plan).")
-    test_plan = _implementation_test_plan(feature_context)
-    reuse_notes = _implementation_reuse_notes(feature_context)
-    project_impact = await _implementation_cross_project_context(
-        primary,
-        task,
-        related_projects,
-    )
-    # Two-hop chain for a 3-project product: the primary may be the backend, but
-    # the frontend reaches it through the gateway. `_implementation_cross_project_context`
-    # covers primary<->consumer; this adds the pairs that do not involve the primary,
-    # e.g. bench-web -> bench-gateway, so the guide shows the whole route.
-    if valid_projects and len(valid_projects) > 2:
-        _cross_chain = []
-        for _i, _left in enumerate(valid_projects):
-            for _right in valid_projects[_i + 1:]:
-                if primary in (_left, _right):
-                    continue
-                _pair = await _analyze_cross_project_calls([_left, _right], task)
-                if _pair and "Sin evidencia" not in _pair and "sin llamada específica" not in _pair:
-                    _cross_chain.append(_pair)
-        if _cross_chain:
-            project_impact = project_impact + "\n\n" + "\n\n".join(_cross_chain)
-    project_role = _implementation_project_role(primary, project_impact)
-
-    # Action 5: local consumers of the main symbol.
-    import implementation_plan as _ip
-    # What the task NAMES, from the index, goes first; then what comes from snippets.
-    _defs = await asyncio.get_running_loop().run_in_executor(
-        None, _definiciones_literales, primary, task)
-    _res_c = []
-    _hits_por_nombre: dict[str, set] = {}
-    if _res and primary in (_res.get("por_project") or {}):
-        import task_resolver as _tr
-        _dp = _tr.load_state(_get_table(), primary)
-        for _c in _res["por_project"][primary]["cands"][:6]:
-            _ln, _b = _tr.definicion(_dp, _c["name"], _c["path"])
-            _res_c.append((int(_c["score"] * 10), f"{_c['path']}:{_ln or 1}", _c["name"]))
-            _hits_por_nombre.setdefault(_c["name"], set()).update(_c.get("hits") or [])
-    # H20: if the task concerns a technical piece (logs, redis, cognito, postgres…) the
-    # change points are its configuration files, not an arbitrary method.
-    _cfg = []
-    try:
-        import task_resolver as _tr
-        _cfg = [(90, f"{f}:1", f.rsplit("/", 1)[-1]) for _p, f in
-                _tr.config_files(_get_table(), [primary], task)][:4]
-    except Exception:
-        _cfg = []
-    if _cfg:
-        _res_c = _cfg + _res_c
-    _vistos = {d[1] for d in _defs}
-    _cands = _defs + [c for c in _res_c if c[1] not in _vistos]
-    _vistos |= {c[1] for c in _cands}
-    _cands += [c for c in _ip.update_candidates(feature_context, task)
-               if c[0] > 0 and c[1] not in _vistos]
-    _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
-    _cross_note, _cross_cands = await _cross_project_file_candidates(
-        primary, related_projects, task, project_impact)
-    if _cross_cands:
-        _known = {c[1] for c in _cands}
-        _known_paths = [c[1].rsplit(":", 1)[0] for c in _cands]
-        for _cand in _cross_cands:
-            _path = _cand[1].rsplit(":", 1)[0]
-            if any(_path.endswith(k) or k.endswith(_path) for k in _known_paths):
-                continue
-            _cands.append(_cand)
-            _known_paths.append(_path)
-        _main_edit = re.search(r"Add the handler in `([^`]+)`", _cross_note or "")
-        if _main_edit:
-            _ctrl = _main_edit.group(1)
-            _class = re.sub(r"\.controller\.[^.]+$", "", os.path.basename(_ctrl)).title().replace("-", "") + "Controller"
-            _sym = _cands[0][2].split(".")[-1] if _cands else "endpoint"
-            _module = next((c for c in _cands if c[1].rsplit(":", 1)[0].endswith(".module.ts")), None)
-            _rest = [c for c in _cands
-                     if c[1] != f"{_ctrl}:1"
-                     and (not _module or c[1] != _module[1])
-                     and not c[1].startswith("bench-api/" + _ctrl)]
-            _cands = [(99, f"{_ctrl}:1", f"{_class}.{_sym}")]
-            if _module:
-                _cands.append(_module)
-            _cands += _rest
-    consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
-    if _cands:
-        _sym = _cands[0][2].split(".")[-1]
-        _clase = re.sub(r"\.\w+$", "", os.path.basename(_cands[0][1].rsplit(":", 1)[0]))
-        try:
-            import implementation_plan as _ipm
-            _llam, _tst = await asyncio.get_running_loop().run_in_executor(
-                None, _literal_consumers, primary, _sym, _cands[0][1].rsplit(":", 1)[0])
-            if _tst:
-                test_paths = list(dict.fromkeys(test_paths + [t.rsplit(":", 1)[0] for t in _tst]))
-            consumers = (
-                (f"Nivel 1 — llamadas literales a `{_sym}` en `{primary}` (confianza: literal del índice, sin LLM):\n"
-                 + "\n".join(f"- `{r}` — {_ipm.route_layer(r.rsplit(':', 1)[0])}" for r in _llam))
-                if _llam else
-                f"Ningún otro chunk de código de `{primary}` llama a `{_sym}(`: si es un endpoint, su consumidor "
-                "es externo (ver relaciones entre proyectos).")
-            if _tst:
-                consumers += "\nTests que lo ejercitan (actualizarlos): " + ", ".join(f"`{t}`" for t in _tst)
-            # Level 2: who calls the callers (confidence: inferred, because the
-            # method containing the call is deduced from the chunk covering it).
-            _n2 = []
-            for _ref in _llam[:6]:
-                _padre = await asyncio.get_running_loop().run_in_executor(
-                    None, _containing_method, primary, _ref)
-                if _padre and _padre != _sym:
-                    _l2, _t2 = await asyncio.get_running_loop().run_in_executor(
-                        None, _literal_consumers, primary, _padre, _ref.rsplit(":", 1)[0])
-                    _n2 += [(_padre, r) for r in _l2[:5]]
-            if _n2:
-                consumers += ("\nNivel 2 (confianza: inferida — llamantes de los llamantes):\n"
-                              + "\n".join(f"- `{r}` llama a `{p}`" for p, r in _n2[:12]))
-            _tl, _reg = await asyncio.get_running_loop().run_in_executor(
-                None, _registered_tests, primary, _cands[0][1].rsplit(":", 1)[0])
-            if _tl:
-                _rutas_t = re.findall(r"(?:cubierto por | ;; )(\S+) \(", _tl)
-                test_paths = list(dict.fromkeys(test_paths + _rutas_t))
-                literal_tests = _tl[:3000]
-                consumers += "\nTests existentes del fichero (actualizarlos): " + _tl[:1500]
-            elif _reg:
-                consumers += ("\nEl fichero principal NO tiene tests hermanos (verificado en el sync): "
-                              "créalos siguiendo la convención TESTS del proyecto.")
-            _bd = await asyncio.get_running_loop().run_in_executor(None, _writes_of, primary, _sym)
-            # Generic name (`handle`, `__invoke`): only writes from ITS file, not the
-            # other 20 `handle`s in the project.
-            _fich = _cands[0][1].rsplit(":", 1)[0]
-            _bd = [x for x in (_bd or []) if f"[{_fich}]" in x] or [x for x in (_bd or []) if _fich in x]
-            if _bd:
-                consumers += "\nBase de datos (literal del índice):\n" + "\n".join(f"- `{x}`" for x in _bd)
-            _cc = await asyncio.get_running_loop().run_in_executor(
-                None, _shared_contracts, primary, _sym)
-            if _cc:
-                consumers += "\nContratos de la firma (DTOs/tipos):\n" + "\n".join(f"- {x}" for x in _cc)
-            _rem = await asyncio.get_running_loop().run_in_executor(
-                None, _remote_consumers, primary, _sym)
-            if _rem:
-                consumers += ("\nConsumidores en OTROS proyectos del endpoint de `" + _sym
-                              + "` (literal del índice: llamadas HTTP y rutas de gateway):\n"
-                              + "\n".join(f"- `{pr}`: `{fi}` — {como}" for pr, fi, como in _rem))
-                for pr, _fi, _como in _rem:
-                    if pr not in (related_projects or []) and pr != primary:
-                        related_projects = (related_projects or []) + [pr]
-                if project_impact.startswith("No se encontró una relación HTTP directa"):
-                    project_impact = ""     # the index does have consumers: the notice contradicted them
-                project_impact = (project_impact + "\n" + "\n".join(
-                    f"📂 {pr}:\n      ➜ atiende {primary}: ({como})" for pr, _fi, como in _rem)).strip("\n")
+            import task_resolver as _tr
+            _res = await asyncio.get_running_loop().run_in_executor(
+                None, _tr.resolve_symbol, _get_table(), valid_projects or [primary], task)
+            if valid_projects and _res["orden"] and _res["por_project"][_res["orden"][0]]["evidencia"] > 0:
+                primary = _res["orden"][0]
+                related_projects = [p for p in valid_projects if p != primary] or None
+            _secciones = await asyncio.get_running_loop().run_in_executor(
+                None, _tr.sections, _get_table(), _res, primary, valid_projects or [primary], task)
         except Exception as _e:
-            consumers = f"CONTEXTO PARCIAL: la búsqueda de consumidores falló ({_e}); no asumir que no hay."
-    _evid = {}
-    if _res:
-        _top = max((v["evidencia"] for v in _res["por_project"].values()), default=0) or 1
-        for _p, _v in _res["por_project"].items():
-            if _p == primary:
-                continue
-            _evid[_p] = ("**afectado** por evidencia: se edita después del principal" if _v["evidencia"] >= 0.45 * _top
-                         else "evidencia débil: solo verificar, probablemente no se toca" if _v["evidencia"] > 0
-                         else "sin evidencia en el código: no se toca")
-    # Points 6 and 8 use the resolver's literal bodies (not model prose).
-    _m_cuerpos = re.search(r"(?ms)^## 📄 Cuerpos literales.*?(?=^## |\Z)", _secciones or "")
-    if _m_cuerpos:
-        _snip = "## 📦 SNIPPETS\n" + _m_cuerpos.group(0).split("\n", 1)[1]
-        test_plan = _implementation_test_plan(_snip)
-        reuse_notes = _implementation_reuse_notes(_snip)
-    _rules = None
-    try:
-        import task_resolver as _tr
-        _rules = _tr.conventions_por_mayoria(_tr.load_state(_get_table(), primary)) or None
-    except Exception:
-        _rules = None
-    plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
-                         reuse_notes, test_plan, project_impact,
-                         related_projects, candidatos=_cands, reglas=_rules, evidencia=_evid,
-                         impact_tecnico="## ⚙️" in (_secciones or ""))
+            _secciones = f"_⚠️ Resolución de la tarea contra el índice incompleta: {_e}_\n"
 
-    status = "LISTO PARA EMPEZAR"
-    if "TIMEOUT" in feature_context or "Error subquery" in feature_context:
-        status = "CONTEXTO PARCIAL — hay secciones que fallaron; no asumir que están vacías"
-    elif not test_paths:
-        status += "; no hay tests indexados para esta tarea, añadirlos antes de cerrar"
-    try:
-        import novus_memory as _mem
-        _routes = list(dict.fromkeys(re.findall(r"`([\w./\-]+\.\w+)(?::\d+)?`", _secciones or "")))[:60]
-        _rutas_guia = _routes
-        _by_file = [x for p in [primary] + (related_projects or []) for x in _mem.files_warning(p, _routes)]
-    except Exception:
-        _by_file = []
-    _historia_txt = ""
-    try:
-        _raiz = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                               check=False).stdout.strip() or os.getcwd()
-        if os.path.basename(_raiz) == primary and _routes:
-            import history as _hist
-            _lineas_h = await asyncio.get_running_loop().run_in_executor(
-                None, _hist.por_que, _raiz, [r for r in _routes if os.path.exists(os.path.join(_raiz, r))][:8])
-            if _lineas_h:
-                _historia_txt = ("## 🕰️ Por qué el código es así (historial de git de estos ficheros)\n\n"
-                                 + "\n".join(_lineas_h)
-                                 + "\n\n_Commits que explican algo (cuerpo o un porqué), no todos. Si un cambio "
-                                   "contradice uno de estos motivos, pregunta antes._\n\n")
-    except Exception:
+        # COMPARISON question ("how was it done before in X vs how it is done now in Y"):
+        # it is not an implementation task. A "main symbol to edit" and a 9-step
+        # plan were noise that also pointed at a Swagger decorator. What is returned is the
+        # comparison per project and where each concept lives, with no plan.
+        if "## ⚖️ Comparación entre proyectos" in (_secciones or ""):
+            _corte = _secciones.find("## 🎯 Proyectos a tocar")
+            _body = _secciones[:_corte] if _corte > 0 else _secciones
+            # No guide was built: wake anyone waiting on our future (the
+            # `finally` below drops the registry entry).
+            if not _fut_build.done():
+                _fut_build.set_result(False)
+            return (f"# Comparación — {', '.join(valid_projects or [primary])}\n\n**Pregunta:** {task}\n\n"
+                    + _body.rstrip()
+                    + "\n\n_Es una pregunta, no una tarea: no hay plan de implementación. Para el cuerpo completo "
+                      "de un método, `search_novus_knowledge(\"show me the snippet of <método> in <fichero>\", "
+                      "projects=[\"<proyecto>\"])`._\n")
+
+        # `analyze_feature` is single-project by design; the explicit cross-project
+        # map below adds related services without mixing their code snippets.
+        feature_context = await analyze_feature(
+            task,
+            projects=[primary] if valid_projects else None,
+        )
+        feature_context = _compact_implementation_context(feature_context)
+        if _secciones:
+            # H2/H3/H6/H8: with the literal sections above, all that remains of analyze_feature are
+            # its LITERAL blocks (tables/DDL, routes, surface, edit points).
+            # Its prose (sampled catalog, unconfirmed "dependencies",
+            # commented snippets) added noise and contradicted the literal.
+            _bloques = re.split(r"(?m)^(?=#{2,3} )", feature_context)
+            _keep = [b for b in _bloques if re.match(r"#{2,3} .*(literal del índice|Puntos de edición)", b)]
+            # The "edit points" of analyze_feature come from a broad semantic
+            # search: in a Symfony monolith it brought 16 Vue `data()`/`mounted()` unrelated to the task.
+            # Only those falling in files the resolver already flagged remain.
+            try:
+                _fich_res = {c["path"] for _pp in (_res.get("por_project") or {}).values() for c in _pp["cands"][:30]}
+            except Exception:
+                _fich_res = set()
+            _filtrados = []
+            for b in _keep:
+                if b.lstrip("#").strip().startswith("Puntos de edición"):
+                    _lin = b.splitlines()
+                    _items = [l for l in _lin if l.startswith("- `")]
+                    _buenos = [l for l in _items if l[3:].split(":", 1)[0] in _fich_res]
+                    if not _buenos:
+                        continue
+                    b = "\n".join([l for l in _lin if not l.startswith("- `") and not l.startswith("Mostrando ")]
+                                  + _buenos) + "\n\n"
+                _filtrados.append(b)
+            _keep = _filtrados
+            feature_context = ("_De `analyze_feature` solo se conservan sus bloques literales; la prosa del "
+                               "modelo se omite (lo verificado va arriba)._\n\n" + "".join(_keep)) if _keep else ""
+        if _secciones and len(feature_context) > 12000:
+            _nota_ctx = ("\n\n_… contexto de feature recortado: lo "
+                         "esencial está arriba, literal; entero con "
+                         "`analyze_feature`._\n")
+            _corte = _safe_cut_index(feature_context, 12000 - len(_nota_ctx))
+            _omitidos_ctx = _omitted_fence_notes(feature_context, _corte)
+            feature_context = (feature_context[:_corte].rstrip() + _nota_ctx
+                               + _omitidos_ctx)
+
+        # Tests come from the index, literally: each source file registers its
+        # sibling tests and cases at sync time (TESTS: contract). Before, we launched
+        # a "show me the snippet of tests" query through the LLM: it brought 340 lines
+        # of snippets, model-written code, and doubled the size (B1).
+        test_paths: list[str] = []
+        literal_tests = ("NO_DATA: el fichero principal no tiene tests registrados en el índice "
+                         "(ver el punto 8 del plan).")
+        test_plan = _implementation_test_plan(feature_context)
+        reuse_notes = _implementation_reuse_notes(feature_context)
+        project_impact = await _implementation_cross_project_context(
+            primary,
+            task,
+            related_projects,
+        )
+        # Two-hop chain for a 3-project product: the primary may be the backend, but
+        # the frontend reaches it through the gateway. `_implementation_cross_project_context`
+        # covers primary<->consumer; this adds the pairs that do not involve the primary,
+        # e.g. bench-web -> bench-gateway, so the guide shows the whole route.
+        if valid_projects and len(valid_projects) > 2:
+            _cross_chain = []
+            for _i, _left in enumerate(valid_projects):
+                for _right in valid_projects[_i + 1:]:
+                    if primary in (_left, _right):
+                        continue
+                    _pair = await _analyze_cross_project_calls([_left, _right], task)
+                    if _pair and "Sin evidencia" not in _pair and "sin llamada específica" not in _pair:
+                        _cross_chain.append(_pair)
+            if _cross_chain:
+                project_impact = project_impact + "\n\n" + "\n\n".join(_cross_chain)
+        project_role = _implementation_project_role(primary, project_impact)
+
+        # Action 5: local consumers of the main symbol.
+        import implementation_plan as _ip
+        # What the task NAMES, from the index, goes first; then what comes from snippets.
+        _defs = await asyncio.get_running_loop().run_in_executor(
+            None, _definiciones_literales, primary, task)
+        _res_c = []
+        _hits_por_nombre: dict[str, set] = {}
+        if _res and primary in (_res.get("por_project") or {}):
+            import task_resolver as _tr
+            _dp = _tr.load_state(_get_table(), primary)
+            for _c in _res["por_project"][primary]["cands"][:6]:
+                _ln, _b = _tr.definicion(_dp, _c["name"], _c["path"])
+                _res_c.append((int(_c["score"] * 10), f"{_c['path']}:{_ln or 1}", _c["name"]))
+                _hits_por_nombre.setdefault(_c["name"], set()).update(_c.get("hits") or [])
+        # H20: if the task concerns a technical piece (logs, redis, cognito, postgres…) the
+        # change points are its configuration files, not an arbitrary method.
+        _cfg = []
+        try:
+            import task_resolver as _tr
+            _cfg = [(90, f"{f}:1", f.rsplit("/", 1)[-1]) for _p, f in
+                    _tr.config_files(_get_table(), [primary], task)][:4]
+        except Exception:
+            _cfg = []
+        if _cfg:
+            _res_c = _cfg + _res_c
+        _vistos = {d[1] for d in _defs}
+        _cands = _defs + [c for c in _res_c if c[1] not in _vistos]
+        _vistos |= {c[1] for c in _cands}
+        _cands += [c for c in _ip.update_candidates(feature_context, task)
+                   if c[0] > 0 and c[1] not in _vistos]
+        _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
+        _cross_note, _cross_cands = await _cross_project_file_candidates(
+            primary, related_projects, task, project_impact)
+        if _cross_cands:
+            _known = {c[1] for c in _cands}
+            _known_paths = [c[1].rsplit(":", 1)[0] for c in _cands]
+            for _cand in _cross_cands:
+                _path = _cand[1].rsplit(":", 1)[0]
+                if any(_path.endswith(k) or k.endswith(_path) for k in _known_paths):
+                    continue
+                _cands.append(_cand)
+                _known_paths.append(_path)
+            _main_edit = re.search(r"Add the handler in `([^`]+)`", _cross_note or "")
+            if _main_edit:
+                _ctrl = _main_edit.group(1)
+                _class = re.sub(r"\.controller\.[^.]+$", "", os.path.basename(_ctrl)).title().replace("-", "") + "Controller"
+                _sym = _cands[0][2].split(".")[-1] if _cands else "endpoint"
+                _module = next((c for c in _cands if c[1].rsplit(":", 1)[0].endswith(".module.ts")), None)
+                _rest = [c for c in _cands
+                         if c[1] != f"{_ctrl}:1"
+                         and (not _module or c[1] != _module[1])
+                         and not c[1].startswith("bench-api/" + _ctrl)]
+                _cands = [(99, f"{_ctrl}:1", f"{_class}.{_sym}")]
+                if _module:
+                    _cands.append(_module)
+                _cands += _rest
+        consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
+        if _cands:
+            _sym = _cands[0][2].split(".")[-1]
+            _clase = re.sub(r"\.\w+$", "", os.path.basename(_cands[0][1].rsplit(":", 1)[0]))
+            try:
+                import implementation_plan as _ipm
+                _llam, _tst = await asyncio.get_running_loop().run_in_executor(
+                    None, _literal_consumers, primary, _sym, _cands[0][1].rsplit(":", 1)[0])
+                if _tst:
+                    test_paths = list(dict.fromkeys(test_paths + [t.rsplit(":", 1)[0] for t in _tst]))
+                consumers = (
+                    (f"Nivel 1 — llamadas literales a `{_sym}` en `{primary}` (confianza: literal del índice, sin LLM):\n"
+                     + "\n".join(f"- `{r}` — {_ipm.route_layer(r.rsplit(':', 1)[0])}" for r in _llam))
+                    if _llam else
+                    f"Ningún otro chunk de código de `{primary}` llama a `{_sym}(`: si es un endpoint, su consumidor "
+                    "es externo (ver relaciones entre proyectos).")
+                if _tst:
+                    consumers += "\nTests que lo ejercitan (actualizarlos): " + ", ".join(f"`{t}`" for t in _tst)
+                # Level 2: who calls the callers (confidence: inferred, because the
+                # method containing the call is deduced from the chunk covering it).
+                _n2 = []
+                for _ref in _llam[:6]:
+                    _padre = await asyncio.get_running_loop().run_in_executor(
+                        None, _containing_method, primary, _ref)
+                    if _padre and _padre != _sym:
+                        _l2, _t2 = await asyncio.get_running_loop().run_in_executor(
+                            None, _literal_consumers, primary, _padre, _ref.rsplit(":", 1)[0])
+                        _n2 += [(_padre, r) for r in _l2[:5]]
+                if _n2:
+                    consumers += ("\nNivel 2 (confianza: inferida — llamantes de los llamantes):\n"
+                                  + "\n".join(f"- `{r}` llama a `{p}`" for p, r in _n2[:12]))
+                _tl, _reg = await asyncio.get_running_loop().run_in_executor(
+                    None, _registered_tests, primary, _cands[0][1].rsplit(":", 1)[0])
+                if _tl:
+                    _rutas_t = re.findall(r"(?:cubierto por | ;; )(\S+) \(", _tl)
+                    test_paths = list(dict.fromkeys(test_paths + _rutas_t))
+                    literal_tests = _tl[:3000]
+                    consumers += "\nTests existentes del fichero (actualizarlos): " + _tl[:1500]
+                elif _reg:
+                    consumers += ("\nEl fichero principal NO tiene tests hermanos (verificado en el sync): "
+                                  "créalos siguiendo la convención TESTS del proyecto.")
+                _bd = await asyncio.get_running_loop().run_in_executor(None, _writes_of, primary, _sym)
+                # Generic name (`handle`, `__invoke`): only writes from ITS file, not the
+                # other 20 `handle`s in the project.
+                _fich = _cands[0][1].rsplit(":", 1)[0]
+                _bd = [x for x in (_bd or []) if f"[{_fich}]" in x] or [x for x in (_bd or []) if _fich in x]
+                if _bd:
+                    consumers += "\nBase de datos (literal del índice):\n" + "\n".join(f"- `{x}`" for x in _bd)
+                _cc = await asyncio.get_running_loop().run_in_executor(
+                    None, _shared_contracts, primary, _sym)
+                if _cc:
+                    consumers += "\nContratos de la firma (DTOs/tipos):\n" + "\n".join(f"- {x}" for x in _cc)
+                _rem = await asyncio.get_running_loop().run_in_executor(
+                    None, _remote_consumers, primary, _sym)
+                if _rem:
+                    consumers += ("\nConsumidores en OTROS proyectos del endpoint de `" + _sym
+                                  + "` (literal del índice: llamadas HTTP y rutas de gateway):\n"
+                                  + "\n".join(f"- `{pr}`: `{fi}` — {como}" for pr, fi, como in _rem))
+                    for pr, _fi, _como in _rem:
+                        if pr not in (related_projects or []) and pr != primary:
+                            related_projects = (related_projects or []) + [pr]
+                    if project_impact.startswith("No se encontró una relación HTTP directa"):
+                        project_impact = ""     # the index does have consumers: the notice contradicted them
+                    project_impact = (project_impact + "\n" + "\n".join(
+                        f"📂 {pr}:\n      ➜ atiende {primary}: ({como})" for pr, _fi, como in _rem)).strip("\n")
+            except Exception as _e:
+                consumers = f"CONTEXTO PARCIAL: la búsqueda de consumidores falló ({_e}); no asumir que no hay."
+        _evid = {}
+        if _res:
+            _top = max((v["evidencia"] for v in _res["por_project"].values()), default=0) or 1
+            for _p, _v in _res["por_project"].items():
+                if _p == primary:
+                    continue
+                _evid[_p] = ("**afectado** por evidencia: se edita después del principal" if _v["evidencia"] >= 0.45 * _top
+                             else "evidencia débil: solo verificar, probablemente no se toca" if _v["evidencia"] > 0
+                             else "sin evidencia en el código: no se toca")
+        # Points 6 and 8 use the resolver's literal bodies (not model prose).
+        _m_cuerpos = re.search(r"(?ms)^## 📄 Cuerpos literales.*?(?=^## |\Z)", _secciones or "")
+        if _m_cuerpos:
+            _snip = "## 📦 SNIPPETS\n" + _m_cuerpos.group(0).split("\n", 1)[1]
+            test_plan = _implementation_test_plan(_snip)
+            reuse_notes = _implementation_reuse_notes(_snip)
+        _rules = None
+        try:
+            import task_resolver as _tr
+            _rules = _tr.conventions_por_mayoria(_tr.load_state(_get_table(), primary)) or None
+        except Exception:
+            _rules = None
+        plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
+                             reuse_notes, test_plan, project_impact,
+                             related_projects, candidatos=_cands, reglas=_rules, evidencia=_evid,
+                             impact_tecnico="## ⚙️" in (_secciones or ""))
+
+        status = "LISTO PARA EMPEZAR"
+        if "TIMEOUT" in feature_context or "Error subquery" in feature_context:
+            status = "CONTEXTO PARCIAL — hay secciones que fallaron; no asumir que están vacías"
+        elif not test_paths:
+            status += "; no hay tests indexados para esta tarea, añadirlos antes de cerrar"
+        try:
+            import novus_memory as _mem
+            _routes = list(dict.fromkeys(re.findall(r"`([\w./\-]+\.\w+)(?::\d+)?`", _secciones or "")))[:60]
+            _rutas_guia = _routes
+            _by_file = [x for p in [primary] + (related_projects or []) for x in _mem.files_warning(p, _routes)]
+        except Exception:
+            _by_file = []
         _historia_txt = ""
-    if _by_file:
-        _memory_text += ("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
-                         + "\n".join(dict.fromkeys(_by_file)) + "\n\n")
-    _body = (
-        f"# Guía de implementación — {primary}\n\n"
-        f"**Tarea:** {task}\n\n"
-        "<<NOVUS_MEMORIA>>"
-        f"**Rol del proyecto:** {project_role}\n\n"
-        "**Preparación:** <<NOVUS_ESTADO>>. Usa solo las referencias literales del "
-        "reporte; los bloques de modelo no son código fuente.\n\n"
-        f"{_cross_note}\n\n"
-        f"{_secciones}\n"
-        f"{_historia_txt}"
-        f"{plan}\n"
-        "## Relaciones e impacto entre proyectos\n\n"
-        f"{project_impact}\n\n"
-        "## Contexto de feature\n\n"
-        f"{feature_context}\n\n"
-        "## Tests existentes localizados\n\n"
-        f"{literal_tests}\n\n"
-        "## Reutilización y colaboradores existentes\n\n"
-        f"{reuse_notes}\n\n"
-        "## Casos de prueba sugeridos desde el código literal\n\n"
-        f"{test_plan}\n\n"
-        f"{_implementation_gap_queries(primary)}"
-    )
-    _save_guide_cache(_clave_guia, {"cuerpo": _body, "estado": status, "rutas": _rutas_guia})
-    _fut = _GUIA_EN_CURSO.pop(_clave_guia, None)
-    if _fut is not None and not _fut.done():
-        _fut.set_result(True)
-    return (_role_notice(task, role) + _guide_freshness(primary)
-            + _build_guide(_body, status, _memory_text) + _role_policy(task, role))
+        try:
+            _raiz = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                                   check=False).stdout.strip() or os.getcwd()
+            if os.path.basename(_raiz) == primary and _routes:
+                import history as _hist
+                _lineas_h = await asyncio.get_running_loop().run_in_executor(
+                    None, _hist.por_que, _raiz, [r for r in _routes if os.path.exists(os.path.join(_raiz, r))][:8])
+                if _lineas_h:
+                    _historia_txt = ("## 🕰️ Por qué el código es así (historial de git de estos ficheros)\n\n"
+                                     + "\n".join(_lineas_h)
+                                     + "\n\n_Commits que explican algo (cuerpo o un porqué), no todos. Si un cambio "
+                                       "contradice uno de estos motivos, pregunta antes._\n\n")
+        except Exception:
+            _historia_txt = ""
+        if _by_file:
+            _memory_text += ("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
+                             + "\n".join(dict.fromkeys(_by_file)) + "\n\n")
+        _body = (
+            f"# Guía de implementación — {primary}\n\n"
+            f"**Tarea:** {task}\n\n"
+            "<<NOVUS_MEMORIA>>"
+            f"**Rol del proyecto:** {project_role}\n\n"
+            "**Preparación:** <<NOVUS_ESTADO>>. Usa solo las referencias literales del "
+            "reporte; los bloques de modelo no son código fuente.\n\n"
+            f"{_cross_note}\n\n"
+            f"{_secciones}\n"
+            f"{_historia_txt}"
+            f"{plan}\n"
+            "## Relaciones e impacto entre proyectos\n\n"
+            f"{project_impact}\n\n"
+            "## Contexto de feature\n\n"
+            f"{feature_context}\n\n"
+            "## Tests existentes localizados\n\n"
+            f"{literal_tests}\n\n"
+            "## Reutilización y colaboradores existentes\n\n"
+            f"{reuse_notes}\n\n"
+            "## Casos de prueba sugeridos desde el código literal\n\n"
+            f"{test_plan}\n\n"
+            f"{_implementation_gap_queries(primary)}"
+        )
+        _save_guide_cache(_clave_guia, {"cuerpo": _body, "estado": status, "rutas": _rutas_guia})
+        # Publish success so waiters can take the cached guide. `finally` drops
+        # the registration even if that happens before this return.
+        if not _fut_build.done():
+            _fut_build.set_result(True)
+        return (_role_notice(task, role) + _guide_freshness(primary)
+                + _build_guide(_body, status, _memory_text) + _role_policy(task, role))
+    finally:
+        # A cancelled or unhandled build must not strand waiters or the registry:
+        # they wake with a failed build and retry in their own task (no cache).
+        if not _fut_build.done():
+            _fut_build.set_result(False)
+        if _GUIA_EN_CURSO.get(_clave_guia) is _fut_build:
+            _GUIA_EN_CURSO.pop(_clave_guia, None)
 
 
 _GUIDE_CACHE_DIR = os.path.join(_cfg.USER_DIR, "cache", "guides")
@@ -15341,11 +15687,14 @@ _GUIA_EN_CURSO: dict[str, "asyncio.Future"] = {}   # guide key -> the build in p
 
 
 def _guide_cache_key(task: str, projects: list[str]) -> str:
-    """Same text + same projects + same index state = the same guide. Any re-index (a merge
-    picked up by the post-merge, an update) changes `_index_stamp` and with it the key."""
+    """Same text + projects + index state + deadline policy = the same guide. A re-index
+    changes `_index_stamp` and an explicit-deadline change changes
+    `novus_deadlines.signature()`; either invalidates a guide generated under a
+    shorter user-set deadline."""
     import hashlib
     base = "\x1f".join([task.strip(), ",".join(projects), _index_stamp(projects), NOVUS_VER,
-                         str(novus_config.output_language()), "operation-evidence-v1"])
+                         str(novus_config.output_language()), "operation-evidence-v1",
+                         novus_deadlines.signature()])
     return hashlib.sha256(base.encode()).hexdigest()[:32]
 
 
@@ -15887,10 +16236,17 @@ async def _memory_by_meaning(text_value: str, cands: list[dict]) -> set:
               "or written in another language)? The same object with a different action is NOT the same work "
               "(\"print a note\" is not \"copy a note\"). When unsure, NONE. Answer only the numbers separated "
               "by commas, or NONE.")
+    _deadline = novus_deadlines.query_timeout()
+    _client = (_triage_client if _deadline is None else
+               _triage_client.with_options(timeout=_deadline))
     try:
-        r = await asyncio.wait_for(llm.complete(prompt, max_tokens=600, timeout=20,
-                                                openrouter=_triage_client, openrouter_model=TRIAGE_MODEL,
-                                                openrouter_temperature=0.0), timeout=30)
+        r = await _await_model(
+            llm.complete(prompt, max_tokens=600, timeout=_deadline,
+                         openrouter=_client, openrouter_model=TRIAGE_MODEL,
+                         openrouter_temperature=0.0),
+            _deadline)
+    except asyncio.CancelledError:
+        raise
     except Exception:
         return set()
     nums = {int(n) for n in re.findall(r"\d+", r.text or "") if 0 < int(n) <= len(cands)}
@@ -16988,6 +17344,7 @@ def _analyze_cache_key(feature_name: str, project: str,
         NOVUS_VER,
         str(_language_output()),
         extra,
+        novus_deadlines.signature(),
     ])
     return hashlib.sha256(base.encode()).hexdigest()[:32]
 
@@ -17169,8 +17526,11 @@ async def analyze_feature(feature_name: str,
                 "tokens": "-",
                 "triage": {},
             }
+            # Only an explicit deadline bounds an analyze subquery. No model
+            # response is cut by a deadline inferred from the query or provider.
+            _explicit = novus_deadlines.query_timeout()
             try:
-                result = await asyncio.wait_for(
+                result = await _await_model(
                     _search_novus_knowledge_inner(
                         q, "auto", projects=_projects_arg,
                         map_only=False, intent=intent_name,
@@ -17186,7 +17546,7 @@ async def analyze_feature(feature_name: str,
                         ui_kind=_ui_kind,
                         prefer_paths=_rule_paths or None,
                     ),
-                    timeout=novus_config.query_timeout(),
+                    _explicit,
                 )
                 # Fast paths (conventions catalogue, business injection, graph
                 # map, exact symbol) answer without going through the section
@@ -17201,9 +17561,14 @@ async def analyze_feature(feature_name: str,
                     if not trace["triage"]:
                         trace["triage"] = {"reason": "fast_path"}
                 return (intent_name, result, trace)
-            except asyncio.TimeoutError as _te:
+            except asyncio.TimeoutError:
+                # Only an explicit user deadline fires here: declare it, never
+                # present a partial answer as data.
                 trace["finish_reason"] = "timeout"
-                return (intent_name, f"⚠️ [TIMEOUT {novus_config.query_timeout()}s] subquery intent={intent_name}", trace)
+                return (intent_name, f"⚠️ [TIMEOUT {novus_deadlines.label(_explicit)}] "
+                                     f"subquery intent={intent_name}", trace)
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
                 trace["finish_reason"] = "error"
                 return (intent_name, f"⚠️ Error subquery intent={intent_name}: {e}", trace)

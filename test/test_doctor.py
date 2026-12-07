@@ -91,3 +91,90 @@ def test_doctor_packaged_environment_without_repo(monkeypatch, capsys):
         output = capsys.readouterr().out
     assert "Packaged install" in output
     assert "Main venv not found" not in output
+
+
+def _packaged_doctor(monkeypatch, tmp_path, version="Python 3.15.2", graphify="/usr/bin/graphify"):
+    """A uv-tool install: no repo venv, an OpenCode key and a fake interpreter."""
+    _prepare(monkeypatch, tmp_path)
+    monkeypatch.setenv("NOVUS_EMBED_PROVIDER", "opencode")
+    monkeypatch.setenv("OPENCODE_API_KEY_3", "test-key")
+    for name in ("NOVUS_EMBED_API_KEY", "NOVUS_EMBED_BASE_URL", "NOVUS_EMBED_MODEL",
+                 "NOVUS_EMBED_DIM", "OPENCODE_API_KEY_2", "OPENCODE_API_KEY_1",
+                 "OPENCODE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / "home" / "config.toml").write_text("")
+    env_file = tmp_path / "home" / ".env"
+    env_file.write_text("OPENCODE_API_KEY_3=test-key\n")
+    os.chmod(env_file, 0o600)
+
+    repo = tmp_path / "packaged"
+    repo.mkdir()
+    monkeypatch.setattr(novus_cli, "REPO", str(repo))
+    python_fake = tmp_path / "python"
+    python_fake.write_text("")
+    monkeypatch.setattr(novus_cli.cfg, "python_exe", lambda: str(python_fake))
+    monkeypatch.setattr(novus_cli, "_graphify", lambda: graphify)
+
+    def run_fake(cmd, *args, **kwargs):
+        cmd = list(cmd)
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=version, stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(novus_cli.subprocess, "run", run_fake)
+
+
+def test_doctor_accepts_python_315(monkeypatch, tmp_path, capsys):
+    """uv tool install may pick the machine's 3.15 interpreter; deps and suite
+    support it, so doctor must not reject an install that uv considers valid."""
+    _packaged_doctor(monkeypatch, tmp_path, version="Python 3.15.2")
+
+    rc = novus_cli.cmd_doctor()
+
+    output = capsys.readouterr().out
+    assert rc == 0
+    assert "Venv Python" in output and "Python 3.15.2" in output
+    assert "❌" not in output
+
+
+def test_doctor_missing_graphify_is_optional_warning(monkeypatch, tmp_path, capsys):
+    """Graphify is not a PyPI dependency (different tree-sitter): its absence
+    must be a visible capability warning, never a failed install."""
+    _packaged_doctor(monkeypatch, tmp_path, graphify=None)
+
+    rc = novus_cli.cmd_doctor()
+
+    output = capsys.readouterr().out
+    assert rc == 0
+    assert "graphify: not installed — optional" in output
+    assert "graph communities are unavailable" in output
+    assert "uv tool install graphifyy" in output
+    assert "❌" not in output
+
+
+def test_supported_python_matches_package_metadata():
+    """Doctor's accepted minors and requires-python must not drift apart."""
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    with open(root / "pyproject.toml", "rb") as fh:
+        requires = tomllib.load(fh)["project"]["requires-python"]
+    assert requires == ">=3.13,<3.16"
+    assert novus_cli.SUPPORTED_PYTHON_MINORS == ("3.13", "3.14", "3.15")
+
+
+def test_doctor_packaged_invalid_python_has_packaged_fix(monkeypatch, tmp_path, capsys):
+    """A uv install has no ./install.sh: the fix must be a supported reinstall,
+    and it must not need --force."""
+    _packaged_doctor(monkeypatch, tmp_path, version="Python 3.16.0")
+    monkeypatch.setattr(novus_cli.cfg, "python_exe", lambda: str(tmp_path / "missing-python"))
+
+    rc = novus_cli.cmd_doctor()
+
+    output = capsys.readouterr().out
+    assert rc == 1
+    assert "uv tool uninstall novus-rag && uv tool install --python 3.15 novus-rag" in output
+    assert "run ./install.sh" not in output
+    assert "--force novus-rag" not in output
+    assert "no --force needed" in output

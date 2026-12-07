@@ -1,6 +1,6 @@
 [← Volver al README](../README.es.md) · [Benchmark](BENCHMARK.md)
 
-# Demo comparativa: la misma tarea, con y sin NOVUS RAG
+# Demo comparativa: la misma tarea, con y sin Novus Rag
 
 Esta página tiene dos comparaciones, ambas con el mismo modelo y los mismos repositorios.
 La primera es la tarea de la grabación del README y lleva tiempos, tokens, herramientas y
@@ -64,7 +64,7 @@ with read/grep/find/shell only.
 
 Mediana de tres ejecuciones por lado (rango entre paréntesis):
 
-| Métrica | Con NOVUS RAG | Sin RAG |
+| Métrica | Con Novus Rag | Sin RAG |
 |---|---:|---:|
 | Tiempo total (shell) | **10 s** (8–14) | **22 s** (21–30) |
 | Tokens de entrada | 18.461 | 13.509 |
@@ -180,7 +180,7 @@ solo con la lectura de ficheros y la terminal.
 
 ## Resultados
 
-### Con NOVUS RAG — paró, no escribió código
+### Con Novus Rag — paró, no escribió código
 
 El agente llamó a `analyze_implementation_task`, que sacó a la luz la entrada de
 memoria aplazada, y paró antes de editar nada.
@@ -235,7 +235,7 @@ Resumen del diff (`git diff --stat`):
 
 ## Lado a lado
 
-| | Sin RAG | Con NOVUS RAG |
+| | Sin RAG | Con Novus Rag |
 |---|---|---|
 | Lee la memoria del proyecto | no | sí |
 | Detecta "aplazada hasta 2027-01-15" | no | sí |

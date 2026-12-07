@@ -12,6 +12,7 @@ import random
 import re
 import sys
 import time
+from collections.abc import Awaitable
 from contextvars import ContextVar
 from types import ModuleType
 from typing import TYPE_CHECKING, NamedTuple
@@ -81,12 +82,18 @@ _thinking_cfg: dict = _THINKING_OFF
 
 
 class LLMUnavailableError(RuntimeError):
-    """The chat provider did not answer: refused, timed out, failed, or out of quota."""
+    """The chat provider did not answer: refused, timed out, failed, or out of quota.
 
-    def __init__(self, message, *, status_code=None, headers=None):
+    ``cause`` keeps the narrow reason ("timeout", "rate", "quota", ...) after
+    the raw SDK/provider exception has been wrapped. The retry logic must not
+    have to guess from free-text whether a failure was a timeout.
+    """
+
+    def __init__(self, message, *, status_code=None, headers=None, cause=None):
         super().__init__(message)
         self.status_code = status_code
         self.headers = headers or {}
+        self.cause = cause
 
 
 class Completion(NamedTuple):
@@ -96,6 +103,11 @@ class Completion(NamedTuple):
 
 
 _usage_phase = ContextVar("novus_llm_usage_phase", default=None)
+# The OpenCode path runs urllib in a worker thread. asyncio.wait_for() can
+# cancel the await but not that thread, so the worker must know that its caller
+# already gave up: otherwise it writes a successful ledger row for a response
+# nobody consumed and inflates the token accounting.
+_cancel_state: ContextVar[dict | None] = ContextVar("novus_llm_cancel_state", default=None)
 
 
 async def _observed_request(request, *, model, kind="llm", items=1, phase=None):
@@ -134,7 +146,7 @@ def _classify(sdk: ModuleType, provider: str, exc: Exception) -> LLMUnavailableE
     if isinstance(exc, sdk.APITimeoutError):
         cause = "timeout"
     elif isinstance(exc, sdk.APIConnectionError):
-        cause = "connection error"
+        cause = "timeout" if _is_timeout(exc) else "connection error"
     elif isinstance(exc, sdk.APIStatusError):
         status = exc.status_code
         if status not in _UNAVAILABLE_STATUS and status < 500:
@@ -146,7 +158,8 @@ def _classify(sdk: ModuleType, provider: str, exc: Exception) -> LLMUnavailableE
         f"{provider} is not answering: {cause}" + (f"; {str(exc)[:240]}"
                                                       if hasattr(exc, "status_code") else ""),
         status_code=getattr(exc, "status_code", None),
-        headers=dict(getattr(getattr(exc, "response", None), "headers", {}) or {}))
+        headers=dict(getattr(getattr(exc, "response", None), "headers", {}) or {}),
+        cause=cause)
 
 
 def _missing_sdk() -> LLMUnavailableError:
@@ -198,6 +211,44 @@ _OPENCODE_URL = os.getenv("NOVUS_OPENCODE_URL", "https://opencode.ai/zen/go/v1/c
 # entry to its own path; the account rotation (model x key) is the same for both.
 _OPENCODE_FREE_URL = os.getenv("NOVUS_OPENCODE_FREE_URL", "https://opencode.ai/zen/v1/chat/completions")
 _OPENCODE_SESSION = f"novus-rag-{os.getpid()}"
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    """Recognize a timeout at every layer: raw, urllib-wrapped, or already classed.
+
+    The retry logic and the ledger must agree on what a timeout is, so this is the
+    single predicate: it also understands the ``cause`` we set when wrapping an
+    SDK/urllib exception in LLMUnavailableError.
+    """
+    if isinstance(exc, TimeoutError) or getattr(exc, "cause", None) == "timeout":
+        return True
+    reason = getattr(exc, "reason", None)
+    if reason is not None and reason is not exc and _is_timeout(reason):
+        return True
+    return "timed out" in str(exc).lower()
+
+
+async def _await_provider(call: Awaitable[Completion], timeout: float | None) -> Completion:
+    """Await one attempt, telling its worker when the caller has given up.
+
+    ``timeout=None`` means NO Novus deadline: the configured model is awaited
+    until it answers, fails on its own, or the caller cancels. asyncio.wait_for
+    with None also propagates an external task.cancel() as CancelledError.
+
+    With a finite (explicit) deadline, wait_for cancels the await but not urllib's
+    worker thread. Both that deadline and an external task.cancel() end with the
+    same shared flag, which the worker reads when it finally writes its ledger
+    row, so an abandoned request is never billed as a consumed success.
+    """
+    cancel_state = {"cancelled": False}
+    token = _cancel_state.set(cancel_state)
+    try:
+        return await asyncio.wait_for(call, timeout=timeout)
+    except (asyncio.CancelledError, TimeoutError):
+        cancel_state["cancelled"] = True
+        raise
+    finally:
+        _cancel_state.reset(token)
 
 
 def _opencode_url(model: str) -> str:
@@ -293,7 +344,7 @@ def _es_opencode(model: str | None) -> bool:
 
 
 async def _complete_opencode(spec: str, prompt: str, system: str | None,
-                             max_tokens: int, timeout: float) -> Completion:
+                             max_tokens: int, timeout: float | None) -> Completion:
     import json
     import urllib.error
     import urllib.request
@@ -313,24 +364,49 @@ async def _complete_opencode(spec: str, prompt: str, system: str | None,
 
     def _call():
         started = time.monotonic()
+
+        def _cancelled() -> asyncio.CancelledError | None:
+            # Best effort, read at RECORD time: the caller may give up while this
+            # thread is waiting on the socket. The context copy shares the dict.
+            # A worker that already recorded before the flag was set cannot be
+            # reclassified: this is not perfect attribution, only the observed
+            # part of it.
+            state = _cancel_state.get()
+            return asyncio.CancelledError() if state and state.get("cancelled") else None
+
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = json.load(r)
-            novus_usage.record_request(kind="llm", model=model, response=data,
+            cancelled = _cancelled()
+            # Provider tokens were spent even if nobody consumed the answer: keep
+            # them in the usage totals, but mark the caller's outcome separately.
+            novus_usage.record_request(kind="llm", model=model,
+                                      response=data,
+                                      error=cancelled,
+                                      caller_consumed=False if cancelled else None,
                                       elapsed=time.monotonic() - started, phase=_usage_phase.get())
             return data
         except urllib.error.HTTPError as e:
             failure = LLMUnavailableError(f"OpenCode {model}#{idx + 1}: HTTP {e.code} "
                                       f"{e.read().decode(errors='replace')[:160]}",
                                       status_code=e.code,
-                                      headers=dict(e.headers or {}))
-            novus_usage.record_request(kind="llm", model=model, error=failure,
+                                      headers=dict(e.headers or {}),
+                                      cause=("rate" if e.code == 429 else
+                                             "timeout" if e.code == 408 or _is_timeout(e) else None))
+            novus_usage.record_request(kind="llm", model=model, error=_cancelled() or failure,
                                       elapsed=time.monotonic() - started, phase=_usage_phase.get())
             raise failure from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
-            novus_usage.record_request(kind="llm", model=model, error=e,
+            novus_usage.record_request(kind="llm", model=model, error=_cancelled() or e,
                                       elapsed=time.monotonic() - started, phase=_usage_phase.get())
-            raise LLMUnavailableError(f"OpenCode {model}#{idx + 1}: {e}") from None
+            raise LLMUnavailableError(f"OpenCode {model}#{idx + 1}: {e}",
+                                      cause="timeout" if _is_timeout(e) else None) from None
+        except Exception as e:
+            # A malformed provider body still spent a request: keep the ledger
+            # complete instead of silently dropping the attempt.
+            novus_usage.record_request(kind="llm", model=model, error=_cancelled() or e,
+                                      elapsed=time.monotonic() - started, phase=_usage_phase.get())
+            raise
     data = await asyncio.to_thread(_call)
     choice = (data.get("choices") or [{}])[0]
     text = (choice.get("message") or {}).get("content") or ""
@@ -339,8 +415,8 @@ async def _complete_opencode(spec: str, prompt: str, system: str | None,
 
 
 async def _complete_anthropic(
-    base_url: str, prompt: str, system: str | None, max_tokens: int | None, timeout: float,
-    model: str | None = None,
+    base_url: str, prompt: str, system: str | None, max_tokens: int | None,
+    timeout: float | None, model: str | None = None,
 ) -> Completion:
     try:
         import anthropic
@@ -393,8 +469,8 @@ def endpoint_api() -> str:
 
 
 async def _complete_openai_endpoint(
-    base_url: str, prompt: str, system: str | None, max_tokens: int | None, timeout: float,
-    model: str | None = None,
+    base_url: str, prompt: str, system: str | None, max_tokens: int | None,
+    timeout: float | None, model: str | None = None,
 ) -> Completion:
     """Any OpenAI-compatible endpoint (one URL, whatever sits behind it)."""
     client = openai.AsyncOpenAI(base_url=base_url, api_key=os.getenv("NOVUS_LLM_API_KEY") or "none",
@@ -419,7 +495,7 @@ async def _complete_openai_endpoint(
 
 
 async def _complete_endpoint(base_url: str, prompt: str, system: str | None, max_tokens: int | None,
-                             timeout: float, model: str | None = None) -> Completion:
+                             timeout: float | None, model: str | None = None) -> Completion:
     if endpoint_api() == "openai":
         return await _complete_openai_endpoint(base_url, prompt, system, max_tokens, timeout, model)
     return await _complete_anthropic(base_url, prompt, system, max_tokens, timeout,
@@ -470,17 +546,64 @@ def _num_env(name: str, default: float) -> float:
     return float(m.group()) if m else default
 
 
+def _explicit_attempt_timeout() -> float | None:
+    """Per-attempt deadline ONLY when the user configured one.
+
+    Single reader for this value is ``novus_deadlines``: env > project TOML >
+    workspace > user > defaults, with DEFAULTS deliberately ignored. Malformed
+    or non-positive values mean "no deadline" rather than a crash, using the
+    SAME parser as query_timeout (a negative value never becomes positive).
+    """
+    import novus_deadlines
+    return novus_deadlines.attempt_timeout()
+
+
 _primary_retry_at = 0.0  # compat
-_retry_at: dict[str | tuple[str, float], float] = {}
+_retry_at: dict[str | tuple[str, float | None], float] = {}
 
 
-def _retry_deadline(model: str | None, budget: float) -> float:
-    """Quota/rate pauses are shared; timeouts apply only to equal or smaller budgets."""
+def _timeout_scope_applies(scope, key: str, budget: float | None) -> bool:
+    """A timeout cooldown keyed by (model, budget) applies to a caller.
+
+    An unbounded caller (``budget is None``) is cooled by every timeout seen for
+    that model; a finite caller only by pauses recorded for an equal or smaller
+    budget. A cooldown recorded without a budget applies to everyone.
+    """
+    if not (isinstance(scope, tuple) and len(scope) == 2 and scope[0] == key):
+        return False
+    scoped = scope[1]
+    return scoped is None or budget is None or budget <= scoped
+
+
+def _retry_deadline(model: str | None, budget: float | None) -> float:
+    """Quota/rate pauses are shared; timeouts apply only to the relevant budgets."""
     key = model or ""
     return max([_retry_at.get(key, 0.0)] + [
         until for scope, until in _retry_at.items()
-        if isinstance(scope, tuple) and scope[0] == key and budget <= scope[1]
+        if _timeout_scope_applies(scope, key, budget)
     ])
+
+
+def _cooldown_cause(models: list[str | None], timeout: float | None, now: float) -> str | None:
+    """Narrow cause of the cooldowns blocking an endpoint chain right now.
+
+    Timeout pauses are keyed by ``(model, budget)``; quota/auth/rate and the long
+    generic pause use the bare model. A chain blocked only by timeout-scoped
+    pauses is a timeout, not "no model". Any plain cooldown makes it a mix, so
+    the caller must not be told it was a pure timeout.
+    """
+    saw_timeout = False
+    saw_other = False
+    for model in models:
+        key = model or ""
+        if _retry_at.get(key, 0.0) > now:
+            saw_other = True
+        for scope, until in _retry_at.items():
+            if _timeout_scope_applies(scope, key, timeout) and until > now:
+                saw_timeout = True
+    if saw_other:
+        return None
+    return "timeout" if saw_timeout else None
 
 # Longest pause worth waiting for inside the SAME call: only the rate
 # 429 (~20 s) really comes back. A used-up quota (+1 h) or a
@@ -591,7 +714,7 @@ async def complete(
     *,
     system: str | None = None,
     max_tokens: int | None = None,
-    timeout: float,
+    timeout: float | None,
     openrouter: openai.AsyncOpenAI,
     openrouter_model: str,
     openrouter_temperature: float | None = None,
@@ -601,8 +724,14 @@ async def complete(
 ) -> Completion:
     """One chat completion. Raises LLMUnavailableError when the provider is down.
 
-    `openrouter` is the call site's own client, so its timeout and retries stay as
-    they were. `timeout` applies to the endpoint path only.
+    ``timeout=None`` is the default policy of the MCP query path: NO Novus
+    deadline. The configured model is awaited until it answers, fails by
+    itself, or the caller cancels. A finite ``timeout`` is an explicit,
+    user-configured deadline and is honoured on the endpoint path.
+
+    ``openrouter`` is the call site's own client: its socket timeout and retries
+    stay under the caller's control (None disables the SDK timeout there too).
+    Provider-side limits and SDK defaults are documented in docs/TIMEOUTS.md.
     """
     _usage_phase.set(usage_phase)
     base_url = endpoint_base_url()
@@ -611,15 +740,21 @@ async def complete(
         if not chain and not first:
             return await _complete_endpoint(base_url, prompt, system, max_tokens, timeout)
         # [None] = the main model (NOVUS_LLM_MODEL); behind it, up to 5
-        # fallbacks. Each attempt has its OWN short deadline and a per-model
-        # circuit breaker: fcc puts the whole provider in "recovery" and leaves the
-        # request waiting ~50 min (measured on 2026-11-26: 3155 s) without trying its
-        # fallbacks, so the chain has to live here.
+        # fallbacks. The per-model circuit breaker stays: fcc puts the whole
+        # provider in "recovery" and leaves the request waiting ~50 min
+        # (measured on 2026-11-26: 3155 s) without trying its fallbacks, so the
+        # chain has to live here. Attempts are UNBOUNDED unless the user
+        # explicitly configured a deadline; a caller may still cancel at any
+        # time, and provider errors still break the chain.
         models = [first] + chain
-        attempt_max = _num_env("NOVUS_LLM_PRIMARY_TIMEOUT", 240)
-        end = time.monotonic() + timeout
+        attempt_max = _explicit_attempt_timeout()
+        end = None if timeout is None else time.monotonic() + timeout
         last_error: Exception | None = None
         errors: dict[str, str] = {}
+        # Keep the narrow reason on the FINAL error too. Per-attempt errors carry
+        # ``cause`` already, but the aggregate used to lose it, so a caller could
+        # only tell "the model did not answer" and logged a timeout as "no LLM".
+        timeouts_only = True
         # Rounds: a RATE 429 (rate_limit, not quota) only asks to wait a few
         # seconds. If in a round the only failure was rate, it waits for the
         # first key that frees up and repeats, instead of giving up: measured on
@@ -638,11 +773,14 @@ async def complete(
                 # line of output), so it fails early and the indexer
                 # continues without LLM. The long pause still works as a circuit breaker
                 # for the following calls.
-                grace = min(_UNAVAILABLE_GRACE, end - now)
+                grace = _UNAVAILABLE_GRACE if end is None else min(_UNAVAILABLE_GRACE, end - now)
                 soon = [_retry_deadline(m, timeout) - now for m in models
                         if 0 < _retry_deadline(m, timeout) - now < grace]
                 if soon:
-                    await asyncio.sleep(min(end - now, min(soon) + random.uniform(0, 2)))
+                    pause = min(soon) + random.uniform(0, 2)
+                    # Without a caller deadline, wait only for the short rate
+                    # pause itself. asyncio.sleep still honours cancellation.
+                    await asyncio.sleep(pause if end is None else min(end - now, pause))
                     continue
                 # Every model is cooling down for longer than this call can wait.
                 # If this call already has concrete errors, report those; on a
@@ -651,10 +789,13 @@ async def complete(
                 if errors:
                     break
                 _left = min((_retry_deadline(m, timeout) - now for m in models), default=0.0)
+                _cause = _cooldown_cause(models, timeout, now)
+                _reason = "provider timeouts" if _cause == "timeout" else "quota, rate or timeouts"
                 raise LLMUnavailableError(
                     f"the whole model chain is cooling down for about "
                     f"{int(_left // 60) + 1} more minutes "
-                    f"(quota or no answer, measured by the previous call)")
+                    f"({_reason}, measured by the previous call)",
+                    cause=_cause)
             if None in alive and time.time() < _num_env("NOVUS_LLM_PRIMARY_RETRY_AFTER", 0):
                 alive = [m for m in alive if m is not None] or alive
             free_out = False
@@ -663,24 +804,43 @@ async def complete(
                     continue
                 if free_out and model and model.split(":", 1)[-1].partition("#")[0].endswith("-free"):
                     continue
-                left = end - time.monotonic()
-                if left <= 0:
+                left = None if end is None else end - time.monotonic()
+                if left is not None and left <= 0:
                     break
                 remaining = [candidate for candidate in alive[i + 1:]
                              if time.monotonic() >= _retry_deadline(candidate, timeout)]
-                # A caller's total budget can be shorter than PRIMARY_TIMEOUT.
-                # Reserve half for the remaining fallbacks instead of letting
-                # one slow model consume the entire call without trying them.
-                deadline = min(attempt_max, left / 2) if remaining else left
-                model_end = min(end, time.monotonic() + deadline)
+                # With NO explicit primary_timeout one attempt may run until the
+                # model answers, fails or is cancelled; a finite query_timeout
+                # (if any) is the only bound, with half reserved for fallbacks.
+                # An EXPLICIT primary_timeout always bounds the attempt, INCLUDING
+                # the last or the only model in the chain; with fallbacks left it
+                # also reserves half of a finite caller budget for them.
+                if attempt_max is None:
+                    deadline = None if left is None else (left / 2 if remaining else left)
+                elif left is None:
+                    deadline = attempt_max
+                elif remaining:
+                    deadline = min(attempt_max, left / 2)
+                else:
+                    deadline = min(attempt_max, left)
+                if deadline is None:
+                    model_end = None
+                elif end is None:
+                    model_end = time.monotonic() + deadline
+                else:
+                    model_end = min(end, time.monotonic() + deadline)
+                # Only an explicitly long attempt gets the long "no answer"
+                # pause; an unbounded or short call keeps the short cooldown.
+                long_attempt = (deadline is not None and attempt_max is not None
+                                and deadline >= attempt_max)
                 try:
-                    def _call(budget: int, tmo: float, _model=model):
+                    def _call(budget: int, tmo: float | None, _model=model):
                         return (_complete_opencode(_model, prompt, system, budget, tmo)
                                 if _es_opencode(_model) else
                                 _complete_endpoint(base_url, prompt, system, budget, tmo, _model))
 
                     budget = max_tokens or 4096
-                    result = await asyncio.wait_for(_call(budget, deadline), timeout=deadline)
+                    result = await _await_provider(_call(budget, deadline), deadline)
                     if not require_text:
                         return result  # A health probe needs a response, not generated prose.
                     # A thinking model can return finish=length with an empty body:
@@ -691,13 +851,19 @@ async def complete(
                             bigger = min(int(bigger), 16000)
                             if bigger <= budget:
                                 continue
-                            # Empty thinking responses share this model's
-                            # reservation; each retry cannot renew it.
-                            left2 = model_end - time.monotonic()
-                            if left2 <= 1:
+                            # Empty thinking responses share an explicit
+                            # reservation; with no deadline a retry is bounded
+                            # only by the model, a provider error or cancellation.
+                            left2 = None if model_end is None else model_end - time.monotonic()
+                            if left2 is not None and left2 <= 1:
                                 break
-                            tmo = min(deadline, left2)
-                            result = await asyncio.wait_for(_call(bigger, tmo), timeout=tmo)
+                            if left2 is None:
+                                tmo = deadline
+                            elif deadline is None:
+                                tmo = left2
+                            else:
+                                tmo = min(deadline, left2)
+                            result = await _await_provider(_call(bigger, tmo), tmo)
                             budget = bigger
                             if (result.text or "").strip():
                                 break
@@ -707,6 +873,8 @@ async def complete(
                     return result
                 except (LLMUnavailableError, TimeoutError) as e:
                     last_error = e
+                    if not _is_timeout(e):
+                        timeouts_only = False
                     _txt = str(e) or "no answer in time"
                     errors[model or ""] = _txt
                     if "FreeUsageLimit" in _txt:
@@ -731,20 +899,25 @@ async def complete(
                                     _retry_at[spec] = time.monotonic() + delay
                     elif _es_ritmo(_txt):
                         _retry_at[model or ""] = time.monotonic() + max(0.1, retry_after_seconds(e))
-                    elif isinstance(e, TimeoutError) or "no answer" in _txt.lower():
+                    elif _is_timeout(e) or "no answer" in _txt.lower():
                         # A five-second triage timeout says nothing about a
                         # summarizer with a longer budget. Repeat short calls
                         # still fail fast; quota/auth/rate remain model-wide.
+                        # Provider timeouts arrive WRAPPED in LLMUnavailableError
+                        # (from _complete_opencode/_classify): without its cause
+                        # every following triage retried the same slow model.
                         _retry_at[(model or "", timeout)] = time.monotonic() + (
-                            300 if deadline >= attempt_max
+                            300 if long_attempt
                             else _num_env("NOVUS_LLM_TIMEOUT_COOLDOWN", 120))
-                    elif deadline >= attempt_max:
+                    elif long_attempt:
                         _retry_at[model or ""] = time.monotonic() + 300
                     if i + 1 < len(alive):
                         _warn_transition(model, alive[i + 1])
-            if end - time.monotonic() <= 1 or not any(
-                    0 < _retry_deadline(m, timeout) - time.monotonic() < end - time.monotonic()
-                    or _es_ritmo(errors.get(m or "", "")) for m in models):
+            if ((end is not None and end - time.monotonic() <= 1)
+                    or not any(
+                        0 < _retry_deadline(m, timeout) - time.monotonic()
+                        < (float("inf") if end is None else end - time.monotonic())
+                        or _es_ritmo(errors.get(m or "", "")) for m in models)):
                 break
         global _unavailable_warned
         if not _unavailable_warned and not _preflight_silent:
@@ -754,7 +927,14 @@ async def complete(
                   "(quota renews or the timeouts clear), or add another OPENCODE_API_KEY_N "
                   "to ~/.novus-rag/.env.", file=sys.stderr, flush=True)
         if opencode_directo():
-            raise LLMUnavailableError(_account_error_summary(errors))
+            # Pure wrapped timeouts stay timeouts all the way to the caller,
+            # including when the chain ends in a timeout cooldown. A mix with
+            # quota/auth/rate — even one hidden behind the circuit breaker —
+            # must not be reported as a timeout.
+            cause = ("timeout" if errors and timeouts_only
+                     and _cooldown_cause(models, timeout, time.monotonic()) == "timeout"
+                     else None)
+            raise LLMUnavailableError(_account_error_summary(errors), cause=cause)
         raise LLMUnavailableError(f"no model in the chain answered: {last_error}")
     result = await _complete_openrouter(
         openrouter, prompt, system, max_tokens,

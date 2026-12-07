@@ -14,26 +14,56 @@ import pytest
 import novus_config as C
 import novus_mcp as M
 
+
+async def _no_cache_save(*a, **k):
+    return False
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_config(monkeypatch, tmp_path):
+    """Keep a real ~/.novus-rag config out of the no-deadline assertions.
+
+    ``account_home()`` resolves the OS account home instead of HOME, so changing
+    HOME alone is not isolation. Point every config path at an empty temp home
+    and drop the env vars a real config may have applied on import. Only
+    in-memory globals are patched: no real config, cache, log or index is
+    read, written or cleaned.
+    """
+    home = tmp_path / "hermetic-home"
+    (home / "workspaces").mkdir(parents=True)
+    monkeypatch.setattr(C, "USER_DIR", str(home))
+    monkeypatch.setattr(C, "USER_CONFIG", str(home / "config.toml"))
+    monkeypatch.setattr(C, "WORKSPACES_DIR", str(home / "workspaces"))
+    monkeypatch.setattr(C, "ENV_FILE", str(home / ".env"))
+    monkeypatch.setattr(C, "REPO_ENV_FILE", str(home / "repo.env"))
+    empty_project = tmp_path / "hermetic-cwd"
+    empty_project.mkdir()
+    monkeypatch.chdir(empty_project)
+    for var in ("NOVUS_RAG_QUERY_TIMEOUT", "NOVUS_LLM_PRIMARY_TIMEOUT", "NOVUS_HOME"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_engram_save_map", _no_cache_save)
+    C.load_state.cache_clear()
+    yield
+    C.load_state.cache_clear()
+
+
 # ---------------------------------------------------------------- budget
 
-def test_default_timeout_is_raised_and_overrides_win(monkeypatch):
-    assert C.DEFAULTS["mcp"]["query_timeout"] == 300
-
-    def fake_valor(seccion, clave, env=None, proyecto_dir=None):
-        if env and os.environ.get(env):
-            return os.environ[env]
-        return 180
-
-    monkeypatch.setattr(C, "field_value", fake_valor)
+def test_no_deadline_by_default_and_explicit_overrides_win(monkeypatch):
     monkeypatch.delenv("NOVUS_RAG_QUERY_TIMEOUT", raising=False)
-    assert C.query_timeout() == 180
+    assert C.DEFAULTS["mcp"]["query_timeout"] is None
+    assert C.query_timeout() is None
+    assert M._search_timeout() is None
 
     monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "45")
     assert C.query_timeout() == 45
     assert M._search_timeout() == 45
 
     monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "no-es-un-numero")
-    assert C.query_timeout() == 300
+    assert C.query_timeout() is None
+    assert M._search_timeout() is None
 
 
 def test_single_search_uses_the_configured_timeout(monkeypatch):

@@ -1,10 +1,8 @@
-# 🧠 NOVUS RAG
+# 🧠 Novus Rag
 
 > **See what a code change can affect—routes, callers, tables and rules—before your agent edits.**
 
-**See what a coding change can affect — routes, callers, tables and rules — before your agent edits.**
-
-NOVUS RAG is an MCP server that analyses your repositories and gives OpenCode, Codex, Claude Code,
+Novus Rag is an MCP server that analyses your repositories and gives OpenCode, Codex, Claude Code,
 Antigravity and other agents a structural map of the code: real dependencies, routes, tables, documented business
 rules and the project's own conventions. Source references use `path:line` so you can check
 the evidence; a reference can identify an enclosing block rather than an exact statement.
@@ -14,19 +12,28 @@ what to change and what can break; with the optional Engram memory it also recov
 pending tasks from earlier sessions. Spanish README: [README.es.md](https://github.com/JSNavas/novus-rag/blob/main/README.es.md). Start with the
 [Quickstart](#quickstart).
 
-![NOVUS RAG: OpenCode calls the Novus MCP server on the sample shop](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en.gif)
+![Novus Rag: clean install, isolated index and a real OpenCode MCP task](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en-clean.gif)
 
-The recording installs the CLI, runs init, syncs the gateway, checks doctor and mcp-config, lists
-the three sample projects (`bench-web`, `bench-gateway`, `bench-api`):
-OpenCode calls `analyze_implementation_task` and shows the cross-project route. The sample index is
-prebuilt so the recording stays fast; the initial indexing cost is measured separately. The answer
-is a consolidated guide with the relevant context available — not a guarantee that one file contains
-everything; it lists what it found, what is missing and the query to get the rest. The guide is
-replayed from cache for the same task and index (0 LLM calls). The recording and the sample data are
-in English. The [public evaluator](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md)
-measures file coverage and source anchors without requiring our private benchmark.
+*Provenance: the visible command is exactly `uv tool install novus-rag` (no flags), but it resolves
+to a wheel built locally from this source tree — a pre-release, not the published PyPI release —
+through a throwaway local package index. The recording shows no explanatory text; it uses an isolated
+HOME/tool directory/database and one real provider key (account 4 only). Nothing is published or
+pushed and no global configuration is changed.*
 
-## What NOVUS is best at
+The recording shows the exact `uv tool install novus-rag` (no flags), `init`, `doctor` (passing),
+`sync --wait` of three generated sample projects (`bench-web`, `bench-gateway`, `bench-api`) — so the
+semantic coverage ends at 100% with real embedding calls, not a background promise; a progressive
+sync can show a transient 0% until the embeddings finish — then `status`,
+`list`, `mcp-config opencode` and one real `analyze_implementation_task` call through the OpenCode MCP
+server. The index and its embeddings are built live in the recording, not prebuilt; the initial
+indexing cost is measured separately. The answer is a consolidated guide with the context available — not a
+guarantee that one file contains everything; it lists what it found and the gap. The sample data and
+the visible CLI output are in English, apart from the init wizard's bilingual labels (for example
+`Language / idioma (en/es)`) and real model identifiers, paths and URLs, which appear as-is. The
+[public evaluator](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md) measures file
+coverage and source anchors without requiring our private benchmark.
+
+## What Novus Rag is best at
 
 - **Cross-repository impact:** a change that starts in a Vue screen, crosses the gateway and lands in an API method, its table and its rule.
 - **The route chain:** frontend call → public gateway route → backend route → handler, with `path:line` evidence.
@@ -39,7 +46,7 @@ It is not a generic code search engine, and it is not runtime tracing: the map i
 
 ## Illustrative example
 
-Ask “modify the order cancellation policy”. NOVUS RAG returns the methods involved, their callers and
+Ask “modify the order cancellation policy”. Novus Rag returns the methods involved, their callers and
 exposed routes, the tables the change reads and writes, the documented rules and the related tests
 (a file found is not a coverage claim) — before the agent edits a file. This is a condensed example,
 not a captured transcript.
@@ -73,7 +80,7 @@ additional?"*. The agent asks you before writing anything.
 
 ## Quickstart
 
-**What you need:** `uv` (it installs the CLI), `git`, and an MCP client. **OpenCode is the recommended client**; Claude Code, Codex, Cursor, Antigravity and Pi work too. You also need a model provider: **OpenCode is the default and recommended** because one account covers the LLM and the Gemini embeddings. `novus-rag init` asks for the key.
+**What you need:** `uv` (it installs the CLI), `git`, and an MCP client. **OpenCode is the recommended client**; Claude Code, Codex, Cursor, Antigravity and Pi work too. You also need a model provider: **OpenCode is the recommended** and interactive default because one account covers the LLM and the Gemini embeddings. `novus-rag init` asks for the key. Without an interactive terminal (or with `init --defaults`) and no OpenCode key, `init` writes the free local `nomic-local` profile instead (Ollama + `nomic-embed-text`).
 
 **If you don't know which option to choose in `init`:** choose **1) OpenCode** and **1) OpenCode Gemini 3072d** embeddings. That is the measured default. If you don't have an OpenCode key, choose the local profile (`nomic-local` + Ollama) when the wizard offers embeddings.
 
@@ -94,7 +101,9 @@ novus-rag list
 novus-rag ask "what does changing the orders endpoint affect?"
 ```
 
-**At the end you should see:** `doctor` with every check ✅; `list` showing your project and its branch; and `ask`/`task` returning an answer with `path:line` references. If `doctor` reports a ❌, it prints the exact command to fix it.
+> `uv tool install` uses the default `python3` it finds. Novus Rag supports **Python 3.13–3.15**; if your default interpreter is outside that range, pin a supported one (no `--force` needed): `uv tool install --python 3.15 novus-rag` (or `3.13`/`3.14`).
+
+**At the end you should see:** `doctor` with every required check ✅ (Graphify may show an optional ⚠️ on a PyPI install: graph communities are the only capability missing, and the warning prints the install command); `list` showing your project and its branch; and `ask`/`task` returning an answer with `path:line` references. If `doctor` reports a ❌, it prints the exact command to fix it.
 
 **From the repo (development):**
 
@@ -166,8 +175,12 @@ removals are published together after preparation succeeds. Exhausted quota stop
 requests in that run; transient 429 responses respect `Retry-After` and get one embedding retry.
 OpenCode embedding credentials accept numbered keys such as `OPENCODE_API_KEY_4` (highest configured
 number first); `NOVUS_EMBED_API_KEY` explicitly overrides that selection. Model and dimension stay fixed.
-A short triage timeout does not pause a summarizer with a longer time budget; quota and rate-limit
-pauses remain shared. Preflight can proceed while any configured fallback is available.
+Neither queries nor indexing impose a deadline on the configured model: triage, the summarizer
+and the indexing summaries wait for the model for as long as it takes. Client cancellation,
+provider errors and shared quota/rate pauses still work, and nothing is stored or cached as
+complete when an answer was cut. A finite deadline exists only if you explicitly set
+`query_timeout`, `primary_timeout` or one of the indexing keys (`api_timeout`, `intent_timeout`,
+`conventions_timeout`); see [docs/TIMEOUTS.md](docs/TIMEOUTS.md) for the provider/client limits.
 
 ## Working across projects
 
@@ -185,7 +198,7 @@ that boundary: which project is the front of which back and why the split exists
 |---|---|---|
 | Structural index (AST + graph) | dependencies, routes, tables, callers, literal bodies, naming patterns | No |
 | LLM pass | file summaries, conventions, business-rule sections | Yes |
-| Engram (optional) | tasks and their state, decisions, user conventions, project relations | No |
+| [Engram](https://github.com/Gentleman-Programming/engram) (optional) | tasks and their state, decisions, user conventions, project relations | No |
 
 Literal facts always carry a `path:line`. Anything a model wrote is marked as such, and a user rule
 stored in Engram wins over the pattern measured from the code. That separation is deliberate: you can
@@ -281,7 +294,7 @@ See [docs/ORCHESTRATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/
 <summary><b>Memory details (Engram)</b></summary>
 
 Engram stores tasks and their state, postponements, decisions, your conventions and relations
-between projects. NOVUS RAG reads and writes it through `remember`, `forget` and `project_memory`;
+between projects. Novus Rag reads and writes it through `remember`, `forget` and `project_memory`;
 Engram's own MCP is optional for direct inspection.
 
 See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md).
@@ -307,7 +320,7 @@ See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.
 
 ## Compatibility
 
-- Python 3.13-3.14 · macOS and Linux
+- Python 3.13-3.15 · macOS and Linux
 - Any MCP-capable client over stdio. `novus-rag mcp-config` covers `claude`, `codex`, `opencode`,
   `antigravity`, `pi`, `cursor`, `gemini` and `claude-desktop`.
 
@@ -315,6 +328,10 @@ See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.
 
 Bug reports with a reproducible task are the most valuable contribution. See
 [CONTRIBUTING.md](https://github.com/JSNavas/novus-rag/blob/main/CONTRIBUTING.md) and, for security issues, [SECURITY.md](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md).
+
+## Credits
+
+Novus Rag builds on two separate open-source projects. [Graphify](https://github.com/Graphify-Labs/graphify) (Apache-2.0) produces the local AST dependency graph and its Louvain communities, which feed the architecture view when Graphify is installed. [Engram](https://github.com/Gentleman-Programming/engram) is the optional memory server for tasks, decisions and conventions. Neither is required: without them the index still answers, with the graph communities or the cross-session memory missing respectively.
 
 ## License
 

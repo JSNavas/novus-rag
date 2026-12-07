@@ -3,7 +3,7 @@
 # 🧭 Planificador y subagentes
 
 Un planificador (tu agente, con el modelo que elijas) divide una tarea en piezas cortas y se las
-pasa a subagentes con modelos más baratos. NOVUS RAG les da a todos el mismo cerebro (la guía), la
+pasa a subagentes con modelos más baratos. Novus Rag les da a todos el mismo cerebro (la guía), la
 misma memoria (Engram) y las mismas reglas. **No lanza agentes**: los lanza tu cliente (T3, Claude
 Code, OpenCode…).
 
@@ -73,7 +73,7 @@ serie).
 
 ## Qué recibe el planificador
 
-NOVUS RAG es el cerebro y la memoria; las manos son tus agentes. El manual dice **qué** hace falta
+Novus Rag es el cerebro y la memoria; las manos son tus agentes. El manual dice **qué** hace falta
 para que un plan salga bien, nunca **cómo**: las herramientas, el aislamiento (worktree, clon, el
 del propio cliente) y la integración (merge, PR, squash) son del agente y del equipo. No hace falta
 un skill ni un prompt propio. Pídelo con tus palabras ("usa el RAG para planificar

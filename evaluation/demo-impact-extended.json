@@ -1,0 +1,334 @@
+{
+  "schema": "novus-demo-impact/v1",
+  "generator": "novus_demo.py",
+  "projects": [
+    "bench-api",
+    "bench-web"
+  ],
+  "base_dataset": "demo-impact.json",
+  "review": "Extends the published demo-impact.json (same generator output and SHA256 pins) with two deterministic cases: an English cross-project route chain from the web panel to the API controller, and a Spanish question whose evidence is English business docs and code. The published 3-case dataset and its saved results are left untouched; this file adds coverage only. Every anchor was checked against a fresh run of novus_demo.py.",
+  "source_files": {
+    "bench-api/.gitignore": "790e3169bc19b046fe55ba1da6d13b976c28363c8c00462a2195fe5faf260910",
+    "bench-api/docs/business-rules.md": "1f05f885cb79598a075fbf0c0af7a5f318854f7c45a3e25bda6a637d1b29625a",
+    "bench-api/migrations/001_create_customers.sql": "cf9e285e1139dd9a3fcbe8cd3099189dc09a0d65ae5d37a56d0b30956f8af640",
+    "bench-api/migrations/002_create_products.sql": "a9fb45564c825bf1c8ea512f7305b1d843072cfa793d137669d7f73ad1e64a54",
+    "bench-api/migrations/003_create_orders.sql": "121c4d311d34d29a960d1181c0f8d57d01ab10ea460f029abf7c49866b0e779c",
+    "bench-api/migrations/004_create_order_lines.sql": "fc4ff2900ec43adfe7730a79f6eb07e53bc4df8a28e98a2663964abb9ce27514",
+    "bench-api/migrations/005_create_invoices.sql": "b3f8ed778956ba4b42230c3a4e427658c10d8c643bb3b2614e08b2cd8851b8dd",
+    "bench-api/migrations/006_create_payments.sql": "cbf9fcabc5b1dad17adbc4689afa2c6aa13b34a9cf4ff3f763c3d1acdd948775",
+    "bench-api/migrations/007_create_shipments.sql": "a55c2ef99fa4e709db0095cf8bce57b7b134dcd73da616278e5bc29823c99c7b",
+    "bench-api/migrations/008_create_coupons.sql": "b706299f863971c3297f29b748ae9df61bb374ce8e6463424a34c5a941b82cdd",
+    "bench-api/migrations/009_create_inventory_movements.sql": "42a824d6f257401d129a06144290fb6dfc66bc1c94faf560196072c7b1f2b883",
+    "bench-api/migrations/010_create_reviews.sql": "761b5e2c5d6aef34ff579c6cd663cc5bcd4b4c0267929008bb64f6f05535ca74",
+    "bench-api/migrations/011_create_refunds.sql": "baf1a44bffa47c69bbe71e98f54f3ea2292e8a9f0b18242cc2c3e866cdf2d8db",
+    "bench-api/package.json": "5e4def74587aca389a8465d354fbef76744f3428a45114194beef903f31065f2",
+    "bench-api/src/app.module.ts": "fd08beadfb35f9c65a942661ebdaf2df8e96905842afbb80855e83fda1c1183a",
+    "bench-api/src/common/logger/app-logger.ts": "374c08ec82c238e9af33102e90af4fe197bd58062c57c54b1ada3aa71b9a380f",
+    "bench-api/src/common/logger/logger.module.ts": "3b66b748ca98c5692d36bbc570d2747d1a5d763e761ce2164f216998ae011aec",
+    "bench-api/src/main.ts": "85ce61185182873bb134f40a3b8c60cada67233121376a7026726122b50ad7c4",
+    "bench-api/src/modules/coupons/coupon.entity.ts": "c3d24686f23934dceb32becbb78d98e76188beb74fabb4bd3fb6c60269a47ea0",
+    "bench-api/src/modules/coupons/coupons.controller.ts": "117e7c1aafea695b340d8da92a08f29d9100897e771132a98c444769739d6b76",
+    "bench-api/src/modules/coupons/coupons.module.ts": "0bc680fd33ac8c6f014fbe8dae5da6bbbafad5f4a1c0f65a1ff958cc0be36047",
+    "bench-api/src/modules/coupons/coupons.repository.ts": "e9ec71f329752c199028d44031fe7314eca5967a291095772e53db520ffb30bc",
+    "bench-api/src/modules/coupons/coupons.service.ts": "4124d34cb3af95dcdc6457966a73d5fc05eb6b9c79f3d6eba93820adc0f057ce",
+    "bench-api/src/modules/coupons/dto/create-coupon.dto.ts": "3a0b286f50e15b65c6c5a4f03dc91a85d6adb2a0004f479510311543f4a31ed6",
+    "bench-api/src/modules/coupons/dto/update-coupon.dto.ts": "0fe4f09141c940277b708d5fe4b9265a41bb54302b187da9fccd5d9fd581fab4",
+    "bench-api/src/modules/customers/customer.entity.ts": "19a95425a4612c7185e0b61b981bc4122cf5b39a451c21a401f2800f49d37d15",
+    "bench-api/src/modules/customers/customers.controller.ts": "04e42f4d337fe2035472c4b5c043bb33b77c6d75edc2e194a428fef048171fd6",
+    "bench-api/src/modules/customers/customers.module.ts": "680b1cf4218370dfbde7816c39555f583323d816e7749bb156cb2f51790e930c",
+    "bench-api/src/modules/customers/customers.repository.ts": "597084c3ce3d3084012a042b43ef2cdc871134bc763862b735330ed89042f162",
+    "bench-api/src/modules/customers/customers.service.ts": "e5643889abf6aa38c8eca5b25fa9ed45483b268983a0183ac56544c0e384e8c3",
+    "bench-api/src/modules/customers/dto/create-customer.dto.ts": "437fb93f0af979422c478fe30d07dc946b18cad634838d772e916b0e5b858d7b",
+    "bench-api/src/modules/customers/dto/update-customer.dto.ts": "644fc63ebc9a4b818047ea599b2062730cf3a2669fbd7423c2cca0016519bb98",
+    "bench-api/src/modules/inventory/dto/create-inventory-movement.dto.ts": "01970e3fec283cc85215aaeb2c14dd6316cf5fa04d6608731fdd67d19845e081",
+    "bench-api/src/modules/inventory/dto/update-inventory-movement.dto.ts": "c8be43e7031125dc9db6ca688483fbfcc038962b263428552e9662a368ecce78",
+    "bench-api/src/modules/inventory/inventory-movement.entity.ts": "c9549cad7bd59909030b20ab18c2b9c023b47e8fcab0972e753d105f67c24bd1",
+    "bench-api/src/modules/inventory/inventory.controller.ts": "b3aec911f9899bb190a3d7267d629cbfcfc9fe27b7106e496cf3a167ab3bb637",
+    "bench-api/src/modules/inventory/inventory.module.ts": "219c3c3934eb0e7855f88914dec089907d2ed0d01e7d6f2a1d062ae4594a2ae2",
+    "bench-api/src/modules/inventory/inventory.repository.ts": "3cbfb5569966aa7daff3a858ea6996f0a1a362b06968dfe8c34039712ec00373",
+    "bench-api/src/modules/inventory/inventory.service.ts": "9a87a0567230a35c9431b5adb2fb9ad749a9f9cddabd964e22baf8d1379761dd",
+    "bench-api/src/modules/invoices/dto/create-invoice.dto.ts": "3a01496f164f3d8fcbf1f3e20f422acb27e4352021bee9e4cbf55f09a334ccae",
+    "bench-api/src/modules/invoices/dto/update-invoice.dto.ts": "0a21bb691002ac6117f2c2b5bc2aaa9a256d8a6ab95dada5abb1145ec289214d",
+    "bench-api/src/modules/invoices/invoice.entity.ts": "254db39f6ad22af65ad7be095142a6af1ada1ce75c4c31df1ae7e1fbf33dc9f2",
+    "bench-api/src/modules/invoices/invoices.controller.ts": "0f000f77fdc4762d238b14bcba4f69c0a167319436485fcdd60693fc80ee69e9",
+    "bench-api/src/modules/invoices/invoices.module.ts": "fe7fa91640cb9e85c901335b448f63481ae83df53d716c33b1065cac017272ae",
+    "bench-api/src/modules/invoices/invoices.repository.ts": "a905c2c3ddf29e5f6726f7be97957d1f46d80b1a65675b01e09b1b9df7e3daa6",
+    "bench-api/src/modules/invoices/invoices.service.ts": "c602a1a72c885b1a8888b7412f13d0e2285f7384f77f1a46e50a8710b9d65257",
+    "bench-api/src/modules/order-lines/dto/create-order-line.dto.ts": "71d419d9613f33aa4e76172b5b74ab7916005a14b34aa87eecb954aef4f5b83d",
+    "bench-api/src/modules/order-lines/dto/update-order-line.dto.ts": "285e9203b559b2e7a868b4d99d8ba4fc717820c412178437901e3b76e4446620",
+    "bench-api/src/modules/order-lines/order-line.entity.ts": "629c0f369572599efbb69b88307d4bb8fd5b0efec26cadbc96f4ded47d5ecb1d",
+    "bench-api/src/modules/order-lines/order-lines.controller.ts": "a466d967d4746bd345308cd02b54323ac4ef5c60c70feb44711b876a32259022",
+    "bench-api/src/modules/order-lines/order-lines.module.ts": "29dc52c8c04c5287d9daee6335f386f37a054edde46e6e35a66c45cdb8dd5f0c",
+    "bench-api/src/modules/order-lines/order-lines.repository.ts": "f3f4b369ac90dd190f28bb3e702cf40b994ed1700d4cdb205a01204a4d996c56",
+    "bench-api/src/modules/order-lines/order-lines.service.ts": "c12f1767c637767c6e48d0870c0a91896b9795cba3f5a8d8a90e1ca6c9fc3cc9",
+    "bench-api/src/modules/orders/dto/create-order.dto.ts": "72c23cf72162c4cd9b5b750ed0c29203fa17ef0db91af7fea15e911ac4fa19c9",
+    "bench-api/src/modules/orders/dto/update-order.dto.ts": "81f376813e3aed50efeeaa5c92fcd07804e3e6415a8793ec8096f8407a620385",
+    "bench-api/src/modules/orders/order.entity.ts": "f2117329e0711640a14b31f608b760ccbee676e4c61b52f7ea80e07d8efce4dd",
+    "bench-api/src/modules/orders/orders.controller.ts": "f6776b9b917a45abfcca2fcf530b447ff3501898c7c7ec4524a83921322f329e",
+    "bench-api/src/modules/orders/orders.module.ts": "d1d4c9c85889aacf861c480bd17775c9533ec9e3f4b0a5091ec4cfa6740e7fdb",
+    "bench-api/src/modules/orders/orders.repository.ts": "e930502cc0808d18f4f56c157ee719a3037f3a6d8996870e7f9a9ed7f48904c6",
+    "bench-api/src/modules/orders/orders.service.ts": "51527965418c96e50a0fc39961e96bfd0bb02aa1dadbdd8df39675766ba6c6ec",
+    "bench-api/src/modules/payments/dto/create-payment.dto.ts": "8a194e30bb4962a1c58f331bda2692177bdfc8b1faef8d55d5787763bf924ba5",
+    "bench-api/src/modules/payments/dto/update-payment.dto.ts": "80a346387c843021186fb9d97c6e43d48aea0f693d028ee6688e8aca1e12b9ef",
+    "bench-api/src/modules/payments/payment.entity.ts": "b8ce27a4782850533d2fdc577bd3ef530acb4b9431c914043a908f2e1218255c",
+    "bench-api/src/modules/payments/payments.controller.ts": "a74e3548aa892e328fb63670b48da5b059e727dba4511d2edc3aef6c1289e874",
+    "bench-api/src/modules/payments/payments.module.ts": "8dcc566295f866fd463fd0828e2d82a8711271ee7e2e2d60f775ff7a6ae55a86",
+    "bench-api/src/modules/payments/payments.repository.ts": "500b88ac1dbcd45078af25c22df03036bb3dc8c71f071d4daa7fd5fee007399e",
+    "bench-api/src/modules/payments/payments.service.ts": "2a88a19301a84f4df8c85781d2cc8de23bf922cc91334227053667ebf25c7113",
+    "bench-api/src/modules/products/dto/create-product.dto.ts": "651bd9da9405eaa9291179d3e062552bd70674e23fb7339c1dfb540d5d407386",
+    "bench-api/src/modules/products/dto/update-product.dto.ts": "e43d188f9049d116ed29cf882719c6adb8e69fb8683f765d6b0620846cfcb684",
+    "bench-api/src/modules/products/product.entity.ts": "a4b69665b3acd4a9b8ea0bae3aa1af876477103a9a032bed02c979460d3822d2",
+    "bench-api/src/modules/products/products.controller.ts": "ddca2ba97b060a60f0eb10ed41f0b982bc59d7f38a12cdb21e0fab54f06cc40c",
+    "bench-api/src/modules/products/products.module.ts": "02bad4aea012ebf3c1e9c8cb41ccdf73f782688b36b5c61f9939c81912f2750f",
+    "bench-api/src/modules/products/products.repository.ts": "11f1ca14abb9f18d4a00b31e391d0a9b0db73c180148e7633e83b186edd87ed6",
+    "bench-api/src/modules/products/products.service.ts": "332b17322da05eb57f42d95fbd21199b5d79c074fcae5df1125982aa6ff9cbdf",
+    "bench-api/src/modules/refunds/dto/create-refund.dto.ts": "76bc6670e881b3f27962201fcc87595cc4d56a59c78d3d64025479954fabc29c",
+    "bench-api/src/modules/refunds/dto/update-refund.dto.ts": "2d09fb640cd4ebf81609b1935a482464e87e639c0f2a5a89e6f86f3145595b9c",
+    "bench-api/src/modules/refunds/refund.entity.ts": "469baee81a9b210d6831f1371d3b4766e8798cefa344f92024b78425efba648e",
+    "bench-api/src/modules/refunds/refunds.controller.ts": "331a8b9fb50c2a06261026b758ce516d99906d58a7b858ec0f93deddb3f1a5f2",
+    "bench-api/src/modules/refunds/refunds.module.ts": "4f36aebb349f2c06777c3fc8c504777b6882934c1ba04a42d0d0ba2e11e4a649",
+    "bench-api/src/modules/refunds/refunds.repository.ts": "67ee3b01763bff59faa4166348972192a8c0be8d47297ee8bef411b451859124",
+    "bench-api/src/modules/refunds/refunds.service.ts": "8e1ec2e53ecc76bbf714e4a994cbb23919b2cea04bc6c82dd85136024687d8b7",
+    "bench-api/src/modules/reviews/dto/create-review.dto.ts": "6dbd3a9aa08c4dd17e6cadadbdcd68f4a3184d472c9bc8602bae3d5243953189",
+    "bench-api/src/modules/reviews/dto/update-review.dto.ts": "cc4d316ba23414f0e16f66db06935c0a79e7c724cf82acddd6944cd41bda9853",
+    "bench-api/src/modules/reviews/review.entity.ts": "a561cbd061f9238a522f3eca2d590ab170155122597996539e2daf19af168cf4",
+    "bench-api/src/modules/reviews/reviews.controller.ts": "3e48217a142258629fe4c54e27308305dfe4c443fb8162b3c6abef451f4f4402",
+    "bench-api/src/modules/reviews/reviews.module.ts": "c2ca474617f05f7e11ee4b275ba51487af60a0289a2707d240ed90fd07d6cc3c",
+    "bench-api/src/modules/reviews/reviews.repository.ts": "0fa0947ecad0afa6b52b3ee600717a6442d300bdc7ca1e93b3376e8fcbc3146b",
+    "bench-api/src/modules/reviews/reviews.service.ts": "2f46b1b2d4254693d0b271b2c99d9ff741905c05da9cf1d9f8794678400dceec",
+    "bench-api/src/modules/shipments/dto/create-shipment.dto.ts": "c4b0d18ced239c6b3dbc0f3a6d5c1ebce384a69b2f9733d59a9ef6d031a050f1",
+    "bench-api/src/modules/shipments/dto/update-shipment.dto.ts": "0116959255789267828d9c08aa1cc6e04b789e70d39a89798eb0b4d8342727ec",
+    "bench-api/src/modules/shipments/shipment.entity.ts": "f255342b0e189ea4e2aad9760c959bde0ef862fbf7e648ea833a097d5cefeb5a",
+    "bench-api/src/modules/shipments/shipments.controller.ts": "ec2a1d682c362b4c3e4c56da29f6bb4e0d0a34902089c1973f3fa60efe9c7d69",
+    "bench-api/src/modules/shipments/shipments.module.ts": "aef3740cb2e602aaba87c06abfccea98a66291db7441a2ecf8b23485c6150f85",
+    "bench-api/src/modules/shipments/shipments.repository.ts": "1807fac702a78048aade51692914bd58b76a04b2598814fb7cb665c840da49ab",
+    "bench-api/src/modules/shipments/shipments.service.ts": "b60fb28c5d89ddf6a6f097a6bddfcd0c6af056a973af438c075ad3cb6962d439",
+    "bench-api/tsconfig.json": "806ce71828ecb6bd2622b9a02191cbbd7ae000f05ce5a58782bc3d00f2334ef6",
+    "bench-web/.gitignore": "790e3169bc19b046fe55ba1da6d13b976c28363c8c00462a2195fe5faf260910",
+    "bench-web/package.json": "efaef30c4618416a920186c01b0dba161d8c2547bd51b73ae2b50a26e6a91964",
+    "bench-web/src/api/coupons.ts": "92c5f9a02fa358910c8cfd9e4282afab704b543861c21da71046002f7ffef327",
+    "bench-web/src/api/customers.ts": "b04326e59cb15aaa4f1ce2c9ac99f607a41436bc13c87647055bcc318d0e8c5e",
+    "bench-web/src/api/http-client.ts": "7cfb2dda8898f12164172674766bdba7bfb8361c8484ce553b89d0bdbd680798",
+    "bench-web/src/api/inventory.ts": "cd002101b19c41c5bcf4e062d34ffb1e5202d8dbcfa8ad2804bc6016a322d8c0",
+    "bench-web/src/api/invoices.ts": "4443a9ed89020fc9c81ae0db5d4eba3a2b4270f97d9e91b9867220c18b4002aa",
+    "bench-web/src/api/order-lines.ts": "a3d40fbdc215f01b603e1441e93a4d7f701a6e8ba5470a086b1b7b7ebdea14f2",
+    "bench-web/src/api/orders.ts": "531ed2832be46288308c375c73ede1d7df4073529f832aca35041da93cd00ef4",
+    "bench-web/src/api/payments.ts": "91b21b51550c375785a074ff5369d6a1df90860551cc1c43bf752df52f80b67a",
+    "bench-web/src/api/products.ts": "b0635d3a7229256390ff0f7a51f01aa2dea0369e5c9973bc79c309f185c42c1f",
+    "bench-web/src/api/refunds.ts": "7f826b1d8835002fb6375c27d2839ee396af7c32d64142273c5223c9e6f54b50",
+    "bench-web/src/api/reviews.ts": "a3a37d58a33f19f7e90ba4560cea81f54124dac42313f546ea0309f1326d2bd0",
+    "bench-web/src/api/shipments.ts": "eaa562ceff4394cd0d903a7ff7b0fdcedc8aa6e11d6cbe816078259559c42273",
+    "bench-web/src/router.ts": "62d71420718ee4840c777b9e6689b8e0a0329df7debd37398e5a18b853382b2a",
+    "bench-web/src/views/coupons/CouponDetail.vue": "5eac1877489417c4a0b246b3cee6b6e018fe3e1a51c2bbb6618f8efed6becccc",
+    "bench-web/src/views/coupons/CouponList.vue": "632a7249c538b14a589a42d9f97c462068b3b950b9d145efb1b1044f0c344a41",
+    "bench-web/src/views/customers/CustomerDetail.vue": "6c95047de29ced9f36d837278fa40c272ae182a43725055275153745e18f52a9",
+    "bench-web/src/views/customers/CustomerList.vue": "238ee0a7292c58113fcb49ff1c2ef48b726581aa8c60c7d4c3c7edca8a57465f",
+    "bench-web/src/views/inventory/InventoryMovementDetail.vue": "82f3aebb5f47dfc296d7249b4703abcbf08c5efd86c8e22eafa600a9aab10921",
+    "bench-web/src/views/inventory/InventoryMovementList.vue": "682b5bf6b22ef9332030e44c0bc2e139c053125b7b7438c23e0c54b26dc0526b",
+    "bench-web/src/views/invoices/InvoiceDetail.vue": "6c5a73e21ed056458dbcf84467378fe3a64e0c84ab7d15ab31fc1a55c5948d15",
+    "bench-web/src/views/invoices/InvoiceList.vue": "b9684afa9128248c64c224c63d5d08a17d47a6ca1d82000d0ce09b80c5ad65b9",
+    "bench-web/src/views/order-lines/OrderLineDetail.vue": "abc10344ebbfe08ec69fb26a87c654f6a272a9738450fd15745c92e0ada1fc06",
+    "bench-web/src/views/order-lines/OrderLineList.vue": "16e2ab44cac08d1161b947ab84fa1a12f29ec3191568ee41fc035a105f5dab32",
+    "bench-web/src/views/orders/OrderDetail.vue": "ee99a18eb92f0797d5145879baf610efd5fcdabadc662523f3c159a6ad06a47d",
+    "bench-web/src/views/orders/OrderList.vue": "b9ecf09b5701881b1e79f306cb15b9fd16a2e9d6412eefba0b1359fbb4cfe085",
+    "bench-web/src/views/payments/PaymentDetail.vue": "5237d5a63d0c72640b80b739bf006931a17fee0b4cfd3c67cb852254838e81fe",
+    "bench-web/src/views/payments/PaymentList.vue": "9a7d0bd8d5c384ce9099327c4ef215a3331376259b869a72e87bd40da9c4ec00",
+    "bench-web/src/views/products/ProductDetail.vue": "e9369c7c0f0d8904a2e0bb990f5d177157f693d683e73c11f0e6e8622284489d",
+    "bench-web/src/views/products/ProductList.vue": "5cab93e9c9aa0dc70a3db7293e32c660d16fb72f0cdeb5fad5b49b03ee646acf",
+    "bench-web/src/views/refunds/RefundDetail.vue": "32d2c58adfda9175bf38d6246185d9914c3517512036fb1070a978efd0304787",
+    "bench-web/src/views/refunds/RefundList.vue": "a2d0ef183f33fd0f927d78ef1a38332a8946a33504c1da1e69258b96e6433e9f",
+    "bench-web/src/views/reviews/ReviewDetail.vue": "2f25001d4ba89cf4ca65a1b8feeebfe8432271c6a6136b35e43b2c9b1998298c",
+    "bench-web/src/views/reviews/ReviewList.vue": "6159cab1a0eb3ca165649490ec8916e6b8187e9ca4f9dccd2c3f6e967da0129d",
+    "bench-web/src/views/shipments/ShipmentDetail.vue": "d3b3d5b2a96415232a0803ac75c39e98d06a6ca5e2153bf98f8b133dd46a93fd",
+    "bench-web/src/views/shipments/ShipmentList.vue": "040609edd4d7ac32d1ee280d80ba9257844fde3d2807b67ab94e6978ca7c1742"
+  },
+  "cases": [
+    {
+      "id": "q1-order-paid-impact",
+      "question": "When an order is paid, which side effects follow? Cite file:line for the event that triggers them and file:line for every listener that reacts to it.",
+      "expected_paths": [
+        "bench-api/src/modules/orders/orders.service.ts",
+        "bench-api/src/modules/invoices/invoices.service.ts",
+        "bench-api/src/modules/shipments/shipments.service.ts"
+      ],
+      "expected_references": [
+        {
+          "id": "emit-order-paid",
+          "path": "bench-api/src/modules/orders/orders.service.ts",
+          "alternatives": [
+            {
+              "line": 49,
+              "anchor": "this.events.emit('order.paid'"
+            }
+          ]
+        },
+        {
+          "id": "invoice-created-on-paid",
+          "path": "bench-api/src/modules/invoices/invoices.service.ts",
+          "alternatives": [
+            {
+              "line": 43,
+              "anchor": "@OnEvent('order.paid')"
+            },
+            {
+              "line": 44,
+              "anchor": "async createInvoiceForOrder"
+            }
+          ]
+        },
+        {
+          "id": "shipment-prepared-on-paid",
+          "path": "bench-api/src/modules/shipments/shipments.service.ts",
+          "alternatives": [
+            {
+              "line": 49,
+              "anchor": "@OnEvent('order.paid')"
+            },
+            {
+              "line": 50,
+              "anchor": "async prepareShipmentForPaidOrder"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q2-order-cancel-contract",
+      "question": "Which endpoint cancels an order, and what condition refuses the cancellation? Cite file:line for the route and file:line for the refusal check.",
+      "expected_paths": [
+        "bench-api/src/modules/orders/orders.controller.ts",
+        "bench-api/src/modules/orders/orders.service.ts"
+      ],
+      "expected_references": [
+        {
+          "id": "cancel-route",
+          "path": "bench-api/src/modules/orders/orders.controller.ts",
+          "alternatives": [
+            {
+              "line": 41,
+              "anchor": "@Post(':id/cancel')"
+            },
+            {
+              "line": 42,
+              "anchor": "cancel(@Param('id', ParseIntPipe) id: number)"
+            }
+          ]
+        },
+        {
+          "id": "shipped-refusal",
+          "path": "bench-api/src/modules/orders/orders.service.ts",
+          "alternatives": [
+            {
+              "line": 54,
+              "anchor": "if (order.status === 'shipped') throw new BadRequestException"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q3-web-orders-contract",
+      "question": "How does the web panel reach the API? Cite file:line where the base URL is decided and file:line where the orders list request is built.",
+      "expected_paths": [
+        "bench-web/src/api/http-client.ts",
+        "bench-web/src/api/orders.ts"
+      ],
+      "expected_references": [
+        {
+          "id": "web-base-url",
+          "path": "bench-web/src/api/http-client.ts",
+          "alternatives": [
+            {
+              "line": 1,
+              "anchor": "export const API_URL = import.meta.env.VITE_API_URL"
+            }
+          ]
+        },
+        {
+          "id": "orders-list-request",
+          "path": "bench-web/src/api/orders.ts",
+          "alternatives": [
+            {
+              "line": 13,
+              "anchor": "fetchJson<Order[]>('/orders')"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q4-web-to-api-route-chain",
+      "question": "How does the web panel list orders end to end? Cite file:line for the web request, the API controller prefix, and the API list handler.",
+      "expected_paths": [
+        "bench-web/src/api/orders.ts",
+        "bench-api/src/modules/orders/orders.controller.ts"
+      ],
+      "expected_references": [
+        {
+          "id": "web-orders-list-request",
+          "path": "bench-web/src/api/orders.ts",
+          "alternatives": [
+            {
+              "line": 13,
+              "anchor": "fetchJson<Order[]>('/orders')"
+            }
+          ]
+        },
+        {
+          "id": "api-orders-controller-prefix",
+          "path": "bench-api/src/modules/orders/orders.controller.ts",
+          "alternatives": [
+            {
+              "line": 7,
+              "anchor": "@Controller('orders')"
+            }
+          ]
+        },
+        {
+          "id": "api-orders-list-handler",
+          "path": "bench-api/src/modules/orders/orders.controller.ts",
+          "alternatives": [
+            {
+              "line": 17,
+              "anchor": "list(): Promise<Order[]>"
+            },
+            {
+              "line": 18,
+              "anchor": "this.ordersService.listOrders()"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q5-es-invoice-number-rule",
+      "question": "¿Cómo se numera una factura y qué método la crea cuando se paga una orden? Cita archivo:línea de la regla de negocio y del código que genera el número.",
+      "expected_paths": [
+        "bench-api/docs/business-rules.md",
+        "bench-api/src/modules/invoices/invoices.service.ts"
+      ],
+      "expected_references": [
+        {
+          "id": "invoice-number-rule",
+          "path": "bench-api/docs/business-rules.md",
+          "alternatives": [
+            {
+              "line": 9,
+              "anchor": "F-<year>-<order id>"
+            }
+          ]
+        },
+        {
+          "id": "invoice-number-code",
+          "path": "bench-api/src/modules/invoices/invoices.service.ts",
+          "alternatives": [
+            {
+              "line": 45,
+              "anchor": "const invoiceNumber = `F-${new Date().getFullYear()}-${event.orderId}`;"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

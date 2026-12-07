@@ -64,11 +64,22 @@ python3 evaluation/evaluate_answers.py \
 python3 -m pytest -q test/test_demo_evaluation.py
 ```
 
+```bash
+# 4. optional strict hygiene: fail on empty submissions and duplicate citations
+python3 evaluation/evaluate_answers.py \
+  --root /tmp/novus-demo \
+  --answers answers.json \
+  --output report.json \
+  --strict
+```
+
 Exit code `0` means no errors — a missing case is penalized in the metrics, not reported as an
 error. Exit code `1` means the `errors` list of the report says what is wrong: unknown or
-duplicated id, unsafe or ambiguous citation, dataset hash mismatch. Exit code `2` means the
-output file could not be written. A scored report containing citation errors has status
-`scored_with_errors`. Exit code `0` validates the evaluation process, not the quality of an answer.
+duplicated id, unsafe or ambiguous citation, dataset hash mismatch; with `--strict` it also means
+an empty submission or a repeated citation. Exit code `2` means the output file could not be
+written. A scored report containing citation errors has status `scored_with_errors`; a strict run
+that only fails its own checks has status `strict_failed`. Exit code `0` validates the evaluation
+process, not the quality of an answer.
 
 ## Answers file
 
@@ -109,6 +120,28 @@ Missing cases lower expected-path and anchor coverage. The existing-reference ra
 conditional on submitted citations, so it cannot establish overall answer quality. Unsafe or
 ambiguous citations produce neutral errors; unverified names are not echoed.
 
+These counters are additive and never change the three coverage figures above:
+
+- **Empty submissions** — `cases_empty` counts cases present in the answers file with zero
+  citations. For backward compatibility they still count in `cases_answered`;
+  `cases_answered_with_references` is answered minus empty. Expected-path and anchor coverage
+  already penalize them because nothing can match.
+- **Duplicate citations** — `references_duplicate` counts citations that repeat an earlier
+  resolved `path:line` inside the same case (resolution happens first, so `src/x.ts:1` and
+  `bench-api/src/x.ts:1` are the same citation). `references_unique` is the number of distinct
+  resolved citations, `references_existing_unique` those whose line exists, and
+  `references_existing_unique_ratio` is the repeat-proof version of the existing-reference ratio.
+  The legacy `references_existing` and `references_existing_ratio` still count every submission,
+  so repetition can inflate them; use the unique metrics when hygiene matters.
+- **Unlisted citations** — `references_unlisted` counts distinct resolved citations whose path is
+  not in that case's `expected_paths`, and `cases_with_unlisted` counts cases with at least one.
+  They are **not errors and not proof of irrelevance**: the expected set is curated, not complete
+  ground truth. The evaluator cannot call an extra valid file wrong or compute exact precision;
+  it can only show how much of the submitted set falls outside the reviewed list.
+
+`--strict` is opt-in and fails only on empty submissions and duplicate citations. It never fails
+on unlisted citations: without complete ground truth that verdict would be dishonest.
+
 ## Output
 
 The report contains dataset identity/hash, metrics, validated relative references and neutral
@@ -122,8 +155,15 @@ need their own privacy review before publication; custom datasets must also be r
   "metrics": {
     "cases_answered": 3,
     "cases_missing": 0,
+    "cases_empty": 0,
+    "cases_answered_with_references": 3,
     "expected_path_coverage": 1.0,
     "references_existing": 7,
+    "references_unique": 7,
+    "references_duplicate": 0,
+    "references_existing_unique": 7,
+    "references_existing_unique_ratio": 1.0,
+    "references_unlisted": 0,
     "anchor_coverage": 1.0
   },
   "errors": []
@@ -179,6 +219,8 @@ from a fresh generation.
   explanation nor catch a wrong one that happens to cite a real line.
 - An existing file and line prove nothing about the claim; even an exact anchor proves only
   where the pinned text sits.
+- The expected set is not exhaustive: a valid citation outside it is reported as unlisted, not
+  as wrong, and this evaluation makes no precision or recall claim over every relevant file.
 - Three questions over two synthetic projects are a smoke test for citation hygiene, not a
   benchmark score and not a ranking of agents.
 - The dataset is tied to the output of `novus_demo.py`: any generator change requires the

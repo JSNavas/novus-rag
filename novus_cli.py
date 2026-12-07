@@ -34,12 +34,17 @@ import sys
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 
+# Python minors with wheels for every pinned dependency and a green full suite
+# (3.13, 3.14 and 3.15). Kept here so doctor and the install docs cannot drift.
+SUPPORTED_PYTHON_MINORS = ("3.13", "3.14", "3.15")
+
 import novus_config as cfg
 import novus_embeddings
 import novus_excludes as excludes
 import novus_pack as pack
 import novus_telemetry as telemetry
 from i18n import (
+    cli_value,  # — exact literals chosen by the code, never user data
     print_i18n as print,  # — messages in the configured language
 )
 
@@ -263,7 +268,7 @@ def cmd_pack(a) -> int:
         inc, etiqueta = pack.includes(".")
         print(etiqueta or "(sin plantilla de stack: fallback total)")
         print("INCLUDES:", ",".join(inc) or "(todo el repo menos las exclusiones)")
-        print("IGNORE:", len(pack.ignore_list()), "patrones")
+        print("IGNORE:", len(pack.ignore_list()), cli_value("patrones"))
         return 0
     files = pack.pack_files(".")
     print(f"✅ Pack nativo listo: {len(files)} ficheros.")
@@ -442,7 +447,7 @@ def _print_index_runtime() -> None:
         try:
             installed = version(package)
         except PackageNotFoundError:
-            installed = "no instalado"
+            installed = cli_value("no instalado")
         print(f"  {package:13} {installed}")
     try:
         dimension = novus_embeddings.resolve().dim
@@ -511,7 +516,9 @@ def _print_status() -> None:
     import qa_review
     fuera = (e.get("review") or {}).get("disable") or []
     print(f"  review        {'todas activas' if not fuera else 'desactivadas: ' + ', '.join(fuera)} ({len(qa_review.CHECKS)} checks)")
-    print(f"  mcp           {cfg.mcp_transport()}, query_timeout {cfg.query_timeout()}s")
+    _qt = cfg.query_timeout()
+    print(f"  mcp           {cfg.mcp_transport()}, query_timeout "
+          f"{'no deadline' if _qt is None else f'{_qt:g}s'}")
     if os.environ.get("NOVUS_MAX_CONCURRENT") or os.environ.get("NOVUS_CACHE_HIT_PAUSE_MS"):
         print(f"  servidor      max_concurrent {os.environ.get('NOVUS_MAX_CONCURRENT', 'libre')}, "
               f"cache_hit_pause_ms {os.environ.get('NOVUS_CACHE_HIT_PAUSE_MS', '0')}")
@@ -522,7 +529,7 @@ def _print_status() -> None:
     faltan = [h for h in ("git",) if not shutil.which(h)] + ([] if _graphify() else ["graphify"])
     print(f"  herramientas  {'graphify y git presentes' if not faltan else 'FALTAN: ' + ', '.join(faltan)}")
     if "graphify" in faltan:
-        print("                ./install.sh  (o: pipx install graphifyy)")
+        print("                uv tool install graphifyy  (o: pipx install graphifyy; ./install.sh lo hace solo)")
     print(f"  claves        {cfg.ENV_FILE}"
           f"{f'  ({len(cuentas)} cuenta(s) de OpenCode)' if cuentas else ''}{'' if os.path.exists(cfg.ENV_FILE) else '  (no existe)'}")
     # Local telemetry of compliance with the RAG contract.
@@ -729,7 +736,7 @@ provider = "opencode"                     # provider: opencode | nomic-local | o
 provider = "opencode"                     # OpenCode (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
 model = "opencode/hy4-flash-free"         # free first; the free tier is ONE bucket per machine
 fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
-primary_timeout = 240                     # per attempt; 90 s cut long guides on big documents
+# primary_timeout = 240                  # OPT-IN per-attempt deadline; absent = no deadline
 # provider = ""  base_url = "http://127.0.0.1:4000"   # or one URL: FCC, LiteLLM, Ollama, OpenAI...
 # api = "anthropic"                                   # what that URL speaks: "anthropic" | "openai"
 # Without provider: defaults to "opencode". "openrouter" or "endpoint" (base_url) for paid.
@@ -744,6 +751,7 @@ fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "ope
 
 [mcp]
 transport = "stdio"
+# query_timeout = 600                   # OPT-IN whole-query deadline; absent = no deadline
 
 [workspace]
 name = "default"
@@ -965,18 +973,23 @@ async def _rephrase(pregunta: str) -> str | None:
     """Technical variant of the question for a SECOND semantic search: a vague
     question loses the detail that a sharp one finds (measured Nov 30: the quota
     logic of core/ai.py only showed up with the concrete question). None if the
-    cheap model does not answer — the caller falls back to the single search."""
-    import asyncio
+    cheap model does not answer — the caller falls back to the single search.
 
+    NO internal Novus deadline: the helper awaits the configured model until it
+    answers, fails on its own or is cancelled. Only an explicit user deadline
+    (``query_timeout``) bounds it, as in the MCP query path.
+    """
     import llm
+    import novus_deadlines
     import novus_mcp
     try:
-        r = await asyncio.wait_for(llm.complete(
+        r = await llm.complete(
             "Reformula esta pregunta sobre un proyecto de software en UNA sola frase, "
             "mezclando vocabulario tecnico y de negocio (sin inventar nombres de codigo):\n"
             + pregunta,
-            max_tokens=80, timeout=15, openrouter=novus_mcp._triage_client,
-            openrouter_model=novus_mcp.TRIAGE_MODEL, openrouter_temperature=0.0), timeout=20)
+            max_tokens=80, timeout=novus_deadlines.query_timeout(),
+            openrouter=novus_mcp._triage_client,
+            openrouter_model=novus_mcp.TRIAGE_MODEL, openrouter_temperature=0.0)
         variante = (r.text or "").strip().strip('"')
         return variante if variante and variante.lower() != pregunta.lower() else None
     except (llm.LLMUnavailableError, TimeoutError, OSError, ValueError):
@@ -1202,7 +1215,11 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
               f"CAMBIOS SIN COMMITEAR AHORA MISMO (estos SON los cambios en curso; si la pregunta es sobre ellos, describelos):\n{diff or '(sin cambios)'}\n\n"
               f"CONTEXTO DEL INDICE:\n\n" + "\n".join(contexto))
     try:
-        r = await llm.complete(prompt, system=sistema, max_tokens=4000, timeout=240,
+        # No Novus-imposed answer deadline: an explicit user `query_timeout` is
+        # the only finite limit, exactly as on the MCP query path.
+        import novus_deadlines
+        r = await llm.complete(prompt, system=sistema, max_tokens=4000,
+                               timeout=novus_deadlines.query_timeout(),
                                openrouter=novus_mcp.async_client,
                                openrouter_model=novus_mcp.SUMMARIZER_MODEL)
     except llm.LLMUnavailableError as exc:
@@ -1591,30 +1608,11 @@ def cmd_doctor(_a=None) -> int:
     print("🩺 NOVUS RAG — doctor")
     _print_index_runtime()
 
-    # 1. Venv Python (3.13-3.14: what the pinned dependencies actually support
-    # — numpy 2.5.5 and pandas 3.1.1 require >=3.12 — and what the full suite
-    # has verified; the package's requires-python matches).
-    py = cfg.python_exe()
-    version_txt = ""
-    version_ok = False
-    try:
-        r = subprocess.run([py, "--version"], capture_output=True, text=True, timeout=10, check=False)
-        version_txt = (r.stdout or r.stderr or "").strip()
-        m = re.search(r"Python\s+(\d+)\.(\d+)", version_txt)
-        if m and (m.group(1), m.group(2)) in (("3", "13"), ("3", "14")):
-            version_ok = True
-    except (OSError, subprocess.TimeoutExpired):
-        version_txt = "(no response)"
-    if os.path.exists(py) and version_ok:
-        ok(f"Venv Python: {py} ({version_txt})")
-    else:
-        fail(f"Invalid venv Python: {py} ({version_txt or 'not found'})",
-             "run ./install.sh  (it installs and pins the right Python with uv)")
-
-    # 2. CLI environment. An install.sh installation has a repo venv
-    # (.novus-venv / venv_v9). A packaged install (uv tool install, uvx, pip)
-    # does NOT have that layout: the interpreter running the CLI IS the
-    # environment (python_exe() = sys.executable), so it is reported, not failed.
+    # CLI environment. An install.sh installation has a repo venv (.novus-venv /
+    # venv_v9). A packaged install (uv tool install, uvx, pip) does NOT have that
+    # layout: the interpreter running the CLI IS the environment
+    # (python_exe() = sys.executable), so it is reported, not failed. Resolved
+    # before the Python check so its failure can point at the right fix.
     env_path = None
     try:
         with open(os.path.join(REPO, ".novus-venv"), encoding="utf-8") as _fh:
@@ -1624,6 +1622,33 @@ def cmd_doctor(_a=None) -> int:
     empaquetado = (not env_path
                    and not os.path.exists(os.path.join(REPO, "venv_v9", "bin", "python"))
                    and not os.path.exists(os.path.join(REPO, "install.sh")))
+
+    # 1. Python (3.13-3.15: every pinned dependency ships wheels and the full
+    # suite passes; the package's requires-python matches).
+    py = cfg.python_exe()
+    version_txt = ""
+    version_ok = False
+    try:
+        r = subprocess.run([py, "--version"], capture_output=True, text=True, timeout=10, check=False)
+        version_txt = (r.stdout or r.stderr or "").strip()
+        m = re.search(r"Python\s+(\d+)\.(\d+)", version_txt)
+        if m and f"{m.group(1)}.{m.group(2)}" in SUPPORTED_PYTHON_MINORS:
+            version_ok = True
+    except (OSError, subprocess.TimeoutExpired):
+        version_txt = "(no response)"
+    supported = "/".join(SUPPORTED_PYTHON_MINORS)
+    if os.path.exists(py) and version_ok:
+        ok(f"Venv Python: {py} ({version_txt})")
+    else:
+        if empaquetado:
+            fix = ("reinstall with a supported Python (no --force needed): "
+                   "`uv tool uninstall novus-rag && uv tool install --python 3.15 novus-rag`")
+        else:
+            fix = "run ./install.sh  (it installs and pins the right Python with uv)"
+        fail(f"Unsupported venv Python: {py} ({version_txt or 'not found'}; "
+             f"NOVUS RAG supports Python {supported})", fix)
+
+    # 2. CLI environment (reported, never failed: a packaged install has no repo venv).
     if empaquetado:
         ok(f"Packaged install: the CLI's own interpreter is the environment ({py})")
     elif env_path and os.path.exists(os.path.join(env_path, "bin", "python")):
@@ -1637,12 +1662,18 @@ def cmd_doctor(_a=None) -> int:
     # 3. Native packer (Python, no Node/repomix).
     ok("native packer: available (no Node dependency)")
 
-    # 4. graphify.
+    # 4. graphify: optional. Without it the index still answers; only the graph
+    # communities (architecture view) are missing. It is not a PyPI dependency
+    # because graphifyy pins a different tree-sitter, so it lives in its own
+    # venv (install.sh) or tool environment; auto-installing it unasked would
+    # change a working setup, hence a visible warning, not a failure.
     if _graphify():
-        ok("graphify: present")
+        ok("graphify: present (graph communities available)")
     else:
-        fail("graphify is not installed",
-             "./install.sh  (or: uv tool install graphifyy / pipx install graphifyy)")
+        warn("graphify: not installed — optional; graph communities are unavailable "
+             "(code, schemas, conventions and rules still index)",
+             "install it for the architecture graph: uv tool install graphifyy  "
+             "(or pipx install graphifyy; a repo checkout's ./install.sh does it automatically)")
 
     # 5. Embedding provider: OpenCode/Gemini by default, nomic as the free profile.
     try:

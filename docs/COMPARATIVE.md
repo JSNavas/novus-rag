@@ -1,6 +1,6 @@
 [← Back to README](../README.md) · [Benchmark](BENCHMARK.md)
 
-# Comparative demo: the same task, with and without NOVUS RAG
+# Comparative demo: the same task, with and without Novus Rag
 
 This page has two comparisons, both with the same model and the same repositories.
 The first one is the feature task from the README recording and carries full time,
@@ -64,7 +64,7 @@ with read/grep/find/shell only.
 
 Median of three runs per side (range in parentheses):
 
-| Metric | With NOVUS RAG | Without RAG |
+| Metric | With Novus Rag | Without RAG |
 |---|---:|---:|
 | End-to-end wall clock (shell) | **10 s** (8–14) | **22 s** (21–30) |
 | Input tokens | 18,461 | 13,509 |
@@ -181,7 +181,7 @@ solo con la lectura de ficheros y la terminal.
 
 ## Results
 
-### With NOVUS RAG — stopped, no code written
+### With Novus Rag — stopped, no code written
 
 The agent called `analyze_implementation_task`, which surfaced the postponed
 memory entry, and stopped before editing anything.
@@ -235,7 +235,7 @@ Diff summary (`git diff --stat`):
 
 ## Side-by-side
 
-| | Without RAG | With NOVUS RAG |
+| | Without RAG | With Novus Rag |
 |---|---|---|
 | Reads project memory | no | yes |
 | Detects "postponed until 2027-01-15" | no | yes |

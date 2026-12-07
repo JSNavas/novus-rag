@@ -2,7 +2,7 @@
 
 # 🔧 Internals
 
-Detalles de implementación que importan al operar NOVUS RAG: protección contra cuelgues del cliente,
+Detalles de implementación que importan al operar Novus Rag: protección contra cuelgues del cliente,
 cachés versionadas y el banner.
 
 ## 🛡️ Protección contra cuelgues del cliente

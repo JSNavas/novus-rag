@@ -35,6 +35,7 @@ T = {
         "url_key": "Clave del endpoint, si la pide (Enter = ninguna; no se muestra)",
         "oc_keys": "¿Cuántas cuentas de OpenCode tienes? (el orden es el orden de respaldo)",
         "oc_key": "Clave OPENCODE_API_KEY_{n} — se crea en OpenCode: Settings → Account → Personal API keys (no se muestra)",
+        "oc_key_keep": " (Enter = conservar)",
         "or_key": "Clave de OpenRouter NOVUS_OPENROUTER_KEY (no se muestra)",
         "proxy_url": "URL del proxy",
         "proxy_model": "Modelo del proxy",
@@ -75,6 +76,7 @@ T = {
         "url_key": "Endpoint key, if it needs one (Enter = none; hidden)",
         "oc_keys": "How many OpenCode accounts do you have? (order = fallback order)",
         "oc_key": "OPENCODE_API_KEY_{n} key — create it in OpenCode: Settings → Account → Personal API keys (hidden)",
+        "oc_key_keep": " (Enter = keep)",
         "or_key": "OpenRouter key NOVUS_OPENROUTER_KEY (hidden)",
         "proxy_url": "Proxy URL",
         "proxy_model": "Proxy model",
@@ -250,7 +252,7 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
         have = len([k for k in existing if k.startswith("OPENCODE_API_KEY")])
         n = int(preguntar(t["oc_keys"], str(have or 1)) or 1)
         for i in range(1, max(1, n) + 1):
-            v = secreto(t["oc_key"].format(n=i) + (" (Enter = conservar)" if f"OPENCODE_API_KEY_{i}" in existing else ""))
+            v = secreto(t["oc_key"].format(n=i) + (t["oc_key_keep"] if f"OPENCODE_API_KEY_{i}" in existing else ""))
             if v:
                 secrets_to_save[f"OPENCODE_API_KEY_{i}"] = v
         cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small",
@@ -284,7 +286,7 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
         # other OpenRouter ID. This is independent of the MCP client.
         data["llm"]["model"] = preguntar(
             t["model"], p_llm.get("model") or "z-ai/glm-5.3-flash")
-        v = secreto(t["or_key"] + (" (Enter = conservar)" if "NOVUS_OPENROUTER_KEY" in existing else ""))
+        v = secreto(t["or_key"] + (t["oc_key_keep"] if "NOVUS_OPENROUTER_KEY" in existing else ""))
         if v:
             secrets_to_save["NOVUS_OPENROUTER_KEY"] = v
         cloud_emb = {"via": " (OpenRouter)", "model": "openai/text-embedding-3-small",

@@ -2,7 +2,7 @@
 
 # 🔧 Internals
 
-Implementation details that matter when you operate NOVUS RAG: client hang protection, versioned
+Implementation details that matter when you operate Novus Rag: client hang protection, versioned
 caches and the banner.
 
 ## 🛡️ Client hang protection

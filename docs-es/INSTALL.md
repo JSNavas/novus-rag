@@ -9,7 +9,9 @@ y verificación posterior con los problemas más comunes.
 
 - **Python lo gestiona `install.sh`**: usa [`uv`](https://docs.astral.sh/uv/) para instalar
   Python 3.13 automáticamente, incluso si el sistema trae 3.11/3.12. No hace falta instalar Python
-  a mano.
+  a mano. Novus Rag soporta **Python 3.13–3.15**; con `uv tool install`, `uv` usa el `python3` por
+  defecto que encuentre, así que fija uno si ese intérprete queda fuera del rango
+  (`uv tool install --python 3.15 novus-rag`).
 - **Node.js 18+** (opcional), solo para Repomix, el fallback XML legacy y oráculo del contrato; el empaquetador por defecto es nativo en Python.
 - **`git`**, para detectar la rama actual y su commit.
 - **Ollama** con `nomic-embed-text`, solo si eliges los embeddings locales gratuitos
@@ -21,7 +23,7 @@ y verificación posterior con los problemas más comunes.
   PATH global.
 - Sin Docker, sin Postgres, sin Redis: todo lo demás corre embebido.
 
-**Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Antigravity y Pi también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks ✅, `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
+**Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Antigravity y Pi también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks obligatorios ✅ (una instalación de PyPI puede mostrar un ⚠️ opcional por Graphify; solo faltan las comunidades del grafo), `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
 
 ## Instalación
 
@@ -113,11 +115,11 @@ claves en `~/.novus-rag/.env` (permisos 600).
 
 OpenCode tiene capa gratuita (un solo cubo compartido para las claves API del RAG) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los `$0` del benchmark vienen de los modelos gratuitos; los embeddings locales son gratis.
 
-### Cliente MCP vs proveedores de NOVUS RAG
+### Cliente MCP vs proveedores de Novus Rag
 
-NOVUS RAG es un servidor MCP: Claude Desktop, Cursor, Antigravity, OpenCode o cualquier otro cliente
+Novus Rag es un servidor MCP: Claude Desktop, Cursor, Antigravity, OpenCode o cualquier otro cliente
 MCP es solo quien llama. El modelo del cliente **no** paga el summarizer ni los embeddings de
-NOVUS RAG; son dos proveedores independientes que se configuran en `[llm]` y `[embeddings]`.
+Novus Rag; son dos proveedores independientes que se configuran en `[llm]` y `[embeddings]`.
 
 | Montaje | LLM del summarizer | Embeddings |
 |---|---|---|
@@ -134,7 +136,7 @@ cliente MCP.
 Si traes tu propia key de OpenRouter, el asistente pone por defecto el summarizer
 `z-ai/glm-5.3-flash` y los embeddings `openai/text-embedding-3-small`; puedes escribir cualquier
 otro ID de modelo de OpenRouter. El cliente (Claude, Cursor, Antigravity…) solo cambia cómo se
-lanza NOVUS RAG, no qué proveedores usa.
+lanza Novus Rag, no qué proveedores usa.
 
 Una instalación nueva no tiene nada que reindexar; solo cambiar el modelo de embeddings de un
 índice existente obliga a reindexar, porque cada modelo tiene su propia base vectorial.
@@ -251,8 +253,13 @@ provider = "opencode"    # OpenCode Gemini 3072d (por defecto)
 # provider = "openrouter"    # text-embedding-3-small 1536d
 
 [mcp]
-query_timeout = 300      # presupuesto por búsqueda; el LLM puede tardar hasta 240 s por intento
+# query_timeout = 600   # plazo OPCIONAL; si no está, el modelo no tiene plazo
 ```
+
+No se impone ningún presupuesto de tiempo a la respuesta del modelo. Si quieres uno, define
+`query_timeout` arriba o `primary_timeout` bajo `[llm]`; ambos son opcionales y respetan
+`NOVUS_RAG_QUERY_TIMEOUT` / `NOVUS_LLM_PRIMARY_TIMEOUT` en el entorno. Los límites del proveedor
+y del cliente están en `docs-es/TIMEOUTS.md`.
 
 Los mismos valores como variables de entorno (mandan sobre el fichero): `NOVUS_EMBED_MODEL`,
 `NOVUS_EMBED_BASE_URL`, `NOVUS_EMBED_DIM` y `NOVUS_EMBED_API_KEY` (para Ollama local vale cualquier
@@ -296,7 +303,7 @@ Se saca en [openrouter.ai/keys](https://openrouter.ai/keys). Elige "OpenRouter" 
 > ⚠️ **Por qué `NOVUS_OPENROUTER_KEY` y no `OPENROUTER_API_KEY`.** `OPENROUTER_API_KEY` es un nombre
 > muy común: muchos proyectos lo exportan, a veces apuntando a **otro proveedor** compatible con el
 > SDK de OpenAI. Si pasa, el indexador manda un token que OpenRouter no reconoce y **todas** las
-> llamadas mueren con `401 - Missing Authentication header`. NOVUS RAG lee su propia variable y solo usa
+> llamadas mueren con `401 - Missing Authentication header`. Novus Rag lee su propia variable y solo usa
 > la común si la suya no existe. El valor debe ser una clave real de OpenRouter (empieza por
 > `sk-or-v1-`).
 
@@ -326,9 +333,9 @@ FCC). `NOVUS_LLM_API_KEY` si el endpoint la pide, `[llm] model` para el modelo.
 | **`lancedb`** | `requirements.txt` | Base vectorial local (Apache Arrow). Cada modelo de embeddings tiene la suya (`~/.novus_rag_db_nomic-embed-text`, `~/.novus_rag_db`). Búsqueda vectorial + full-text en la misma consulta. |
 | **`openai`**, **`anthropic`** (SDKs) | `requirements.txt` | Clientes HTTP async para OpenRouter, Ollama (compatible con OpenAI) y endpoints compatibles con Anthropic. |
 | **`mcp` + `fastmcp`** | `requirements.txt` | Servidor Model Context Protocol sobre stdio. |
-| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Parser AST multilenguaje (gramáticas modulares). El paquete parser soporta Python 3.11–3.13; NOVUS RAG corre en 3.13–3.14. |
+| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Parser AST multilenguaje (gramáticas modulares). El paquete parser soporta Python 3.11–3.13; Novus Rag corre en 3.13–3.15. |
 | **packer nativo** | (incluido en Python) | Empaqueta los ficheros del proyecto en memoria (sin Node ni XML). Reemplaza a repomix; `test_repomix_contract.py` se mantiene como oráculo mientras sea posible. |
-| **`graphify`** | `install.sh` lo deja en `~/.novus-rag/.graphify-venv/` (o `pipx install graphifyy`) | Extrae el grafo de dependencias a `graph.json` desde el AST local (sin claves). De ahí salen las comunidades Louvain de los chunks `architecture`. Va en su propio venv porque necesita un tree-sitter más nuevo. |
+| **`graphify`** (opcional) | `install.sh` lo deja en `~/.novus-rag/.graphify-venv/` (o `uv tool install graphifyy` / `pipx install graphifyy`) | Extrae el grafo de dependencias a `graph.json` desde el AST local (sin claves). De ahí salen las comunidades Louvain de los chunks `architecture`. Va en su propio venv porque necesita un tree-sitter más nuevo; por eso no es dependencia PyPI de `novus-rag`: sin él el índice sigue respondiendo y `doctor` muestra un aviso (no un fallo). |
 | **`ruff`** | `brew install ruff` / `pipx install ruff` | Verificador de Python que ejecuta `review_change` (si falta, usa `mypy`). Global, se resuelve por el PATH. |
 | **`engram`** (opcional, MCP aparte) | Ver [ENGRAM.md](ENGRAM.md) | Memoria entre sesiones. No forma parte de este repo. |
 
@@ -375,7 +382,7 @@ Escribe `~/.config/opencode/opencode.json` con el servidor dentro de `mcp.server
 ```
 
 OpenCode solo arranca sus servidores MCP al iniciar su servicio: reinícialo después de añadirlo y
-tras actualizar NOVUS RAG (`novus-rag restart` para los servidores, pero OpenCode no los relanza
+tras actualizar Novus Rag (`novus-rag restart` para los servidores, pero OpenCode no los relanza
 hasta reiniciar su servicio).
 
 ### Cursor, Antigravity, Gemini CLI, Claude Desktop, Pi
@@ -499,16 +506,16 @@ Si la fase de convenciones devuelve una respuesta vacía, reintenta solo esa fas
 
 ## Compatibilidad
 
-- **Python** 3.13 o 3.14 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
+- **Python** 3.13–3.15 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
 - **Embeddings**: OpenCode Gemini 3072d (por defecto), `nomic-embed-text` (768d, Ollama
   gratis/offline) u `openai/text-embedding-3-small` (1536d, OpenRouter)
 - **LLM**: OpenCode (`hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter o cualquier endpoint compatible
   con Anthropic
-- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; el paquete parser soporta Python 3.11-3.13, NOVUS RAG corre en 3.13-3.14)
+- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; el paquete parser soporta Python 3.11-3.13, Novus Rag corre en 3.13-3.15)
 
 ### Índice compartido e indexación progresiva
 
-NOVUS RAG resuelve su directorio de datos por defecto desde la cuenta del sistema operativo. Los distintos homes de los procesos cliente comparten la configuración, las credenciales y el índice del usuario. Usa `novus-rag status` o `novus-rag doctor` para verificar el home de NOVUS RAG y la ruta efectiva de la base. Status muestra además el snapshot y la cobertura por capa. Para pruebas aisladas, usa rutas explícitas `NOVUS_HOME`, `NOVUS_RAG_DB` y `NOVUS_RAG_HASHES`. NOVUS RAG usa el directorio de Engram de la cuenta salvo que `ENGRAM_DATA_DIR` o `NOVUS_ENGRAM_DB` seleccionen otro.
+Novus Rag resuelve su directorio de datos por defecto desde la cuenta del sistema operativo. Los distintos homes de los procesos cliente comparten la configuración, las credenciales y el índice del usuario. Usa `novus-rag status` o `novus-rag doctor` para verificar el home de Novus Rag y la ruta efectiva de la base. Status muestra además el snapshot y la cobertura por capa. Para pruebas aisladas, usa rutas explícitas `NOVUS_HOME`, `NOVUS_RAG_DB` y `NOVUS_RAG_HASHES`. Novus Rag usa el directorio de Engram de la cuenta salvo que `ENGRAM_DATA_DIR` o `NOVUS_ENGRAM_DB` seleccionen otro.
 
 La continuación publica los embeddings del código antes de pedir los resúmenes. `NOVUS_INTENT_WORKERS` limita cuántos archivos se enriquecen a la vez (16 con OpenCode, 8 con otros proveedores). El límite HTTP `NOVUS_OPENCODE_MAX_PARALLEL` vale 8 y es independiente del número de workers. `NOVUS_INTENT_TIMEOUT` fija el plazo por resumen: 120 segundos con OpenCode y 45 con otros proveedores. Deja margen al proveedor y al fallback sin reducir workers ni truncar el resumen. `NOVUS_CONVENTIONS_TIMEOUT` fija el presupuesto independiente de convenciones: 180 segundos con OpenCode y 90 con otros proveedores.
 
@@ -579,9 +586,10 @@ una key de OpenCode; Gemini 3072d), `nomic-local` (Ollama gratis/offline) u
 `openrouter`. El preset define la URL base, el modelo y la dimensión; usa
 `NOVUS_EMBED_BASE_URL_OVERRIDE`, `NOVUS_EMBED_MODEL_OVERRIDE` y
 `NOVUS_EMBED_DIM_OVERRIDE` para overrides avanzados. `NOVUS_EMBED_API_KEY` sigue
-aplicándose. `novus-rag init` escribe `provider = "opencode"` por defecto; si no
-hay key de OpenCode escribe `provider = "nomic-local"` para que una instalación
-nueva nunca arranque con un proveedor que no puede usar.
+aplicándose. El `novus-rag init` interactivo recomienda y selecciona `provider =
+"opencode"`; sin key de OpenCode en una ejecución no interactiva (incluido `init
+--defaults`) escribe `provider = "nomic-local"` para que una instalación nueva
+nunca arranque con un proveedor que no puede usar.
 
 El perfil OpenCode es el perfil de calidad por defecto: Gemini 3072d, núcleo de
 alta conexión (`NOVUS_CORE_TOP=250`) y 16 workers de intent. Para el perfil
@@ -590,7 +598,7 @@ rápido usa `NOVUS_CORE_TOP=220 NOVUS_INTENT_WORKERS=24`; con
 
 ### Demo como usuario nuevo
 
-Puedes probar NOVUS RAG exactamente como un usuario nuevo, sin tocar tu instalación real: su propio
+Puedes probar Novus Rag exactamente como un usuario nuevo, sin tocar tu instalación real: su propio
 venv, `NOVUS_HOME`, índice y directorio de Engram.
 
 ```bash
@@ -616,7 +624,7 @@ Engram es opcional. Instálalo con `brew install gentleman-programming/tap/engra
 
 Cambiar el modelo de embeddings es una nueva identidad de índice:
 `nomic-embed-text` (768d), `opencode-go/gemini-embedding-2` (3072d) y
-`opencode-go/text-embedding-3-small` (1536d) no comparten vectores. NOVUS RAG
+`opencode-go/text-embedding-3-small` (1536d) no comparten vectores. Novus Rag
 mantiene una base separada por modelo, pero no convierte los vectores viejos:
 tras cambiar de proveedor o modelo, ejecuta un `novus-rag sync` completo para
 reindexar. Consulta e índice deben usar el mismo modelo y dimensión; si no, el

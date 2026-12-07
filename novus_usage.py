@@ -198,12 +198,16 @@ def record_request(
     error=None,
     items: int = 1,
     phase: str | None = None,
+    caller_consumed: bool | None = None,
 ) -> None:
     """Record one request attempt. Never raises, never logs secrets.
 
     ``response`` may be a dict or an SDK object with ``model_dump()``. Only
     numeric token/cache/cost fields and opencode.allowance are read from it.
     ``error`` contributes only its class name and integer status code.
+    ``caller_consumed=False`` means the provider answered but the caller gave
+    up: its usage is still counted, its caller outcome is not a success. None
+    means unknown -- a worker cannot prove the caller consumed its answer.
     """
     path = _log_path()
     if not path:
@@ -224,6 +228,7 @@ def record_request(
         "status": "error" if error is not None else "ok",
         "error_type": type(error).__name__ if error is not None else None,
         "status_code": _status_code(error),
+        "caller_consumed": caller_consumed,
         "usage": usage,
         "opencode": opencode,
         "usage_reported": usage_present,
@@ -261,6 +266,12 @@ def summarize(path: str) -> dict:
             "requests": 0,
             "with_usage": 0,
             "without_usage": 0,
+            "tokens_reported_requests": 0,
+            "cached_reported_requests": 0,
+            "cache_read_reported_requests": 0,
+            "cache_creation_reported_requests": 0,
+            "caller_consumed_requests": 0,
+            "caller_abandoned_requests": 0,
         },
         "by_phase": {},
         "by_model": {},
@@ -321,10 +332,23 @@ def summarize(path: str) -> dict:
             cov["with_usage" if reported else "without_usage"] += 1
             for metric, source, field in (
                 ("input", usage, "input_tokens"), ("output", usage, "output_tokens"),
+                ("cached", usage, "cached_tokens"),
+                ("cache_read", usage, "cache_read_tokens"),
+                ("cache_creation", usage, "cache_creation_tokens"),
                 ("cost", usage, "cost_reported"), ("allowance", opencode, "allowance"),
             ):
                 key = metric + "_reported_requests"
                 cov[key] = cov.get(key, 0) + int(_number(source.get(field)) is not None)
+            cov["tokens_reported_requests"] += int(any(
+                _number(usage.get(field)) is not None
+                for field in ("input_tokens", "output_tokens", "cached_tokens",
+                              "cache_read_tokens", "cache_creation_tokens")
+            ))
+            consumed = row.get("caller_consumed")
+            if consumed is True:
+                cov["caller_consumed_requests"] += 1
+            elif consumed is False:
+                cov["caller_abandoned_requests"] += 1
 
     result["by_phase"] = dict(by_phase)
     result["by_model"] = dict(by_model)
@@ -334,6 +358,22 @@ def summarize(path: str) -> dict:
     if missing:
         result["warnings"].append(
             f"{missing} request(s) without reported usage: tokens/cost unknown, not counted as zero"
+        )
+    reported_tokens = result["coverage"]["tokens_reported_requests"]
+    if reported_tokens < result["requests"]:
+        # A provider may report a field such as cost but no token counts. The
+        # totals stay numeric, so say explicitly which requests were unknown.
+        result["warnings"].append(
+            f"tokens reported for {reported_tokens}/{result['requests']} request(s); "
+            "token totals are partial"
+        )
+    abandoned = result["coverage"]["caller_abandoned_requests"]
+    if abandoned:
+        # The provider did answer (its usage is in the totals), but the caller
+        # had already given up. Do not turn that into a claimed success.
+        result["warnings"].append(
+            f"{abandoned} provider answer(s) were not consumed by the caller; "
+            "usage is counted, caller success is not claimed"
         )
     buckets = [result, *result["by_phase"].values(), *result["by_model"].values()]
     for bucket in buckets:
@@ -371,5 +411,10 @@ def _empty_bucket() -> dict:
         },
         "cost_reported": 0.0,
         "allowance": 0.0,
-        "coverage": {"requests": 0, "with_usage": 0, "without_usage": 0},
+        "coverage": {
+            "requests": 0, "with_usage": 0, "without_usage": 0,
+            "tokens_reported_requests": 0, "cached_reported_requests": 0,
+            "cache_read_reported_requests": 0, "cache_creation_reported_requests": 0,
+            "caller_consumed_requests": 0, "caller_abandoned_requests": 0,
+        },
     }

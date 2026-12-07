@@ -95,7 +95,9 @@ def test_config_cli_writes_and_reports_path(tmp_path, monkeypatch, capsys):
     assert './.novus-rag.toml' in out and 'backtest/**' in out
     assert 'exclude = ["backtest/**"]' in (tmp_path / ".novus-rag.toml").read_text(encoding="utf-8")
     assert novus_cli.main(["config", "--remove", "backtest/"]) == 0
-    assert "Eliminado" in capsys.readouterr().out
+    # The configured output language decides the wording; both are valid.
+    out = capsys.readouterr().out
+    assert "Eliminado" in out or "Removed" in out
     assert 'exclude = []' in (tmp_path / ".novus-rag.toml").read_text(encoding="utf-8")
 
 

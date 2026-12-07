@@ -2,7 +2,7 @@
 
 # 📊 Benchmark: modelos pequeños como ejecutores, con y sin el RAG
 
-La pregunta: **¿puede un modelo pequeño, guiado por NOVUS RAG, ejecutar un plan tan bien
+La pregunta: **¿puede un modelo pequeño, guiado por Novus Rag, ejecutar un plan tan bien
 como uno grande?** Un modelo grande planifica; modelos pequeños ejecutan en sus propios hilos, cada
 uno en su propia copia del proyecto. Cada ejecución se juzga por lo que deja en disco, igual para
 cualquier agente.

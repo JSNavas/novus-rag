@@ -182,3 +182,206 @@ def test_run_probes_with_fake_fetcher_needs_no_real_index() -> None:
     report = E.build_report(["probe-project"], ["saldo de créditos"], results)
     assert report["all_pass"] is True
     assert report["summary"] == {"passed": 8, "total": 8}
+
+
+# ── Regresiones: "no data" / error NO es evidencia ───────────────────────────
+# The evaluation runs against a private index. A probe that passes on an
+# error, on an arbitrary bullet or on a NO_DATA beside real rows is a false
+# PASS: it hides the very contradictions the suite exists to catch.
+
+class _ErrorFetcher(FakeFetcher):
+    def __init__(self, *, business: str = "", conventions: str = "", memory: str = ""):
+        super().__init__()
+        if business:
+            self.answers["business_rule"] = business
+        if conventions:
+            self.answers["conventions"] = conventions
+        self.memory_answer = memory or GOOD_MEMORY
+
+    async def memory(self, project: str) -> str:
+        return self.memory_answer
+
+
+def test_business_rejects_arbitrary_bullets() -> None:
+    # No provenance marker and no BUSINESS_RULE row: bullets alone are prose,
+    # not indexed evidence. The old predicate passed this as "1 bullet row".
+    answer = ("### 🧠 BUSINESS RULES\n\n"
+              "- un bullet suelto que no es una regla\n"
+              "- otro bullet cualquiera con más de veinte caracteres\n")
+    passed, reason = E.check_business(answer)
+    assert not passed, reason
+    # Instructions of a NO_DATA notice must not be mistaken for rules either.
+    notice = ("NO_DATA — este proyecto no tiene reglas de negocio indexadas.\n"
+              "Si esperabas reglas de negocio:\n"
+              "  1. Ponlas en la carpeta docs/ de la raíz.\n"
+              "  2. Ejecuta `novus-rag sync`.\n")
+    passed, reason = E.check_business(notice)
+    assert passed, reason  # honest absence, not a false PASS on bullets
+
+
+def test_business_rejects_error_text() -> None:
+    for answer in (
+        "⚠️ Error Crítico: falló el proveedor",
+        "RAG TIMEOUT al buscar reglas",
+        "⚠️ Engram no está instalado",
+        "Traceback (most recent call last): ...",
+    ):
+        passed, reason = E.check_business(answer)
+        assert not passed, (answer, reason)
+
+
+def test_business_accepts_indexed_rows_and_honest_absence() -> None:
+    fast_path = ("🚀 [NOVUS RAG - BUSINESS RULES | project=p | branch=main]\n"
+                 "✅ [Sin summarizer — texto exacto de los docs de negocio]\n"
+                 "### 🧠 BUSINESS RULES\n\n"
+                 "- Las órdenes se cancelan después de 30 días.\n")
+    passed, reason = E.check_business(fast_path)
+    assert passed, reason
+    passed, reason = E.check_business(
+        "NO_DATA — este proyecto no tiene reglas de negocio indexadas.\n"
+    )
+    assert passed, reason
+
+
+def test_business_rejects_nodata_with_rows() -> None:
+    answer = ("NO_DATA — no hay reglas de negocio\n"
+              "BUSINESS_RULE: [7.1] Los créditos se compran con Stripe.\n")
+    passed, reason = E.check_business(answer)
+    assert not passed
+    assert "contradicts" in reason
+
+
+def test_conventions_rejects_arbitrary_bullets() -> None:
+    # Bullets are not convention fields: the old regex `^\s*[-*]\s` plus 60
+    # characters accepted any bulleted notice as if it were an index chunk.
+    answer = ("⚠️ [NOVUS RAG - CONVENTIONS]\n"
+              "NO_DATA\n"
+              "- Pon tus convenciones en la carpeta docs/.\n"
+              "- Ejecuta `novus-rag sync` para indexarlas.\n"
+              "- Reformula la consulta con otras palabras.\n"
+              "- Esto tampoco es una convención del proyecto.\n")
+    passed, reason = E.check_conventions(answer)
+    assert not passed, reason
+
+
+def test_conventions_rejects_error_text() -> None:
+    passed, reason = E.check_conventions(
+        "⚠️ Error Crítico multi: no se pudo recuperar conventions\n"
+    )
+    assert not passed
+    assert "Error Crítico" in reason
+
+
+def test_conventions_accepts_fields_and_honest_absence() -> None:
+    passed, reason = E.check_conventions(GOOD_CONVENTIONS)
+    assert passed, reason
+    passed, reason = E.check_conventions(
+        "NO_DATA — no hay chunk `conventions` indexado para este proyecto+rama.\n"
+    )
+    assert passed, reason
+
+
+def test_conventions_rejects_nodata_with_fields() -> None:
+    answer = ("NO_DATA — no hay convenciones indexadas\n"
+              "CONVENTIONS: Patrones del proyecto\n"
+              "IDIOMA_VARIABLES: inglés — `userId`, `amount`\n")
+    passed, reason = E.check_conventions(answer)
+    assert not passed
+    assert "contradicts" in reason
+
+
+def test_memory_rejects_error_text() -> None:
+    for answer in (
+        "⚠️ Error Crítico en modo Turbo: cpu agotada",
+        "⚠️ Error Crítico multi: proveedor caído",
+        "RAG TIMEOUT",
+        "⚠️ Engram no está instalado: no hay memoria entre chats.",
+    ):
+        passed, reason = E.check_memory(answer)
+        assert not passed, (answer, reason)
+
+
+def test_run_probes_fails_the_corresponding_probes_on_error_answers() -> None:
+    fetcher = _ErrorFetcher(
+        business="⚠️ Error Crítico: no se pudo recuperar reglas",
+        conventions="⚠️ Error Crítico multi: no hay conventions",
+        memory="⚠️ Engram no está instalado: sin memoria entre chats",
+    )
+    results = E.run_probes(fetcher, ["probe-project"], [GOOD_FEATURE])
+    by_id = {result.id: result.passed for result in results}
+    assert by_id["A4-business"] is False
+    assert by_id["A4-conventions"] is False
+    assert by_id["A5"] is False
+
+
+def test_tables_reject_nodata_with_rows() -> None:
+    answer = ("NO_DATA — no hay tablas en este proyecto\n"
+              "### 🗄️ TABLAS DB\n"
+              "- `DB_SCHEMA: table 'users' | src/entities/user.entity.ts:12`\n")
+    passed, reason = E.check_tables(answer)
+    assert not passed
+    assert "contradicts" in reason
+
+
+def test_tables_keep_honest_nodata_and_field_level_notes() -> None:
+    passed, reason = E.check_tables(GOOD_TABLES)
+    assert passed, reason
+    passed, reason = E.check_tables(
+        "### 🗄️ TABLAS DB\nNO_DATA — no hay tablas en este proyecto (frontend).\n"
+    )
+    assert passed, reason
+    # A field-level NO_DATA for one symbol inside a section with rows is not a
+    # blanket claim: an honest note must not turn a real table row into FAIL.
+    passed, reason = E.check_tables(
+        "### 🗄️ TABLAS DB\n"
+        "- `DB_SCHEMA: table 'users' | src/entities/user.entity.ts:12`\n"
+        "  NO_DATA: no se recuperó la tabla del método `getFoo`.\n"
+    )
+    assert passed, reason
+
+
+def _write_state(home: Path, project: str, *, phase: str = "done", pct: float = 100,
+                 branch: str = "main") -> None:
+    import json
+
+    folder = home / "state"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{project}-{branch}.json").write_text(
+        json.dumps({
+            "project": project, "branch": branch, "phase": phase,
+            "pillars": {"semantic": {"pct": pct}},
+        }), encoding="utf-8",
+    )
+
+
+def test_semantic_coverage_honours_novus_home(monkeypatch, tmp_path: Path) -> None:
+    import novus_config
+
+    monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "novus-home"))
+    _write_state(tmp_path / "novus-home", "probe-project", pct=100)
+    # A state in the OS HOME must be ignored: the eval must read the configured
+    # NOVUS_HOME, not a piped-in HOME that belongs to a client or a sandbox.
+    _write_state(tmp_path / "os-home", "probe-project", phase="ready", pct=0)
+    monkeypatch.setenv("HOME", str(tmp_path / "os-home"))
+    assert E.state_dir() == tmp_path / "novus-home" / "state"
+    assert E.semantic_coverage("probe-project") == ("done", 100.0)
+
+
+def test_semantic_coverage_unavailable_is_not_verified(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "empty-home"))
+    assert E.semantic_coverage("probe-project") == ("unavailable", None)
+
+
+def test_semantic_coverage_scopes_to_exact_project(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "home"))
+    _write_state(tmp_path / "home", "probe-project-legacy", phase="ready", pct=1)
+    assert E.semantic_coverage("probe-project") == ("unavailable", None)
+    _write_state(tmp_path / "home", "probe-project", phase="done", pct=100)
+    assert E.semantic_coverage("probe-project") == ("done", 100.0)
+
+
+def test_main_refuses_to_score_unverifiable_index(monkeypatch, capsys, tmp_path: Path) -> None:
+    monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "no-state"))
+    code = E.main(["probe-project"])
+    assert code == 2
+    assert "no verificable" in capsys.readouterr().out

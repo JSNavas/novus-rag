@@ -1,6 +1,7 @@
 """`novus-rag init` and `novus-rag config` wizard (no real terminal: answers injected)."""
 import importlib
 import os
+from pathlib import Path
 
 
 def _environment(monkeypatch, tmp_path):
@@ -25,7 +26,7 @@ def test_assistant_opencode_with_two_accounts_and_gemini(monkeypatch, tmp_path):
     env = cfg.read_env(cfg.ENV_FILE)
     assert env["OPENCODE_API_KEY_1"] == "K1" and env["OPENCODE_API_KEY_2"] == "K2"
     assert oct(os.stat(cfg.ENV_FILE).st_mode)[-3:] == "600"
-    assert "K1" not in open(cfg.USER_CONFIG).read()                 # keys never in config.toml
+    assert "K1" not in Path(cfg.USER_CONFIG).read_text()                 # keys never in config.toml
 
 
 def test_non_interactive_without_key_uses_nomic(monkeypatch, tmp_path):
@@ -46,6 +47,25 @@ def test_non_interactive_with_key_uses_opencode_gemini(monkeypatch, tmp_path):
     assert cfg._load_toml(cfg.USER_CONFIG)["embeddings"]["provider"] == "opencode"
 
 
+def test_cmd_init_defaults_without_key_writes_nomic(monkeypatch, tmp_path):
+    """`init --defaults` without an OpenCode key must write the free local
+    profile, which is the behaviour SECURITY.md and the install docs describe."""
+    import argparse
+
+    import novus_cli
+
+    _setup, cfg = _environment(monkeypatch, tmp_path)
+    for name in ("OPENCODE_API_KEY_3", "OPENCODE_API_KEY_2", "OPENCODE_API_KEY_1",
+                 "OPENCODE_API_KEY", "NOVUS_EMBED_API_KEY", "NOVUS_EMBED_PROVIDER"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(novus_cli, "cfg", cfg)
+
+    rc = novus_cli.cmd_init(argparse.Namespace(defaults=True))
+
+    assert rc == 0
+    assert cfg._load_toml(cfg.USER_CONFIG)["embeddings"]["provider"] == "nomic-local"
+
+
 def test_config_set_and_get(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     setup.config_set("output.language", "en")
@@ -57,11 +77,11 @@ def test_config_set_and_get(monkeypatch, tmp_path):
 def test_reconfiguring_with_enter_keeps_everything(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     os.makedirs(cfg.USER_DIR, exist_ok=True)
-    open(cfg.USER_CONFIG, "w").write(
+    Path(cfg.USER_CONFIG).write_text(
         '[output]\nlanguage = "es"\n[llm]\nprovider = "opencode"\nmodel = "opencode_go/beam-free"\nprimary_timeout = 60\n'
         '[embeddings]\nmodel = "nomic-embed-text"\nbase_url = "http://localhost:11434/v1"\ndim = 768\n'
         '[mcp]\nquery_timeout = 150\n[pack]\nignore_extra = ["**/mio.tsx"]\n[workspace]\nname = "acme"\n')
-    open(cfg.ENV_FILE, "w").write("OPENCODE_API_KEY_1=K1\nOPENCODE_API_KEY_2=K2\n")
+    Path(cfg.ENV_FILE).write_text("OPENCODE_API_KEY_1=K1\nOPENCODE_API_KEY_2=K2\n")
     before = cfg._load_toml(cfg.USER_CONFIG)
     answers = {"Idioma": "es", "Ya existe": "s"}
 
@@ -85,12 +105,35 @@ def test_reconfiguring_with_enter_keeps_everything(monkeypatch, tmp_path):
 def test_warns_when_embeddings_change(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     os.makedirs(cfg.USER_DIR, exist_ok=True)
-    open(cfg.USER_CONFIG, "w").write('[embeddings]\nmodel = "nomic-embed-text"\n')
+    Path(cfg.USER_CONFIG).write_text('[embeddings]\nmodel = "nomic-embed-text"\n')
     answers = iter(["es", "s", "2", "", "3", "2", "", "", "default"])  # language, reconfigure, OpenRouter, model (Enter), cloud, mode, sub-agents, ws
     outputs = []
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: "sk-x",
                     salida=outputs.append, interactivo=True)
     assert any("OTRA base" in s for s in outputs)
+
+
+def test_existing_key_keep_prompt_is_localized(monkeypatch, tmp_path):
+    """The wizard's 'keep the stored key' hint follows the chosen language."""
+    setup, cfg = _environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("NOVUS_NO_EXTRAS", "1")
+    os.makedirs(cfg.USER_DIR, exist_ok=True)
+    Path(cfg.USER_CONFIG).write_text(
+        '[output]\nlanguage = "en"\n[llm]\nprovider = "opencode"\n'
+        'model = "opencode/hy4-flash-free"\n[embeddings]\nmodel = "nomic-embed-text"\n')
+    Path(cfg.ENV_FILE).write_text("OPENCODE_API_KEY_1=K1\n")
+    answers = iter(["en", "y"])  # language, reconfigure; everything else is Enter/default
+
+    def preguntar(text, default=""):
+        return next(answers, default)
+
+    secrets = []
+    setup.assistant(preguntar=preguntar, secreto=lambda t: secrets.append(t) or "",
+                   salida=lambda *a: None, interactivo=True)
+    assert secrets and "(Enter = keep)" in secrets[0]
+    assert not any("conservar" in s for s in secrets)
+    assert setup.T["es"]["oc_key_keep"] == " (Enter = conservar)"
+    assert setup.T["en"]["oc_key_keep"] == " (Enter = keep)"
 
 
 def test_extras_offers_hooks_and_engram(monkeypatch):

@@ -2,6 +2,107 @@
 
 ## [Unreleased]
 
+- Final demo edit: the GIF contains no explanatory text at all. The install-to-init block with
+  the on-screen local-wheel notice was cut out, so the recording opens on the exact
+  `uv tool install novus-rag` command and flows straight into `init`, the live syncs and the real
+  OpenCode MCP task. The provenance (locally built pre-release wheel from this source, throwaway
+  local package index, isolated HOME/DB and a real provider key) is documented precisely next to
+  the GIF in both READMEs and in the recording scripts, not in the animation. The frame audit no
+  longer requires a disclosure marker; it still requires the final 100% coverage and the real MCP
+  answer, and still fails on personal paths, Spanish leaks, real provider errors and fallback
+  warnings. The visible command still has no flags, and nothing is published or pushed.
+
+- Indexing also imposes no deadline on a model response by default. The 90 s community-summary
+  socket timeout, the 45/120 s intent `wait_for` and the 90/180 s conventions deadline are gone:
+  `index_project.py` awaits the configured model without a Novus timer, while cancellation,
+  provider errors, 429 retries, concurrency and the finite embedding/retrieval limit stay intact.
+  Finite indexing deadlines exist only when the user opts in with `[indexing] api_timeout`,
+  `intent_timeout` or `conventions_timeout` (env: `NOVUS_INDEXING_API_TIMEOUT`,
+  `NOVUS_INTENT_TIMEOUT`, `NOVUS_CONVENTIONS_TIMEOUT`), resolved by the shared `novus_deadlines`
+  parser. A cut summary is never stored with a hash that would claim it was complete. Offline
+  indexing tests cover slow models, cancellation, retries, a large index, EN/ES inputs, explicit
+  opt-in and the unchanged embedding limit, with no real config, index, cache or secret touched.
+- Close the review blockers on the no-deadline query path: an explicit `primary_timeout` now bounds
+  the last and the only endpoint attempt as well as the others, and both deadlines share one parser
+  (a negative or malformed value means no deadline). The MCP guide builder resolves its shared future
+  and drops its `_GUIA_EN_CURSO` entry in `finally` when it is cancelled or raises, so waiters wake
+  and retry (or fail explicitly) instead of hanging on an orphan future. The CLI `ask` answer and
+  rephrase helpers no longer carry hard-coded model deadlines; only the explicit `query_timeout`
+  applies. A project `.novus-rag.toml` is really read from the process cwd, with the non-cwd
+  limitation documented. Deadline tests are hermetic against a real home config (`account_home()`
+  ignores `HOME`) and never touch real config/cache/index state.
+- Novus Rag no longer imposes a deadline on a configured model's response. The MCP query path
+  (triage, quick business-query helper, summarizer, single/multi search, analyze subqueries and the
+  in-progress guide wait) awaits the model without `asyncio.wait_for` timers or chat-client socket
+  deadlines by default; nothing is scaled to the query size, prompt length or provider. This
+  replaces the recent adaptive-timeout work: `novus_budget.py`, its `[timeouts]` section and its
+  `NOVUS_RAG_*` knobs are removed, and `novus_deadlines.py` holds the explicit-only policy. Client
+  cancellation is re-raised at every boundary, provider errors keep their narrow cause, truncated
+  or failed answers are never cached as complete, and semaphores/tasks are cleaned up. A finite
+  deadline exists only when the user explicitly sets `query_timeout` or `primary_timeout`; the
+  precise SDK/provider limits are documented in `docs/TIMEOUTS.md` and `docs-es/TIMEOUTS.md`.
+  Offline regressions drive a controlled clock through a model that "takes" 4000-7200 s.
+- The planner's existing-implementation check no longer blocks a guide on partial word overlap.
+  A candidate blocks only when its name expresses the task's **action** (`show`/`get`, `update`,
+  `view`…) and its name or body covers **all requested attributes**, with literal body evidence.
+  Matching is by exact token (`read` no longer matches `already`), the action is read from the task
+  text even when `terminos()` drops it as a stopword (`update`, `view`, `ver`), and Spanish/English
+  are handled symmetrically (`seguimiento` ↔ `tracking`, `número` ↔ `number`). A partial candidate —
+  the shipment status exists but not its tracking number — now returns a bilingual non-blocking
+  warning and the guide is still built. Action families are small and same-direction: approving
+  is not rejecting, refunding is not charging, and receiving is not sending, so a candidate doing
+  the opposite action no longer suppresses the guide. Only the task's primary action is used —
+  object nouns that happen to be action words (`charge` in "refund the charge") cannot widen it;
+  when no action is evidenced the tool warns and continues. Explicit `role="executor"` still
+  bypasses the check.
+
+- Replace the prebuilt-index English demo with a live clean-install recording in an isolated
+  home, tool directory and database: exact `uv tool install novus-rag` (no flags), `init`, `doctor`
+  passing, three live `sync --wait` runs that complete the embeddings (semantic coverage ends at
+  100% with real API calls; a progressive sync can show a transient 0% until embeddings finish),
+  `status`, `list`, `mcp-config opencode` and one real
+  OpenCode `analyze_implementation_task` call. Graphify is pre-provisioned and a real provider key
+  is used; a real 429/quota error fails the sync and the recording visibly and is never reported as
+  a successful MCP call. The visible wheel is built locally from this source via
+  `bench/translate_demo_cli.py` (published PyPI can lag the English fixes), served through a
+  throwaway local index and disclosed on screen and in the README; nothing is published or pushed.
+  The frame inspector fails when OCR is unavailable (or takes an explicit, visible `--allow-skip`)
+  and detects real 429 / `resource_exhausted` / `insufficient_quota` errors instead of the wizard's
+  explanatory "429s and waits" text. No personal path appeared in the sampled frames; the visible
+  output is English apart from the wizard's bilingual labels and real identifiers.
+- Harden that recording: the isolated root defaults to a neutral `/tmp/novus-demo-en` path and
+  setup refuses roots under `/Users`, `/var/folders` or `/private/var`, so init/doctor/status and
+  mcp-config frames cannot leak a per-user temporary path. A preflight probes the provider under a
+  small parallel load and blocks the recording on a transient model-fallback warning. The hidden
+  Novus Rag LLM `opencode-go/hy4-flash` still fell back under a full bench-api sync even at 120 s;
+  the hidden `opencode-go/glm-5.3-flash` with 3 parallel calls completed the same sync with no
+  fallback. That hidden model is not the OpenCode agent model: the visible agent that calls the MCP
+  server uses its own `opencode-go/hy4-flash`, which the health preflight does not probe. Fallbacks
+  stay enabled, so a real failure is still visible instead of masked. The frame audit OCRs a sample
+  (304 of 6977 frames, every ~23rd, in the verified recording — not all frames), fails on fallback
+  warnings and on
+  missing honesty markers (local-wheel disclosure, final 100% coverage, real MCP answer and English
+  headings), and runs automatically after recording. The local-wheel disclosure stays.
+- The English demo now opens directly on the exact `uv tool install novus-rag` command: the
+  on-screen local-wheel disclosure moved to immediately after that install (never before it), while
+  the prominent disclosure next to the GIF in both READMEs stays. The visible command still has no
+  flags and still resolves to the locally built translated wheel through a throwaway local index, so
+  it never claims a published PyPI install. Recording and isolated setup now default to account 4
+  only (one real key, one client home). Tests check the tape's visible-command order and the
+  account-4 defaults; the frame audit still fails on personal paths, Spanish leaks, real provider
+  errors, fallback warnings and missing honesty markers.
+- Support Python 3.15 (wheels exist for every pinned dependency and the full suite is
+  green): `requires-python` is now `>=3.13,<3.16`, and `doctor` accepts 3.13–3.15. This
+  fixes `uv tool install novus-rag` picking a 3.15 interpreter on machines whose default
+  `python3` is 3.15 and then being rejected by `doctor`. When the default interpreter is
+  outside the range, the install docs pin one (`--python 3.15`) instead of using `--force`.
+- `doctor` treats missing Graphify as an optional warning with the exact install command,
+  not a failure: code, schemas, conventions and rules still index; only graph communities
+  are unavailable. It is not a PyPI dependency because it needs a different tree-sitter.
+- Docs and `SECURITY.md` separate the OpenCode recommendation from the actual
+  non-interactive default: `init --defaults` without an OpenCode key writes `nomic-local`
+  (local Ollama embeddings), so no chunk text leaves the machine.
+
 ## [11.9.238] — 2026-12-06
 
 - Demo now follows the full command list: `install`, `init`, `sync`, `doctor`,
@@ -16,7 +117,7 @@
 ## [11.9.237] — 2026-12-06
 
 - Final 26 s English demo: `doctor`, `mcp-config opencode`, one real
-  `analyze_implementation_task` call through the OpenCode MCP server, and the NOVUS RAG
+  `analyze_implementation_task` call through the OpenCode MCP server, and the Novus Rag
   banner/command menu. Two-beat holds, played at 2x. `init`/`sync` stay in the Quickstart.
 
 ## [11.9.236] — 2026-12-06
@@ -36,14 +137,14 @@
   with a handful of routes, not a badly indexed codebase. The warning needs both a low
   chunk count and several indexed files.
 - New 36 s English demo: install, `init`, `sync`, `mcp-config opencode`, one real
-  `analyze_implementation_task` call with the 5/5 answer, and the NOVUS RAG banner/command
+  `analyze_implementation_task` call with the 5/5 answer, and the Novus Rag banner/command
   menu at the end. The bounded-answer header follows `output.language`.
 - `cline` is no longer offered by `mcp-config` or listed in the docs.
 
 ## [11.9.233] — 2026-12-06
 
-- The demo image moved to `docs/img/demo-en.gif` so GitHub and PyPI image caches stop
-  serving the old Spanish recording at the same URL. `demo.gif` stays for older PyPI pages.
+- The demo image moved to a new URL so GitHub and PyPI image caches stopped serving
+  the old Spanish recording. Those older recordings have since been removed.
 
 ## [11.9.232] — 2026-12-06
 
@@ -51,7 +152,7 @@
   warnings and the bounded-answer notice now follow `output.language`, with singular/plural
   fixed for the purge line.
 - New 60 s English demo: install, `doctor`, `mcp-config opencode`, the three indexed projects
-  and a real OpenCode run that calls `analyze_implementation_task` over the Novus MCP server.
+  and a real OpenCode run that calls `analyze_implementation_task` over the Novus Rag MCP server.
 - README and `docs/COMPARATIVE.md` add the first same-task comparison for the shipment demo
   (time, input/output/reasoning/cache tokens, tool calls, files read, quality checks), with
   the prepared index, warm/cold guide cache, 38 KB response cap and the caveats. The older
@@ -143,7 +244,7 @@ All notable changes to this project are documented here. The format follows
 ## [11.9.174] — 2026-12-01
 
 - Correct docs contradictions reported after 1.0.0 preparation: Engram is read and written through
-  NOVUS RAG's MCP tools (Engram's own MCP is optional), the contract allows independent parallel
+  Novus Rag's MCP tools (Engram's own MCP is optional), the contract allows independent parallel
   queries, `sync`/`update` may write `.git/hooks` but not versioned files, PyPI is no longer
   "once published", COMMANDS has no duplicate/broken rows, and benchmark executor counts are fixed.
   CHANGELOG now puts the planned 1.0.0 section above the released 11.9.x entries.
@@ -250,7 +351,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [11.9.192] — 2026-12-01
 
-- Make the MCP contract explicit: any stdio MCP-capable client can use NOVUS RAG. `mcp-config` gives
+- Make the MCP contract explicit: any stdio MCP-capable client can use Novus Rag. `mcp-config` gives
   one-line registration for the known clients, and INSTALL documents the generic `mcpServers` entry.
 
 ## [11.9.193] — 2026-12-01

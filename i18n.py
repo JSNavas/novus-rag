@@ -141,7 +141,9 @@ _ES_EN = [
      "NO_DATA — the extractor did not fill this field (it is not the project's pattern: it was the question's template)"),
     ("tipado fuerte, sin any", "strong typing, no any"), ("strings mágicos", "magic strings"),
     (" | rama=", " | branch="), (" bloque literal)", " literal block)"), (" bloques literales)", " literal blocks)"),
-    ("📚 Proyectos indexados:", "📚 Indexed projects:"), ("[rama: ", "[branch: "), ("⚠️ índice escaso", "⚠️ sparse index"),
+    ("📚 Proyectos indexados:", "📚 Indexed projects:"), ("[rama: ", "[branch: "),
+    ("[rama más reciente: ", "[latest branch: "), ("⚠️ índice escaso", "⚠️ sparse index"),
+    ("Error listando proyectos:", "Error listing projects:"),
     ("POSIBLE REGRESIÓN", "POSSIBLE REGRESSION"), ("quedó HECHA (commit", "was DONE (commit"),
     ("y la tarea dice que falla. Investiga tú qué cambió desde entonces con", "and the task says it fails. Investigate yourself what changed since then with"),
     ("y explica qué lo rompió.", "and explain what broke it."),
@@ -358,7 +360,7 @@ def traducir(texto: str, idioma: str) -> str:
         return texto
     for a, b in _ES_EN:
         texto = texto.replace(a, b)
-    texto = re.sub(r"^(  \S+ \S+) en (\S+:\d+  ::)", r"\1 in \2", texto, flags=re.M)   # rutas literales
+    texto = re.sub(r"^(  \S+ \S+) en (\S+:\d+  ::)", r"\1 in \2", texto, flags=re.MULTILINE)   # rutas literales
     texto = re.sub(r"(_LANGUAGE: )inglés\b", r"\1English", texto)
     texto = re.sub(r"(_LANGUAGE: )español\b", r"\1Spanish", texto)
     texto = re.sub(r"(_LANGUAGE: )mixto\b", r"\1mixed", texto)
@@ -391,7 +393,7 @@ def in_language(fn):
         try:
             import novus_config
             return traducir(out, novus_config.output_language()) if isinstance(out, str) else out
-        except Exception:
+        except (ImportError, AttributeError, ValueError):
             return out
     return envuelta
 
@@ -400,6 +402,8 @@ def in_language(fn):
 CLI_ES_EN = [
     ("NOVUS RAG — configuración efectiva", "NOVUS RAG — effective configuration"),
     ("(no existe: valores por defecto)", "(missing: using defaults)"), ("(no existe)", "(missing)"),
+    # Context-specific: the path and the suffix after the colon are user data.
+    ("(no existe ", "(missing "),
     ("  claves        ", "  keys          "), ("  herramientas  ", "  tools         "), ("  idioma        ", "  language      "),
     ("[rama activa: ", "[active branch: "), ("también indexada: ", "also indexed: "),
     ("  ejecutores    modo ", "  executors     mode "), (" a la vez", " at a time"),
@@ -449,7 +453,6 @@ CLI_ES_EN = [
     ("Estructura: ", "Structure: "), ("sin package.json identificable", "no identifiable package.json"), (" Detectado", " detected"), ("Empaquetando lógica vital (Inclusión Forzada): ", "Packing (forced includes): "),
     ("Sin plantilla de stack conocida; empaquetando todo el repo con exclusiones...", "No known stack template; packing the whole repo with exclusions..."),
     ("(sin plantilla de stack: fallback total)", "(no stack template: whole repo)"), ("(todo el repo menos las exclusiones)", "(whole repo minus exclusions)"),
-    ("patrones", "patterns"),
     # Demo-facing CLI: sync, doctor and bounded-answer lines
     ("Purga completada. ", "Purge complete. "), (" artefacto eliminado.", " artifact removed."),
     (" artefactos eliminados.", " artifacts removed."),
@@ -459,7 +462,7 @@ CLI_ES_EN = [
     ("Se indexa sin refrescar el grafo; el resto del sync continúa.",
      "Indexing without refreshing the graph; the rest of the sync continues."),
     ("HOME proceso", "process HOME"), ("Home NOVUS", "NOVUS home"), ("DB efectiva", "effective DB"),
-    ("no instalado", "not installed"), ("modelo/dim.", "model/dim."),
+    ("modelo/dim.", "model/dim."),
     ("Cobertura del índice no disponible", "Index coverage not available"),
     ("Evidencia estructural:", "Structural evidence:"), ("archivos publicados", "files published"),
     ("Código (archivos)", "Code (files)"), ("Código (chunks)", "Code (chunks)"),
@@ -467,7 +470,7 @@ CLI_ES_EN = [
     ("Dimensión incompatible: índice", "Incompatible dimension: index"),
     ("Modelo del índice: hay registros heredados sin identificador de modelo.",
      "Index model: there are legacy records without a model identifier."),
-    ("preparando…", "preparing…"), ("archivos", "files"),
+    ("preparando…", "preparing…"),
     ("Respuesta acotada", "Bounded response"), ("entregados de", "delivered of"),
     ("un resultado de tool no puede llevarla entera", "a tool result cannot carry the whole answer"),
     ("Lo que falta está en el índice, no en un fichero local: se pide con las consultas de abajo.",
@@ -479,7 +482,106 @@ CLI_ES_EN = [
      ": if it is an endpoint, its consumer is external (see cross-project relations)."),
     ("evidencia débil: solo verificar, probablemente no se toca (ver 🎯 Proyectos a tocar y el mapa de propagación).",
      "weak evidence: verify only, probably not touched (see 🎯 Projects to touch and the propagation map)."),
+
+    # ── Runtime CLI/index messages that used to be translated only by the
+    #    demo-wheel patch. They are now translated by the product itself via
+    #    print_i18n()/cli(). Every pair is a full human-readable phrase (or an
+    #    explicitly invoked value); no blanket single-word substitution of
+    #    identifiers, paths, model names or index content is intended.
+    ("✅ Pack nativo listo: ", "✅ Native pack ready: "), (" ficheros.", " files."),
+    # Anchored at the printed prefix so a user path/file named "Añadido" or
+    # "Eliminado" stays exactly as the user wrote it.
+    ('✅ Añadido "', '✅ Added "'), ('✅ Eliminado "', '✅ Removed "'),
+    ('" a [index] exclude en ', '" to [index] exclude in '),
+    ('" de [index] exclude en ', '" from [index] exclude in '),
+    ("No se pudo actualizar ", "Could not update "),
+    ("   (no había nada que cambiar: ya estaba en el estado pedido)",
+     "   (nothing to change: already in the requested state)"),
+    ("📦 pack nativo: ", "📦 native pack: "), (" ficheros, ~", " files, ~"),
+    (" tokens (estimado)", " tokens (estimated)"),
+    ("  (o: pipx install graphifyy; ./install.sh lo hace solo)",
+     "  (or: pipx install graphifyy; ./install.sh does it)"),
+    ("Comprobaciones de review_change y del pre-commit:",
+     "review_change and pre-commit checks:"),
+    ("  🚦 Milestone: completo — todo queryable.",
+     "  🚦 Milestone: complete — everything queryable."),
+    ("  🚦 Milestone: listo para programar — el resto continúa en segundo plano.",
+     "  🚦 Milestone: ready to code — the rest continues in the background."),
+    ("  🧠 Cobertura del último checkpoint: ", "  🧠 Last-checkpoint coverage: "),
+    (" chunks vectorizados)", " vectorized chunks)"),
+    (" vía ", " via "),
+    # The status line prints "(sin modelo)" without quotes; keep the whole
+    # marker so a model identifier containing it is never rewritten.
+    ("(sin modelo)", "(no model)"),
+    ("  servidor      ", "  server        "), ("max_concurrent libre",
+     "max_concurrent free"),
+    (" exclusiones propias", " custom exclusions"),
+    ("graphify y git presentes", "graphify and git present"),
+    ("  telemetría    ", "  telemetry     "),
+    ("llamadas al RAG, ", "RAG calls, "),
+    ("señales de FS, ratio review/edit ", "FS signals, review/edit ratio "),
+    ("no available (", "unavailable ("),
+    ("telemetría: no se pudo registrar staged_review:",
+     "telemetry: could not record staged_review:"),
+    # The telemetry value follows the already-translated "  telemetry     "
+    # prefix above. Translate the full "label + value" phrase, never the bare
+    # word: "libre", "activa" and "desactivada" may be parts of a user path,
+    # branch or model identifier and must survive verbatim.
+    ("telemetry     activa", "telemetry     active"),
+    ("telemetry     desactivada", "telemetry     inactive"),
+    ("READY — listo para programar | cobertura semántica: ",
+     "READY — ready to code | semantic coverage: "),
+    ("(cobertura semántica ", "(semantic coverage "),
+    ("LLM no available: se indexa sin resumenes (solo AST).",
+     "LLM not available: indexing without summaries (AST only)."),
+    ("LLM no available: no hay OPENCODE_API_KEY configurada.",
+     "LLM not available: no OPENCODE_API_KEY configured."),
+    ("   Indexado abortado para no degradar el indice.",
+     "   Indexing aborted to avoid degrading the index."),
+    ("   Añade una key en ~/.novus-rag/.env (OPENCODE_API_KEY=...) o usa --progressive para fase AST-only.",
+     "   Add a key to ~/.novus-rag/.env (OPENCODE_API_KEY=...) or use --progressive for AST-only."),
+    ("Error listando proyectos:", "Error listing projects:"),
+    # Exact template/value aliases from the CLI source, kept so the runtime
+    # regression audit can prove coverage of the old demo-patch strings. They
+    # are literal pairs, never general word substitutions.
+    (" vía {emb_url}", " via {emb_url}"),
+    ("NOVUS_MAX_CONCURRENT libre", "NOVUS_MAX_CONCURRENT free"),
+    (" (Enter = conservar)", " (Enter = keep)"),
+    ("Clave OPENCODE_API_KEY_{n} — se crea en OpenCode: Settings → Account → Personal API keys (no se muestra)",
+     "OPENCODE_API_KEY_{n} key — create it in OpenCode: Settings → Account → Personal API keys (hidden)"),
+    # Deliberately NOT in this table: bare "archivos", "patrones" and
+    # "no instalado". They used to be global replacements, so a user path,
+    # branch or model id containing those words was rewritten in English. The
+    # three call sites that print them as standalone literals now call
+    # cli_value() explicitly (see below).
 ]
+
+
+# Exact standalone CLI values, translated only when a call site passes the
+# known literal. Never used as a substring replacement on arbitrary output.
+CLI_VALUES_ES_EN = {
+    "archivos": "files",
+    "patrones": "patterns",
+    "no instalado": "not installed",
+}
+
+
+def cli_value(valor: str) -> str:
+    """Translate a known CLI value without ever rewriting user data.
+
+    ``cli()`` runs over whole formatted lines, which may contain paths, model
+    ids, branches or check names supplied by the user. A bare word in that
+    table is therefore unsafe. Call this only for a literal the code itself
+    chose (``cli_value("patrones")``), never for a value read from disk or from
+    the user.
+    """
+    try:
+        import novus_config
+        if novus_config.output_language() == "es":
+            return valor
+    except (ImportError, AttributeError, ValueError):
+        return CLI_VALUES_ES_EN.get(valor, valor)
+    return CLI_VALUES_ES_EN.get(valor, valor)
 
 
 def cli(texto: str) -> str:
@@ -488,8 +590,8 @@ def cli(texto: str) -> str:
         import novus_config
         if novus_config.output_language() == "es":
             return texto
-    except Exception:
-        pass
+    except (ImportError, AttributeError, ValueError):
+        return texto
     for a, b in CLI_ES_EN:
         texto = texto.replace(a, b)
     return texto

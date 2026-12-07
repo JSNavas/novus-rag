@@ -35,12 +35,20 @@ analyze_implementation_task(
 ```
 
 **Planner: existing implementation.** With `role="planner"` (or a question/plan request) and an
-implementation task, the tool first checks whether a domain method already implements it. If its
-name carries at least two of the task's salient terms and its body covers three plus a
-transaction/call/SQL, it returns the symbol, the literal evidence and the question *"is this what
-you wanted or something additional?"* — no guide. Show it to the user; if it is additional, call the
-tool again with the missing part as the new task. With `role="executor"` the guide is always built,
-because the ticket is already approved. An explicit `role` wins over a ticket in the text.
+implementation task, the tool first checks whether a domain method already implements it. A blocking
+answer needs the candidate's **name** to express the requested **action** (`show`/`get`, `update`,
+`view`…) and its name or body to cover **every requested attribute** of the task, with literal body
+evidence. Action families are small and same-direction — approving is not rejecting, refunding is
+not charging, receiving is not sending — and only the task's **primary** action counts, so object
+nouns that are also action words cannot widen it; when no action is evidenced the tool warns and
+continues. Matching is by exact token, so `read` does not match `already`. When the candidate covers
+only part of the request (the shipment status exists but not the requested tracking number), the tool
+returns a **non-blocking bilingual warning** and builds the guide anyway; a candidate that does
+implement everything returns the symbol, the literal evidence and the question *"is this what you
+wanted or something additional?"* — no guide. Show a blocking question to the user; if it is
+additional, call the tool again with the missing part as the new task. With `role="executor"` the
+guide is always built, because the ticket is already approved. An explicit `role` wins over a ticket
+in the text.
 
 **Planner: existing plan document.** Before building the 9-point guide, the tool looks for an
 indexed plan under `docs/` whose file name ends in `plan`, `roadmap` or `propuesta` and whose path
@@ -230,8 +238,9 @@ their line, up to a budget; what does not fit is declared with the query to ask 
 
 - **Unindexed project:** if the current directory's project has no index, the answer lists the indexed
   candidates and asks for an explicit `projects=[...]`; it does not search other projects silently.
-- **Search timeout:** 180 s by default (`NOVUS_RAG_QUERY_TIMEOUT` or `[mcp] query_timeout`); a client
-  cancellation is not disguised as a timeout.
+- **Model responses have no deadline by default.** A client cancellation is not disguised as a
+  timeout, and provider errors are reported by cause. An opt-in `NOVUS_RAG_QUERY_TIMEOUT` or
+  `[mcp] query_timeout` sets a finite deadline if you want one; see `docs/TIMEOUTS.md`.
 - **`[CUERPO NO INDEXADO]`:** now comes with the exact follow-up query. A missing body is not the same
   as missing data; run that query before falling back to the filesystem.
 

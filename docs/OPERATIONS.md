@@ -230,11 +230,13 @@ paused:
 | 401 / 403 | invalid or revoked key | 1 h |
 | no answer in time | slow or down model | **120 s** (`NOVUS_LLM_TIMEOUT_COOLDOWN`), even when the caller's budget is below `PRIMARY_TIMEOUT` |
 
-**A timeout is not a quota error.** A model that does not answer within the caller's budget is
-cooled; the next query fails in milliseconds with "the whole model chain is cooling down" instead
-of paying the same 30–90 s again. The message distinguishes `did not answer within the timeout
-(not a quota error)` from a real quota error. Triage batches scale their socket budget with the
-batch size (8 s base, up to 45 s for large ones), so a 48–63 chunk prompt is not cut at 8 s.
+**A provider timeout is not a quota error.** A model that does not answer within a caller's
+explicit deadline is cooled; the next query fails in milliseconds with "the whole model chain is
+cooling down" instead of paying the same 30–90 s again. The message distinguishes `did not answer
+within the timeout (not a quota error)` from a real quota error. Triage no longer scales a socket
+or `wait_for` deadline with the batch: the configured model is awaited for as long as it takes, and
+client cancellation still reaches the caller. See `docs/TIMEOUTS.md` for the opt-in deadlines and
+the precise provider/client limits.
 
 **Two different free buckets.** For the RAG's API keys, the free quota is one bucket shared by
 every key on the machine: rotating keys or listing several free models does not add quota. Do not
@@ -283,6 +285,34 @@ responses, credentials or error messages. Missing costs are **unknown**, never a
 of free usage. A prepaid Go response may report zero API cost while consuming the plan;
 without reported allowance or Console before/after readings, subscription usage is unknown.
 The log is private (0600) and is not sent anywhere.
+
+Each row also has `caller_consumed`: `false` when the provider answered but the caller
+had already given up on a deadline or cancellation (its tokens still count — the spend
+happened, the caller outcome is not a success), and `null` when the worker cannot prove
+consumption. Production code does **not** currently write `true`: only explicit
+test/simulation records set it, so a nonzero `caller_consumed_requests` count is a
+provenance marker, not evidence that real callers consumed their answers. Attribution is
+best effort: a worker that recorded before the cancellation was visible cannot be
+reclassified afterwards.
+
+`summarize()` reports `coverage.caller_consumed_requests` and
+`coverage.caller_abandoned_requests`. It warns when answers were abandoned, when usage was
+not reported, when token counts cover only some requests and when cost or allowance are
+partial. A missing field is **unknown**, never zero and never free; compare runs only
+after reading those warnings. A batch whose answers were abandoned is not the same
+outcome as one whose answers were consumed, even when the token totals match.
+
+Query triage logs its outcome explicitly: an explicit user deadline or a wrapped provider
+timeout is `TRIAGE_TIMEOUT` — a timeout reaching `llm.complete` keeps `cause=timeout` on
+the aggregate error, including when the chain ends in a timeout cooldown — an unavailable
+or refused model is `TRIAGE_SIN_LLM`, and any other exception is `TRIAGE_ERROR`. A chain
+that mixes timeouts with quota, rate or auth failures is not a pure timeout and is not
+reported as one. All three mark the batch low confidence and are never cached as scores.
+A successful `TRIAGE_USAGE` row records the batch size, prompt size, `max_tokens` and
+`timeout=none` (`timeout=<value>s` only when the user set one). `TRIAGE_RESULT` records
+reported output tokens and elapsed time, so latency is attributed from your own ledger.
+No fixed timing or A/B result is asserted here, no model deadline is imposed, and no log
+line contains the prompt or the raw provider error text.
 
 For mocked/offline tests set `NOVUS_USAGE_MODE=simulated` and use a separate log from
 real provider runs. Mock tokens are not billed consumption. Install/download time,

@@ -2,6 +2,7 @@ prune bench
 prune build
 prune dist
 prune scripts
+include novus_deadlines.py
 recursive-include evaluation *.py *.json *.md
 include docs/EVALUATION.md
 include docs-es/EVALUATION.md

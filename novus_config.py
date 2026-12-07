@@ -83,10 +83,12 @@ PROJECT_CONFIG_LEGACY = ".novus.toml"   # previous name in projects: still read
 
 DEFAULTS = {
     "storage": {"uri": "file://~/.novus_rag_db"},
-    # P10-B — search timeout: 90s was the original calibration; the slowest
-    # summarizer path needs more room. Env/config still win.
+    # A model response has NO deadline by default. query_timeout is an opt-in:
+    # only a value the user explicitly wrote in the environment or a TOML file
+    # becomes a finite deadline (novus_deadlines is the single reader). Keeping
+    # the default empty means absence of configuration is not a hidden limit.
     "mcp": {"transport": "stdio", "host": "127.0.0.1", "port": 8765,
-            "query_timeout": 300,
+            "query_timeout": None,
             # Days after which the answer recommends `novus-rag sync` even when
             # the branch did not move. Env NOVUS_RAG_AGE_WARN_DAYS wins.
             "age_warn_days": 3},
@@ -101,7 +103,9 @@ DEFAULTS = {
     "embeddings": {},
     "llm": {"provider": "opencode", "model": "opencode/hy4-flash-free",
             "fallback_models": ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"],
-            "primary_timeout": 240},
+            # Per-attempt deadline for an endpoint chain. Opt-in: None means the
+            # configured model may take as long as it needs.
+            "primary_timeout": None},
 }
 
 
@@ -167,6 +171,22 @@ def field_value(section: str, key: str, env: str | None = None, proyecto_dir: st
     if env and os.environ.get(env):
         return os.environ[env]
     return load_state(proyecto_dir).get(section, {}).get(key)
+
+
+def explicit_value(section: str, key: str, env: str | None = None,
+                   proyecto_dir: str | None = None):
+    """A value the USER explicitly set, or None. Unlike field_value, DEFAULTS
+    are not consulted: a default is not an explicit opt-in deadline.
+
+    Environment wins, then the real TOML layers strongest-first.
+    """
+    if env and os.environ.get(env):
+        return os.environ[env]
+    for _name, layer in reversed(layers(proyecto_dir)):
+        value = (layer.get(section) or {}).get(key)
+        if value is not None and value != "":
+            return value
+    return None
 
 
 # ── Embeddings and storage ───────────────────────────────────────────────────
@@ -300,13 +320,15 @@ def mcp_transport() -> str:
     return str(field_value("mcp", "transport", "NOVUS_MCP_TRANSPORT") or "stdio")
 
 
-def query_timeout() -> int:
-    """Search timeout in seconds: config/env override wins, 300s by default."""
-    raw = field_value("mcp", "query_timeout", "NOVUS_RAG_QUERY_TIMEOUT")
-    try:
-        return int(raw) if raw is not None and str(raw).strip() else 300
-    except (TypeError, ValueError):
-        return 300
+def query_timeout() -> float | None:
+    """Explicit whole-query deadline in seconds; None = no Novus deadline.
+
+    Kept as a thin delegate so every caller (CLI display, analyze subqueries,
+    the MCP search wrapper) agrees with novus_deadlines on what "explicit"
+    means.
+    """
+    import novus_deadlines
+    return novus_deadlines.query_timeout()
 
 
 def workspace() -> str:

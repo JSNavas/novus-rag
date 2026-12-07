@@ -1,8 +1,3 @@
-import os as _os
-import sys as _sys
-
-_sys.path.insert(0, _os.path.dirname(_os.path.dirname(
-    _os.path.abspath(__file__))))  # repo root: the tests live in test/
 #!/usr/bin/env python3
 """V11.9.102 — a field with the template inside it is not a field.
 
@@ -11,61 +6,73 @@ the format without filling it in passed clean: 6 fields >= 5, neither a retry
 nor an INCOMPLETAS notice. Case [1] is the REAL chunk the RAG served as the
 example-app catalogue.
 
-The functions live inside `index_conventions`, which is async and does network.
+The helpers live inside `index_conventions`, which is async and does network.
 They are extracted from source —compiling only the helpers— to test them
-without calling the provider.
+without calling the provider. This module is runnable as a script and is also
+collected by pytest: `main()` returns the number of failed cases.
 """
 import ast
+import os
 import re
 import sys
 import textwrap
 
-_SOURCE = "index_project.py"
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)  # repo root: the tests live in test/
+_SOURCE = os.path.join(_ROOT, "index_project.py")
+
+
+def _src() -> str:
+    with open(_SOURCE, encoding="utf-8") as fh:
+        return fh.read()
 
 
 def _load_language():
-    """Loads `_es_castellano` and its vocabulary, without touching the network."""
-    src = open(_SOURCE, encoding="utf-8").read()
-    tree = ast.parse(src)
-    fn = next(n for n in ast.walk(tree)
-              if isinstance(n, ast.AsyncFunctionDef)
-              and n.name == "index_conventions")
+    """Loads `_has_spanish_marker` and its vocabulary, without network access."""
+    tree = ast.parse(_src())
     ns = {"re": re}
-    for node in fn.body:
+    for node in tree.body:
         if isinstance(node, ast.Assign) and any(
-                getattr(t, "id", "") in ("_ES_PALABRAS", "_ES_SUFIJOS")
-                for t in node.targets):
-            exec(textwrap.dedent(ast.get_source_segment(src, node)), ns)
-        if isinstance(node, ast.FunctionDef) and node.name == "_es_castellano":
-            exec(textwrap.dedent(ast.get_source_segment(src, node)), ns)
-    return ns["_es_castellano"]
+            getattr(t, "id", "") in ("_ES_PALABRAS", "_ES_SUFIJOS", "_EN_WORDS")
+            for t in node.targets
+        ):
+            exec(textwrap.dedent(ast.get_source_segment(_src(), node)), ns)
+        if isinstance(node, ast.FunctionDef) and node.name in (
+            "_has_spanish_marker", "_has_english_marker"
+        ):
+            exec(textwrap.dedent(ast.get_source_segment(_src(), node)), ns)
+    return ns["_has_spanish_marker"]
 
 
 def _load_helpers(stack_prompt: str):
     """Compiles the helpers of `index_conventions` with a given template."""
-    tree = ast.parse(open(_SOURCE, encoding="utf-8").read())
+    src = _src()
+    tree = ast.parse(src)
     fn = next(n for n in ast.walk(tree)
               if isinstance(n, ast.AsyncFunctionDef)
               and n.name == "index_conventions")
-    wanted = {"_normalize_field", "_es_plantilla", "_campos_rellenos", "_campos",
-              "_marcar_sin_rellenar"}
+    wanted = {"_normalize_field", "_es_plantilla", "_filled_fields", "_fields",
+              "_marcar_sin_rellenar", "_trim"}
     pieces, assignments = [], []
     for node in fn.body:
         if isinstance(node, ast.FunctionDef) and node.name in wanted:
-            pieces.append(ast.get_source_segment(
-                open(_SOURCE, encoding="utf-8").read(), node))
+            pieces.append((node.name, ast.get_source_segment(src, node)))
         if isinstance(node, ast.Assign) and any(
-                getattr(t, "id", "") == "_TEMPLATE" for t in node.targets):
-            assignments.append(ast.get_source_segment(
-                open(_SOURCE, encoding="utf-8").read(), node))
+            getattr(t, "id", "") == "_TEMPLATE" for t in node.targets
+        ):
+            assignments.append(ast.get_source_segment(src, node))
     assert pieces, "the helpers were not found in index_conventions"
     ns = {"re": re, "print": print, "_plantilla": stack_prompt}
     # _TEMPLATE depends on _normalize_field, so it goes in between.
-    exec(textwrap.dedent(pieces[0]), ns)
+    first = next(p for p in pieces if p[0] == "_normalize_field")
+    exec(textwrap.dedent(first[1]), ns)
     for a in assignments:
         exec(textwrap.dedent(a), ns)
-    for t in pieces[1:]:
-        exec(textwrap.dedent(t), ns)
+    for _name, code in pieces:
+        if _name == "_normalize_field":
+            continue
+        exec(textwrap.dedent(code), ns)
     return ns
 
 
@@ -101,9 +108,9 @@ HEALTHY = (
 )
 
 
-def main():
+def main() -> int:
     H = _load_helpers(GENERIC)
-    fields, mark = H["_campos"], H["_marcar_sin_rellenar"]
+    fields, mark = H["_fields"], H["_marcar_sin_rellenar"]
     print("=" * 60)
     print("CONVENTIONS: THE TEMPLATE DOES NOT COUNT AS AN ANSWER")
     print("=" * 60)
@@ -113,7 +120,7 @@ def main():
     n = fields(REAL)
     ok = n == 2
     print(f"  {'✅' if ok else '❌'} counts 2 useful fields, not 6 (it counted 6)")
-    print(f"      _campos={n} → {'retry + INCOMPLETAS' if n < 5 else 'PASSES THE GATE'}")
+    print(f"      _fields={n} → {'retry + INCOMPLETAS' if n < 5 else 'PASSES THE GATE'}")
     res.append(ok)
 
     marked = mark(REAL)
@@ -136,7 +143,7 @@ def main():
     n2 = fields(HEALTHY)
     ok5 = n2 == 6 and mark(HEALTHY) == HEALTHY
     print(f"  {'✅' if ok5 else '❌'} 6 useful fields and intact text (no false positives)")
-    print(f"      _campos={n2}")
+    print(f"      _fields={n2}")
     res.append(ok5)
 
     print("\n[3] ANOTHER stack's template (nestjs) against a generic answer")
@@ -145,7 +152,7 @@ def main():
         "NAMING_ARCHIVOS: [kebab-case con sufijo — ejemplo: orders.service.ts]\n")
     # A body that keeps offering alternatives and asking for an example did not choose.
     suspicious = "MANEJO_ERRORES: [throw / return null / Result pattern — con ejemplo]"
-    ok6 = H2["_campos"](suspicious) == 0
+    ok6 = H2["_fields"](suspicious) == 0
     print(f"  {'✅' if ok6 else '❌'} the safety net catches it even if it is not its template")
     res.append(ok6)
 
@@ -160,7 +167,10 @@ def main():
     # in its 60-word business vocabulary. The corrector that exists so a field
     # does not contradict its examples signed one that contradicts them.
     esc = _load_language()
-    must_be_es = ["_huella_build", "reseat_branch", "purgar_proyecto",
+    # `reseat_branch` used to be `_reasentar_rama`; after the rename it is
+    # correctly judged English (reseat/branch are English). It moved to the
+    # must-be-English list below instead of being forced into the Spanish one.
+    must_be_es = ["_huella_build", "purgar_proyecto",
                   "firmas", "diferencias", "reindexar", "empezar_corrida",
                   "_campos_rellenos", "cantidadVisible", "montoTotal"]
     failing = [i for i in must_be_es if not esc(i)]
@@ -172,7 +182,7 @@ def main():
     # What really protects this list is NOT widening it too much: a false
     # positive marks an English project as Spanish and the verdict goes to the
     # other extreme, which is the V11.9.99 error the other way around.
-    must_be_en = ["_mcp_log", "get_file_hash", "process_file", "userId",
+    must_be_en = ["_mcp_log", "reseat_branch", "get_file_hash", "process_file", "userId",
                   "header", "filter", "parser", "buffer", "clear", "user",
                   "grid", "upload", "valid", "_load_indexer", "getUserById",
                   "totalAmount", "_INDEXER_PATH", "spec", "mod", "handler",
@@ -192,6 +202,11 @@ def main():
         return 0
     print(f"❌ {res.count(False)} of {len(res)} CASES FAIL")
     return 1
+
+
+def test_conventions_padding_cases() -> None:
+    """pytest collection: the script's nine cases must all pass."""
+    assert main() == 0
 
 
 if __name__ == "__main__":

@@ -36,12 +36,19 @@ analyze_implementation_task(
 ```
 
 **Planificador: implementación existente.** Con `role="planner"` (o una pregunta/petición de plan) y
-una petición de implementación, la tool comprueba antes si un método de dominio ya la implementa. Si
-su nombre cubre al menos dos términos de la tarea y su cuerpo tres más una transacción/llamada/SQL,
-**no** construye la guía: devuelve el símbolo, la evidencia literal y la pregunta *«¿es esto lo que
-querías o algo adicional?»*. Enséñasela al usuario; si es adicional, vuelve a llamar con la parte que
-falta como tarea nueva. Con `role="executor"` la guía se construye siempre, porque el ticket ya está
-aprobado. El rol explícito manda sobre un ticket en el texto.
+una petición de implementación, la tool comprueba antes si un método de dominio ya la implementa. Para
+bloquear, el **nombre** del candidato debe expresar la **acción** pedida (`mostrar`/`get`, `actualizar`,
+`ver`…) y entre su nombre y su cuerpo debe cubrir **todos los atributos pedidos** de la tarea, con
+evidencia literal del cuerpo. Las familias de acción son pequeñas y del mismo sentido: aprobar no es
+rechazar, reembolsar no es cobrar y recibir no es enviar; solo cuenta la **acción principal** de la
+tarea, de modo que los sustantivos que también son verbos no la ensanchan. Si no hay acción evidenciada,
+la tool avisa y continúa. La comparación es por token exacto: `read` no coincide con `already`. Si
+el candidato cubre solo una parte (existe el estado del envío pero no el número de seguimiento pedido),
+devuelve un **aviso bilingüe que no bloquea** y la guía se construye igual; si lo implementa todo,
+devuelve el símbolo, la evidencia literal y la pregunta *«¿es esto lo que querías o algo adicional?»*
+— sin guía. Enseña al usuario la pregunta bloqueante; si es adicional, vuelve a llamar con la parte
+que falta como tarea nueva. Con `role="executor"` la guía se construye siempre, porque el ticket ya
+está aprobado. El rol explícito manda sobre un ticket en el texto.
 
 **Planificador: plan ya existente.** Antes de construir la guía de 9 puntos, la tool busca un plan
 indexado bajo `docs/` cuyo nombre de fichero termine en `plan`, `roadmap` o `propuesta` y cuya ruta
@@ -237,8 +244,10 @@ fichero con su línea, hasta un presupuesto; lo que no cabe se declara con la qu
 - **Proyecto no indexado:** si el proyecto del directorio actual no tiene índice, la respuesta lista
   los candidatos indexados y pide un `projects=[...]` explícito; no busca en otros proyectos en
   silencio.
-- **Timeout de búsqueda:** 180 s por defecto (`NOVUS_RAG_QUERY_TIMEOUT` o `[mcp] query_timeout`); una
-  cancelación del cliente no se disfraza de timeout.
+- **Las respuestas del modelo no tienen plazo por defecto.** Una cancelación del cliente no se
+  disfraza de timeout y los errores del proveedor se informan por su causa. Si quieres un plazo
+  finito, define `NOVUS_RAG_QUERY_TIMEOUT` o `[mcp] query_timeout`; véase
+  `docs-es/TIMEOUTS.md`.
 - **`[CUERPO NO INDEXADO]`:** ahora trae la query exacta de seguimiento. Un cuerpo ausente no es lo
   mismo que un dato ausente; lanza esa query antes de caer al filesystem.
 

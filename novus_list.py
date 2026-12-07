@@ -3,7 +3,12 @@
 import asyncio
 import sys
 
+from i18n import cli as _cli
 from novus_banner import display
+
+# The MCP tool already returns this error in the configured language; keep both
+# prefixes so the exit code is correct in English and in Spanish.
+_ERROR_PREFIXES = ("⚠️ Error listando proyectos:", "⚠️ Error listing projects:")
 
 
 def main() -> int:
@@ -11,13 +16,12 @@ def main() -> int:
     try:
         from novus_mcp import list_indexed_projects
 
-        # NOTE: the message is matched against the text novus_mcp returns (out of scope).
         result = asyncio.run(list_indexed_projects())
     except Exception as exc:
-        print(f"⚠️ Error listando proyectos: {exc}", file=sys.stderr)
+        print(f"⚠️ {_cli('Error listando proyectos:')} {exc}", file=sys.stderr)
         return 1
     print(result)
-    return 1 if result.startswith("⚠️ Error listando proyectos:") else 0
+    return 1 if result.startswith(_ERROR_PREFIXES) else 0
 
 
 if __name__ == "__main__":

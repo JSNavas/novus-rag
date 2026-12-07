@@ -68,12 +68,22 @@ python3 evaluation/evaluate_answers.py \
 python3 -m pytest -q test/test_demo_evaluation.py
 ```
 
+```bash
+# 4. higiene estricta opcional: falla con envíos vacíos y citas repetidas
+python3 evaluation/evaluate_answers.py \
+  --root /tmp/novus-demo \
+  --answers respuestas.json \
+  --output informe.json \
+  --strict
+```
+
 El código de salida `0` significa que no hay errores: un caso sin respuesta se penaliza en las
 métricas, no se reporta como error. El código `1` significa que la lista `errors` del informe
 explica qué falla: id desconocido o duplicado, cita insegura o ambigua, hash del dataset
-distinto. El código `2` significa que no se pudo escribir el archivo de salida. Un informe
-puntuado con errores de citas lleva `scored_with_errors`; salir con `0` valida el proceso de
-evaluación, no la calidad de una respuesta.
+distinto; con `--strict` también significa un envío vacío o una cita repetida. El código `2`
+significa que no se pudo escribir el archivo de salida. Un informe puntuado con errores de citas
+lleva `scored_with_errors`; una ejecución estricta que sólo falla sus propias comprobaciones lleva
+`strict_failed`. Salir con `0` valida el proceso de evaluación, no la calidad de una respuesta.
 
 ## Archivo de respuestas
 
@@ -115,6 +125,29 @@ Los casos ausentes reducen la cobertura de archivos y anclas esperados. La propo
 referencias existentes solo considera las citas enviadas, por lo que no demuestra calidad global.
 Las citas inseguras o ambiguas producen errores neutros; no se repiten nombres sin verificar.
 
+Estos contadores son aditivos y nunca cambian las tres coberturas de arriba:
+
+- **Envíos vacíos** — `cases_empty` cuenta casos presentes en el archivo de respuestas con cero
+  citas. Por compatibilidad siguen contando en `cases_answered`;
+  `cases_answered_with_references` es respondidos menos vacíos. La cobertura de paths y anclas ya
+  los penaliza porque nada puede coincidir.
+- **Citas duplicadas** — `references_duplicate` cuenta citas que repiten un `path:line` ya
+  resuelto dentro del mismo caso (la resolución va primero, así que `src/x.ts:1` y
+  `bench-api/src/x.ts:1` son la misma cita). `references_unique` es el número de citas resueltas
+  distintas, `references_existing_unique` las que tienen una línea existente y
+  `references_existing_unique_ratio` es la versión a prueba de repeticiones de la proporción de
+  referencias existentes. Las métricas heredadas `references_existing` y
+  `references_existing_ratio` siguen contando cada envío, así que la repetición puede inflarlas;
+  usa las únicas cuando importe la higiene.
+- **Citas no listadas** — `references_unlisted` cuenta citas resueltas distintas cuyo path no está
+  en los `expected_paths` de ese caso, y `cases_with_unlisted` cuenta los casos con al menos una.
+  **No son errores ni prueba de irrelevancia**: el conjunto esperado está curado, no es ground
+  truth completo. El evaluador no puede declarar erróneo un archivo válido de más ni calcular
+  precisión exacta; sólo muestra cuánto del conjunto enviado queda fuera de la lista revisada.
+
+`--strict` es opcional y sólo falla con envíos vacíos y citas duplicadas. Nunca falla por citas no
+listadas: sin ground truth completo ese veredicto sería deshonesto.
+
 ## Salida
 
 El informe contiene identidad/hash del dataset, métricas, referencias relativas validadas y
@@ -128,8 +161,15 @@ Las respuestas crudas y los datasets personalizados requieren su propia revisió
   "metrics": {
     "cases_answered": 3,
     "cases_missing": 0,
+    "cases_empty": 0,
+    "cases_answered_with_references": 3,
     "expected_path_coverage": 1.0,
     "references_existing": 7,
+    "references_unique": 7,
+    "references_duplicate": 0,
+    "references_existing_unique": 7,
+    "references_existing_unique_ratio": 1.0,
+    "references_unlisted": 0,
     "anchor_coverage": 1.0
   },
   "errors": []
@@ -187,6 +227,9 @@ generación nueva.
   una buena explicación ni detectar una mala que por casualidad cite una línea real.
 - Un archivo y una línea existentes no prueban nada sobre la afirmación; ni siquiera un ancla
   exacto prueba más que dónde queda el texto fijado.
+- El conjunto esperado no es exhaustivo: una cita válida fuera de él se reporta como no listada,
+  no como errónea, y esta evaluación no afirma precisión ni recall sobre todos los archivos
+  relevantes.
 - Tres preguntas sobre dos proyectos sintéticos son una prueba de humo para la higiene de las
   citas, no una puntuación de benchmark ni un ranking de agentes.
 - El dataset está atado a la salida de `novus_demo.py`: cualquier cambio del generador exige la

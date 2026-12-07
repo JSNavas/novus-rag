@@ -604,7 +604,7 @@ venv, `NOVUS_HOME`, índice y directorio de Engram.
 ```bash
 root=$(mktemp -d)
 uv venv "$root/venv"
-uv pip install --python "$root/venv/bin/python" novus-rag==11.9.225
+uv pip install --python "$root/venv/bin/python" novus-rag
 export NOVUS_HOME="$root/home" NOVUS_RAG_DB="$root/db" \
        NOVUS_ENGRAM_DB="$root/engram/engram.db" ENGRAM_DATA_DIR="$root/engram"
 mkdir -p "$NOVUS_HOME" "$ENGRAM_DATA_DIR"
@@ -631,6 +631,29 @@ reindexar. Consulta e índice deben usar el mismo modelo y dimensión; si no, el
 guard de dimensión aborta con `EmbeddingDimensionError` en vez de mezclar en
 silencio. No hay fallback de embeddings en consulta: si el proveedor no
 responde, reintenta o construye un índice nuevo con otro modelo; nunca cambies
-de modelo en silencio. La base anterior se conserva, así que volver atrás reutiliza su
-índice.
+de modelo en silencio. La base anterior se conserva, así que volver atrás reutiliza su índice.
 
+## Windows (WSL2)
+
+Windows nativo no está soportado. **WSL2 (Ubuntu)** es una opción basada en Linux que puedes probar, pero esta versión no se ha validado en WSL2. Ejecuta estos comandos dentro de Ubuntu y revisa el diagnóstico antes de usarlo con tus proyectos:
+
+```bash
+# Dentro de tu terminal Ubuntu en WSL2
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv tool install novus-rag
+novus-rag init && novus-rag doctor
+```
+
+Mantén tus repositorios dentro del sistema de archivos Linux (`~/projects/...`). Un cliente MCP del lado de Windows necesita un comando `wsl.exe` que resuelva el ejecutable Linux `novus-rag`; el registro normal para Windows del cliente no configura por sí solo ese puente.
+
+## Dependencias de desarrollo
+
+El paquete publicado instala solo dependencias de ejecución. Para las pruebas, crea un entorno de desarrollo desde el checkout:
+
+```bash
+uv venv .venv --python 3.13
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+.venv/bin/python -m pytest test
+```
+
+`pip install '.[dev]'` instala las mismas herramientas de prueba con el paquete; `uv run pytest test` usa el grupo de dependencias de desarrollo. Las dependencias nativas conservan versiones exactas; los rangos de SDK permiten actualizaciones compatibles, pero solo están probadas las versiones registradas en una validación.

@@ -1,33 +1,61 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "novus-rag"
-version = "11.9.239"
+version = "11.9.240"
 description = "The brain and the memory for your AI agents: a structural map of your projects, served over MCP."
 readme = "README.md"
 requires-python = ">=3.13,<3.16"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "JSNavas" }]
+keywords = ["mcp", "rag", "code-intelligence", "ai-agents", "ast", "lancedb"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Code Generators",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+]
 dependencies = [
     "lancedb==0.42.1",
     "pyarrow==26.0.1",
     "pandas==3.1.1",
     "numpy==2.5.5",
-    "openai==2.36.0",
-    "anthropic==2.12.0",
-    "mcp==1.27.1",
-    "fastmcp==3.2.4",
-    "httpx==0.28.1",
+    "openai>=2.36.0,<3",
+    "anthropic>=2.12.0,<3",
+    "mcp>=1.27.1,<2",
+    "fastmcp>=3.2.4,<4",
+    "httpx>=0.28.1,<0.29",
     "tree-sitter==0.27.0",
     "tree-sitter-language-pack==1.28.0",
-    "python-dotenv==1.2.2",
-    "requests==2.34.2",
+    "python-dotenv>=1.2.2,<2",
+    "requests>=2.34.2,<3",
+    "rich>=15.0.0,<16",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2.0,<10",
+    "pytest-asyncio>=1.5.0,<2",
+]
+
+[dependency-groups]
+dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
-    "rich==15.0.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/JSNavas/novus-rag"
+Repository = "https://github.com/JSNavas/novus-rag"
+Issues = "https://github.com/JSNavas/novus-rag/issues"
+Changelog = "https://github.com/JSNavas/novus-rag/blob/main/CHANGELOG.md"
 
 [project.scripts]
 novus-rag = "novus_cli:main"
@@ -80,11 +108,11 @@ packages = ["extractors"]
 testpaths = ["test"]
 
 [tool.ruff.lint.per-file-ignores]
-# index_project.py: ASYNC230 = IO bloqueante heredado dentro de funciones async
-# (15 sitios; migrar a to_thread/open_file es un refactor propio, no de un commit
-# de paso). SIM115 en _lock_db es INTENCIONAL: el fd del flock se mantiene abierto
-# hasta que el proceso sale — un context manager soltaria el lock antes de tiempo.
+# index_project.py: ASYNC230 = legacy blocking I/O inside async functions
+# (15 sites; migrating to to_thread/open_file belongs in a dedicated refactor).
+# SIM115 in _lock_db is INTENTIONAL: the flock fd must stay open until process
+# exit — a context manager would release the lock too early.
 "index_project.py" = ["ASYNC230", "SIM115"]
-# bench/ son scripts internos de medición y evaluación con estilo compacto heredado
-# (una línea por paso). No se publican y no se reformatean en masa.
+# bench/ holds internal measurement/evaluation scripts with a compact legacy
+# style (one line per step). They are never published and not mass-reformatted.
 "bench/**" = ["BLE001", "B023", "C408", "E402", "E501", "I001", "SIM117"]

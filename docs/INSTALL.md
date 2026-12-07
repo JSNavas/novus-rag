@@ -614,7 +614,7 @@ You can try Novus Rag exactly like a new user, without touching your real instal
 ```bash
 root=$(mktemp -d)
 uv venv "$root/venv"
-uv pip install --python "$root/venv/bin/python" novus-rag==11.9.225
+uv pip install --python "$root/venv/bin/python" novus-rag
 export NOVUS_HOME="$root/home" NOVUS_RAG_DB="$root/db" \
        NOVUS_ENGRAM_DB="$root/engram/engram.db" ENGRAM_DATA_DIR="$root/engram"
 mkdir -p "$NOVUS_HOME" "$ENGRAM_DATA_DIR"
@@ -640,6 +640,29 @@ switching provider or model, run a full `novus-rag sync` to reindex. Query and
 index must use the same model and dimension; otherwise the dimension guard
 aborts with `EmbeddingDimensionError` instead of silently mixing. There is no
 embedding fallback at query time: if the provider is unavailable, retry or
-build a new index with another model; never switch models silently. The old
-database is kept, so switching back reuses its index.
+build a new index with another model; never switch models silently. The old database is kept, so switching back reuses its index.
 
+## Windows (WSL2)
+
+Native Windows is not supported. **WSL2 (Ubuntu)** is a Linux-based option to try, but this release has not been validated on WSL2. Run these commands inside Ubuntu and check the diagnostics before using it with your projects:
+
+```bash
+# Inside your WSL2 Ubuntu shell
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv tool install novus-rag
+novus-rag init && novus-rag doctor
+```
+
+Keep your repositories inside the Linux filesystem (`~/projects/...`). A Windows-side MCP client needs a `wsl.exe` command that resolves the Linux `novus-rag` executable; the client's normal Windows registration alone does not configure this bridge.
+
+## Development dependencies
+
+The published package installs runtime dependencies only. For tests, create a development environment from the checkout:
+
+```bash
+uv venv .venv --python 3.13
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+.venv/bin/python -m pytest test
+```
+
+`pip install '.[dev]'` installs the same test tools with the package; `uv run pytest test` uses the development dependency group. Native dependencies retain exact versions; SDK ranges permit compatible updates, but only the versions recorded in a validation run are tested.

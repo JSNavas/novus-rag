@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [11.9.240] — 2026-12-07
+
+- Keep test dependencies out of normal installations. Development extras,
+  the uv development group, requirements files and CI install the test tools
+  explicitly; native dependencies keep their validated pins and SDKs use
+  bounded compatible ranges. The source archive includes both requirements
+  files and the package declares SPDX licensing and public project URLs.
+- Clarify the English CLI help and document development dependencies in English
+  and Spanish. WSL2 instructions are labelled unvalidated rather than claiming
+  tested platform support; native Windows remains unsupported.
+- Preserve descriptive public export commit subjects when they satisfy the
+  privacy policy; explicit subjects must be non-empty, single-line and free
+  of private identifiers. The exporter and its tests remain private.
+- Refresh the README with real captured evidence, a cross-project diagram,
+  badges and the isolated demo entry point. New PyPI releases also create
+  their corresponding GitHub Release.
 - After a successful push of the current indexed branch, update the index in the
   background once the remote confirms the pushed commit. Failed pushes do not
   trigger an update. A newer confirmed push stops an older automatic update;

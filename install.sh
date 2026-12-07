@@ -13,7 +13,7 @@ mkdir -p "$NOVUS_HOME_DIR"
 VENV="${NOVUS_VENV:-$NOVUS_HOME_DIR/venv_v9}"
 GVENV="${NOVUS_GVENV:-$NOVUS_HOME_DIR/.graphify-venv}"
 
-# ── uv (instalado si falta) ───────────────────────────────────────────────────
+# ── uv (install if missing) ────────────────────────────────────────────────────
 if ! command -v uv >/dev/null 2>&1; then
   if command -v curl >/dev/null 2>&1; then
     curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -29,7 +29,7 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-# Asegura que Python 3.13 esté disponible para uv (lo descarga si hace falta).
+# Ensure Python 3.13 is available via uv (downloads if needed).
 uv python install 3.13 >/dev/null 2>&1 || true
 
 echo "🧠 NOVUS RAG — installing in $DIR"
@@ -38,7 +38,7 @@ if [ -x "$VENV/bin/python" ] || [ -f "${NOVUS_HOME:-$HOME/.novus-rag}/config.tom
   echo "    Your configuration, keys and index (vector base, hashes, caches) are NOT touched."
 fi
 
-# ── venv principal (Python 3.13 fijado con uv) ───────────────────────────────
+# ── primary venv (Python 3.13 managed by uv) ──────────────────────────────────
 if [ ! -x "$VENV/bin/python" ]; then
   uv venv "$VENV" --python 3.13
 fi
@@ -47,14 +47,18 @@ if ! "$VENV/bin/python" -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3
   uv venv "$VENV" --python 3.13
 fi
 uv pip install --python "$VENV/bin/python" --quiet --upgrade pip 2>/dev/null || true
-uv pip install --python "$VENV/bin/python" --quiet -r "$DIR/requirements.txt"
+REQ_FILE="$DIR/requirements.txt"
+if [ -f "$DIR/requirements-dev.txt" ]; then
+  REQ_FILE="$DIR/requirements-dev.txt"
+fi
+uv pip install --python "$VENV/bin/python" --quiet -r "$REQ_FILE"
 echo "$VENV" > "$DIR/.novus-venv"
 echo "✅ Python dependencies ($VENV)"
 
-# Enlaces de compatibilidad dentro del repo (ignorados por git): herramientas y tests
-# que esperan ./venv_v9 o ./.graphify-venv siguen funcionando.
-# Si ya existe un directorio real (instalación antigua), se respeta: enlazar encima
-# crearía el symlink DENTRO del directorio en vez de reemplazarlo.
+# Compatibility symlinks inside the repo (git-ignored): tools and tests
+# expecting ./venv_v9 or ./.graphify-venv keep working.
+# If a real directory already exists (legacy install), leave it untouched:
+# symlinking onto it would place the symlink INSIDE the directory.
 if [ -L "$DIR/venv_v9" ] || [ ! -e "$DIR/venv_v9" ]; then
   ln -sfn "$VENV" "$DIR/venv_v9"
 fi
@@ -62,9 +66,9 @@ if [ -L "$DIR/.graphify-venv" ] || [ ! -e "$DIR/.graphify-venv" ]; then
   ln -sfn "$GVENV" "$DIR/.graphify-venv"
 fi
 
-# Pack nativo en Python: no se necesita Node ni repomix.
+# Native Python packer: neither Node nor repomix is required.
 
-# graphify (grafo de dependencias, AST local) va en su propio venv: necesita un tree-sitter más nuevo.
+# graphify (local AST dependency graph) uses its own venv: it requires a newer tree-sitter.
 if ! command -v graphify >/dev/null 2>&1; then
   if [ ! -x "$GVENV/bin/graphify" ]; then
     uv venv "$GVENV" --python 3.13
@@ -79,7 +83,7 @@ else
   echo "✅ graphify"
 fi
 
-# La CLI en el PATH: enlace en ~/.local/bin (el shell no se toca si ya está en el PATH).
+# Expose the CLI on PATH via ~/.local/bin (never edits your shell rc files).
 mkdir -p "$HOME/.local/bin"
 ln -sf "$DIR/bin/novus-rag" "$HOME/.local/bin/novus-rag"
 case ":$PATH:" in
@@ -87,7 +91,7 @@ case ":$PATH:" in
   *) echo "ℹ️  Add to your shell:  export PATH=\"\$HOME/.local/bin:\$PATH\"";;
 esac
 
-# Con una configuración existente el wizard pregunta antes de cambiar nada (Enter = no).
+# With an existing config the wizard asks before changing anything (Enter = no).
 NOVUS_PYTHON="$VENV/bin/python" "$DIR/bin/novus-rag" init
 echo
 echo "✅ Done. Next steps:"

@@ -116,7 +116,7 @@ if [ "$(git config --get novus-rag.postmerge || git config --get novus.postmerge
   _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
   {cli} telemetry record merge --kind fs >/dev/null 2>&1 || true
   {cli} memory close-merged >/dev/null 2>&1 || true
-  {runner} request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 &
+  {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
 fi
 {fin}
 ''',
@@ -128,7 +128,7 @@ if [ "$1" = "rebase" ] && [ "$(git config --get novus-rag.postmerge || git confi
   _novus_start="$(git rev-parse HEAD)"
   _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
   {cli} telemetry record rebase --kind fs >/dev/null 2>&1 || true
-  {runner} request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 &
+  {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
 fi
 {fin}
 ''',
@@ -149,7 +149,7 @@ if [ "$(git config --get novus-rag.pushupdate)" != "off" ]; then
   while IFS=' ' read -r _novus_local _novus_sha _novus_target _novus_old; do
     case "$_novus_target" in refs/heads/*) ;; *) continue ;; esac
     [ -n "$_novus_branch" ] && [ "$_novus_sha" = "$_novus_head" ] || continue
-    {runner} watch-push "$_novus_root" "$_novus_remote" "$_novus_target" "$_novus_branch" "$_novus_sha" "$_novus_push_pid" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 &
+    {runner} spawn watch-push "$_novus_root" "$_novus_remote" "$_novus_target" "$_novus_branch" "$_novus_sha" "$_novus_push_pid" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
   done <<_NOVUS_PUSH_REFS_
 $_novus_push_refs
 _NOVUS_PUSH_REFS_
@@ -500,6 +500,12 @@ def _watch_push(root: str, remote: str, ref: str, branch: str, sha: str, parent:
 
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else "install"
+    if action == "spawn" and len(sys.argv) > 2 and sys.argv[2] in ("request", "watch-push"):
+        # Detach from the Git command's process group so the watcher survives
+        # shells and agent runtimes that clean up background jobs on exit.
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), *sys.argv[2:]],
+                         stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        sys.exit(0)
     if action == "request" and len(sys.argv) == 6:
         update_request(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
         sys.exit(0)

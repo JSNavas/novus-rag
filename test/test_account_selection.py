@@ -18,6 +18,7 @@ def _clean(monkeypatch, home: Path):
     # The CI runner has no ~/.novus-rag/.env; the local machine has four keys.
     # Isolate the provider so the expected chain does not depend on the host.
     monkeypatch.setattr(llm, "_read_project_env", dict)
+    monkeypatch.setattr(novus_config, "secrets", dict)
 
 
 def test_auto_by_default(monkeypatch, tmp_path):
@@ -35,11 +36,22 @@ def test_pinned_account_from_env_controls_both_providers(monkeypatch, tmp_path):
     assert novus_embeddings._opencode_key() == "key-4"
 
 
-def test_explicit_embed_key_still_wins(monkeypatch, tmp_path):
+def test_pinned_account_wins_over_explicit_embed_key(monkeypatch, tmp_path):
     _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("NOVUS_ACCOUNT", "4")
+    monkeypatch.setenv("OPENCODE_API_KEY_4", "key-4")
     monkeypatch.setenv("NOVUS_EMBED_API_KEY", "explicit")
-    assert novus_embeddings._opencode_key() == "explicit"
+    assert novus_embeddings.opencode_keys() == ["key-4"]
+    assert novus_embeddings._opencode_key() == "key-4"
+    assert novus_embeddings.resolve().api_key == "key-4"
+
+
+def test_auto_orders_accounts_from_the_first_one(monkeypatch, tmp_path):
+    _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("OPENCODE_API_KEY_1", "key-1")
+    monkeypatch.setenv("OPENCODE_API_KEY_3", "key-3")
+    monkeypatch.setenv("OPENCODE_API_KEY_4", "key-4")
+    assert novus_embeddings.opencode_keys() == ["key-1", "key-3", "key-4"]
 
 
 def test_pinned_missing_account_falls_back_to_auto(monkeypatch, tmp_path):

@@ -827,20 +827,33 @@ async def get_embedding_async(query: str) -> tuple[list[float], bool]:
     # triage/summarizer and is not reused. Default = OpenRouter as always; with
     # NOVUS_EMBED_BASE_URL pointing to Ollama (http://localhost:11434/v1) and
     # NOVUS_EMBED_MODEL=nomic-embed-text the query side stays local and $0.
-    _embed_base = _MCP_EMBED.base_url
-    _embed_headers = dict(_default_headers)
-    _embed_headers.update(_MCP_EMBED.headers)
-    _embed_client = AsyncOpenAI(
-        base_url=_embed_base,
-        api_key=_MCP_EMBED.api_key or OPENROUTER_API_KEY or _NO_KEY,
-        default_headers=_embed_headers,
-        timeout=EMBEDDING_TIMEOUT,
-    )
-    resp = await llm._observed_request(_embed_client.embeddings.create(
-        model=EMBED_MODEL,
-        input=query,
-        extra_body={"provider": {"order": EMBED_PROVIDERS}}
-    ), model=EMBED_MODEL, kind="embeddings", phase="query_embeddings")
+    from provider_errors import failure_kind
+    _embed_clients = novus_embeddings.clients(_MCP_EMBED)
+    resp = None
+    last_error = None
+    for _client in _embed_clients:
+        try:
+            resp = await llm._observed_request(_client.embeddings.create(
+                model=EMBED_MODEL,
+                input=query,
+                extra_body={"provider": {"order": EMBED_PROVIDERS}}
+            ), model=EMBED_MODEL, kind="embeddings", phase="query_embeddings")
+            novus_embeddings.mark_alive(getattr(_client, "_novus_account_key", None))
+            break
+        except Exception as exc:
+            last_error = exc
+            kind = failure_kind(exc)
+            if kind in ("quota", "auth"):
+                # Switch on the first exhaustion and skip this account in the
+                # following calls instead of paying another 429 round-trip.
+                novus_embeddings.mark_exhausted(
+                    getattr(_client, "_novus_account_key", None), exc)
+                print(f"⚠️ [Embed] cuenta agotada, probando la siguiente: "
+                      f"{type(exc).__name__}")
+                continue
+            raise
+    if resp is None:
+        raise last_error  # pragma: no cover - the loop either returns or raises
     _embedding = resp.data[0].embedding
     if len(_embedding) != _MCP_EMBED.dim:
         raise novus_embeddings.EmbeddingDimensionError(

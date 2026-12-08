@@ -319,8 +319,10 @@ account = 3
 
 En modo `pinned`, cada llamada al proveedor usa esa clave; si la cuenta se agota, el RAG lo dice
 en vez de cambiar silenciosamente a otra. La cuenta elegida necesita cuota para el modelo de chat
-y para el de embeddings. `NOVUS_EMBED_API_KEY`, si está definido explícitamente, sigue ganando para
-embeddings; `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` sobrescriben el archivo para una sola ejecución.
+y para el de embeddings: gana incluso sobre un `NOVUS_EMBED_API_KEY` explícito. En modo `auto`,
+el LLM y los embeddings prueban las cuentas en orden numérico (free primero, luego pagas); si una
+cuenta paga falla por cuota, ambos pasan a la siguiente. `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT`
+sobrescriben el archivo para una sola ejecución.
 
 **OAuth no es transferible.** El cliente de OpenCode (tu chat y sus subagentes) entra con OAuth y
 tiene su propio cubo: puede seguir respondiendo mientras las claves API están a 429. El RAG no puede

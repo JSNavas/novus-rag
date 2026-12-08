@@ -300,13 +300,10 @@ client = AsyncOpenAI(
 # keeps it local and at $0. The chat `client` is NOT touched here.
 _embed_base_url = _EMBED_CONFIG.base_url
 _embed_headers = {"HTTP-Referer": "https://github.com/JSNavas/novus-rag", "X-Title": "NOVUS RAG", **_EMBED_CONFIG.headers}
-embed_client = AsyncOpenAI(
-    base_url=_embed_base_url,
-    api_key=_EMBED_CONFIG.api_key or NOVUS_OPENROUTER_KEY or _NO_KEY,
-    default_headers=_embed_headers,
-    timeout=EMBED_TIMEOUT,
-    max_retries=0,
-)
+# One client per account, in the order chosen by novus_embeddings.account policy.
+# A quota failure moves to the next one exactly like the LLM model x account chain.
+embed_clients = novus_embeddings.clients(_EMBED_CONFIG)
+embed_client = embed_clients[0]
 
 
 def _model_client(deadline: float | None):
@@ -1465,42 +1462,59 @@ class BatchEmbedder:
             fut.set_exception(failure)
 
     async def _try_batch(self, batch: list[tuple[str, asyncio.Future]]):
-        """Retry a transient rate limit once, never split a provider-wide failure."""
+        """Rotate accounts on quota/auth; retry a transient rate limit once."""
+        global embed_client
         async with self._batch_sem:
             if self._failure is not None and time.monotonic() < self._failure_until:
                 return self._failure
             texts = [text for text, _ in batch]
+            # A test can replace embed_client with a fake; never rotate into
+            # real clients in that case.
+            clients = ([embed_client] + [c for c in embed_clients if c is not embed_client]
+                       if embed_client in embed_clients else [embed_client])
             for attempt in range(2):
-                self._stats_api_calls += 1
-                try:
-                    result = await llm._observed_request(embed_client.embeddings.create(
-                        model=MODEL_EMBED, input=texts,
-                        extra_body={"provider": {"order": EMBED_PROVIDERS}}),
-                        model=MODEL_EMBED, kind="embeddings", items=len(texts),
-                        phase=os.getenv("NOVUS_USAGE_PHASE", "index_embeddings"))
-                    if len(result.data) != len(batch):
-                        raise ValueError("Embedding provider returned an incomplete batch")
-                except (AttributeError, TypeError, ValueError, RuntimeError, OSError, APIError) as exc:
-                    kind = failure_kind(exc)
-                    if kind in ("quota", "auth"):
-                        self._failure = exc
-                        self._failure_until = time.monotonic() + max(
-                            3600, retry_after_seconds(exc, 3600))
-                    delay = retry_after_seconds(exc)
-                    if kind == "rate" and attempt == 0 and delay < EMBED_TIMEOUT:
-                        await asyncio.sleep(max(0.1, delay))
-                        continue
-                    return exc
-                self._stats_texts_embedded += len(texts)
-                for (text, future), datum in zip(batch, result.data):
-                    vector = datum.embedding
-                    _embed_cache.set(text, vector)
-                    if not future.done():
-                        future.set_result(vector)
-                # Each successful paid batch survives a later file/provider
-                # failure, even if the published index is left unchanged.
-                _embed_cache.flush()
-                return None
+                for position, active_client in enumerate(clients):
+                    self._stats_api_calls += 1
+                    try:
+                        result = await llm._observed_request(active_client.embeddings.create(
+                            model=MODEL_EMBED, input=texts,
+                            extra_body={"provider": {"order": EMBED_PROVIDERS}}),
+                            model=MODEL_EMBED, kind="embeddings", items=len(texts),
+                            phase=os.getenv("NOVUS_USAGE_PHASE", "index_embeddings"))
+                        if len(result.data) != len(batch):
+                            raise ValueError("Embedding provider returned an incomplete batch")
+                    except (AttributeError, TypeError, ValueError, RuntimeError, OSError, APIError) as exc:
+                        kind = failure_kind(exc)
+                        if kind in ("quota", "auth"):
+                            novus_embeddings.mark_exhausted(
+                                getattr(active_client, "_novus_account_key", None), exc)
+                            if position + 1 < len(clients):
+                                embed_client = clients[position + 1]
+                                print(f"    ⚠️ [Embeddings] cuenta agotada, usando la siguiente "
+                                      f"({type(exc).__name__})")
+                                continue
+                            self._failure = exc
+                            self._failure_until = time.monotonic() + max(
+                                3600, retry_after_seconds(exc, 3600))
+                            return exc
+                        delay = retry_after_seconds(exc)
+                        if kind == "rate" and attempt == 0 and delay < EMBED_TIMEOUT:
+                            await asyncio.sleep(max(0.1, delay))
+                            break
+                        return exc
+                    embed_client = active_client
+                    novus_embeddings.mark_alive(
+                        getattr(active_client, "_novus_account_key", None))
+                    self._stats_texts_embedded += len(texts)
+                    for (text, future), datum in zip(batch, result.data):
+                        vector = datum.embedding
+                        _embed_cache.set(text, vector)
+                        if not future.done():
+                            future.set_result(vector)
+                    # Each successful paid batch survives a later file/provider
+                    # failure, even if the published index is left unchanged.
+                    _embed_cache.flush()
+                    return None
 
 
     async def drain(self):

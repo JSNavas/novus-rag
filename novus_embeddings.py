@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dataclasses import dataclass, field
 
 
@@ -72,38 +73,58 @@ def _infer_provider(base_url: str) -> str:
     return "custom"
 
 
-def _opencode_key() -> str | None:
-    """The OpenCode key, from the environment or from ~/.novus-rag/.env.
+def opencode_keys() -> list[str]:
+    """OpenCode keys in the order the chosen account policy requires.
+
+    ``pinned`` wins over an explicit ``NOVUS_EMBED_API_KEY``: when the user
+    fixes one account, EVERY provider call (LLM and embeddings) uses it.
+    ``auto`` returns all accounts in numeric order so a quota failure can move
+    to the next one; an explicit embed key in auto keeps its historical
+    single-key meaning.
 
     ``novus_config.apply_environment`` deliberately does not copy
     ``OPENCODE_API_KEY_*`` into the process environment (llm.py reads the file
     on every call), so the embedding resolver has to read it itself.
     """
     explicit = os.getenv("NOVUS_EMBED_API_KEY")
-    if explicit:
-        return explicit
+    saved: dict[str, str] = {}
+    mode, account = "auto", None
     try:
         import novus_config
         saved = novus_config.secrets()
         mode, account = novus_config.account_selection()
-        if mode == "pinned" and account is not None:
-            names = (f"OPENCODE_API_KEY_{account}", "OPENCODE_API_KEY")
-            pinned = next((value for source in (os.environ, saved)
-                           for name, value in source.items()
-                           if value and name in names), None)
-            if pinned:
-                return pinned
     except (ImportError, AttributeError, OSError, ValueError):
-        saved = {}
-    for source in (os.environ, saved):
-        names = [name for name, value in source.items()
-                 if value and re.fullmatch(r"OPENCODE_API_KEY(?:_\d+)?", name)]
-        # Keep explicit process settings first and prefer newly configured accounts.
-        names.sort(key=lambda name: int(name.rsplit("_", 1)[-1])
-                   if name.rsplit("_", 1)[-1].isdigit() else 0, reverse=True)
-        if names:
-            return source[names[0]]
-    return None
+        pass
+    if mode == "pinned" and account is not None:
+        names = (f"OPENCODE_API_KEY_{account}", "OPENCODE_API_KEY")
+        for source in (saved, os.environ):
+            for name in names:
+                if source.get(name):
+                    return [source[name]]
+        return [explicit] if explicit else []
+    if explicit:
+        return [explicit]
+    found: dict[int, str] = {}
+    for source in (saved, os.environ):
+        for name, value in source.items():
+            match = re.fullmatch(r"OPENCODE_API_KEY(?:_(\d+))?", name)
+            if match and value:
+                found.setdefault(int(match.group(1) or 1), value)
+    return [found[n] for n in sorted(found)]
+
+
+def _opencode_key() -> str | None:
+    """First key of the selected account policy (backwards-compatible helper)."""
+    keys = opencode_keys()
+    return keys[0] if keys else None
+
+
+def key_candidates(config: EmbeddingConfig) -> list[str]:
+    """Keys to try for one embedding call, under the same account policy."""
+    if config.is_opencode:
+        keys = opencode_keys()
+        return keys or ([config.api_key] if config.api_key else [])
+    return [config.api_key] if config.api_key else []
 
 
 def resolve(provider: str | None = None) -> EmbeddingConfig:
@@ -135,8 +156,10 @@ def resolve(provider: str | None = None) -> EmbeddingConfig:
         model = os.getenv("NOVUS_EMBED_MODEL") or preset.model
         dim = int(os.getenv("NOVUS_EMBED_DIM") or preset.dim)
     api_key = os.getenv("NOVUS_EMBED_API_KEY")
-    if not api_key and name == "opencode":
-        api_key = _opencode_key()
+    if name == "opencode":
+        # A pinned account wins over the explicit env key; key_candidates()/clients()
+        # use the same order for every call.
+        api_key = _opencode_key() or api_key
     if not api_key:
         api_key = preset.api_key
     headers = {}
@@ -154,11 +177,68 @@ def client(config: EmbeddingConfig | None = None):
     cfg = config or resolve()
     return AsyncOpenAI(
         base_url=cfg.base_url,
-        api_key=cfg.api_key or "no-key",
+        api_key=(key_candidates(cfg) or [cfg.api_key or "no-key"])[0],
         default_headers=cfg.headers or None,
         max_retries=0,
         timeout=float(os.getenv("NOVUS_EMBED_TIMEOUT", "60")),
     )
+
+
+# A quota failure must switch on the first 429 and must NOT be retried on the
+# next call. The cooldown is keyed by a fingerprint, never by the secret itself.
+_dead_until: dict[str, float] = {}
+
+
+def _fingerprint(key: str) -> str:
+    import hashlib
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def mark_exhausted(key: str | None, error=None) -> None:
+    """Pause one account after quota/auth; no sleep here, just a circuit break."""
+    if not key:
+        return
+    try:
+        from provider_errors import failure_kind, retry_after_seconds
+        kind = failure_kind(error) if error is not None else "quota"
+        delay = (max(0.1, retry_after_seconds(error)) if kind == "rate"
+                 else max(3600, retry_after_seconds(error, 3600)))
+    except (ImportError, AttributeError, TypeError, ValueError):
+        delay = 3600
+    _dead_until[_fingerprint(key)] = time.monotonic() + delay
+
+
+def mark_alive(key: str | None) -> None:
+    if key:
+        _dead_until.pop(_fingerprint(key), None)
+
+
+def clients(config: EmbeddingConfig | None = None) -> list:
+    """One client per live account key, in the order set by the account policy.
+
+    Accounts paused by a quota failure are skipped, so the next call starts at
+    the first live one instead of paying another 429 round-trip. Keep the ledger
+    call at the call site so it can tag each attempt.
+    """
+    from openai import AsyncOpenAI
+
+    cfg = config or resolve()
+    keys = key_candidates(cfg) or [cfg.api_key or "no-key"]
+    now = time.monotonic()
+    live = [key for key in keys if _dead_until.get(_fingerprint(key), 0) <= now]
+    ordered = live or keys  # if everything is paused, surface the provider error
+    result = []
+    for key in ordered:
+        client = AsyncOpenAI(
+            base_url=cfg.base_url,
+            api_key=key,
+            default_headers=cfg.headers or None,
+            max_retries=0,
+            timeout=float(os.getenv("NOVUS_EMBED_TIMEOUT", "60")),
+        )
+        client._novus_account_key = key
+        result.append(client)
+    return result
 
 def ensure_dimension(table, expected: int | None = None) -> None:
     """Fail loudly instead of mixing an index with vectors from another model.

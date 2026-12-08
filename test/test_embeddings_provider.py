@@ -13,6 +13,7 @@ def _clear(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     import novus_config
     monkeypatch.setattr(novus_config, "secrets", dict)
+    monkeypatch.setattr(novus_config, "load_state", lambda *a, **k: {})
 
 
 def test_default_without_key_is_local_nomic(monkeypatch):
@@ -114,11 +115,12 @@ def test_dimension_guard_rejects_mixed_vectors():
         emb.ensure_dimension(fake, 3072)
 
 
-def test_numbered_account_four_and_explicit_override(monkeypatch):
+def test_auto_starts_with_the_first_account_and_explicit_override(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv("NOVUS_ACCOUNT_MODE", "auto")
     monkeypatch.setenv("OPENCODE_API_KEY_3", "three")
     monkeypatch.setenv("OPENCODE_API_KEY_4", "four")
-    assert emb.resolve().api_key == "four"
+    assert emb.opencode_keys() == ["three", "four"]
+    assert emb.resolve().api_key == "three"
     monkeypatch.setenv("NOVUS_EMBED_API_KEY", "explicit")
     assert emb.resolve().api_key == "explicit"

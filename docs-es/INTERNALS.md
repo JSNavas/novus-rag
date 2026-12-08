@@ -77,9 +77,16 @@ ensucia un log redirigido). El proyecto, la rama y la versión los imprimen las 
 `novus_config.account_selection()` resuelve una **cuenta entera** para los dos proveedores:
 `("pinned", N)` desde `NOVUS_ACCOUNT=N` o `[accounts] mode="pinned"; account=N`; si no,
 `("auto", None)`. `llm._opencode_keys()` devuelve solo esa clave cuando está fijada (sin rotación
-modelo × cuenta) y `novus_embeddings._opencode_key()` la usa para embeddings; un
-`NOVUS_EMBED_API_KEY` explícito sigue ganando para embeddings. `NOVUS_ACCOUNT_MODE` /
-`NOVUS_ACCOUNT` sobrescriben el archivo para un proceso. Ver `INSTALL.md`.
+modelo × cuenta) y `novus_embeddings.opencode_keys()` devuelve la misma: la cuenta fijada gana
+incluso sobre un `NOVUS_EMBED_API_KEY` explícito, así que todas las llamadas usan esa cuenta. En
+`auto`, el LLM y los embeddings prueban las cuentas en orden numérico; si una cuenta paga falla
+por cuota, ambos pasan a la siguiente (la cuota paga la comparten los embeddings).
+`novus_embeddings.clients()` crea un cliente por clave candidata viva y tanto el embedding de
+consulta como el indexador rotan en el primer error de cuota/auth. `mark_exhausted()` pausa esa
+cuenta (por huella, nunca la clave) para que la siguiente llamada arranque en una cuenta viva sin
+pagar otro 429; `mark_alive()` lo limpia tras un éxito. No hay `sleep` al detectar cuota: el switch
+es inmediato. `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` sobrescriben el archivo para un proceso.
+Ver `INSTALL.md`.
 
 `index_project._disk_headroom_bytes()` reserva `max(256 MiB, tamaño del directorio de la DB)`
 antes de que LanceDB reescriba o compacte el índice; un `DB_PATH` URI (`file://…`) no reserva

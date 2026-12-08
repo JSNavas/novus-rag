@@ -77,9 +77,12 @@ does not pollute a redirected log). Project, branch and version are printed by t
 `novus_config.account_selection()` resolves one **whole account** for both providers:
 `("pinned", N)` from `NOVUS_ACCOUNT=N` or `[accounts] mode="pinned"; account=N`, otherwise
 `("auto", None)`. `llm._opencode_keys()` returns only that key when pinned (no model × account
-rotation), and `novus_embeddings._opencode_key()` uses it for embeddings; an explicit
-`NOVUS_EMBED_API_KEY` still wins for embeddings. `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` override
-the file for one process. See `INSTALL.md`.
+rotation), and `novus_embeddings.opencode_keys()` returns the same single key: a pinned account
+wins even over an explicit `NOVUS_EMBED_API_KEY`, so every provider call uses it. In `auto`,
+both the LLM and the embeddings try accounts in numeric order; a quota/auth failure on one paid
+account moves both to the next (the paid quota is shared with embeddings). `novus_embeddings.clients()`
+builds one client per live candidate key; both the query embedder and the indexer rotate on the first quota/auth error. `mark_exhausted()` pauses that account (by fingerprint, never the secret) so the next call starts on a live one instead of paying another 429 round-trip; `mark_alive()` clears it on success. There is no sleep on quota failure, so the switch is immediate.
+`NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` override the file for one process. See `INSTALL.md`.
 
 `index_project._disk_headroom_bytes()` reserves `max(256 MiB, size of the DB directory)` before
 LanceDB rewrites or compacts the index; a URI `DB_PATH` (`file://…`) has no local reserve.

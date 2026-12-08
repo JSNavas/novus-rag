@@ -317,8 +317,10 @@ account = 3
 
 In pinned mode every provider call uses that key; when that account is out of quota the RAG says
 so instead of silently falling back to another account. The chosen account needs quota for both
-the chat model and the embedding model. `NOVUS_EMBED_API_KEY`, if set explicitly, still wins for
-embeddings; `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` override the file for a single run.
+the chat model and the embedding model: it wins even over an explicit `NOVUS_EMBED_API_KEY`.
+In `auto` mode the LLM and the embeddings both try accounts in numeric order (free first, then
+paid); a paid account that fails on quota moves both to the next account. `NOVUS_ACCOUNT_MODE` /
+`NOVUS_ACCOUNT` override the file for a single run.
 
 **OAuth is not transferable.** The OpenCode client (your chat and its subagents) signs in with OAuth
 and has its own bucket: it can keep answering while the API keys are at 429. The RAG cannot use it;

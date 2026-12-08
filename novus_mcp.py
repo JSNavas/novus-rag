@@ -7584,7 +7584,8 @@ _LITERAL_PATH_RE = re.compile(
 # A route named in plain language (e.g. "cron/parlay/tick") needs the literal
 # body of whatever implements it, not a summary of the module graph.
 _ROUTE_QUERY_RE = re.compile(
-    r"(?<![A-Za-z0-9_/])((?:[a-z][A-Za-z0-9_-]*/){1,4}[a-z][A-Za-z0-9_-]*)(?![A-Za-z0-9_/])")
+    r"(?<![A-Za-z0-9_/])((?:[a-z][A-Za-z0-9_-]{1,}/){1,4}"
+    r"[a-z][A-Za-z0-9_-]{1,})(?![A-Za-z0-9_/])")
 # Questions that need synthesis, not just the literal rows behind named paths.
 _LITERAL_SYNTHESIS_RE = re.compile(
     r"(?i)\b(?:why|how|explain|strategy|compare|recommend|plan|architecture|"

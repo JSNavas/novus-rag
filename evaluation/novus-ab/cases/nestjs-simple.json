@@ -1,0 +1,117 @@
+{
+  "project": "nestjs",
+  "repository": "nestjs/nest",
+  "license": "MIT",
+  "commit": "b60a70f089f6b783205f6ffd3a0e6e82c2de1ef3",
+  "cases": [
+    {
+      "id": "lifecycle-shared",
+      "query": "How does Nest call onModuleDestroy when the app shuts down, and what happens when the same provider instance is shared by several modules in detail? Name the files and the flow. Give exact symbols.",
+      "task": "How does Nest call onModuleDestroy when the app shuts down, and what happens when the same provider instance is shared by several modules in detail? Name the files and the flow. Give exact symbols.",
+      "search_terms": [
+        "onModuleDestroy",
+        "callModuleDestroyHook",
+        "shared",
+        "getInstancesGroupedByHierarchyLevel"
+      ],
+      "paths": [
+        "packages/core/hooks/on-module-destroy.hook.ts",
+        "packages/core/nest-application-context.ts"
+      ],
+      "needles": [
+        "on-module-destroy.hook.ts",
+        "callModuleDestroyHook",
+        "getNonAliasProviders",
+        "getInstancesGroupedByHierarchyLevel"
+      ]
+    },
+    {
+      "id": "route-registration",
+      "query": "How does an @Get decorator become a registered route when the app starts in detail? Name the files and the classes involved. Give exact symbols.",
+      "task": "How does an @Get decorator become a registered route when the app starts in detail? Name the files and the classes involved. Give exact symbols.",
+      "search_terms": [
+        "RouterExplorer",
+        "RoutesResolver",
+        "RoutePathFactory",
+        "PATH_METADATA",
+        "RequestMapping"
+      ],
+      "paths": [
+        "packages/common/decorators/http/request-mapping.decorator.ts",
+        "packages/core/router/routes-resolver.ts",
+        "packages/core/router/route-path-factory.ts"
+      ],
+      "needles": [
+        "request-mapping.decorator.ts",
+        "routes-resolver.ts",
+        "createMappingDecorator",
+        "RouterExplorer"
+      ]
+    },
+    {
+      "id": "exception-handling",
+      "query": "Where does Nest decide which exception filter handles an error in detail? Name the files and what the handler delegates to. Give exact symbols.",
+      "task": "Where does Nest decide which exception filter handles an error in detail? Name the files and what the handler delegates to. Give exact symbols.",
+      "search_terms": [
+        "ExceptionsHandler",
+        "BaseExceptionFilter",
+        "ExternalExceptionsHandler",
+        "setCustomFilters"
+      ],
+      "paths": [
+        "packages/core/exceptions/exceptions-handler.ts",
+        "packages/core/exceptions/base-exception-filter.ts",
+        "packages/core/exceptions/external-exceptions-handler.ts"
+      ],
+      "needles": [
+        "exceptions-handler.ts",
+        "selectExceptionFilterMetadata",
+        "invokeCustomFilters",
+        "exception"
+      ]
+    },
+    {
+      "id": "interceptors",
+      "query": "How does @UseInterceptors metadata become an interceptor chain for a handler in detail? Name the metadata key and the files. Give exact symbols.",
+      "task": "How does @UseInterceptors metadata become an interceptor chain for a handler in detail? Name the metadata key and the files. Give exact symbols.",
+      "search_terms": [
+        "INTERCEPTORS_METADATA",
+        "InterceptorsContextCreator",
+        "extendArrayMetadata",
+        "scanner"
+      ],
+      "paths": [
+        "packages/common/decorators/core/use-interceptors.decorator.ts",
+        "packages/core/interceptors/interceptors-context-creator.ts",
+        "packages/core/scanner.ts"
+      ],
+      "needles": [
+        "use-interceptors.decorator.ts",
+        "interceptors-context-creator.ts",
+        "validateEach",
+        "INTERCEPTORS_METADATA"
+      ]
+    },
+    {
+      "id": "di-moduleref",
+      "query": "How does ModuleRef resolve a provider from the dependency-injection container in detail? Name the files and the class that orchestrates resolution. Give exact symbols.",
+      "task": "How does ModuleRef resolve a provider from the dependency-injection container in detail? Name the files and the class that orchestrates resolution. Give exact symbols.",
+      "search_terms": [
+        "ModuleRef",
+        "NestContainer",
+        "Injector",
+        "instantiateClass"
+      ],
+      "paths": [
+        "packages/core/injector/container.ts",
+        "packages/core/injector/module-ref.ts"
+      ],
+      "needles": [
+        "module-ref.ts",
+        "injector.ts",
+        "InstanceLinksHost",
+        "Injector"
+      ]
+    }
+  ]
+}

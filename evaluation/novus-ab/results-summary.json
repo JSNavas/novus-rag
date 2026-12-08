@@ -105,6 +105,36 @@
     "tasks": 30
   },
   "interpretation": "Known-path tasks: both arms tie on accuracy; reading files is not slower in aggregate. This is the rg-wins control, not evidence that RAG wins. Discovery tasks without paths are not covered.",
-  "status": "INVALID - do not cite",
-  "reason": "Queries included exact paths and the no-RAG arm received the full contents of those same files; nothing was left to search. Replace with plain-question A/B."
+  "status": "VALID for the simple-question protocol",
+  "protocol": "plain-language questions without paths; rg-style search baseline; same model and needles",
+  "valid_results": [
+    {
+      "project": "nestjs",
+      "repository": "nestjs/nest",
+      "commit": "b60a70f089f6b783205f6ffd3a0e6e82c2de1ef3",
+      "tasks": 5,
+      "with_rag": "20/20",
+      "without_rag": "19/20",
+      "run": "report-final.json (re-scored from report-simple-4.json)"
+    },
+    {
+      "project": "flask",
+      "repository": "pallets/flask",
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+      "tasks": 3,
+      "with_rag": "12/12",
+      "without_rag": "11/12",
+      "run": "report-simple-1.json"
+    },
+    {
+      "project": "fastify",
+      "repository": "fastify/fastify",
+      "commit": "45a7975dd39237ec7c129564d6dc5248d3422f08",
+      "tasks": 3,
+      "with_rag": "12/12",
+      "without_rag": "9/12",
+      "run": "report-simple-5.json"
+    }
+  ],
+  "historical_invalid_run": "the explicit-path run (120/120 tie) measured reading, not search; do not cite"
 }

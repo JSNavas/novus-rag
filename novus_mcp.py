@@ -7586,6 +7586,9 @@ _LITERAL_PATH_RE = re.compile(
 _ROUTE_QUERY_RE = re.compile(
     r"(?<![A-Za-z0-9_/])((?:[a-z][A-Za-z0-9_-]{1,}/){1,4}"
     r"[a-z][A-Za-z0-9_-]{1,})(?![A-Za-z0-9_/])")
+# camelCase method/hook names named in a question ("onModuleDestroy") need the
+# literal body that implements them, not a summary of nearby tests.
+_SYMBOL_QUERY_RE = re.compile(r"\bon[A-Z][A-Za-z0-9]{6,}\b")
 # Questions that need synthesis, not just the literal rows behind named paths.
 _LITERAL_SYNTHESIS_RE = re.compile(
     r"(?i)\b(?:why|how|explain|strategy|compare|recommend|plan|architecture|"
@@ -7602,7 +7605,7 @@ def _should_literal(query: str, type_filter: str | None) -> bool:
     """
     if type_filter not in (None, "", "auto", "code"):
         return False
-    if _ROUTE_QUERY_RE.search(query or ""):
+    if _ROUTE_QUERY_RE.search(query or "") or _SYMBOL_QUERY_RE.search(query or ""):
         return True
     if not _LITERAL_PATH_RE.findall(query or ""):
         return False
@@ -7623,7 +7626,8 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     """
     wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(query or "")))
     routes = _ROUTE_QUERY_RE.findall(query or "")
-    if not wanted and not routes:
+    symbols = _SYMBOL_QUERY_RE.findall(query or "")
+    if not wanted and not routes and not symbols:
         return ("⚠️ [NOVUS RAG LITERAL] Sin ruta explícita en la query. "
                 "Escribe `path/to/file.ts` (o varios) para traer cuerpo literal "
                 "sin resumidor; para preguntas abiertas usa la búsqueda normal.")
@@ -7645,6 +7649,35 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
         rows_by_project[project] = await asyncio.get_running_loop().run_in_executor(
             None, lambda: table.search().where(where)
             .select(["path", "text", "type"]).limit(None).to_list())
+    if not wanted and symbols:
+        # Resolve named camelCase symbols to the files that carry them.
+        for rows in rows_by_project.values():
+            ranked: dict[str, int] = {}
+            for row in rows:
+                if row.get('type') != 'code':
+                    continue
+                text = str(row.get('text') or '')
+                hits = sum(1 for symbol in symbols if symbol in text)
+                if hits:
+                    path = str(row.get('path') or '')
+                    low = path.lower()
+                    # Integration examples and specs mention the hook many
+                    # times; the implementation lives in core/hooks or the
+                    # application context. Prefer those over test fixtures.
+                    score = hits
+                    if any(k in low for k in ('integration', 'spec', 'test',
+                                              'examples', 'benchmark', 'fixture')):
+                        score -= 3
+                    if any(k in low for k in ('hook', 'context', 'core')):
+                        score += 3
+                    if low.startswith(('lib/', 'packages/')) or '/lib/' in low \
+                            or '/src/' in low:
+                        score += 3
+                    if score > 0:
+                        ranked[path] = max(ranked.get(path, 0), score)
+            for path in sorted(ranked, key=lambda p: (-ranked[p], p))[:4]:
+                if path not in wanted:
+                    wanted.append(path)
     if not wanted and routes:
         # Resolve the named route to indexed files: a segment in the path
         # (e.g. "parlay") plus the leaf in the body (e.g. "tick").

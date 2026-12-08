@@ -1,0 +1,74 @@
+{
+  "project": "fastify",
+  "repository": "fastify/fastify",
+  "license": "MIT",
+  "commit": "45a7975dd39237ec7c129564d6dc5248d3422f08",
+  "cases": [
+    {
+      "id": "hook-cycle",
+      "query": "How does a preHandler hook run during a request in Fastify, and which files define it? Name the hook and the files. Name the exact functions.",
+      "task": "How does a preHandler hook run during a request in Fastify, and which files define it? Name the hook and the files. Name the exact functions.",
+      "search_terms": [
+        "preHandler",
+        "hooks",
+        "handleRequest",
+        "reply"
+      ],
+      "paths": [
+        "lib/hooks.js",
+        "lib/handle-request.js",
+        "lib/reply.js"
+      ],
+      "needles": [
+        "hooks.js",
+        "handle-request.js",
+        "reply.js",
+        "preHandler"
+      ]
+    },
+    {
+      "id": "plugin-encapsulation",
+      "query": "How does plugin encapsulation keep decorators from leaking to sibling plugins in Fastify? Name the files and the mechanism. Name the exact functions.",
+      "task": "How does plugin encapsulation keep decorators from leaking to sibling plugins in Fastify? Name the files and the mechanism. Name the exact functions.",
+      "search_terms": [
+        "encapsulation",
+        "override",
+        "plugin",
+        "register"
+      ],
+      "paths": [
+        "lib/plugin-utils.js",
+        "lib/plugin-override.js",
+        "lib/server.js"
+      ],
+      "needles": [
+        "plugin-utils.js",
+        "plugin-override.js",
+        "getPluginName",
+        "shouldSkipOverride"
+      ]
+    },
+    {
+      "id": "reply-send",
+      "query": "How does reply.send work in Fastify and which internal symbol marks an error reply? Name the files and the onSend hook. Name the exact functions.",
+      "task": "How does reply.send work in Fastify and which internal symbol marks an error reply? Name the files and the onSend hook. Name the exact functions.",
+      "search_terms": [
+        "send",
+        "onSend",
+        "kReplyIsError",
+        "symbols"
+      ],
+      "paths": [
+        "lib/reply.js",
+        "lib/handle-request.js",
+        "lib/symbols.js"
+      ],
+      "needles": [
+        "reply.js",
+        "symbols.js",
+        "onSend",
+        "kReplyIsError"
+      ]
+    }
+  ]
+}

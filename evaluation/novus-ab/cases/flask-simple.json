@@ -1,0 +1,32 @@
+{
+  "project": "flask",
+  "repository": "pallets/flask",
+  "license": "BSD-3-Clause",
+  "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+  "cases": [
+    {
+      "id": "app-context-globals",
+      "query": "How does Flask make the g object available during a request and clean it up afterwards? Name the files and the context class.",
+      "task": "How does Flask make the g object available during a request and clean it up afterwards? Name the files and the context class.",
+      "search_terms": ["g", "AppContext", "app_context", "pop"],
+      "paths": ["src/flask/globals.py", "src/flask/ctx.py", "src/flask/app.py"],
+      "needles": ["globals.py", "ctx.py", "app.py", "AppContext"]
+    },
+    {
+      "id": "request-lifecycle",
+      "query": "How does an incoming request become a pushed context in Flask, and where is the request wrapper defined? Name the files and the context class.",
+      "task": "How does an incoming request become a pushed context in Flask, and where is the request wrapper defined? Name the files and the context class.",
+      "search_terms": ["request_context", "AppContext", "wrappers", "push"],
+      "paths": ["src/flask/app.py", "src/flask/ctx.py", "src/flask/wrappers.py"],
+      "needles": ["app.py", "ctx.py", "wrappers.py", "AppContext"]
+    },
+    {
+      "id": "config-loading",
+      "query": "How does Flask load configuration from objects and mappings? Name the file with the config class and the app methods.",
+      "task": "How does Flask load configuration from objects and mappings? Name the file with the config class and the app methods.",
+      "search_terms": ["Config", "from_object", "from_mapping", "config"],
+      "paths": ["src/flask/config.py", "src/flask/app.py"],
+      "needles": ["config.py", "app.py", "Config", "from_object"]
+    }
+  ]
+}

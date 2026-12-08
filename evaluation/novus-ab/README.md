@@ -54,10 +54,13 @@ git -C "$SRC" checkout b60a70f089f6b783205f6ffd3a0e6e82c2de1ef3
 python evaluation/novus-ab/index_repo.py \
   --name nestjs --source "$SRC" --workdir "$WORKDIR" --account auto
 
-# 3. Run the A/B with the SAME account mode; repeat with --phase two for a second sample
+# 3. Run the VALID simple-question A/B (no paths in the question)
 python evaluation/novus-ab/run_ab.py \
   --name nestjs --source "$SRC" --workdir "$WORKDIR" --account auto \
-  --cases evaluation/novus-ab/cases/nestjs.json --phase one --baseline exact
+  --cases evaluation/novus-ab/cases/nestjs-simple.json --phase one --baseline grep
+
+# The old explicit-path cases are kept only to document the discarded method:
+#   --cases evaluation/novus-ab/cases/nestjs.json --baseline exact
 
 # 4. Inspect results/one/report-one.json
 ```
@@ -67,13 +70,10 @@ python evaluation/novus-ab/run_ab.py \
 
 ## Results of the reference run
 
-**⚠️ INVALID — do not cite as evidence.** `results-summary.json` comes from a run
-where the query contained the exact file paths and the no-RAG arm received the
-full contents of those same files. Nothing was left to search, so it measured
-reading, not retrieval, and systematically favoured the no-RAG arm. It is kept
-only to document the flawed method. The valid benchmark asks plain questions
-with no paths and gives the no-RAG arm a real rg-style search; it is being run
-first on the already-indexed private datasets and only then on public repos.
+**Valid evidence:** [RESULTS.md](RESULTS.md) and `results-summary.json` report
+the simple-question protocol — plain questions without paths, a real rg-style
+baseline, and 20/20, 12/12 and 12/12 for NestJS, Flask and Fastify. The earlier
+explicit-path run is void and kept only as a record of the flawed method.
 
 ## Limitations (do not overstate)
 

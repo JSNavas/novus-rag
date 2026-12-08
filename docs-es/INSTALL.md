@@ -69,7 +69,9 @@ adoptar el flujo completo. Una instalación existente conserva su comportamiento
 `mode = "evidence"` desactiva todas las partes a la vez. Cambia cada una después con
 `novus-rag config set workflow.plans false` (o `reviews`, `probes`, `memory`, `hooks`). Las tools
 desactivadas responden con un mensaje claro, sin fallar; las de evidencia (`analyze_feature`,
-`analyze_implementation_task`, `search_novus_knowledge`) siguen funcionando.
+`analyze_implementation_task`, `search_novus_knowledge`) siguen funcionando. Consulta
+[PROJECT-NAMES.md](PROJECT-NAMES.md) antes de pasar `projects=`: el nombre del repo en GitHub, el
+del proyecto indexado y el de la memoria de Engram no son el mismo.
 
 Después:
 

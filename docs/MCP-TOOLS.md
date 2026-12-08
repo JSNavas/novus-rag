@@ -279,7 +279,7 @@ their line, up to a budget; what does not fit is declared with the query to ask 
 |---|---|---|
 | `query` | string | Search in English with exact class/method names (PascalCase). Must contain a keyword from the intent catalog (or pass an explicit `type_filter`). |
 | `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Forces the chunk type. `auto` (default) detects it from keywords. `all` = no filter. |
-| `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitted/empty → current project. One name → that project (branch resolved automatically). ≥2 names → multi-project MAP (N single queries in parallel). Use `list_indexed_projects()` for exact names. |
+| `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitted/empty → current project. One name → that project (branch resolved automatically). ≥2 names → multi-project MAP (N single queries in parallel). Use `list_indexed_projects()` for exact names; the indexed name is not necessarily the GitHub repository name ([PROJECT-NAMES.md](PROJECT-NAMES.md)). |
 
 ### Answer modes
 

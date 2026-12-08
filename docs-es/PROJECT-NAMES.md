@@ -1,0 +1,28 @@
+# Qué nombre de proyecto va en cada sitio
+
+Tres nombres distintos se parecen y **no son intercambiables**. Llamar a una herramienta con el
+equivalente erróneo produce `project not found`; eso es un problema de nombres, no un índice
+faltante ni un fallo del RAG.
+
+| Nombre | De dónde sale | Dónde usarlo | Cómo descubrirlo |
+|---|---|---|---|
+| Repositorio de GitHub | URL / `git remote` (p. ej. `JSNavas/novus-rag`) | `git clone`, issues, PRs, enlaces | `git remote -v` |
+| Proyecto indexado | Nombre dado a `novus-rag sync`, normalmente el del directorio | `projects=[...]` y `project=` en las tools de Novus RAG | `list_indexed_projects()` |
+| Proyecto de memoria de Engram | Namespace de la herramienta de memoria | `project_memory(project=...)`, `remember(project=...)` | `project_memory()` sin proyecto |
+
+El nombre indexado **no tiene por qué ser** el nombre del repo en GitHub. Un repo clonado como
+`novus-rag` puede estar indexado con otro nombre; el RAG solo acepta el nombre indexado.
+
+## Secuencia correcta para un agente
+
+1. `list_indexed_projects()` — nombres y ramas exactos.
+2. `analyze_feature("<feature>", projects=["<nombre indexado>"])` para una feature completa, o
+   `analyze_implementation_task("<ticket tal cual>", projects=[...])` para una tarea real.
+3. `search_novus_knowledge("<keyword de intención + símbolos exactos>", projects=[...])` para una
+   sección suelta. Un `type_filter` explícito o rutas de fichero explícitas también declaran la
+   intención; el texto abierto sin ninguno de los dos se rechaza por diseño.
+4. `project_memory(project="<nombre indexado>")` para decisiones, no para estructura de código.
+
+Si una herramienta responde `project not found`, el mensaje lista los candidatos válidos. Usa uno
+de ellos; no reintentes con la URL de GitHub ni con el namespace de memoria. Un error de una
+herramienta de memoria es de Engram, no del RAG de Novus.

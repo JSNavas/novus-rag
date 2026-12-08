@@ -69,7 +69,9 @@ instead of adopting the whole flow. An existing install keeps its behaviour with
 `mode = "evidence"` disables every part at once. Change it later with
 `novus-rag config set workflow.plans false` (or `reviews`, `probes`, `memory`, `hooks`). Disabled
 tools answer with a clear message instead of failing; the evidence tools (`analyze_feature`,
-`analyze_implementation_task`, `search_novus_knowledge`) keep working.
+`analyze_implementation_task`, `search_novus_knowledge`) keep working. See
+[PROJECT-NAMES.md](PROJECT-NAMES.md) before passing `projects=`: the GitHub repository name, the
+indexed project name and the Engram memory name are not the same.
 
 Then:
 

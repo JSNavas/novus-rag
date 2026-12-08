@@ -5746,7 +5746,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             if multi_project:
                 # Multi: NO stale-check (would require git on N different repos)
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS | {_scope_header}]\n"
-                        f"{cache_badge}✅ [RAG MULTI-PROYECTO — {len(target_projects)} proyectos]\n\n{conv_text}")
+                        f"{cache_badge}✅ [RAG MULTI-PROYECTO — {len(target_projects)} proyectos]\n"
+                        f"{_freshness_multi_notice(target_projects)}{conv_text}")
             project_root = os.getcwd()
             loop = asyncio.get_running_loop()
             stale_files = await loop.run_in_executor(None, _check_stale_files, [r for r, _ in scored_results], project_root)
@@ -7833,7 +7834,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                     f"   método específico, haz una query single al proyecto correspondiente.\n"
                 )
             combined = (
-                f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | FRESH | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_mode_label}]\n"
+                f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | FRESH PARCIAL | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_mode_label}]\n"
+                + _freshness_multi_notice(_valid)
                 + _mode_line
                 + f"📂 Proyectos: {_valid}\n"
                 + "".join(sections)
@@ -15829,10 +15831,11 @@ async def analyze_implementation_task(
             _por_f = []
         _mem_txt = _memory_text + (("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
                                     + "\n".join(dict.fromkeys(_por_f)) + "\n\n") if _por_f else "")
-        return _role_notice(task, role) + _guide_freshness(primary) + _build_guide(
+        return (_role_notice(task, role) + _guide_freshness(primary)
+                + _freshness_multi_notice(_projects_guia) + _build_guide(
             _hit["cuerpo"], _hit["estado"], _mem_txt,
             "⚡ [Guía desde caché: la misma consulta y el mismo índice que la anterior; 0 llamadas al LLM]\n\n"
-        ) + _role_policy(task, role)
+        )) + _role_policy(task, role)
     # The same guide already being built (register_plan warms each subtask's guide while the
     # planner launches the sub-agents): wait for it instead of computing it twice. A sub-agent
     # started a second build of its own guide and waited 49 s for what was 10 s away.
@@ -16162,6 +16165,7 @@ async def analyze_implementation_task(
         if not _fut_build.done():
             _fut_build.set_result(True)
         return (_role_notice(task, role) + _guide_freshness(primary)
+                + _freshness_multi_notice(_projects_guia)
                 + _build_guide(_body, status, _memory_text) + _role_policy(task, role))
     finally:
         # A cancelled or unhandled build must not strand waiters or the registry:
@@ -16239,6 +16243,23 @@ def _role_policy(task: str, role: str | None) -> str:
         return ""
 
 
+def _freshness_multi_notice(projects) -> str:
+    """State plainly what freshness could and could not be verified in a multi query.
+
+    `git rev-parse` only describes the repo in front of us, so claiming a plain
+    "FRESH" for N projects was dishonest for the N-1 we cannot check.
+    """
+    if not projects or len(projects) < 2:
+        return ""
+    current = os.path.basename(os.getcwd())
+    if current in projects:
+        return (f"⚠️ [Frescura multi-proyecto: verificada solo para `{current}` desde este "
+                "worktree; los demás proyectos no se pueden verificar aquí. Relee `path:line` "
+                "antes de editar.]\n\n")
+    return ("⚠️ [Frescura multi-proyecto no verificable: ninguno de los proyectos consultados es "
+            "el worktree actual. Relee `path:line` antes de editar.]\n\n")
+
+
 def _guide_freshness(project: str) -> str:
     """Whether the index still describes the branch, checked on EVERY guide (cached or not).
 
@@ -16248,7 +16269,8 @@ def _guide_freshness(project: str) -> str:
     try:
         root = _git_out(["rev-parse", "--show-toplevel"], os.getcwd())
         if not root or os.path.basename(root) != project:
-            return ""   # another repo: it cannot be checked from here, and unverifiable is not stale
+            return (f"⚠️ [Frescura no verificable: `{project}` no es el worktree actual. "
+                    "El índice puede describir otro commit; relee `path:line` antes de editar.]\n\n")
         safe = project.replace("'", "''")
         rows = (_get_table().search().where(f"project = '{safe}'")
                 .select(["project", "branch", "commit_sha", "indexed_at"]).limit(400).to_list())

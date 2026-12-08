@@ -291,7 +291,7 @@ fichero con su línea, hasta un presupuesto; lo que no cabe se declara con la qu
 |---|---|---|
 | `query` | string | Búsqueda en inglés con nombres exactos de clase/método (PascalCase). Debe llevar una keyword del catálogo de intents (o un `type_filter` explícito). |
 | `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Fuerza el tipo de chunk. `auto` (por defecto) lo detecta por keywords. `all` = sin filtro. |
-| `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitido/vacío → proyecto actual. Un nombre → ese proyecto (rama resuelta sola). ≥2 nombres → MAPA multiproyecto (N consultas en paralelo). Usa `list_indexed_projects()` para los nombres exactos. |
+| `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitido/vacío → proyecto actual. Un nombre → ese proyecto (rama resuelta sola). ≥2 nombres → MAPA multiproyecto (N consultas en paralelo). Usa `list_indexed_projects()` para los nombres exactos; el nombre indexado no es necesariamente el del repo en GitHub ([PROJECT-NAMES.md](PROJECT-NAMES.md)). |
 
 ### Modos de respuesta
 

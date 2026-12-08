@@ -55,6 +55,22 @@ def test_every_english_doc_has_a_spanish_counterpart():
         assert es.is_file(), f"missing Spanish doc for {en.name}: {es}"
 
 
+def test_new_behaviour_is_documented_in_both_languages():
+    """The account/token/headroom/query behaviour must not drift between EN/ES."""
+    pairs = {
+        "MCP-TOOLS.md": ("Plain questions are valid", "Las preguntas normales son válidas"),
+        "INSTALL.md": ("Pin one account", "Fijar una cuenta"),
+        "INTERNALS.md": ("Account selection and disk headroom", "Selección de cuenta y espacio"),
+        "TIMEOUTS.md": ("prompt_tokens", "prompt_tokens"),
+        "OPERATIONS.md": ("novus-reindex-desired", "novus-reindex-desired"),
+        "DECISIONS.md": ("plain-language questions", "preguntas en lenguaje natural"),
+        "COMPARATIVE.md": ("82,183", "82.183"),
+    }
+    for name, (en_text, es_text) in pairs.items():
+        assert en_text in (DOCS / name).read_text(encoding="utf-8"), f"{name} EN"
+        assert es_text in (DOCS_ES / name).read_text(encoding="utf-8"), f"{name} ES"
+
+
 def test_same_headings_and_paragraph_structure():
     for en, es in _pairs():
         if not en.is_file() or not es.is_file():

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- A free-form search with `type_filter="all"` no longer crashes with an
+  unbound `omitted_marked` list; the FQ.4 body-status table is initialised for
+  every intent. Regression added.
+- Conventions indexing retries transient provider timeouts (`LLMUnavailableError`
+  classified as other/rate) instead of dropping the pillar; quota, auth and
+  bad-content failures are not retried. Provider failure classification now
+  recognises "quota used up" and HTTP 400/413/422 in message text.
+- Controlled A/B harnesses record context bytes, token totals and per-tool
+  timings so context/token savings can be measured, not assumed.
+
 - Each code body now has a single state — included, cut, recovered by exact name
   or absent — keyed by symbol and `path:line`. A body already delivered is never
   also listed as omitted, and no `Lanzar:` query is suggested for it; homonyms in

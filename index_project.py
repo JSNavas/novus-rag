@@ -6721,6 +6721,22 @@ def convention_candidates(file_matches, extensions):
     return primary or candidates
 
 
+def _conventions_retryable(exc: BaseException) -> bool:
+    """A transient provider timeout is retried like a 429.
+
+    Quota, auth and bad-content failures are not: retrying them would only burn
+    the same attempts. Measured when a multi-project sync lost its conventions pillar
+    to `LLMUnavailableError: accounts did not answer within the timeout (not a
+    quota error)`.
+    """
+    if failure_kind(exc) in ("quota", "auth", "content"):
+        return False
+    if isinstance(exc, llm.LLMUnavailableError):
+        return True
+    text = str(exc).lower()
+    return "429" in text or "rate" in text
+
+
 async def index_conventions(project_name, branch, table, file_matches, stack="generic",
                             records_sink: list | None = None):
     """Generates a single CONVENTIONS vector per project with observed patterns.
@@ -6981,7 +6997,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 return (_r.text.strip(), _r.finish_reason)
             except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as _e:
                 _last = _e
-                if "429" not in str(_e) and "rate" not in str(_e).lower():
+                if not _conventions_retryable(_e):
                     raise
         raise _last
 

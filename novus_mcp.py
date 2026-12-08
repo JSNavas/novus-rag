@@ -6357,6 +6357,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # what makes an invented body believable. The chunks are already in the
         # context: they are attached as-is and this block takes precedence.
         _cuerpos_block = ""
+        # Defined for every intent: the FQ.4 status table below reads the
+        # omitted markers even when the literal-body branch did not run
+        # (`type_filter="all"` used to crash with UnboundLocalError here).
+        _omitted_marked: list = []
         # Defined for every intent: `_rescue_model_fences` uses it even when the
         # literal-body branch (snippets only) did not run.
         _lit_map: dict[str, dict] = {}

@@ -2,10 +2,17 @@
 
 # 🧠 MCP tools
 
-The server's thirteen tools (`analyze_implementation_task`, `analyze_feature`, `review_change`,
-`verify_task`, `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`,
+The server's fourteen tools (`analyze_implementation_task`, `analyze_feature`, `review_change`,
+`verify_task`, `search_novus_knowledge`, `novus_latency_summary`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`,
 `register_plan`, `update_subtask`, `plan_status`; the last three in [ORCHESTRATION.md](ORCHESTRATION.md)), their answer
 modes, the intent catalog and the tests that protect them.
+
+## `novus_latency_summary(name=None, project=None, as_text=False)` — measured, not assumed
+
+Returns the local latency samples recorded for completed tool calls: cache/retrieval/triage/provider
+milliseconds, response bytes and totals. It contains numbers only, never prompts, paths or file
+contents. An empty result means no measurement exists, **not** zero cost. Use it before claiming a
+token or latency saving; compare the same task and model with and without the index.
 
 ## `analyze_implementation_task(task, projects=None, role=None)` — from a real task to a change plan
 

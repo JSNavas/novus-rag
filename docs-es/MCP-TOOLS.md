@@ -2,11 +2,19 @@
 
 # 🧠 Tools del MCP
 
-Las trece herramientas del servidor (`analyze_implementation_task`, `analyze_feature`,
-`review_change`, `verify_task`, `search_novus_knowledge`, `list_indexed_projects`, `novus_rag_contract`, `remember`,
+Las catorce herramientas del servidor (`analyze_implementation_task`, `analyze_feature`,
+`review_change`, `verify_task`, `search_novus_knowledge`, `novus_latency_summary`, `list_indexed_projects`, `novus_rag_contract`, `remember`,
 `forget`, `project_memory`, `register_plan`, `update_subtask`, `plan_status`; las tres últimas en
 [ORCHESTRATION.md](ORCHESTRATION.md)),
 sus modos de respuesta, el catálogo de intents y los tests que las protegen.
+
+## `novus_latency_summary(name=None, project=None, as_text=False)` — medido, no supuesto
+
+Devuelve las muestras locales registradas para las llamadas completadas: milisegundos de
+caché/recuperación/triage/proveedor, bytes de respuesta y totales. Solo contiene números, nunca
+prompts, rutas ni contenido de ficheros. Un resultado vacío significa que no hay medición,
+**no** que el coste sea cero. Úsalo antes de afirmar un ahorro de tokens o latencia; compara la
+misma tarea y modelo con y sin índice.
 
 ## `analyze_implementation_task(task, projects=None, role=None)` — de la tarea real al plan de cambio
 

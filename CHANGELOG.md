@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- New `novus_latency_summary` MCP tool exposes the measured cache/retrieval/triage/provider
+  milliseconds and response bytes already recorded locally, so an agent can verify a claimed
+  saving instead of assuming it. Empty means unmeasured, not free.
+- `search_novus_knowledge` now states in its own description when **not** to use it: for one
+  known file `rg`/`fd` is faster; Novus is for cross-file/layer/project questions or warm guides.
+
 - `search_novus_knowledge(..., literal=True)` returns literal indexed text for
   explicit file paths with no summarizer call: one small context block instead
   of repeated file reads. Controlled measurements: the LLM guide took 174,86 s

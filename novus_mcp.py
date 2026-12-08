@@ -52,7 +52,7 @@ from novus_rules import (
     contract_section,
     contract_sections,
 )
-from novus_telemetry import LatencyTracker, record_latency
+from novus_telemetry import LatencyTracker, latency_summary, record_latency
 
 # Stdio defense: ensure stdout/stderr do not stay block-buffered when
 # the MCP runs under a pipe (Claude Code extension). Without this, small
@@ -7628,6 +7628,10 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     Read/grep/find to explore, map flows or find where something lives — the RAG
     returns `path:line`. The filesystem is only for changing files.
 
+    When NOT to use it: for a single known file, `rg`/`fd` is faster and cheaper.
+    Novus earns its cost on questions that cross files, layers or projects, or
+    when the index is already warm. `list_indexed_projects()` gives exact names.
+
     Args:
     - query: search text with exact class/method names and an intent keyword
       (architecture, snippet, where is, tables, deps, conventions, gaps,
@@ -7678,6 +7682,20 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
         answer = await _search_novus_knowledge_public_impl(
             query, type_filter, projects, candidates=candidates, depth=depth)
     return _compact_mcp_answer(answer)
+
+
+@mcp.tool()
+def novus_latency_summary(name: str | None = None, project: str | None = None,
+                          as_text: bool = False) -> str:
+    """Local latency/context measurements recorded for RAG tool calls.
+
+    Numbers only: cache/retrieval/triage/provider milliseconds, response bytes
+    and totals. No prompts, paths or file contents leave the machine. Use it to
+    verify a claimed saving instead of assuming it. Empty result means no
+    measured calls, never zero cost.
+    """
+    data = latency_summary(name=name, project=project, as_text=as_text)
+    return data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
 
 
 async def _search_novus_knowledge_public_impl(query: str, type_filter: str,

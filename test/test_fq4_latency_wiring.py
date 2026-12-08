@@ -6,6 +6,7 @@ a multi-project tool does not open concurrent spans, and a cancelled tool
 never records a measurement.
 """
 import asyncio
+import json
 
 import novus_mcp as mcp
 import novus_telemetry as tel
@@ -14,6 +15,17 @@ import novus_telemetry as tel
 def _isolated_telemetry(tmp_path, monkeypatch):
     monkeypatch.setattr(tel, "TELEMETRY_FILE", str(tmp_path / "telemetry.json"))
     monkeypatch.setenv("NOVUS_TELEMETRY", "1")
+
+
+def test_latency_summary_is_exposed_as_a_tool(tmp_path, monkeypatch):
+    _isolated_telemetry(tmp_path, monkeypatch)
+    tel.record_latency(tel.LatencyBreakdown(retrieval_ms=12.5, response_bytes=900),
+                       name="verify_tool", project="demo")
+    out = mcp.novus_latency_summary(name="verify_tool", project="demo")
+    data = json.loads(out)
+    assert data["verify_tool"]["projects"]["demo"]["latest"]["response_bytes"] == 900
+    assert data["verify_tool"]["projects"]["demo"]["latest"]["retrieval_ms"] == 12.5
+    assert mcp.novus_latency_summary(name="none", as_text=False) == "{}"
 
 
 def test_single_project_tool_records_spans_and_response_bytes(tmp_path, monkeypatch):

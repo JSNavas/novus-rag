@@ -7548,9 +7548,10 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     This is the context-saving path proven in the controlled A/B: when the
     caller already knows the files, one answer carries the evidence instead of
     making the agent open each file and keep useless reads in its context.
-    Nothing is inferred: only literal indexed text is returned. Each explicit
-    path is capped individually (6 KB) so a verbose file cannot hide the
-    others; the outer tool cap still bounds the final answer.
+    Nothing is inferred: only literal indexed text is returned. Every indexed
+    row for the named paths is delivered — the explicit paths bound the work;
+    the outer tool cap bounds the final answer. Do not trade evidence away for
+    a smaller context: the point is that the agent needs no file reads.
     """
     wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(query or "")))
     if not wanted:
@@ -7582,37 +7583,20 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
                         if str(row.get("path") or "").endswith(name)
                         or name.endswith(str(row.get("path") or ""))]
             if matching:
-                # One body and one contract at most per path: enough for the
-                # field/signature, without sending every duplicate chunk.
-                best = []
-                for kind in ("code", "contract"):
-                    subset = [r for r in matching if r.get("type") == kind]
-                    if subset:
-                        best.append(max(
-                            subset, key=lambda r: len(str(r.get("text") or ""))))
-                groups.append((project, name, best))
+                groups.append((project, name, matching))
     blocks: list[str] = []
     used = 0
-    # Bounded per explicit path, never by a global budget that starves the
-    # second project. The outer tool cap still bounds the delivered answer.
-    per_path = 6000
-    spent: dict[tuple[str, str], int] = {}
-    deepest = max((len(rows) for _p, _n, rows in groups), default=0)
-    for depth in range(deepest):
-        for project, name, rows in groups:
-            if depth >= len(rows):
-                continue
-            row = rows[depth]
+    # The RAG's advantage is delivering the complete evidence in one answer.
+    # Do NOT shrink it to a couple of rows for speed: only the explicit paths
+    # bound the work, and the outer tool cap bounds the delivered response.
+    for project, name, rows in groups:
+        for row in rows:
             text = str(row.get("text") or "")
             block = (f"### {project}/{name} ({row.get('type', '')})\n{text}")
             size = len(block.encode("utf-8"))
-            key = (project, name)
-            if spent.get(key, 0) + size > per_path:
-                continue
             if max_bytes is not None and used + size > max_bytes:
                 continue
             blocks.append(block)
-            spent[key] = spent.get(key, 0) + size
             used += size
     if not blocks:
         return ("⚠️ [NOVUS RAG LITERAL] No hay filas indexadas para esas rutas "

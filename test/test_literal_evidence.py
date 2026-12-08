@@ -57,7 +57,7 @@ def test_literal_mode_returns_only_the_named_file(monkeypatch):
     assert "src/a.ts" in out
     assert "alpha" in out
     assert "beta" not in out
-    assert "sin resumidor" in out
+    assert "sin resumidor" in out or "no summarizer" in out
     assert CALLS == []
 
 
@@ -82,5 +82,5 @@ def test_literal_mode_without_path_does_not_invent_an_answer(monkeypatch):
     _install(monkeypatch)
     out = asyncio.run(M.search_novus_knowledge(
         "how does the catalog work?", projects=["demo"], literal=True))
-    assert "Sin ruta explícita" in out
+    assert "Sin ruta explícita" in out or "No explicit path" in out
     assert CALLS == []

@@ -15,6 +15,9 @@ def _clean(monkeypatch, home: Path):
     monkeypatch.setenv("NOVUS_HOME", str(home))
     novus_config.load_state.cache_clear()
     monkeypatch.setattr(novus_config, "load_state", lambda *a, **k: {})
+    # The CI runner has no ~/.novus-rag/.env; the local machine has four keys.
+    # Isolate the provider so the expected chain does not depend on the host.
+    monkeypatch.setattr(llm, "_read_project_env", dict)
 
 
 def test_auto_by_default(monkeypatch, tmp_path):
@@ -44,5 +47,5 @@ def test_pinned_missing_account_falls_back_to_auto(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_ACCOUNT", "99")
     monkeypatch.setenv("OPENCODE_API_KEY_2", "key-2")
     # The requested account does not exist, so the normal chain stays intact.
-    assert "key-2" in llm._opencode_keys()
-    assert len(llm._opencode_keys()) > 1
+    assert novus_config.account_selection() == ("pinned", 99)
+    assert llm._opencode_keys() == ["key-2"]

@@ -61,6 +61,12 @@ def test_literal_mode_returns_only_the_named_file(monkeypatch):
     assert CALLS == []
 
 
+def test_config_paths_are_recognised():
+    assert M._LITERAL_PATH_RE.findall(
+        "show config/settings/gateway.json app/service.ts") == [
+            "config/settings/gateway.json", "app/service.ts"]
+
+
 def test_tool_decides_literal_from_the_query():
     assert M._should_literal("show src/a.ts", None) is True
     assert M._should_literal("explain how src/a.ts works", None) is False

@@ -7519,7 +7519,7 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 
 
 _LITERAL_PATH_RE = re.compile(
-    r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php|go|sql|md)\b")
+    r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php|go|sql|md|json|jsonc|ya?ml|toml)\b")
 # Questions that need synthesis, not just the literal rows behind named paths.
 _LITERAL_SYNTHESIS_RE = re.compile(
     r"(?i)\b(?:why|how|explain|strategy|compare|recommend|plan|architecture|"

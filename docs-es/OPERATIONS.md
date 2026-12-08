@@ -293,6 +293,11 @@ no significa gratis. Una respuesta de Go puede reportar coste API cero y consumi
 sin allowance reportado o lecturas de Console antes/después, esa cuota es desconocida.
 El log tiene permisos 0600 y no se envía a ningún servicio.
 
+`NOVUS_TELEMETRY=0` desactiva para un proceso los contadores locales de cumplimiento y las
+muestras de latencia (equivalente a `[telemetry] enabled = false` en `config.toml`). Las pruebas
+A/B controladas lo usan para que el brazo medido no escriba telemetría mientras el arnés registra
+su propio ledger.
+
 Cada fila lleva además `caller_consumed`: `false` cuando el proveedor respondió pero
 quien llamó ya había abandonado por un plazo o una cancelación (sus tokens siguen
 contando: el gasto ocurrió, pero el resultado de quien llamó no es un éxito), y `null`

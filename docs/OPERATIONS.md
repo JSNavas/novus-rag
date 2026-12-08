@@ -293,6 +293,10 @@ of free usage. A prepaid Go response may report zero API cost while consuming th
 without reported allowance or Console before/after readings, subscription usage is unknown.
 The log is private (0600) and is not sent anywhere.
 
+`NOVUS_TELEMETRY=0` disables the local compliance counters and latency snapshots for one process
+(equivalent to `[telemetry] enabled = false` in `config.toml`). Controlled A/B runs set it so
+the measured arm does not write telemetry while the harness records its own ledger.
+
 Each row also has `caller_consumed`: `false` when the provider answered but the caller
 had already given up on a deadline or cancellation (its tokens still count — the spend
 happened, the caller outcome is not a success), and `null` when the worker cannot prove

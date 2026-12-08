@@ -61,6 +61,23 @@ def test_literal_mode_returns_only_the_named_file(monkeypatch):
     assert CALLS == []
 
 
+def test_tool_decides_literal_from_the_query():
+    assert M._should_literal("show src/a.ts", None) is True
+    assert M._should_literal("explain how src/a.ts works", None) is False
+    assert M._should_literal("why does src/a.ts fail?", None) is False
+    assert M._should_literal("show src/a.ts", "architecture") is False
+    assert M._should_literal("how does the catalog work?", None) is False
+
+
+def test_auto_mode_uses_literal_without_a_callers_override(monkeypatch):
+    _install(monkeypatch)
+    out = asyncio.run(M.search_novus_knowledge(
+        "show src/a.ts", projects=["demo"]))
+    assert "src/a.ts" in out
+    assert "alpha" in out
+    assert CALLS == []
+
+
 def test_literal_mode_without_path_does_not_invent_an_answer(monkeypatch):
     _install(monkeypatch)
     out = asyncio.run(M.search_novus_knowledge(

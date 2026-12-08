@@ -7520,16 +7520,37 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 
 _LITERAL_PATH_RE = re.compile(
     r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php|go|sql|md)\b")
+# Questions that need synthesis, not just the literal rows behind named paths.
+_LITERAL_SYNTHESIS_RE = re.compile(
+    r"(?i)\b(?:why|how|explain|strategy|compare|recommend|plan|architecture|"
+    r"conventions|business|gaps|faltantes|reglas|estrategia|explica|explicar|"
+    r"recomienda|comparar|resumen|debe|should)\b|\b(?:por qu|cu|cmo)\b")
+
+
+def _should_literal(query: str, type_filter: str | None) -> bool:
+    """Decide literal-vs-summarizer without making the caller choose.
+
+    Literal when explicit file paths are named and no synthesis verb asks for
+    an explanation. Explicit type_filters other than code/auto are left to the
+    normal path. The caller can still override with literal=True/False.
+    """
+    if type_filter not in (None, "", "auto", "code"):
+        return False
+    if not _LITERAL_PATH_RE.findall(query or ""):
+        return False
+    return not _LITERAL_SYNTHESIS_RE.search(query or "")
 
 
 async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
-                                   max_bytes: int = 12000) -> str:
+                                   max_bytes: int | None = None) -> str:
     """Return indexed literal rows for explicit paths, with NO model call.
 
     This is the context-saving path proven in the controlled A/B: when the
     caller already knows the files, one answer carries the evidence instead of
     making the agent open each file and keep useless reads in its context.
-    Nothing is inferred: only literal indexed text is returned.
+    Nothing is inferred: only literal indexed text is returned. Each explicit
+    path is capped individually (6 KB) so a verbose file cannot hide the
+    others; the outer tool cap still bounds the final answer.
     """
     wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(query or "")))
     if not wanted:
@@ -7543,28 +7564,56 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     else:
         targets = [os.path.basename(os.getcwd())]
     table = _get_table()
-    blocks: list[str] = []
-    used = 0
+    # Round-robin across (project, path) so one verbose project cannot spend
+    # the whole byte budget before the other project's files are seen.
+    groups: list[tuple[str, str, list[dict]]] = []
     for project in targets:
         branch = await _latest_branch(project)
         if not branch:
             continue
         where = (f"project = '{project.replace(chr(39), chr(39)*2)}' AND "
                  f"branch = '{branch.replace(chr(39), chr(39)*2)}' AND "
-                 "type IN ('code', 'contract', 'flow', 'db_impact')")
+                 "type IN ('code', 'contract')")
         rows = await asyncio.get_running_loop().run_in_executor(
             None, lambda: table.search().where(where)
             .select(["path", "text", "type"]).limit(None).to_list())
-        for row in rows:
-            path = str(row.get("path") or "")
-            if not any(path.endswith(w) or w.endswith(path) for w in wanted):
+        for name in wanted:
+            matching = [row for row in rows
+                        if str(row.get("path") or "").endswith(name)
+                        or name.endswith(str(row.get("path") or ""))]
+            if matching:
+                # One body and one contract at most per path: enough for the
+                # field/signature, without sending every duplicate chunk.
+                best = []
+                for kind in ("code", "contract"):
+                    subset = [r for r in matching if r.get("type") == kind]
+                    if subset:
+                        best.append(max(
+                            subset, key=lambda r: len(str(r.get("text") or ""))))
+                groups.append((project, name, best))
+    blocks: list[str] = []
+    used = 0
+    # Bounded per explicit path, never by a global budget that starves the
+    # second project. The outer tool cap still bounds the delivered answer.
+    per_path = 6000
+    spent: dict[tuple[str, str], int] = {}
+    deepest = max((len(rows) for _p, _n, rows in groups), default=0)
+    for depth in range(deepest):
+        for project, name, rows in groups:
+            if depth >= len(rows):
                 continue
+            row = rows[depth]
             text = str(row.get("text") or "")
-            block = f"### {project}/{path} ({row.get('type', '')})\n{text}"
-            if used + len(block.encode("utf-8")) > max_bytes:
-                break
+            block = (f"### {project}/{name} ({row.get('type', '')})\n{text}")
+            size = len(block.encode("utf-8"))
+            key = (project, name)
+            if spent.get(key, 0) + size > per_path:
+                continue
+            if max_bytes is not None and used + size > max_bytes:
+                continue
             blocks.append(block)
-            used += len(block.encode("utf-8"))
+            spent[key] = spent.get(key, 0) + size
+            used += size
     if not blocks:
         return ("⚠️ [NOVUS RAG LITERAL] No hay filas indexadas para esas rutas "
                 "en los proyectos indicados; no se inventa contenido.")
@@ -7580,7 +7629,7 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
                                  projects: list[str] | str | None = None,
                                  candidates: int | None = None,
                                  depth: str = "normal",
-                                 literal: bool = False):
+                                 literal: bool | None = None):
     """
     Search the NOVUS RAG. THIS is the tool to understand the code: do NOT use
     Read/grep/find to explore, map flows or find where something lives — the RAG
@@ -7609,10 +7658,11 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     - depth: "normal" (default) or "deep" (doubles the pool). Higher
       `candidates` or `deep` only widens the pool; ranking rules are unchanged.
 
-    - literal: when True and the query names explicit file paths, return their
-      literal indexed text directly with NO LLM summarizer. Use it for a known
-      edit set: one small answer instead of several file reads in the agent's
-      context. Open-ended questions keep the normal search.
+    - literal: override the automatic choice. By default the tool uses literal
+      rows when the query names explicit file paths and asks no synthesis
+      ("why/how/explain/compare/strategy"); otherwise it uses the summarizer.
+      True/False force the mode. Literal returns the indexed text with NO LLM
+      call: one small answer instead of several file reads in the context.
     """
     _proj = None
     if isinstance(projects, str):
@@ -7622,6 +7672,8 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     if not _proj:
         _proj = os.path.basename(os.getcwd())
     _record_telemetry("search_novus_knowledge", _proj)
+    if literal is None:
+        literal = _should_literal(query, type_filter)
     if literal:
         answer = await _literal_evidence_answer(query, projects)
         return _compact_mcp_answer(answer)

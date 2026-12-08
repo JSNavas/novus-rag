@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- `search_novus_knowledge(..., literal=True)` returns literal indexed text for
+  explicit file paths with no summarizer call: one small context block instead
+  of repeated file reads. Controlled measurements: the LLM guide took 174,86 s
+  versus 24,26 s for literal retrieval on the same cross-repo task, with the
+  same 7/7 quality. Open-ended queries keep the normal summarizer path.
+
 - A free-form search with `type_filter="all"` no longer crashes with an
   unbound `omitted_marked` list; the FQ.4 body-status table is initialised for
   every intent. Regression added.

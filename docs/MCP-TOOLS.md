@@ -78,6 +78,11 @@ the index still describes the branch: between a merge and the end of the backgro
 `novus-rag update` it says at the top that the index is behind and which commits differ, so the agent
 re-reads the files it will touch. Guides older than a week are removed.
 
+**Literal mode for a known edit set.** `search_novus_knowledge(..., literal=True)` with explicit
+file paths returns their indexed literal text in one answer and calls **no summarizer**: one small
+context block instead of several file reads the agent would otherwise keep in its context. It never
+infers content; without explicit paths it says so, and open-ended questions keep the normal search.
+
 **One state per body.** A code body is reported as included (literal body delivered), cut (signature
 only, with an exact `Lanzar:` query), recovered by exact name, or absent — keyed by symbol *and*
 `path:line`. A body already delivered is never listed again as omitted, and no follow-up query is

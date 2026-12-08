@@ -1,0 +1,69 @@
+"""Literal mode returns indexed evidence in one answer, without an LLM call."""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import novus_mcp as M
+
+ROWS = [
+    {"path": "src/a.ts", "text": "export function alpha() { return 1; }", "type": "code"},
+    {"path": "src/b.ts", "text": "export function beta() { return 2; }", "type": "code"},
+]
+CALLS = []
+
+
+class _Query:
+    def where(self, _where):
+        return self
+
+    def select(self, _fields):
+        return self
+
+    def limit(self, _n):
+        return self
+
+    def list_to(self):
+        return ROWS
+
+    to_list = list_to
+
+
+class _Table:
+    def search(self):
+        return _Query()
+
+
+def _install(monkeypatch):
+    monkeypatch.setattr(M, "_get_table", lambda: _Table())
+
+    async def _branch(_project):
+        return "main"
+
+    monkeypatch.setattr(M, "_latest_branch", _branch)
+
+    async def _complete(*_args, **_kwargs):
+        CALLS.append(1)
+        raise AssertionError("literal mode must not call the summarizer")
+
+    monkeypatch.setattr(M.llm, "complete", _complete)
+
+
+def test_literal_mode_returns_only_the_named_file(monkeypatch):
+    _install(monkeypatch)
+    out = asyncio.run(M.search_novus_knowledge(
+        "show src/a.ts", projects=["demo"], literal=True))
+    assert "src/a.ts" in out
+    assert "alpha" in out
+    assert "beta" not in out
+    assert "sin resumidor" in out
+    assert CALLS == []
+
+
+def test_literal_mode_without_path_does_not_invent_an_answer(monkeypatch):
+    _install(monkeypatch)
+    out = asyncio.run(M.search_novus_knowledge(
+        "how does the catalog work?", projects=["demo"], literal=True))
+    assert "Sin ruta explícita" in out
+    assert CALLS == []

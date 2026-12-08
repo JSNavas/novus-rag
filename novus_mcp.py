@@ -7518,6 +7518,60 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
     return "\n".join(_lines)
 
 
+_LITERAL_PATH_RE = re.compile(
+    r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php|go|sql|md)\b")
+
+
+async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
+                                   max_bytes: int = 12000) -> str:
+    """Return indexed literal rows for explicit paths, with NO model call.
+
+    This is the context-saving path proven in the controlled A/B: when the
+    caller already knows the files, one answer carries the evidence instead of
+    making the agent open each file and keep useless reads in its context.
+    Nothing is inferred: only literal indexed text is returned.
+    """
+    wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(query or "")))
+    if not wanted:
+        return ("⚠️ [NOVUS RAG LITERAL] Sin ruta explícita en la query. "
+                "Escribe `path/to/file.ts` (o varios) para traer cuerpo literal "
+                "sin resumidor; para preguntas abiertas usa la búsqueda normal.")
+    if isinstance(projects, str):
+        targets = [p.strip() for p in projects.split(",") if p.strip()]
+    elif isinstance(projects, (list, tuple)):
+        targets = [str(p).strip() for p in projects if str(p).strip()]
+    else:
+        targets = [os.path.basename(os.getcwd())]
+    table = _get_table()
+    blocks: list[str] = []
+    used = 0
+    for project in targets:
+        branch = await _latest_branch(project)
+        if not branch:
+            continue
+        where = (f"project = '{project.replace(chr(39), chr(39)*2)}' AND "
+                 f"branch = '{branch.replace(chr(39), chr(39)*2)}' AND "
+                 "type IN ('code', 'contract', 'flow', 'db_impact')")
+        rows = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: table.search().where(where)
+            .select(["path", "text", "type"]).limit(None).to_list())
+        for row in rows:
+            path = str(row.get("path") or "")
+            if not any(path.endswith(w) or w.endswith(path) for w in wanted):
+                continue
+            text = str(row.get("text") or "")
+            block = f"### {project}/{path} ({row.get('type', '')})\n{text}"
+            if used + len(block.encode("utf-8")) > max_bytes:
+                break
+            blocks.append(block)
+            used += len(block.encode("utf-8"))
+    if not blocks:
+        return ("⚠️ [NOVUS RAG LITERAL] No hay filas indexadas para esas rutas "
+                "en los proyectos indicados; no se inventa contenido.")
+    return ("🚀 [NOVUS RAG LITERAL | sin resumidor | "
+            f"{len(blocks)} bloques]\n\n" + "\n\n".join(blocks))
+
+
 @mcp.tool()
 @_with_directive
 @_i18n.in_language
@@ -7525,7 +7579,8 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 async def search_novus_knowledge(query: str, type_filter: str = "auto",
                                  projects: list[str] | str | None = None,
                                  candidates: int | None = None,
-                                 depth: str = "normal"):
+                                 depth: str = "normal",
+                                 literal: bool = False):
     """
     Search the NOVUS RAG. THIS is the tool to understand the code: do NOT use
     Read/grep/find to explore, map flows or find where something lives — the RAG
@@ -7554,7 +7609,10 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     - depth: "normal" (default) or "deep" (doubles the pool). Higher
       `candidates` or `deep` only widens the pool; ranking rules are unchanged.
 
-    Independent RAG calls may run in parallel; a query built from another answer goes after it.
+    - literal: when True and the query names explicit file paths, return their
+      literal indexed text directly with NO LLM summarizer. Use it for a known
+      edit set: one small answer instead of several file reads in the agent's
+      context. Open-ended questions keep the normal search.
     """
     _proj = None
     if isinstance(projects, str):
@@ -7564,6 +7622,9 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     if not _proj:
         _proj = os.path.basename(os.getcwd())
     _record_telemetry("search_novus_knowledge", _proj)
+    if literal:
+        answer = await _literal_evidence_answer(query, projects)
+        return _compact_mcp_answer(answer)
     async with _RAG_GLOBAL_SEM:
         # DB reads are lines inside the db_impact chunks; there is no "db_read" type. The RAG's own
         # cut-section hint used to suggest it and the call came back as INTENT NO DETECTADO.

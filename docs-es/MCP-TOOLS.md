@@ -81,6 +81,12 @@ la rama: entre un merge y el final del `novus-rag update` en segundo plano, avis
 índice va por detrás y de qué commits difieren, para que el agente relea los ficheros que va a tocar.
 Las guías de más de una semana se borran.
 
+**Modo literal para un conjunto de edición conocido.** `search_novus_knowledge(..., literal=True)`
+con rutas de fichero explícitas devuelve su texto literal indexado en una sola respuesta y **no
+llama al resumidor**: un bloque de contexto pequeño en lugar de varias lecturas de fichero que el
+agente conservaría en su contexto. Nunca inventa contenido; sin rutas explícitas lo dice, y las
+preguntas abiertas siguen usando la búsqueda normal.
+
 **Un solo estado por cuerpo.** Un cuerpo de código se declara incluido (cuerpo literal entregado),
 recortado (solo firma, con una query `Lanzar:` exacta), recuperado por nombre exacto o ausente, con
 clave (símbolo, `ruta:línea`). Un cuerpo ya entregado nunca se vuelve a listar como omitido y no se

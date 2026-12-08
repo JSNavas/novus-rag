@@ -159,6 +159,8 @@ async def main() -> int:
             entry["arms"][arm] = {
                 "answer": response.text,
                 "wall_seconds": round(time.perf_counter() - t0, 2),
+                "tokens": {"input": response.prompt_tokens,
+                           "output": response.completion_tokens},
                 "quality": score(response.text, case["needles"]),
             }
         report["cases"].append(entry)

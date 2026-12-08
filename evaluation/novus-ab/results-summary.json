@@ -136,5 +136,59 @@
       "run": "report-simple-5.json"
     }
   ],
-  "historical_invalid_run": "the explicit-path run (120/120 tie) measured reading, not search; do not cite"
+  "historical_invalid_run": "the explicit-path run (120/120 tie) measured reading, not search; do not cite",
+  "token_consumption": {
+    "source": "provider-reported prompt_tokens/completion_tokens on replication runs with the same protocol",
+    "with_rag": {
+      "input": 48035,
+      "output": 34148,
+      "total": 82183
+    },
+    "without_rag": {
+      "input": 256775,
+      "output": 36937,
+      "total": 293712
+    },
+    "input_ratio": "5.3x",
+    "total_ratio": "3.6x",
+    "by_project": [
+      {
+        "project": "nestjs",
+        "run": "tokens-1",
+        "with_rag": {
+          "input": 16614,
+          "output": 15565
+        },
+        "without_rag": {
+          "input": 89470,
+          "output": 18515
+        }
+      },
+      {
+        "project": "flask",
+        "run": "tokens-1",
+        "with_rag": {
+          "input": 25123,
+          "output": 8171
+        },
+        "without_rag": {
+          "input": 68679,
+          "output": 8587
+        }
+      },
+      {
+        "project": "fastify",
+        "run": "tokens-2",
+        "with_rag": {
+          "input": 6298,
+          "output": 10412
+        },
+        "without_rag": {
+          "input": 98626,
+          "output": 9835
+        }
+      }
+    ],
+    "note": "Quality scores come from the stable runs; token totals from the replication runs. Output tokens are similar; the difference is input. No prices reported."
+  }
 }

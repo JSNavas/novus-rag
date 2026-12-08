@@ -100,6 +100,9 @@ class Completion(NamedTuple):
     text: str
     finish_reason: str
     completion_tokens: int | None
+    # Input tokens as reported by the provider, when it reports them. Callers
+    # that only need output tokens keep constructing/reading the first three.
+    prompt_tokens: int | None = None
 
 
 _usage_phase = ContextVar("novus_llm_usage_phase", default=None)
@@ -410,8 +413,9 @@ async def _complete_opencode(spec: str, prompt: str, system: str | None,
     data = await asyncio.to_thread(_call)
     choice = (data.get("choices") or [{}])[0]
     text = (choice.get("message") or {}).get("content") or ""
-    usage = (data.get("usage") or {}).get("completion_tokens")
-    return Completion(text, choice.get("finish_reason") or "stop", usage)
+    usage = data.get("usage") or {}
+    return Completion(text, choice.get("finish_reason") or "stop",
+                      usage.get("completion_tokens"), usage.get("prompt_tokens"))
 
 
 async def _complete_anthropic(
@@ -458,7 +462,8 @@ async def _complete_anthropic(
     text = "".join(block.text for block in response.content if block.type == "text")
     # Same vocabulary as the OpenAI API, so callers check one set of values.
     finish_reason = "length" if response.stop_reason == "max_tokens" else "stop"
-    return Completion(text, finish_reason, response.usage.output_tokens)
+    return Completion(text, finish_reason, response.usage.output_tokens,
+                      getattr(response.usage, "input_tokens", None))
 
 
 def endpoint_api() -> str:
@@ -491,7 +496,8 @@ async def _complete_openai_endpoint(
     choice = response.choices[0]
     usage = response.usage
     return Completion(choice.message.content or "", choice.finish_reason or "stop",
-                      usage.completion_tokens if usage else None)
+                      usage.completion_tokens if usage else None,
+                      usage.prompt_tokens if usage else None)
 
 
 async def _complete_endpoint(base_url: str, prompt: str, system: str | None, max_tokens: int | None,
@@ -535,6 +541,7 @@ async def _complete_openrouter(
         choice.message.content or "",
         choice.finish_reason or "stop",
         usage.completion_tokens if usage else None,
+        usage.prompt_tokens if usage else None,
     )
 
 

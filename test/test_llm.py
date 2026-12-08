@@ -136,7 +136,7 @@ def test_without_url_goes_to_openrouter_with_the_usual_request(serve: Callable[[
         openrouter_extra={"reasoning": {"effort": "low"}},
     ))
 
-    assert result == llm.Completion("hola", "length", 7)
+    assert result == llm.Completion("hola", "length", 7, 1)
     assert endpoint.requests == [{
         "model": "google/gemini-2.5-flash-lite",
         "messages": [
@@ -175,7 +175,7 @@ def test_with_url_it_goes_to_the_anthropic_endpoint_and_never_touches_openrouter
         openrouter_extra={"provider": {"order": ["x"]}},
     ))
 
-    assert result == llm.Completion("respuesta", "stop", 2)
+    assert result == llm.Completion("respuesta", "stop", 2, 3)
     assert openrouter_endpoint.requests == []
     assert anthropic_endpoint.requests == [{
         "model": "claude-haiku-5-5",
@@ -292,7 +292,7 @@ def test_environment_anthropic_base_url_does_not_hijack_the_request(
 
     result = asyncio.run(llm.complete("p", timeout=5.0, openrouter=_openrouter(decoy.url), openrouter_model="x"))
 
-    assert result == llm.Completion("respuesta", "stop", 2)
+    assert result == llm.Completion("respuesta", "stop", 2, 3)
     assert len(configured.requests) == 1
     assert decoy.requests == []
 

@@ -16,7 +16,10 @@ scoring, changing only the context:
 
 Scoring is literal and auditable: each case has 4 needles, checked by casefolded
 substring in the answer. The report records wall time, retrieval time, context
-bytes and the number of files read. It does **not** claim token or cost savings.
+bytes, the number of files read and the provider-reported `prompt_tokens` /
+`completion_tokens` for each arm. Context bytes are **not** used as a token
+estimate; the measured token totals are in [RESULTS.md](RESULTS.md). No prices
+are claimed because the provider does not report them.
 
 ## Fixed datasets
 

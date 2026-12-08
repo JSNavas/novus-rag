@@ -166,6 +166,12 @@ and the analyze trace. A timeout, a busy queue and a failed provider report
 `tokens=0` with the reason; an abandoned provider request keeps its spent
 tokens in the usage ledger but is marked as not consumed by the caller.
 
+`llm.Completion` also exposes provider-reported **input tokens** in its fourth field,
+`prompt_tokens` (default `None`, so existing callers are unaffected). Harnesses can record both
+`prompt_tokens` and `completion_tokens` per call; the public A/B fixture in
+`evaluation/novus-ab/` does so. Context bytes must never be used as a token estimate, and no price
+is derived from them.
+
 ## Evidence and limitations
 
 `novus_deadlines.py` ships as a top-level module in the wheel and sdist. The

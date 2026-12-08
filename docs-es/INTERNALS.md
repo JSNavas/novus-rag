@@ -71,3 +71,19 @@ nunca puede tumbar un indexado, así que el import y la impresión van en `try/e
 El color se apaga con `NO_COLOR=1` o `NOVUS_BANNER=plain`, y fuera de una tty no se imprime (no
 ensucia un log redirigido). El proyecto, la rama y la versión los imprimen las líneas de debajo
 (`🔍 Stack Detector`, `🌿 Branch`).
+
+## Selección de cuenta y espacio en disco
+
+`novus_config.account_selection()` resuelve una **cuenta entera** para los dos proveedores:
+`("pinned", N)` desde `NOVUS_ACCOUNT=N` o `[accounts] mode="pinned"; account=N`; si no,
+`("auto", None)`. `llm._opencode_keys()` devuelve solo esa clave cuando está fijada (sin rotación
+modelo × cuenta) y `novus_embeddings._opencode_key()` la usa para embeddings; un
+`NOVUS_EMBED_API_KEY` explícito sigue ganando para embeddings. `NOVUS_ACCOUNT_MODE` /
+`NOVUS_ACCOUNT` sobrescriben el archivo para un proceso. Ver `INSTALL.md`.
+
+`index_project._disk_headroom_bytes()` reserva `max(256 MiB, tamaño del directorio de la DB)`
+antes de que LanceDB reescriba o compacte el índice; un `DB_PATH` URI (`file://…`) no reserva
+espacio local. `_require_disk_headroom()` lanza `DiskHeadroomError`; el punto de entrada de
+`index_project.py` lo captura e imprime `disk_headroom_message()`: la actualización queda
+**pausada**, con los GiB libres/necesarios y el siguiente paso, en vez de un traceback. El índice
+existente no se modifica. Ver `OPERATIONS.md`.

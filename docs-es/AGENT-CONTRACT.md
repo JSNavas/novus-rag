@@ -198,7 +198,7 @@ la query.
 **Ronda 1 (puntual) — la que depende de otra va después; las independientes pueden ir juntas:**
 ```
 search_novus_knowledge(
-  query="show me the snippet of NombreClase.metodo",  # keyword intent obligatoria
+  query="show me the snippet of NombreClase.metodo",  # la keyword solo fuerza esta sección
   type_filter="auto"
 )
 → Esperar respuesta. Emitir texto al usuario (respiro) antes de la siguiente.

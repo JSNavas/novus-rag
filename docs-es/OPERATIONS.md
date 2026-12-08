@@ -48,6 +48,16 @@ repos presentes y futuros y nunca bloquean un repo que no usa el RAG.
   conserva su bloqueo hasta terminar. `git config novus-rag.pushupdate off` desactiva solo la
   actualización por push.
 
+**Velocidad y frescura.** La actualización es incremental: con pocos ficheros cambiados termina en
+segundos o alrededor de un minuto (la última reindexación completa, disparada porque cambió el
+módulo indexador, tardó **2 min** desde `novus-reindex-desired` hasta `novus-reindex-head`; el grafo
+tardó 52 s). Para confirmar que terminó, `.git/novus-reindex-desired` y `.git/novus-reindex-head`
+deben contener el mismo `refs/heads/main <sha>` y la cabecera de la respuesta del RAG debe mostrar
+✅ **RAG FRESCO** con ese commit. El historial completo está en `.novus-reindex.log`. Si no hay
+espacio suficiente para que LanceDB reescriba el índice, la actualización se **pausa** con un
+mensaje claro (cuánto falta y qué hacer) en vez de un traceback; libera espacio y vuelve a hacer
+push: el índice que ya tienes sigue intacto y la actualización se reanuda sola.
+
 **Agentes con otro `HOME`.** Una segunda cuenta de un agente (o cualquier herramienta lanzada con
 otro `HOME`) lee otro `~/.gitconfig`, no tiene el `core.hooksPath` global y se saltaría los hooks
 globales. Por eso `novus-rag sync` y `novus-rag update` también los escriben en el `.git/hooks` del propio proyecto (si

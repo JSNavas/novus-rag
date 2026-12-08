@@ -47,6 +47,16 @@ repos and never block a repo that does not use the RAG.
   coordinator, which skips a commit already indexed. A manually started update retains its
   lock until it finishes. `git config novus-rag.pushupdate off` disables only the push update.
 
+**Speed and freshness.** The update is incremental: with a few changed files it normally finishes
+in seconds to about a minute (the last full reindex, triggered because the indexer module itself
+changed, took **2 min** from `novus-reindex-desired` to `novus-reindex-head`; the graph rebuild was
+52 s). To confirm it finished, the two files `.git/novus-reindex-desired` and
+`.git/novus-reindex-head` must contain the same `refs/heads/main <sha>`, and the RAG answer header
+must show ✅ **RAG FRESCO** with that commit. The full history is in `.novus-reindex.log`. If disk
+space is insufficient for LanceDB to rewrite the index, the update is **paused** with a clear
+message (how much is missing and what to do) instead of a traceback; free space and push again —
+the index you already have stays intact and the update resumes automatically.
+
 **Agents with another `HOME`.** A second account of an agent (or any tool run with another `HOME`)
 reads another `~/.gitconfig`, has no global `core.hooksPath` and would skip the global hooks. So
 `novus-rag sync` and `novus-rag update` also write them into the project's own `.git/hooks` (when you installed the

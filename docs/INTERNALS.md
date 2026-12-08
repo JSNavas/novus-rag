@@ -71,3 +71,18 @@ wrapped in `try/except`.
 Color turns off with `NO_COLOR=1` or `NOVUS_BANNER=plain`, and outside a tty it is not printed (it
 does not pollute a redirected log). Project, branch and version are printed by the lines below it
 (`🔍 Stack Detector`, `🌿 Branch`).
+
+## Account selection and disk headroom
+
+`novus_config.account_selection()` resolves one **whole account** for both providers:
+`("pinned", N)` from `NOVUS_ACCOUNT=N` or `[accounts] mode="pinned"; account=N`, otherwise
+`("auto", None)`. `llm._opencode_keys()` returns only that key when pinned (no model × account
+rotation), and `novus_embeddings._opencode_key()` uses it for embeddings; an explicit
+`NOVUS_EMBED_API_KEY` still wins for embeddings. `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` override
+the file for one process. See `INSTALL.md`.
+
+`index_project._disk_headroom_bytes()` reserves `max(256 MiB, size of the DB directory)` before
+LanceDB rewrites or compacts the index; a URI `DB_PATH` (`file://…`) has no local reserve.
+`_require_disk_headroom()` raises `DiskHeadroomError`; the `index_project.py` entry point catches it
+and prints `disk_headroom_message()`: the update is **paused**, with free/required GiB and the next
+step, instead of a traceback. The existing index is not modified. See `OPERATIONS.md`.

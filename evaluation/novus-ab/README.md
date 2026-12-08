@@ -35,7 +35,9 @@ Each has 5 tasks × 4 needles. Cases live in `cases/<name>.json`.
 
 Requirements: Novus RAG installed, OpenCode Go keys in `~/.novus-rag/.env`, and the
 public repos cloned locally. Set `NOVUS_AB_CLI` if `novus-rag` is not on `PATH`;
-`NOVUS_AB_MODEL` defaults to `hy4-flash`.
+`NOVUS_AB_MODEL` defaults to `hy4-flash`. Keys are read from `~/.novus-rag/.env`; set
+`NOVUS_AB_KEYS_FILE` when the process `HOME` is not the account home (a harness may run under a
+different `HOME`).
 
 **Account selection is whole-account.** There is no separate embedding key: the
 same account does embeddings and the LLM. `--account N` pins one account for

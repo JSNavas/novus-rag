@@ -176,6 +176,12 @@ ocupada y un proveedor caído informan `tokens=0` con el motivo; una petición
 abandonada conserva los tokens gastados en el ledger, pero se marca como no
 consumida por el llamador.
 
+`llm.Completion` también expone los **tokens de entrada** informados por el proveedor en su
+cuarto campo, `prompt_tokens` (por defecto `None`, para no afectar a los llamadores existentes).
+Los arneses pueden registrar `prompt_tokens` y `completion_tokens` por llamada; el fixture público
+de A/B en `evaluation/novus-ab/` lo hace. Los bytes de contexto nunca se deben usar como
+estimación de tokens, y de ellos no se deriva ningún precio.
+
 ## Evidencia y limitaciones
 
 `novus_deadlines.py` se distribuye como módulo de nivel superior en el wheel y

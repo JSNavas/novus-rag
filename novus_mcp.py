@@ -37,7 +37,6 @@ import novus_deadlines
 import novus_embeddings
 import novus_probes as _probes
 from body_parts import join_parts, missing_parts_notice, part_of
-from novus_telemetry import LatencyTracker, record_latency
 
 # NOTE: internal code names, comments and log messages are in English, but the
 # strings returned to the RAG user and the prompts sent to the LLM stay in
@@ -53,6 +52,7 @@ from novus_rules import (
     contract_section,
     contract_sections,
 )
+from novus_telemetry import LatencyTracker, record_latency
 
 # Stdio defense: ensure stdout/stderr do not stay block-buffered when
 # the MCP runs under a pipe (Claude Code extension). Without this, small
@@ -7583,7 +7583,16 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
                         if str(row.get("path") or "").endswith(name)
                         or name.endswith(str(row.get("path") or ""))]
             if matching:
-                groups.append((project, name, matching))
+                # Keep the most complete body for the path plus every contract
+                # signature: smaller code chunks are overlapping slices, not
+                # extra evidence, and dumping them hits the response cap and
+                # cuts the tail of the answer (measured: 189 chunks / 137 KB
+                # for one service file).
+                bodies = [r for r in matching if r.get("type") == "code"]
+                contracts = [r for r in matching if r.get("type") == "contract"]
+                selected = ([max(bodies, key=lambda r: len(str(r.get("text") or "")))]
+                            if bodies else []) + contracts
+                groups.append((project, name, selected))
     blocks: list[str] = []
     used = 0
     # The RAG's advantage is delivering the complete evidence in one answer.

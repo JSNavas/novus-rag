@@ -46,6 +46,13 @@ DEFAULT_IGNORE = [
     # Backtests measure the product; they are not product code. Same rule as
     # research: included only when the project removes the pattern.
     "**/backtest/**", "**/backtests/**",
+    # Measured on the already-indexed projects: generated reports, translation
+    # catalogues, test snapshots and fixture data were still reaching the pack
+    # (28, 94, 15 and 1 files respectively). None is product logic; a project
+    # that needs them removes the pattern in `[pack] ignore_remove`.
+    "**/reports/**", "**/locales/**", "**/__snapshots__/**", "**/*.snap",
+    "**/fixtures/**", "**/fixture/**", "**/datasets/**", "**/dataset/**",
+    "**/notebooks/**", "**/coverage/**", "**/.nyc_output/**", "**/seed/**",
 ]
 
 CODE_DIR_MIN = int(os.environ.get("NOVUS_CODE_DIR_MIN") or 5)

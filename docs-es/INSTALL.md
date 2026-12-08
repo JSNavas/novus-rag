@@ -94,6 +94,13 @@ con una estimación de cuándo termina; `novus-rag status` muestra ese mismo ETA
 segundo plano sigue activo. Antes de indexar, `sync` recomienda excluir directorios de ruido
 (`backtest/`, `research/`…) y
 `novus-rag config --exclude <ruta>` lo aplica.
+El pack también ignora por defecto informes generados, catálogos de traducción, snapshots de tests,
+fixtures, datasets, notebooks y salidas de cobertura (`**/reports/**`, `**/locales/**`,
+`**/__snapshots__/**`, `**/*.snap`, `**/fixtures/**`, `**/datasets/**`, `**/coverage/**`…). Estos
+patrones se midieron en los proyectos ya indexados: añadían ficheros y coste de embeddings sin
+lógica de producto. Si un proyecto los necesita, quita el patrón en `[pack] ignore_remove`; son
+defaults, no bloqueos. Los docs de negocio y las migraciones SQL siguen incluidos porque contienen
+reglas y esquema.
 
 **Reinstalar o actualizar es seguro.** Con una instalación existente, `install.sh` reutiliza el venv,
 actualiza dependencias y la CLI, y **no toca** tu configuración, tus claves ni tu índice (base

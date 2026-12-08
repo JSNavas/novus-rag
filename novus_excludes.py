@@ -22,8 +22,13 @@ import tomllib
 NOISE_DIR_NAMES = frozenset({
     "backtest", "research", "fixtures", "seed", "datasets", "notebooks", "vendor", "generated",
 })
-# Already ignored by the pack: never recommend them again.
-SKIP_DIR_NAMES = frozenset({"node_modules", ".git", ".venv", "dist"})
+# Already ignored by the pack: never recommend them again. Keep in sync with
+# novus_pack.DEFAULT_IGNORE (including the measured noise added there).
+SKIP_DIR_NAMES = frozenset({
+    "node_modules", ".git", ".venv", "dist", "reports", "locales", "__snapshots__",
+    "coverage", ".nyc_output", "fixtures", "fixture", "datasets", "dataset",
+    "notebooks", "seed", "generated", "vendor",
+})
 # Loose data files: one large file can dominate a pack.
 LARGE_FILE_EXTS = frozenset({".csv", ".parquet", ".pkl", ".bin"})
 LARGE_FILE_BYTES = 1 << 20                       # 1 MB

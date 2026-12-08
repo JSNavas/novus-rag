@@ -36,6 +36,22 @@ def test_autodetects_code_outside_the_template_and_skips_hidden_ones(tmp_path):
     assert "server/**/*" in inc and not any(i.startswith(".github") for i in inc)
 
 
+def test_measured_noise_dirs_are_not_indexed(tmp_path):
+    """Reports, locales, snapshots, fixtures and datasets were still in the pack."""
+    r = _mk(tmp_path, {
+        "src/a.py": "x",
+        "reports/run.md": "noise",
+        "locales/en.json": "{}",
+        "__snapshots__/a.snap": "noise",
+        "fixtures/a.py": "noise",
+        "datasets/a.csv": "noise",
+    })
+    files = {p for p, _ in pk.pack_files(r)}
+    assert "src/a.py" in files
+    assert not any(f.startswith(("reports/", "locales/", "__snapshots__/",
+                                 "fixtures/", "datasets/")) for f in files)
+
+
 def test_generic_default_ignore_and_user_extras(monkeypatch):
     monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
     ig = pk.ignore_list()

@@ -1,0 +1,38 @@
+{
+  "project": "nestjs",
+  "repository": "nestjs/nest",
+  "license": "MIT",
+  "commit": "b60a70f089f6b783205f6ffd3a0e6e82c2de1ef3",
+  "cases": [
+    {
+      "id": "lifecycle-shared",
+      "task": "Trace how onModuleDestroy is called once for a shared instance: which hook file, which application-context method, and how shared instances are handled.",
+      "paths": ["packages/core/hooks/on-module-destroy.hook.ts", "packages/core/nest-application-context.ts"],
+      "needles": ["on-module-destroy.hook.ts", "nest-application-context.ts", "callModuleDestroyHook", "shared"]
+    },
+    {
+      "id": "route-registration",
+      "task": "Trace how an @Get route becomes a registered route: the decorator, the resolver and the path factory. Name the files and the explorer class.",
+      "paths": ["packages/common/decorators/http/request-mapping.decorator.ts", "packages/core/router/routes-resolver.ts", "packages/core/router/route-path-factory.ts"],
+      "needles": ["request-mapping.decorator.ts", "routes-resolver.ts", "route-path-factory.ts", "RouterExplorer"]
+    },
+    {
+      "id": "exception-handling",
+      "task": "Trace exception handling from ExceptionsHandler to the base and external filters: which files define each part and what the handler delegates to.",
+      "paths": ["packages/core/exceptions/exceptions-handler.ts", "packages/core/exceptions/base-exception-filter.ts", "packages/core/exceptions/external-exceptions-handler.ts"],
+      "needles": ["exceptions-handler.ts", "base-exception-filter.ts", "external-exceptions-handler.ts", "exception"]
+    },
+    {
+      "id": "interceptors",
+      "task": "Trace @UseInterceptors to the interceptor context creator and the scanner: which metadata key is read and which files are involved.",
+      "paths": ["packages/common/decorators/core/use-interceptors.decorator.ts", "packages/core/interceptors/interceptors-context-creator.ts", "packages/core/scanner.ts"],
+      "needles": ["use-interceptors.decorator.ts", "interceptors-context-creator.ts", "scanner.ts", "INTERCEPTORS_METADATA"]
+    },
+    {
+      "id": "di-moduleref",
+      "task": "Trace ModuleRef resolution in the dependency-injection container: which files define the container and the module reference, and which class orchestrates resolution.",
+      "paths": ["packages/core/injector/container.ts", "packages/core/injector/module-ref.ts"],
+      "needles": ["container.ts", "module-ref.ts", "ModuleRef", "Injector"]
+    }
+  ]
+}

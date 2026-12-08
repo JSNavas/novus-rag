@@ -1,0 +1,38 @@
+{
+  "project": "flask",
+  "repository": "pallets/flask",
+  "license": "BSD-3-Clause",
+  "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+  "cases": [
+    {
+      "id": "app-context-globals",
+      "task": "Trace how the g object is created and made available during a request: which files define the app context and the globals proxy, and how the context is pushed.",
+      "paths": ["src/flask/globals.py", "src/flask/ctx.py", "src/flask/app.py"],
+      "needles": ["globals.py", "ctx.py", "app.py", "AppContext"]
+    },
+    {
+      "id": "request-lifecycle",
+      "task": "Trace how an incoming request becomes a pushed context and which file defines the request wrapper. Name the files and the context class.",
+      "paths": ["src/flask/app.py", "src/flask/ctx.py", "src/flask/wrappers.py"],
+      "needles": ["app.py", "ctx.py", "wrappers.py", "AppContext"]
+    },
+    {
+      "id": "blueprint-registration",
+      "task": "Trace how a Blueprint is registered on an app: the user-facing class, the sansio registration method and the app entry point. Name the files and the method.",
+      "paths": ["src/flask/blueprints.py", "src/flask/sansio/app.py", "src/flask/app.py"],
+      "needles": ["blueprints.py", "sansio/app.py", "register_blueprint", "Blueprint"]
+    },
+    {
+      "id": "session-cookie",
+      "task": "Trace how a session is loaded from the cookie: the session interface, the app hook and the request wrapper attribute. Name the files and the interface class.",
+      "paths": ["src/flask/sessions.py", "src/flask/app.py", "src/flask/wrappers.py"],
+      "needles": ["sessions.py", "app.py", "SecureCookieSessionInterface", "open_session"]
+    },
+    {
+      "id": "config-loading",
+      "task": "Trace how Flask configuration is loaded from objects and mappings: which file defines the config class and which app method delegates to it.",
+      "paths": ["src/flask/config.py", "src/flask/app.py"],
+      "needles": ["config.py", "app.py", "Config", "from_object"]
+    }
+  ]
+}

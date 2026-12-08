@@ -39,11 +39,11 @@ def test_query_without_keyword_but_with_type_filter_is_not_rejected():
     assert "derivado de type_filter" in note
 
 
-def test_query_without_keyword_and_without_type_filter_is_still_rejected():
-    """Decision A (fail-fast) still stands where it matters."""
+def test_plain_question_without_keyword_is_free_search_not_a_rejection():
+    """A user asking in normal words must get an answer, not the contract."""
     intent, note = m._resolve_intent("FantasyTeamService createTeam", "auto")
     assert intent is None
-    assert note == ""
+    assert "búsqueda libre" in note.lower() or "busqueda libre" in note.lower()
 
 
 def test_explicit_wins_over_keyword_and_says_so():

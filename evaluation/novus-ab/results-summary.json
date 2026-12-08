@@ -1,0 +1,110 @@
+{
+  "model": "opencode-go/hy4-flash",
+  "baseline": "exact",
+  "max_chars": 200000,
+  "runs_per_repo": 2,
+  "repos": [
+    {
+      "name": "nestjs",
+      "repository": "nestjs/nest",
+      "license": "MIT",
+      "commit": "b60a70f089f6b783205f6ffd3a0e6e82c2de1ef3",
+      "runs": [
+        {
+          "phase": "full-1",
+          "rag": "20/20",
+          "no_rag": "20/20",
+          "rag_wall_seconds": 132.0,
+          "no_rag_wall_seconds": 128.8,
+          "rag_faster_tasks": 1,
+          "rag_context_bytes_mean": 15011,
+          "no_rag_context_bytes_mean": 21486,
+          "rag_retrieval_seconds_mean": 0.048
+        },
+        {
+          "phase": "full-2",
+          "rag": "20/20",
+          "no_rag": "20/20",
+          "rag_wall_seconds": 136.6,
+          "no_rag_wall_seconds": 136.2,
+          "rag_faster_tasks": 3,
+          "rag_context_bytes_mean": 15011,
+          "no_rag_context_bytes_mean": 21486,
+          "rag_retrieval_seconds_mean": 0.054
+        }
+      ]
+    },
+    {
+      "name": "flask",
+      "repository": "pallets/flask",
+      "license": "BSD-3-Clause",
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+      "runs": [
+        {
+          "phase": "full-1",
+          "rag": "20/20",
+          "no_rag": "20/20",
+          "rag_wall_seconds": 172.5,
+          "no_rag_wall_seconds": 131.0,
+          "rag_faster_tasks": 1,
+          "rag_context_bytes_mean": 26143,
+          "no_rag_context_bytes_mean": 93833,
+          "rag_retrieval_seconds_mean": 0.034
+        },
+        {
+          "phase": "full-2",
+          "rag": "20/20",
+          "no_rag": "20/20",
+          "rag_wall_seconds": 170.7,
+          "no_rag_wall_seconds": 167.1,
+          "rag_faster_tasks": 4,
+          "rag_context_bytes_mean": 26143,
+          "no_rag_context_bytes_mean": 93833,
+          "rag_retrieval_seconds_mean": 0.032
+        }
+      ]
+    },
+    {
+      "name": "fastify",
+      "repository": "fastify/fastify",
+      "license": "MIT",
+      "commit": "45a7975dd39237ec7c129564d6dc5248d3422f08",
+      "runs": [
+        {
+          "phase": "full-1",
+          "rag": "20/20",
+          "no_rag": "20/20",
+          "rag_wall_seconds": 136.4,
+          "no_rag_wall_seconds": 176.6,
+          "rag_faster_tasks": 3,
+          "rag_context_bytes_mean": 14952,
+          "no_rag_context_bytes_mean": 36663,
+          "rag_retrieval_seconds_mean": 0.026
+        },
+        {
+          "phase": "full-2",
+          "rag": "20/20",
+          "no_rag": "20/20",
+          "rag_wall_seconds": 163.4,
+          "no_rag_wall_seconds": 139.0,
+          "rag_faster_tasks": 2,
+          "rag_context_bytes_mean": 14952,
+          "no_rag_context_bytes_mean": 36663,
+          "rag_retrieval_seconds_mean": 0.026
+        }
+      ]
+    }
+  ],
+  "total": {
+    "rag": "120/120",
+    "no_rag": "120/120",
+    "rag_wall_seconds": 911.5,
+    "no_rag_wall_seconds": 878.6,
+    "rag_faster_tasks": "14/30",
+    "runs": 6,
+    "tasks": 30
+  },
+  "interpretation": "Known-path tasks: both arms tie on accuracy; reading files is not slower in aggregate. This is the rg-wins control, not evidence that RAG wins. Discovery tasks without paths are not covered.",
+  "status": "INVALID - do not cite",
+  "reason": "Queries included exact paths and the no-RAG arm received the full contents of those same files; nothing was left to search. Replace with plain-question A/B."
+}

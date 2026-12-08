@@ -113,8 +113,10 @@ se declara con la query exacta para pedirlo.
 - `novus_rag_contract(section=None)` — el contrato completo (18 secciones más:
   Ronda 2, construcción de queries, multi-proyecto, estilo de código).
 
-## 3. La query necesita una keyword de intent (o un type_filter explícito)
-Una query single sin NINGUNA de las dos es RECHAZADA. Una query = una
+## 3. La keyword de intent es OPCIONAL (o un type_filter explícito)
+Una pregunta en lenguaje natural normal NO se rechaza: se resuelve como
+`intent=all` (búsqueda libre en todos los tipos). La keyword o el
+`type_filter` solo sirven para FORZAR una sección concreta. Una query = una
 intención:
 - architecture: architecture, flow, communities, modules, how connects, map
 - snippets: snippet, code of, body of, show me, implementation of

@@ -413,7 +413,14 @@ TYPE_HINTS = {
     "health":       ["deuda", "debt", "regla 500", "god service", "líneas", "lines", "métodos"],
     "db_impact":    ["tabla", "table", "escribe", "writes", "columna", "column", "db", "entity", "save", "update"],
     "architecture": ["comunidad", "community", "community_id", "módulo", "arch", "arquitectura", "members", "miembros"],
-    "flow":         ["flujo", "flow", "secuencia", "sequence", "orden", "llamadas", "calls", "pipeline", "end-to-end", "e2e"],
+    "flow":         ["flujo", "flow", "secuencia", "sequence", "orden", "llamadas", "calls", "pipeline", "end-to-end", "e2e",
+                     # Docs say what SHOULD be (spec/rule/decision); code says
+                     # where it is actually applied. "Explain the execution
+                     # order" asks for applied behaviour, not for a document.
+                     # These verbs used to be typed as documentation and
+                     # returned doc/ and DB rows instead of the route's code.
+                     "explain", "how does", "explica", "como funciona",
+                     "execution order", "order of"],
     "error_path":   ["error", "excepcion", "exception", "catch", "falla", "fails", "failure", "rollback", "retry", "error path"],
     "business_rule":["business rule", "regla de negocio", "regla", "rule", "negocio", "business", "lógica", "logic", "fórmula", "formula", "requisito", "prd", "comisión", "fee"],
     # Project documentation (doc/, docs/): specs, architecture decisions,
@@ -422,7 +429,7 @@ TYPE_HINTS = {
     "documentation":["doc", "docs", "documentation", "documentacion", "documentación",
                      "spec", "especificacion", "especificación", "readme", "guia", "guía",
                      "guide", "playbook", "adr", "decision record", "design doc",
-                     "como funciona", "how does", "explica", "explain"],
+                     "policy", "política", "debería ser", "expected behavior"],
 }
 
 # No ~/.zshrc reader: that was a development fallback. The path for
@@ -1077,8 +1084,9 @@ _INTENT_KEYWORDS = {
 # Now an explicit, valid type_filter DERIVES the intent, and if it disagrees with
 # the keyword the explicit one wins and it is SAID in the answer (a keyword is
 # detected by a substring; the agent wrote the type_filter on purpose).
-# The fail-fast of decision A still holds where it matters: a query with no intent
-# AND no type_filter -> REJECT.
+# A query with no intent AND no type_filter is no longer rejected: plain
+# questions resolve to "all" (free search). A keyword/type_filter only forces
+# a section.
 _TYPE_TO_INTENT = {
     "code":          "snippets",
     "contract":      "snippets",
@@ -1539,8 +1547,12 @@ def _resolve_intent(query: str, type_filter: str | None) -> tuple[str | None, st
     """
     (intent, note). `note` is "" unless there is something to tell the
     agent: that the intent came from the type_filter, or that it overrode the
-    keyword. The intent is None ONLY if there is neither a usable keyword nor a
-    usable type_filter — that is the only REJECT.
+    keyword. A plain natural-language question with neither keyword nor filter
+    resolves to "all" (free search across types): asking in normal words is
+    valid and must never be rejected. A keyword is only needed to FORCE a
+    section. None keeps the auto-detected `resolved_type` in charge of the
+    output, so a "flow" question does not fall into the extractive all-types
+    renderer that drops the flow rows it just retrieved.
     """
     if type_filter == "all":
         # Explicit free search: the caller asked for every type on purpose, so
@@ -1550,6 +1562,11 @@ def _resolve_intent(query: str, type_filter: str | None) -> tuple[str | None, st
     por_keyword = _detect_intent(query)
     explicito = _intent_de_type_filter(type_filter)
     if explicito is None:
+        if por_keyword is None:
+            return None, ("ℹ️ Sin keyword de intención: búsqueda libre; el tipo "
+                          "detectado en la pregunta decide la sección. La pregunta "
+                          "en lenguaje natural es válida; para forzar una sección "
+                          "usa flow/snippet/… o type_filter.")
         return por_keyword, ""
     if por_keyword is None:
         return explicito, (f"ℹ️ intent={explicito} derivado de "
@@ -1584,9 +1601,10 @@ def _detect_intent(query: str) -> str | None:
 def _intent_error_message() -> str:
     """Explicit error returned to the agent when there is no intent."""
     return (
-        "⚠️ INTENT NO DETECTADO\n\n"
-        "Tu query no contiene ninguna palabra clave de intención. Para "
-        "single-project, DEBES incluir UNA de estas keywords (inglés):\n\n"
+        "ℹ️ SIN KEYWORD DE INTENCIÓN\n\n"
+        "Tu pregunta en lenguaje natural es válida: se busca libremente en "
+        "todos los tipos. Si querés FORZAR una sección, incluí una de estas "
+        "keywords (inglés):\n\n"
         "  • architecture / flow / communities / modules / map  → mapa arquitectónico\n"
         "  • snippet / code of / body of / show me              → código de un símbolo\n"
         "  • paths / files / urls / where is                    → rutas\n"
@@ -4926,6 +4944,40 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             # Re-sort to place the injected chunks in the right position
             scored_results.sort(key=lambda x: (TYPE_PRIORITY.get(x[0].get('type', 'code'), 9), -x[1], -len(x[0].get('text', ''))))
 
+        # Query-Route-Inject: a question that names an endpoint must bring the
+        # CODE chunk that declares it. Vector search often brings another
+        # method of the same controller, so the answer cannot name the flow
+        # (a named endpoint → another method of the same controller was
+        # retrieved instead of the handler's own body).
+        _QUERY_ROUTE_RE = re.compile(
+            r'(?<![A-Za-z0-9_/])((?:[a-z][A-Za-z0-9_-]*/){1,4}[a-z][A-Za-z0-9_-]*)(?![A-Za-z0-9_/])')
+        _route_seen: set[tuple[str, str]] = set()
+        _already_injected = {(r.get('path'), r.get('text')) for r, _ in scored_results}
+        for _m in _QUERY_ROUTE_RE.finditer(query):
+            _route = _m.group(1)
+            _parts = _route.split('/')
+            if len(_parts) < 2:
+                continue
+            # The indexed chunk starts at the class declaration, so the route
+            # decorator is often absent from it. Use the intermediate segments
+            # (e.g. "parlay" in cron/parlay/tick) to find the implementation
+            # files, and bring ALL their code chunks so the method body is not
+            # left out in favour of another method of the same controller.
+            _segments = [s for s in _parts[:-1] if len(s) > 2]
+            for _res in combined_code:
+                if _res.get('type') != 'code':
+                    continue
+                _path = _res.get('path', '')
+                if not any(seg in _path.lower() for seg in _segments):
+                    continue
+                _key = (_path, _res.get('text', ''))
+                if _key in _already_injected or _key in _route_seen:
+                    continue
+                _route_seen.add(_key)
+                scored_results.append((_res, 4))
+                print(f"🛣️ [Query-Route-Inject] {_route} → "
+                      f"{os.path.basename(_path)}")
+
         # Query-Method-Inject: if the query names a method, its CODE chunk enters
         # mandatorily even if vector retrieval did not bring it.
         # Regex to detect method names in the query (camelCase or snake_case, 4+ chars)
@@ -7529,6 +7581,10 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 
 _LITERAL_PATH_RE = re.compile(
     r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php|go|sql|md|json|jsonc|ya?ml|toml)\b")
+# A route named in plain language (e.g. "cron/parlay/tick") needs the literal
+# body of whatever implements it, not a summary of the module graph.
+_ROUTE_QUERY_RE = re.compile(
+    r"(?<![A-Za-z0-9_/])((?:[a-z][A-Za-z0-9_-]*/){1,4}[a-z][A-Za-z0-9_-]*)(?![A-Za-z0-9_/])")
 # Questions that need synthesis, not just the literal rows behind named paths.
 _LITERAL_SYNTHESIS_RE = re.compile(
     r"(?i)\b(?:why|how|explain|strategy|compare|recommend|plan|architecture|"
@@ -7545,6 +7601,8 @@ def _should_literal(query: str, type_filter: str | None) -> bool:
     """
     if type_filter not in (None, "", "auto", "code"):
         return False
+    if _ROUTE_QUERY_RE.search(query or ""):
+        return True
     if not _LITERAL_PATH_RE.findall(query or ""):
         return False
     return not _LITERAL_SYNTHESIS_RE.search(query or "")
@@ -7563,7 +7621,8 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     a smaller context: the point is that the agent needs no file reads.
     """
     wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(query or "")))
-    if not wanted:
+    routes = _ROUTE_QUERY_RE.findall(query or "")
+    if not wanted and not routes:
         return ("⚠️ [NOVUS RAG LITERAL] Sin ruta explícita en la query. "
                 "Escribe `path/to/file.ts` (o varios) para traer cuerpo literal "
                 "sin resumidor; para preguntas abiertas usa la búsqueda normal.")
@@ -7574,9 +7633,7 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     else:
         targets = [os.path.basename(os.getcwd())]
     table = _get_table()
-    # Round-robin across (project, path) so one verbose project cannot spend
-    # the whole byte budget before the other project's files are seen.
-    groups: list[tuple[str, str, list[dict]]] = []
+    rows_by_project: dict[str, list[dict]] = {}
     for project in targets:
         branch = await _latest_branch(project)
         if not branch:
@@ -7584,9 +7641,38 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
         where = (f"project = '{project.replace(chr(39), chr(39)*2)}' AND "
                  f"branch = '{branch.replace(chr(39), chr(39)*2)}' AND "
                  "type IN ('code', 'contract')")
-        rows = await asyncio.get_running_loop().run_in_executor(
+        rows_by_project[project] = await asyncio.get_running_loop().run_in_executor(
             None, lambda: table.search().where(where)
             .select(["path", "text", "type"]).limit(None).to_list())
+    if not wanted and routes:
+        # Resolve the named route to indexed files: a segment in the path
+        # (e.g. "parlay") plus the leaf in the body (e.g. "tick").
+        segments = [s for r in routes for s in r.split('/')[:-1] if len(s) > 2]
+        leaves = [r.split('/')[-1] for r in routes]
+        candidates: list[tuple[int, str]] = []
+        for rows in rows_by_project.values():
+            for row in rows:
+                if row.get('type') != 'code':
+                    continue
+                path = str(row.get('path') or '')
+                text = str(row.get('text') or '')
+                score = 0
+                if any(seg in path.lower() for seg in segments):
+                    score += 2
+                if 'controller' in path.lower() or 'route' in path.lower():
+                    score += 3
+                if any(f"@Get('{leaf}')" in text or f'@Get("{leaf}")' in text
+                       or f"@Post('{leaf}')" in text or f'@Post("{leaf}")' in text
+                       for leaf in leaves):
+                    score += 4
+                if score >= 5 and path not in wanted:
+                    candidates.append((score, path))
+        candidates.sort(key=lambda item: (-item[0], item[1]))
+        wanted.extend(path for _, path in candidates[:4])
+    # Round-robin across (project, path) so one verbose project cannot spend
+    # the whole byte budget before the other project's files are seen.
+    groups: list[tuple[str, str, list[dict]]] = []
+    for project, rows in rows_by_project.items():
         for name in wanted:
             matching = [row for row in rows
                         if str(row.get("path") or "").endswith(name)
@@ -7642,9 +7728,10 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     when the index is already warm. `list_indexed_projects()` gives exact names.
 
     Args:
-    - query: search text with exact class/method names and an intent keyword
-      (architecture, snippet, where is, tables, deps, conventions, gaps,
-      business rule) or an explicit type_filter.
+    - query: plain language is fine. Add exact class/method names when you
+      have them. An intent keyword (architecture, snippet, where is, tables,
+      deps, conventions, gaps, business rule) or an explicit type_filter only
+      FORCES one section; without either the search is free across all types.
     - type_filter: "auto" detects the type from the query's keywords.
         Values: auto, architecture, summary, code, contract, dependencies,
         health, db_impact, flow, error_path, conventions, business_rule, all
@@ -7901,17 +7988,12 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     _mcp_log(f"RECV  query='{_q_short}' type={type_filter} projects={projects} "
              f"timeout={novus_deadlines.label(_timeout)}")
 
-    # Strict INTENT: the query must carry an English keyword indicating
-    # which section it wants, OR an explicit type_filter that says so (see
-    # _resolve_intent). Without either → REJECT: that fail-fast is the
-    # user's decision A and still stands. What changed (V11.9.107) is that
-    # an explicit type_filter was no longer ignored in this layer while the
-    # retrieval layer did respect it. The error is not cached.
+    # INTENT: a keyword or type_filter forces a section; a plain question
+    # resolves to "all" (free search) and is answered. It is never rejected
+    # only because the user wrote normal language instead of a keyword.
+    # An explicit type_filter still wins over a keyword and says so in the
+    # answer, so retrieval and presentation cannot contradict each other.
     _intent, _nota_intent = _resolve_intent(query, type_filter)
-    if _intent is None:
-        _dt = time.perf_counter() - _t0
-        _mcp_log(f"REJECT query='{_q_short}' dt={_dt:.2f}s reason=no-intent")
-        return _intent_error_message()
 
     # P10-B — an unindexed cwd (or a hand-written project that does not exist in
     # the index) does NOT trigger a search in other projects: the candidates

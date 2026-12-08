@@ -1,0 +1,38 @@
+{
+  "project": "fastify",
+  "repository": "fastify/fastify",
+  "license": "MIT",
+  "commit": "45a7975dd39237ec7c129564d6dc5248d3422f08",
+  "cases": [
+    {
+      "id": "hook-cycle",
+      "task": "Trace how the preHandler hook is stored and executed during a request: the hooks definition, the request pipeline and the reply path. Name the files and the hook name.",
+      "paths": ["lib/hooks.js", "lib/handle-request.js", "lib/reply.js"],
+      "needles": ["hooks.js", "handle-request.js", "reply.js", "preHandler"]
+    },
+    {
+      "id": "plugin-encapsulation",
+      "task": "Trace how plugin encapsulation works: the plugin utilities, the override mechanism and the server instance. Name the files and the mechanism.",
+      "paths": ["lib/plugin-utils.js", "lib/plugin-override.js", "lib/server.js"],
+      "needles": ["plugin-utils.js", "plugin-override.js", "server.js", "encapsulation"]
+    },
+    {
+      "id": "route-registration",
+      "task": "Trace how a route is registered and how the not-found handler is set: the route module, the 404 module and the server. Name the files and the internal route function.",
+      "paths": ["lib/route.js", "lib/four-oh-four.js", "lib/server.js"],
+      "needles": ["route.js", "four-oh-four.js", "server.js", "addNewRoute"]
+    },
+    {
+      "id": "error-handling",
+      "task": "Trace how an error handler is selected and invoked, and how errors are serialized. Name the three files and the handler variable used at runtime.",
+      "paths": ["lib/error-handler.js", "lib/errors.js", "lib/error-serializer.js"],
+      "needles": ["error-handler.js", "errors.js", "error-serializer.js", "errorHandler"]
+    },
+    {
+      "id": "reply-send",
+      "task": "Trace how reply.send works and which internal symbol marks an error reply, including the onSend hook. Name the files and the symbol.",
+      "paths": ["lib/reply.js", "lib/handle-request.js", "lib/symbols.js"],
+      "needles": ["reply.js", "handle-request.js", "symbols.js", "onSend"]
+    }
+  ]
+}

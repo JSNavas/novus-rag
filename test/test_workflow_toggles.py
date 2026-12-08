@@ -40,6 +40,27 @@ def test_setup_can_choose_evidence_only():
     assert data["workflow"]["memory"] is False
 
 
+def test_wizard_explains_each_toggle_and_the_result():
+    out = []
+    answers = iter(["1"])
+    novus_setup._workflow_choice(lambda *_a: next(answers), out.append,
+                                 novus_setup.T["en"], {}, {})
+    joined = "\n".join(out)
+    assert "register_plan" in joined
+    assert "review_change" in joined
+    assert "verify_task" in joined
+    assert "Active workflow:" in joined
+    assert "plans, reviews, probes, memory, hooks" in joined
+
+
+def test_evidence_mode_summary_is_empty():
+    out = []
+    answers = iter(["3"])
+    novus_setup._workflow_choice(lambda *_a: next(answers), out.append,
+                                 novus_setup.T["en"], {}, {})
+    assert "Active workflow: -" in "\n".join(out)
+
+
 def test_existing_choice_is_kept():
     previous = {"workflow": {"mode": "custom", "reviews": False}}
     data = {}

@@ -61,11 +61,23 @@ T = {
         "engram_already": "✅ Engram ya está instalado: memoria del proyecto activa.",
         "emb_change": "⚠️ Cambias de embeddings ({a} → {b}): se usará OTRA base vectorial ({db}). Tus proyectos indexados con {a} no se verán hasta reindexarlos (la base anterior no se borra).",
         "workflow_mode": "Workflow de Novus:\n  1) Completo (planes, revisiones, sondas, memoria y hooks)\n  2) Elegir qué partes activar\n  3) Solo evidencia (desactiva todo lo anterior)\nElige",
-        "workflow_plans": "¿Activar planes y subtareas de Novus? (S/n)",
-        "workflow_reviews": "¿Activar review_change después de editar? (S/n)",
-        "workflow_probes": "¿Activar sondas verify_task? (S/n)",
-        "workflow_memory": "¿Activar escritura de memoria de Novus? (S/n)",
+        "workflow_plans": ("¿Activar planes y subtareas de Novus? (register_plan, update_subtask, "
+                           "plan_status): guarda el plan en la memoria y sigue el estado de cada "
+                           "tarea. Si ya tienes planificador, desactívalo. (S/n)"),
+        "workflow_reviews": ("¿Activar review_change después de editar? Una llamada revisa "
+                             "compilador, patrón de nombres, reglas por mayoría, llamadores y "
+                             "tests sin tocarlos. Si ya tienes revisor, desactívalo. (S/n)"),
+        "workflow_probes": ("¿Activar sondas verify_task? Exigen una prueba que falla antes de "
+                            "editar y pasa antes de cerrar la tarea; sin sonda no se marca done. "
+                            "Si ya tienes gates, desactívalo. (S/n)"),
+        "workflow_memory": ("¿Activar escritura de memoria de Novus? (remember, forget): guarda "
+                            "tareas, decisiones y convenciones entre chats. Si usas otra memoria, "
+                            "desactívalo. (S/n)"),
         "workflow_off": "ℹ️  Esa parte del workflow queda desactivada; puedes cambiarla con `novus-rag config set workflow.<parte> true`.",
+        "workflow_summary": "Workflow activo: {parts}. Se cambia con `novus-rag config set workflow.<parte> false|true`.",
+        "workflow_tools": ("Partes: planes (register_plan, update_subtask, plan_status), revisiones "
+                           "(review_change), sondas (verify_task), memoria (remember, forget) y "
+                           "hooks de git. Con `mode=evidence` todas quedan fuera."),
     },
     "en": {
         "hola": ("🧠 NOVUS RAG — initial setup (Enter = value in brackets).\n"
@@ -107,11 +119,23 @@ T = {
         "engram_already": "✅ Engram is already installed: project memory on.",
         "emb_change": "⚠️ Changing embeddings ({a} → {b}): ANOTHER vector base will be used ({db}). Projects indexed with {a} won't show until reindexed (the old base is not deleted).",
         "workflow_mode": "Novus workflow:\n  1) Full (plans, reviews, probes, memory and hooks)\n  2) Choose which parts to enable\n  3) Evidence only (all of the above disabled)\nChoose",
-        "workflow_plans": "Enable Novus plans and subtasks? (Y/n)",
-        "workflow_reviews": "Enable review_change after edits? (Y/n)",
-        "workflow_probes": "Enable verify_task probes? (Y/n)",
-        "workflow_memory": "Enable Novus memory writes? (Y/n)",
+        "workflow_plans": ("Enable Novus plans and subtasks? (register_plan, update_subtask, "
+                           "plan_status): stores the plan in memory and tracks each task's "
+                           "state. Turn it off if you already have a planner. (Y/n)"),
+        "workflow_reviews": ("Enable review_change after edits? One call checks the compiler, "
+                             "naming pattern, majority rules, callers and tests without "
+                             "touching them. Turn it off if you already have a reviewer. (Y/n)"),
+        "workflow_probes": ("Enable verify_task probes? They require a check that fails before "
+                            "editing and passes before closing the task; no probe, no `done`. "
+                            "Turn it off if you already have gates. (Y/n)"),
+        "workflow_memory": ("Enable Novus memory writes? (remember, forget): keeps tasks, "
+                            "decisions and user conventions across chats. Turn it off if you "
+                            "use another memory. (Y/n)"),
         "workflow_off": "ℹ️  That workflow part is disabled; change it with `novus-rag config set workflow.<part> true`.",
+        "workflow_summary": "Active workflow: {parts}. Change it with `novus-rag config set workflow.<part> false|true`.",
+        "workflow_tools": ("Parts: plans (register_plan, update_subtask, plan_status), reviews "
+                           "(review_change), probes (verify_task), memory (remember, forget) and "
+                           "git hooks. `mode=evidence` turns all of them off."),
     },
 }
 
@@ -208,6 +232,13 @@ def _current_profile(p_llm: dict) -> str:
     return "5"
 
 
+def _say_workflow_summary(salida, t, workflow) -> None:
+    parts = [name for name in ("plans", "reviews", "probes", "memory", "hooks")
+             if workflow.get(name, True)] if workflow.get("mode") != "evidence" else []
+    salida(t["workflow_tools"])
+    salida(t["workflow_summary"].format(parts=", ".join(parts) or "-"))
+
+
 def _workflow_choice(preguntar, salida, t, previous, data) -> None:
     """Choose which parts of the Novus workflow are active.
 
@@ -219,11 +250,13 @@ def _workflow_choice(preguntar, salida, t, previous, data) -> None:
     old = dict(previous.get("workflow") or {})
     if old:
         data["workflow"] = old
+        _say_workflow_summary(salida, t, old)
         return
     if previous:
         # An existing install keeps its behaviour: no new question during a
         # reconfiguration. New users are the ones who choose the workflow.
         data["workflow"] = cfg.DEFAULTS["workflow"]
+        _say_workflow_summary(salida, t, data["workflow"])
         return
     own_workflow = any((Path.cwd() / name).exists()
                        for name in ("AGENTS.md", "CLAUDE.md", ".cursorrules"))
@@ -245,6 +278,7 @@ def _workflow_choice(preguntar, salida, t, previous, data) -> None:
             "hooks": _yes(preguntar(t["hooks"], "s")),
         }
         salida(t["workflow_off"])
+    _say_workflow_summary(salida, t, data["workflow"])
 
 
 def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:

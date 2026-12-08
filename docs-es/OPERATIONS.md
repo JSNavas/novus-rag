@@ -341,3 +341,22 @@ Las comunidades del grafo usan identidades estables y firmas completas: renumera
 no obliga a pagar otra vez sus vectores y resúmenes. Los cambios fuera de los miembros
 y dependencias mostrados, o en líneas de origen, sí invalidan la evidencia. Las
 comunidades antiguas sin firma completa se regeneran una vez por seguridad.
+
+## Piloto de Novus dentro de otro harness
+
+Usa `list_indexed_projects()` primero: el nombre indexado no es necesariamente el nombre del
+repo en GitHub: se indexa con el nombre del proyecto, no con el nombre del repositorio. Un proyecto
+inexistente ya lista los candidatos válidos.
+
+Para un piloto aislado: apunta `NOVUS_HOME` y `NOVUS_RAG_DB` a un directorio temporal, pon
+`NOVUS_TELEMETRY=0` y `NOVUS_USAGE_LOG` a un ledger privado, y no instales los hooks de git (o
+desinstálalos antes). Si el host permite listas blancas, expón solo las tools de consulta.
+La memoria de Engram, las sondas y las directivas de workflow siguen en el harness anfitrión;
+Novus solo aporta evidencia.
+
+Compara la misma tarea, modelo y commit inicial con y sin índice. Mide recuperación fría y
+caliente, tokens de entrada, bytes de contexto y cuántas veces se releen archivos. El índice es
+un mapa del estado **commiteado**: con worktrees o cambios sin commitear, vuelve a leer el
+`path:line` exacto antes de editar. `rg`/`fd` gana para un fichero conocido; Novus está pensado
+para preguntas que cruzan capas o proyectos.
+

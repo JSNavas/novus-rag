@@ -296,3 +296,18 @@ run once they are installed; the transcripts in `transcript_rag.txt` and
 - Timings are indicative; both runs share one OpenCode account.
 - The memory entry must exist before the run. `compare_demo.py` creates it if
   Engram is available and it is missing.
+
+## Adoption criteria (external review, 2026-12-08)
+
+Adopt Novus as a default tool only when the same questions repeatedly cross services or
+repositories, the stack is covered by the extractors, and keeping one index fresh is cheaper
+than rebuilding the map on every task. Do **not** adopt it as a default for small one-file
+changes, simple repositories, very volatile branches, or stacks whose relations the extractor
+does not capture. Buy the map, not the whole workflow: expose only the query tools you need
+and leave Engram, probes and workflow directives in the harness that already owns them.
+
+Token accounting: fewer context bytes do not automatically mean fewer input tokens or lower
+cost. A cold guide can raise input tokens even when the total context shrinks. Measure both
+before claiming a saving; an agent that calls Novus and then repeats the search with
+`rg`/`fd` has paid twice and saved nothing.
+

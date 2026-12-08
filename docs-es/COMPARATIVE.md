@@ -298,3 +298,19 @@ a ejecutar cuando se instalen; las transcripciones en `transcript_rag.txt` y
   OpenCode.
 - La entrada de memoria debe existir antes de la ejecución. `compare_demo.py` la
   crea si Engram está disponible y falta.
+
+## Criterios de adopción (revisión externa, 2026-12-08)
+
+Adopta Novus como herramienta por defecto solo cuando las mismas preguntas cruzan servicios o
+repositorios con frecuencia, el stack está cubierto por los extractores y mantener un índice
+fresco sale más barato que reconstruir el mapa en cada tarea. **No** lo adoptes por defecto para
+cambios pequeños de un fichero, repositorios simples, ramas muy volátiles o stacks cuyas
+relaciones el extractor no captura. Compra el mapa, no el flujo entero: expón solo las tools de
+consulta que necesites y deja Engram, las sondas y las directivas de workflow al harness que ya
+las controla.
+
+Contabilidad de tokens: menos bytes de contexto no significa automáticamente menos tokens de
+entrada ni menor coste. Una guía fría puede subir los tokens de entrada aunque el contexto total
+baje. Mide ambos antes de afirmar un ahorro: un agente que llama a Novus y luego repite la
+búsqueda con `rg`/`fd` pagó dos veces y no ahorró nada.
+

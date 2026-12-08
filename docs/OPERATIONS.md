@@ -338,3 +338,22 @@ content identities and full signatures: renumbering alone reuses previous vector
 and summaries; changes beyond displayed members/dependencies and moved source lines
 still invalidate the cached evidence. Existing communities without a full signature
 are conservatively regenerated once.
+
+## Piloting Novus inside another harness
+
+Use `list_indexed_projects()` first: the indexed name is not necessarily the GitHub repository
+name: it indexes under the project name, not the GitHub repository name. A missing project already lists
+the valid candidates.
+
+For an isolated pilot: point `NOVUS_HOME` and `NOVUS_RAG_DB` to a scratch directory, set
+`NOVUS_TELEMETRY=0` and `NOVUS_USAGE_LOG` to a private ledger, and do not install the git hooks
+(or uninstall them first). Expose only the query tools you want if the host supports allow-lists.
+Engram memory, probes and workflow directives stay in the host harness; Novus only supplies
+evidence.
+
+Compare the same task, model and starting commit with and without the index. Measure cold and
+warm retrieval, input tokens, context bytes and how many times files are re-read. The index is a
+map of the **committed** state: with worktrees or uncommitted changes, read the exact
+`path:line` again before editing. `rg`/`fd` wins for a single known file; Novus is meant for
+questions that cross layers or projects.
+

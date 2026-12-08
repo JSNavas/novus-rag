@@ -809,6 +809,33 @@ def _disk_headroom_bytes() -> int:
     return max(256 * 1024**2, index_bytes)
 
 
+class DiskHeadroomError(OSError):
+    """Not enough free disk space to rewrite/compact the LanceDB index."""
+
+    def __init__(self, free: int, required: int, volume: Path):
+        self.free = free
+        self.required = required
+        self.volume = volume
+        super().__init__(
+            f"LanceDB disk space: {free // 1024**2} MiB free; "
+            f"{required // 1024**2} MiB required on {volume}")
+
+
+def disk_headroom_message(exc: DiskHeadroomError) -> str:
+    """Actionable notice: this is a paused update, not a corrupt index."""
+    free_gib = exc.free / 1024**3
+    need_gib = exc.required / 1024**3
+    short_gib = max(0.1, (exc.required - exc.free) / 1024**3)
+    return (
+        "⏸️  [NOVUS RAG] Actualización del índice PAUSADA: disco insuficiente.\n"
+        f"   Libres: {free_gib:.1f} GiB · Necesarios: {need_gib:.1f} GiB en {exc.volume}.\n"
+        f"   Faltan ~{short_gib:.1f} GiB. LanceDB necesita espacio para reescribir y compactar\n"
+        "   el índice; sin él se detiene la actualización para no corromper la DB.\n"
+        "   Qué hacer: libera espacio (temporales, backups antiguos) y vuelve a hacer push;\n"
+        "   el auto-update se reanudará solo. Tu índice anterior sigue intacto."
+    )
+
+
 def _require_disk_headroom(reserve: int) -> None:
     if not reserve:
         return
@@ -817,8 +844,7 @@ def _require_disk_headroom(reserve: int) -> None:
         volume_path = volume_path.parent
     free = shutil.disk_usage(volume_path).free
     if free < reserve:
-        raise OSError(f"LanceDB disk space: {free // 1024**2} MiB free; "
-                      f"{reserve // 1024**2} MiB required on {volume_path}")
+        raise DiskHeadroomError(free, reserve, volume_path)
 
 
 def _refresh_fts_index(table):
@@ -8451,4 +8477,8 @@ async def index_project():
                                            all_hashes, hash_key, project_hashes)
 
 if __name__ == "__main__":
-    asyncio.run(index_project())
+    try:
+        asyncio.run(index_project())
+    except DiskHeadroomError as exc:
+        print(disk_headroom_message(exc))
+        raise SystemExit(2) from None

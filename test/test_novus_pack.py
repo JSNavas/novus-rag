@@ -45,11 +45,15 @@ def test_measured_noise_dirs_are_not_indexed(tmp_path):
         "__snapshots__/a.snap": "noise",
         "fixtures/a.py": "noise",
         "datasets/a.csv": "noise",
+        "sample/app/a.ts": "noise",
+        "examples/demo/a.py": "noise",
+        "integration/fixture/a.ts": "noise",
     })
     files = {p for p, _ in pk.pack_files(r)}
     assert "src/a.py" in files
     assert not any(f.startswith(("reports/", "locales/", "__snapshots__/",
-                                 "fixtures/", "datasets/")) for f in files)
+                                 "fixtures/", "datasets/", "sample/", "examples/",
+                                 "integration/")) for f in files)
 
 
 def test_generic_default_ignore_and_user_extras(monkeypatch):

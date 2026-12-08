@@ -95,12 +95,14 @@ segundo plano sigue activo. Antes de indexar, `sync` recomienda excluir director
 (`backtest/`, `research/`…) y
 `novus-rag config --exclude <ruta>` lo aplica.
 El pack también ignora por defecto informes generados, catálogos de traducción, snapshots de tests,
-fixtures, datasets, notebooks y salidas de cobertura (`**/reports/**`, `**/locales/**`,
-`**/__snapshots__/**`, `**/*.snap`, `**/fixtures/**`, `**/datasets/**`, `**/coverage/**`…). Estos
-patrones se midieron en los proyectos ya indexados: añadían ficheros y coste de embeddings sin
-lógica de producto. Si un proyecto los necesita, quita el patrón en `[pack] ignore_remove`; son
-defaults, no bloqueos. Los docs de negocio y las migraciones SQL siguen incluidos porque contienen
-reglas y esquema.
+fixtures, datasets, notebooks, salidas de cobertura, apps de ejemplo y suites de integración
+(`**/reports/**`, `**/locales/**`, `**/__snapshots__/**`, `**/*.snap`, `**/fixtures/**`,
+`**/datasets/**`, `**/coverage/**`, `**/sample/**`, `**/examples/**`, `**/integration/**`…). Estos
+patrones se midieron en los proyectos indexados y en los repos públicos fijados: añadían ficheros
+y coste de embeddings sin lógica de producto (solo nestjs metía 706 ficheros de `sample/` y 518 de
+`integration/`). Si un proyecto guarda código real ahí, quita el patrón en `[pack] ignore_remove`;
+son defaults, no bloqueos. Los docs de negocio y las migraciones SQL siguen incluidos porque
+contienen reglas y esquema.
 
 **Reinstalar o actualizar es seguro.** Con una instalación existente, `install.sh` reutiliza el venv,
 actualiza dependencias y la CLI, y **no toca** tu configuración, tus claves ni tu índice (base

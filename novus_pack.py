@@ -53,6 +53,11 @@ DEFAULT_IGNORE = [
     "**/reports/**", "**/locales/**", "**/__snapshots__/**", "**/*.snap",
     "**/fixtures/**", "**/fixture/**", "**/datasets/**", "**/dataset/**",
     "**/notebooks/**", "**/coverage/**", "**/.nyc_output/**", "**/seed/**",
+    # Example apps and integration fixture suites are not product logic. Measured
+    # on the pinned public benchmark repos: nestjs packed 706 sample/ + 518
+    # integration/ files, flask 31 examples/, fastify 19 examples/. Re-enable
+    # per project with `[pack] ignore_remove` when the repo keeps real code there.
+    "**/sample/**", "**/samples/**", "**/examples/**", "**/integration/**",
 ]
 
 CODE_DIR_MIN = int(os.environ.get("NOVUS_CODE_DIR_MIN") or 5)

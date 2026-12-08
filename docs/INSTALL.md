@@ -93,12 +93,14 @@ LLM phases, or `--force` to reindex from zero. Indexing draws one progress bar f
 that same ETA while the background work runs. Before indexing, `sync` recommends excluding noise
 directories (`backtest/`, `research/`…) and `novus-rag config --exclude <path>` applies it.
 The pack also ignores, by default, generated reports, translation catalogues, test snapshots,
-fixtures, datasets, notebooks and coverage output (`**/reports/**`, `**/locales/**`,
-`**/__snapshots__/**`, `**/*.snap`, `**/fixtures/**`, `**/datasets/**`, `**/coverage/**`…). These
-patterns were measured on the already-indexed projects: they added files and embedding cost
-without product logic. If a project needs them, remove the pattern in `[pack] ignore_remove`;
-they are defaults, not locks. Business docs and SQL migrations stay included because they carry
-rules and schema.
+fixtures, datasets, notebooks, coverage output, example apps and integration fixture suites
+(`**/reports/**`, `**/locales/**`, `**/__snapshots__/**`, `**/*.snap`, `**/fixtures/**`,
+`**/datasets/**`, `**/coverage/**`, `**/sample/**`, `**/examples/**`, `**/integration/**`…). These
+patterns were measured on the indexed projects and on the pinned public repos: they added files
+and embedding cost without product logic (nestjs alone packed 706 `sample/` + 518 `integration/`
+files). If a project keeps real code there, remove the pattern in `[pack] ignore_remove`; they
+are defaults, not locks. Business docs and SQL migrations stay included because they carry rules
+and schema.
 
 **Reinstalling or updating is safe.** With an existing install, `install.sh` reuses the venv,
 updates dependencies and the CLI, and **does not touch** your configuration, keys or index (vector

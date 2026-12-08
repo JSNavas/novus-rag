@@ -27,7 +27,7 @@ NOISE_DIR_NAMES = frozenset({
 SKIP_DIR_NAMES = frozenset({
     "node_modules", ".git", ".venv", "dist", "reports", "locales", "__snapshots__",
     "coverage", ".nyc_output", "fixtures", "fixture", "datasets", "dataset",
-    "notebooks", "seed", "generated", "vendor",
+    "notebooks", "seed", "generated", "vendor", "sample", "samples", "examples", "integration",
 })
 # Loose data files: one large file can dominate a pack.
 LARGE_FILE_EXTS = frozenset({".csv", ".parquet", ".pkl", ".bin"})

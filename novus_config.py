@@ -169,6 +169,27 @@ def load_state(project_dir: str | None = None) -> dict:
     return cfg
 
 
+def account_selection() -> tuple[str, int | None]:
+    """Whole-account selection for embeddings *and* LLM.
+
+    ``("pinned", N)`` when ``NOVUS_ACCOUNT=N`` or ``[accounts] account=N`` with
+    ``mode = "pinned"``; ``("auto", None)`` otherwise. Pinning means every
+    provider call uses that single account — there is no rotation into another
+    one. Auto keeps the existing model x account chain.
+    """
+    accounts = load_state().get("accounts") or {}
+    mode = str(os.getenv("NOVUS_ACCOUNT_MODE") or accounts.get("mode") or "auto").strip().lower()
+    raw = os.getenv("NOVUS_ACCOUNT")
+    if raw is None:
+        if mode != "pinned":
+            return "auto", None
+        raw = accounts.get("account")
+    value = str(raw or "").strip()
+    if value.isdigit():
+        return "pinned", int(value)
+    return "auto", None
+
+
 def workflow_enabled(feature: str, proyecto_dir: str | None = None) -> bool:
     """Whether one part of the Novus workflow is active.
 

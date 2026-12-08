@@ -51,9 +51,13 @@ enterarse de algo que git ya anuncia. Detalles no obvios:
 Una consulta como `"OrderService createOrder"` devolvía ~12 KB con arquitectura + snippets + URLs +
 DB + gaps mezclados. Eso saturaba al cliente y colgaba la extensión.
 
-La solución: **8 intents** estrictos con keyword obligatoria (o un `type_filter` explícito). El MCP
-rechaza las consultas sin ella. Cada respuesta baja a ~2 KB y el agente lanza N consultas enfocadas
-en serie.
+La solución original: **8 intents** estrictos con keyword obligatoria (o un `type_filter`
+explícito). Cada respuesta bajaba a ~2 KB y el agente lanzaba N consultas enfocadas en serie.
+
+**Superado (2026-12-08):** las preguntas en lenguaje natural ya no se rechazan. Sin keyword ni
+`type_filter` se busca libremente y el tipo detectado decide la sección; la keyword solo fuerza
+una sección. Una pregunta que nombra una ruta o un hook de ciclo de vida resuelve al código literal
+del handler. El mecanismo estricto se conserva para quien quiera forzar una sección.
 
 ### ¿Por qué el RAG atiende varias llamadas a la vez?
 

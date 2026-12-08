@@ -54,9 +54,13 @@ something git already announces. Non-obvious details:
 A query like `"OrderService createOrder"` used to return ~12 KB with architecture + snippets +
 URLs + DB + gaps mixed together. That flooded the client and hung the extension.
 
-The fix: **8 strict intents** with a required keyword (or an explicit `type_filter`). The MCP
-rejects queries without one. Each answer drops to ~2 KB, and the agent runs N focused queries in
-series.
+The fix at the time: **8 strict intents** with a required keyword (or an explicit `type_filter`).
+Each answer dropped to ~2 KB, and the agent ran N focused queries in series.
+
+**Superseded (2026-12-08):** plain-language questions are no longer rejected. Without a keyword
+or `type_filter` the query runs as free search and the detected type decides the section; a
+keyword still forces one. A question naming a route or a lifecycle hook resolves to the literal
+handler code. The strict-intent mechanism is kept for callers that deliberately force a section.
 
 ### Why does the RAG answer several calls at once?
 

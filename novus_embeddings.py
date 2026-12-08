@@ -85,6 +85,14 @@ def _opencode_key() -> str | None:
     try:
         import novus_config
         saved = novus_config.secrets()
+        mode, account = novus_config.account_selection()
+        if mode == "pinned" and account is not None:
+            names = (f"OPENCODE_API_KEY_{account}", "OPENCODE_API_KEY")
+            pinned = next((value for source in (os.environ, saved)
+                           for name, value in source.items()
+                           if value and name in names), None)
+            if pinned:
+                return pinned
     except (ImportError, AttributeError, OSError, ValueError):
         saved = {}
     for source in (os.environ, saved):

@@ -287,9 +287,17 @@ fichero con su línea, hasta un presupuesto; lo que no cabe se declara con la qu
 - **`[CUERPO NO INDEXADO]`:** ahora trae la query exacta de seguimiento. Un cuerpo ausente no es lo
   mismo que un dato ausente; lanza esa query antes de caer al filesystem.
 
+**Las preguntas normales son válidas.** No necesitas keyword ni `type_filter` para preguntar en
+lenguaje natural: se busca libremente y el tipo detectado decide la sección. La keyword o el
+`type_filter` solo fuerzan una sección. Cuando la pregunta nombra un endpoint (`cron/parlay/tick`)
+o un hook largo de ciclo de vida (`onModuleDestroy`), la herramienta lo resuelve al código literal
+del handler en vez de resumir tests cercanos. Los docs dicen la lógica que **debería** ser; el
+código muestra dónde está **aplicada**: una pregunta de comportamiento va a flujo/código, no a
+documentación.
+
 | Parámetro | Valores válidos | Descripción |
 |---|---|---|
-| `query` | string | Búsqueda en inglés con nombres exactos de clase/método (PascalCase). Debe llevar una keyword del catálogo de intents (o un `type_filter` explícito). |
+| `query` | string | El lenguaje natural es válido; agrega nombres exactos de clase/método cuando los tengas. Una keyword del catálogo o un `type_filter` explícito solo fuerza una sección. |
 | `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Fuerza el tipo de chunk. `auto` (por defecto) lo detecta por keywords. `all` = sin filtro. |
 | `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitido/vacío → proyecto actual. Un nombre → ese proyecto (rama resuelta sola). ≥2 nombres → MAPA multiproyecto (N consultas en paralelo). Usa `list_indexed_projects()` para los nombres exactos; el nombre indexado no es necesariamente el del repo en GitHub ([PROJECT-NAMES.md](PROJECT-NAMES.md)). |
 
@@ -298,7 +306,7 @@ fichero con su línea, hasta un presupuesto; lo que no cabe se declara con la qu
 | Modo | Cuándo | Contenido | Tamaño típico |
 |---|---|---|---|
 | **SINGLE (intent estricto)** | un proyecto con **keyword** de intent | SOLO la sección pedida | 1,5–2,5 KB |
-| **SINGLE (sin keyword)** | consulta sin keyword ni `type_filter` | **Rechazada** al instante, sin llamar al RAG; devuelve el catálogo de intents | 1 KB |
+| **SINGLE (pregunta normal)** | un proyecto, sin keyword ni `type_filter` | Búsqueda libre; el tipo detectado decide la sección. Rutas/hooks nombrados se resuelven a código literal del handler | 2–40 KB |
 | **MULTI (MAPA)** | `projects=["A","B",...]` | Un bloque por proyecto: comunidades + URLs + matriz + **🗄️ TABLAS DB** + **🌉 LLAMADAS ENTRE PROYECTOS**. Sin snippets ni huecos (salvo que se pidan) | ~7 KB por bloque |
 
 > **Modo compacto por intent:** en multiproyecto, si la consulta trae un intent compacto

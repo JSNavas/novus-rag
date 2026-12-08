@@ -298,6 +298,28 @@ account 1…), which does help when each account has its own Go plan. A `429 rat
 the requests-per-minute limit, not a used-up quota. If every option fails, the error says why,
 account by account.
 
+**Pin one account for everything (no automatic switching).** By default the RAG rotates model ×
+account. If you want embeddings *and* LLM to use the same account and never switch to another one,
+pin it:
+
+```bash
+novus-rag config set accounts.mode pinned
+novus-rag config set accounts.account 3      # the account you choose
+# or, for one process: NOVUS_ACCOUNT=3 novus-rag ask "..."
+```
+
+```toml
+# ~/.novus-rag/config.toml
+[accounts]
+mode = "pinned"     # "auto" (default) rotates when an account is exhausted
+account = 3
+```
+
+In pinned mode every provider call uses that key; when that account is out of quota the RAG says
+so instead of silently falling back to another account. The chosen account needs quota for both
+the chat model and the embedding model. `NOVUS_EMBED_API_KEY`, if set explicitly, still wins for
+embeddings; `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` override the file for a single run.
+
 **OAuth is not transferable.** The OpenCode client (your chat and its subagents) signs in with OAuth
 and has its own bucket: it can keep answering while the API keys are at 429. The RAG cannot use it;
 its credential is the `OPENCODE_API_KEY_N` pair. The free subagents a planner launches do go through

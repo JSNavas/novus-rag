@@ -311,3 +311,11 @@ cost. A cold guide can raise input tokens even when the total context shrinks. M
 before claiming a saving; an agent that calls Novus and then repeats the search with
 `rg`/`fd` has paid twice and saved nothing.
 
+**Measured on public repos (2026-12-08):** with plain questions and no file paths, Novus scored
+44/44 needles on `nestjs/nest`, `pallets/flask` and `fastify/fastify` versus 39/44 for an agent
+using `rg` and reading up to five full files per task. Provider-reported tokens were 82,183 with
+Novus versus 293,712 without it (5.3× fewer input tokens, 3.6× fewer total); output tokens were
+similar in both arms. The reproducible fixture, commits, exact commands and the honest caveats
+are published in `evaluation/novus-ab/RESULTS.md`. Do not cite the earlier explicit-path run:
+it gave the no-RAG arm the exact files and measured reading, not search.
+

@@ -116,6 +116,7 @@ def test_dimension_guard_rejects_mixed_vectors():
 
 def test_numbered_account_four_and_explicit_override(monkeypatch):
     _clear(monkeypatch)
+    monkeypatch.setenv("NOVUS_ACCOUNT_MODE", "auto")
     monkeypatch.setenv("OPENCODE_API_KEY_3", "three")
     monkeypatch.setenv("OPENCODE_API_KEY_4", "four")
     assert emb.resolve().api_key == "four"

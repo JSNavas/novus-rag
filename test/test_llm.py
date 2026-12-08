@@ -481,6 +481,7 @@ def test_opencode_direct_model_chain_per_key(monkeypatch, tmp_path):
     env.write_text('OPENCODE_API_KEY="k1"\nexport OPENCODE_API_KEY_2=k2\nOPENCODE_API_KEY_3=k3\n')
     monkeypatch.setattr(novus_config, "ENV_FILE", str(env))
     monkeypatch.setattr(novus_config, "REPO_ENV_FILE", str(env))
+    monkeypatch.setenv("NOVUS_ACCOUNT_MODE", "auto")
     assert llm._opencode_keys() == ["k1", "k2", "k3"]
     assert llm.endpoint_base_url() == "opencode-directo"
     calls = []

@@ -314,3 +314,12 @@ entrada ni menor coste. Una guía fría puede subir los tokens de entrada aunque
 baje. Mide ambos antes de afirmar un ahorro: un agente que llama a Novus y luego repite la
 búsqueda con `rg`/`fd` pagó dos veces y no ahorró nada.
 
+**Medido en repos públicos (2026-12-08):** con preguntas normales y sin rutas de archivo, Novus
+acertó 44/44 marcadores en `nestjs/nest`, `pallets/flask` y `fastify/fastify`, frente a 39/44 de un
+agente que usa `rg` y abre hasta cinco archivos completos por tarea. Los tokens reportados por el
+proveedor fueron 82.183 con Novus contra 293.712 sin él (5,3× menos tokens de entrada, 3,6× menos
+en total); los tokens de salida fueron similares. El fixture reproducible, los commits, los
+comandos exactos y las salvedades están publicados en `evaluation/novus-ab/RESULTS.md`. No cites
+la corrida anterior con rutas explícitas: entregaba al otro brazo los archivos exactos y medía
+lectura, no búsqueda.
+

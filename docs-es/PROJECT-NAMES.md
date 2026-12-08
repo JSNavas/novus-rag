@@ -18,9 +18,10 @@ El nombre indexado **no tiene por qué ser** el nombre del repo en GitHub. Un re
 1. `list_indexed_projects()` — nombres y ramas exactos.
 2. `analyze_feature("<feature>", projects=["<nombre indexado>"])` para una feature completa, o
    `analyze_implementation_task("<ticket tal cual>", projects=[...])` para una tarea real.
-3. `search_novus_knowledge("<keyword de intención + símbolos exactos>", projects=[...])` para una
-   sección suelta. Un `type_filter` explícito o rutas de fichero explícitas también declaran la
-   intención; el texto abierto sin ninguno de los dos se rechaza por diseño.
+3. `search_novus_knowledge("<pregunta normal o símbolos exactos>", projects=[...])` para una
+   sección suelta. El lenguaje natural es válido: se busca libremente y el tipo detectado decide
+   la sección. Una keyword o un `type_filter` explícito fuerzan una sección; nombrar una ruta o un
+   hook de ciclo de vida resuelve al código literal del handler.
 4. `project_memory(project="<nombre indexado>")` para decisiones, no para estructura de código.
 
 Si una herramienta responde `project not found`, el mensaje lista los candidatos válidos. Usa uno

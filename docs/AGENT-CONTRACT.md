@@ -183,7 +183,7 @@ in the query.
 **Round 1 — one that depends on another goes after it; independent ones may go together:**
 ```
 search_novus_knowledge(
-  query="show me the snippet of ClassName.method",  # intent keyword required
+  query="show me the snippet of ClassName.method",  # keyword forces this section
   type_filter="auto"
 )
 → Wait for the answer. Write to the user before the next call.

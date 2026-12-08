@@ -17,9 +17,10 @@ may be indexed as a different project name; the RAG only accepts the indexed one
 1. `list_indexed_projects()` — get exact names and branches.
 2. `analyze_feature("<feature>", projects=["<indexed name>"])` for a whole feature, or
    `analyze_implementation_task("<ticket text>", projects=[...])` for a real task.
-3. `search_novus_knowledge("<intent keyword + exact symbols>", projects=[...])` for one section.
-   An explicit `type_filter` or explicit file paths also state the intent; open-ended text
-   without either is rejected by design.
+3. `search_novus_knowledge("<plain question or exact symbols>", projects=[...])`. Plain language
+   is valid: it runs as free search and the detected type decides the section. A keyword or
+   explicit `type_filter` forces one section; naming a route or lifecycle hook resolves to the
+   literal handler code.
 4. `project_memory(project="<indexed name>")` for decisions, not for code structure.
 
 If a tool answers `project not found`, the message lists the valid candidates. Use one of those;

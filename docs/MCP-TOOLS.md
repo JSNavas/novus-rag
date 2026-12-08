@@ -267,6 +267,13 @@ Engram and comes back in every new chat; your conventions win over the measured 
 Asking for a whole file (`"show me the snippet of notes.routes.ts"`) returns that file's blocks with
 their line, up to a budget; what does not fit is declared with the query to ask for it.
 
+**Plain questions are valid.** You do not need an intent keyword or `type_filter` to ask in normal
+language: the query runs as free search and the auto-detected type decides the section. A keyword
+or `type_filter` only forces one section. When the question names an endpoint (`cron/parlay/tick`)
+or a long lifecycle hook (`onModuleDestroy`), the tool resolves it to the literal code of the
+handler instead of summarizing nearby tests. Docs represent the logic that *should* be; code shows
+where it is *applied* — a question about behaviour goes to flow/code, not to documentation.
+
 - **Unindexed project:** if the current directory's project has no index, the answer lists the indexed
   candidates and asks for an explicit `projects=[...]`; it does not search other projects silently.
 - **Model responses have no deadline by default.** A client cancellation is not disguised as a
@@ -277,7 +284,7 @@ their line, up to a budget; what does not fit is declared with the query to ask 
 
 | Parameter | Valid values | Description |
 |---|---|---|
-| `query` | string | Search in English with exact class/method names (PascalCase). Must contain a keyword from the intent catalog (or pass an explicit `type_filter`). |
+| `query` | string | Plain English is fine; add exact class/method names when you have them. A keyword from the catalog or an explicit `type_filter` only forces one section. |
 | `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Forces the chunk type. `auto` (default) detects it from keywords. `all` = no filter. |
 | `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitted/empty → current project. One name → that project (branch resolved automatically). ≥2 names → multi-project MAP (N single queries in parallel). Use `list_indexed_projects()` for exact names; the indexed name is not necessarily the GitHub repository name ([PROJECT-NAMES.md](PROJECT-NAMES.md)). |
 
@@ -286,7 +293,7 @@ their line, up to a budget; what does not fit is declared with the query to ask 
 | Mode | When | Content | Typical size |
 |---|---|---|---|
 | **SINGLE (strict intent)** | one project with an intent **keyword** | ONLY the requested section | 1.5–2.5 KB |
-| **SINGLE (no keyword)** | query without keyword or `type_filter` | **Rejected** instantly, without calling the RAG; returns the intent catalog | 1 KB |
+| **SINGLE (plain question)** | one project, no keyword or `type_filter` | Free search; the detected type decides the section. Named routes/hooks resolve to literal handler code | 2–40 KB |
 | **MULTI (MAP)** | `projects=["A","B",...]` | One block per project: communities + URLs + matrix + **🗄️ DB TABLES** + **🌉 CROSS-PROJECT CALLS**. No snippets, no gaps (unless asked) | ~7 KB per block |
 
 > **Compact mode by intent:** in multi-project mode, if the query carries a compact intent

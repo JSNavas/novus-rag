@@ -285,6 +285,10 @@ def _opencode_keys() -> list[str]:
         if m and value:
             n = int(m.group(1) or 1)
             numbered.setdefault(n, value)
+    import novus_config
+    mode, account = novus_config.account_selection()
+    if mode == "pinned" and account in numbered:
+        return [numbered[account]]
     return [numbered[n] for n in sorted(numbered)]
 
 

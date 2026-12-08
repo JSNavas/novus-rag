@@ -301,6 +301,27 @@ en la cuenta 1…), y eso sí ayuda cuando cada cuenta tiene su propio plan Go. 
 rate_limit_error` es solo el límite de peticiones por minuto, no cuota agotada. Si fallan todas las
 opciones, el error dice por qué, cuenta por cuenta.
 
+**Fijar una cuenta para todo (sin cambio automático).** Por defecto el RAG rota modelo × cuenta.
+Si quieres que embeddings *y* LLM usen la misma cuenta y nunca cambien a otra, fíjala:
+
+```bash
+novus-rag config set accounts.mode pinned
+novus-rag config set accounts.account 3      # la cuenta que elijas
+# o, para un proceso: NOVUS_ACCOUNT=3 novus-rag ask "..."
+```
+
+```toml
+# ~/.novus-rag/config.toml
+[accounts]
+mode = "pinned"     # "auto" (por defecto) rota cuando se agota una cuenta
+account = 3
+```
+
+En modo `pinned`, cada llamada al proveedor usa esa clave; si la cuenta se agota, el RAG lo dice
+en vez de cambiar silenciosamente a otra. La cuenta elegida necesita cuota para el modelo de chat
+y para el de embeddings. `NOVUS_EMBED_API_KEY`, si está definido explícitamente, sigue ganando para
+embeddings; `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT` sobrescriben el archivo para una sola ejecución.
+
 **OAuth no es transferible.** El cliente de OpenCode (tu chat y sus subagentes) entra con OAuth y
 tiene su propio cubo: puede seguir respondiendo mientras las claves API están a 429. El RAG no puede
 usarlo; su credencial es `OPENCODE_API_KEY_N`. Los subagentes free que lanza un planificador sí van

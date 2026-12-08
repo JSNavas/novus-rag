@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- New `[workflow]` configuration and `novus-rag init` choice: enable the full Novus workflow,
+  pick individual parts (plans, reviews, probes, memory, hooks), or run evidence-only. Existing
+  installs keep their behaviour; disabled tools return a clear message instead of failing.
+
 - New `novus_latency_summary` MCP tool exposes the measured cache/retrieval/triage/provider
   milliseconds and response bytes already recorded locally, so an agent can verify a claimed
   saving instead of assuming it. Empty means unmeasured, not free.

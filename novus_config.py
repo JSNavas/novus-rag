@@ -94,6 +94,13 @@ DEFAULTS = {
             "age_warn_days": 3},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
+    # Which parts of the Novus workflow are active. Missing keys mean enabled:
+    # an existing install keeps its behaviour. `mode=evidence` is the opt-in
+    # read-only pilot: only evidence tools, no plans, reviews, probes or memory
+    # writes. Users with their own agent workflow can disable only what they
+    # do not want instead of adopting the whole flow.
+    "workflow": {"mode": "full", "plans": True, "reviews": True,
+                 "probes": True, "memory": True, "hooks": True},
     # Default profile (docs/README/INSTALL): OpenCode free-first plus OpenCode Go
     # embeddings (Gemini 3072d), the best measured quality. The free tier is ONE
     # bucket per machine, so the chain carries a single free model and then the
@@ -160,6 +167,18 @@ def load_state(project_dir: str | None = None) -> dict:
     for _name, layer in layers(project_dir):
         cfg = _merge(cfg, layer)
     return cfg
+
+
+def workflow_enabled(feature: str, proyecto_dir: str | None = None) -> bool:
+    """Whether one part of the Novus workflow is active.
+
+    Missing keys are enabled so an existing configuration keeps its behaviour.
+    `mode = "evidence"` disables every workflow part at once.
+    """
+    workflow = load_state(proyecto_dir).get("workflow") or {}
+    if workflow.get("mode") == "evidence":
+        return False
+    return bool(workflow.get(feature, True))
 
 
 def field_value(section: str, key: str, env: str | None = None, proyecto_dir: str | None = None):

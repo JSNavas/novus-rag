@@ -14,7 +14,7 @@ def _environment(monkeypatch, tmp_path):
 
 def test_assistant_opencode_with_two_accounts_and_gemini(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "2", "1", "1", "", "", "acme"])  # language, provider, #accounts, embeddings=Gemini, mode, sub-agents, ws
+    answers = iter(["en", "1", "2", "1", "1", "", "", "acme", "1"])  # language, provider, #accounts, embeddings=Gemini, mode, sub-agents, ws
     keys = iter(["K1", "K2"])
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -106,7 +106,7 @@ def test_warns_when_embeddings_change(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     Path(cfg.USER_CONFIG).write_text('[embeddings]\nmodel = "nomic-embed-text"\n')
-    answers = iter(["es", "s", "2", "", "3", "2", "", "", "default"])  # language, reconfigure, OpenRouter, model (Enter), cloud, mode, sub-agents, ws
+    answers = iter(["es", "s", "2", "", "3", "2", "", "", "default", "1"])  # language, reconfigure, OpenRouter, model (Enter), cloud, mode, sub-agents, ws
     outputs = []
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: "sk-x",
                     salida=outputs.append, interactivo=True)
@@ -122,7 +122,7 @@ def test_existing_key_keep_prompt_is_localized(monkeypatch, tmp_path):
         '[output]\nlanguage = "en"\n[llm]\nprovider = "opencode"\n'
         'model = "opencode/hy4-flash-free"\n[embeddings]\nmodel = "nomic-embed-text"\n')
     Path(cfg.ENV_FILE).write_text("OPENCODE_API_KEY_1=K1\n")
-    answers = iter(["en", "y"])  # language, reconfigure; everything else is Enter/default
+    answers = iter(["en", "y", "1"])  # language, reconfigure, one account; everything else is Enter/default
 
     def preguntar(text, default=""):
         return next(answers, default)
@@ -154,7 +154,7 @@ def test_extras_offers_hooks_and_engram(monkeypatch):
 def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     # language, profile 4 (OpenAI/Codex), via 2 (API key), model (Enter), embeddings 3 (cloud), mode, sub-agents, ws
-    answers = iter(["es", "4", "2", "", "3", "", "", "", "default"])
+    answers = iter(["es", "4", "2", "", "3", "", "", "", "default", "1"])
     keys = iter(["sk-test"])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -170,7 +170,7 @@ def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_
 def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     # language, profile 3 (Claude), via 1 (local endpoint), URL (Enter), model (Enter), embeddings 2 (nomic), mode, sub-agents, ws
-    answers = iter(["en", "3", "1", "", "", "2", "", "", "", "default"])
+    answers = iter(["en", "3", "1", "", "", "2", "", "", "", "default", "1"])
     keys = iter([""])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -184,7 +184,7 @@ def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeyp
 def test_any_endpoint_speaking_openai(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     # language, profile 5, URL, format 2 (OpenAI), model, embeddings 2 (nomic), mode, sub-agents, ws
-    answers = iter(["en", "5", "http://127.0.0.1:8082/v1", "2", "deepseek-v4-flash", "2", "", "", "", "default"])
+    answers = iter(["en", "5", "http://127.0.0.1:8082/v1", "2", "deepseek-v4-flash", "2", "", "", "", "default", "1"])
     keys = iter([""])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -209,7 +209,7 @@ def test_llm_routes_an_openai_endpoint(monkeypatch):
 
 def test_mode_without_sub_agents(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "1", "1", "2", "", "", "default"])   # ... embeddings, mode 2 (solo), sub-agents, ws
+    answers = iter(["en", "1", "1", "1", "2", "", "", "default", "1"])   # ... embeddings, mode 2 (solo), sub-agents, ws
     keys = iter(["K1"])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -219,7 +219,7 @@ def test_mode_without_sub_agents(monkeypatch, tmp_path):
 
 def test_the_wizard_asks_how_many_sub_agents(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "1", "1", "1", "10", "", "default"])   # mode, 10 sub-agents, review, ws
+    answers = iter(["en", "1", "1", "1", "1", "10", "", "default", "1"])   # mode, 10 sub-agents, review, ws
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: "K1",
                     salida=lambda *a: None, interactivo=True)
     assert cfg._load_toml(cfg.USER_CONFIG)["executors"]["max_parallel"] == 10
@@ -228,7 +228,7 @@ def test_the_wizard_asks_how_many_sub_agents(monkeypatch, tmp_path):
 def test_wizard_keeps_a_sane_max_parallel(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     outputs = []
-    answers = iter(["en", "1", "1", "1", "1", "99", "", "default"])   # 99 is a no: it stays at the default
+    answers = iter(["en", "1", "1", "1", "1", "99", "", "default", "1"])   # 99 is a no: it stays at the default
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: "K1",
                     salida=outputs.append, interactivo=True)
     assert cfg._load_toml(cfg.USER_CONFIG)["executors"]["max_parallel"] == 3
@@ -237,7 +237,7 @@ def test_wizard_keeps_a_sane_max_parallel(monkeypatch, tmp_path):
 
 def test_the_wizard_turns_review_checks_off(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "1", "1", "1", "", "idor, nonsense, debug-leftovers", "default"])
+    answers = iter(["en", "1", "1", "1", "1", "", "idor, nonsense, debug-leftovers", "default", "1"])
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: "K1",
                     salida=lambda *a: None, interactivo=True)
     assert cfg._load_toml(cfg.USER_CONFIG)["review"]["disable"] == ["idor", "debug-leftovers"]

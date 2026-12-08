@@ -14,6 +14,7 @@ from __future__ import annotations
 import getpass
 import os
 import sys
+from pathlib import Path
 
 import novus_config as cfg
 import novus_embeddings
@@ -59,6 +60,12 @@ T = {
         "engram_manual": "ℹ️  Instala Engram a mano y vuelve a lanzar `novus-rag init`: https://github.com/Gentleman-Programming/engram",
         "engram_already": "✅ Engram ya está instalado: memoria del proyecto activa.",
         "emb_change": "⚠️ Cambias de embeddings ({a} → {b}): se usará OTRA base vectorial ({db}). Tus proyectos indexados con {a} no se verán hasta reindexarlos (la base anterior no se borra).",
+        "workflow_mode": "Workflow de Novus:\n  1) Completo (planes, revisiones, sondas, memoria y hooks)\n  2) Elegir qué partes activar\n  3) Solo evidencia (desactiva todo lo anterior)\nElige",
+        "workflow_plans": "¿Activar planes y subtareas de Novus? (S/n)",
+        "workflow_reviews": "¿Activar review_change después de editar? (S/n)",
+        "workflow_probes": "¿Activar sondas verify_task? (S/n)",
+        "workflow_memory": "¿Activar escritura de memoria de Novus? (S/n)",
+        "workflow_off": "ℹ️  Esa parte del workflow queda desactivada; puedes cambiarla con `novus-rag config set workflow.<parte> true`.",
     },
     "en": {
         "hola": ("🧠 NOVUS RAG — initial setup (Enter = value in brackets).\n"
@@ -99,6 +106,12 @@ T = {
         "engram_manual": "ℹ️  Install Engram by hand and run `novus-rag init` again: https://github.com/Gentleman-Programming/engram",
         "engram_already": "✅ Engram is already installed: project memory on.",
         "emb_change": "⚠️ Changing embeddings ({a} → {b}): ANOTHER vector base will be used ({db}). Projects indexed with {a} won't show until reindexed (the old base is not deleted).",
+        "workflow_mode": "Novus workflow:\n  1) Full (plans, reviews, probes, memory and hooks)\n  2) Choose which parts to enable\n  3) Evidence only (all of the above disabled)\nChoose",
+        "workflow_plans": "Enable Novus plans and subtasks? (Y/n)",
+        "workflow_reviews": "Enable review_change after edits? (Y/n)",
+        "workflow_probes": "Enable verify_task probes? (Y/n)",
+        "workflow_memory": "Enable Novus memory writes? (Y/n)",
+        "workflow_off": "ℹ️  That workflow part is disabled; change it with `novus-rag config set workflow.<part> true`.",
     },
 }
 
@@ -193,6 +206,45 @@ def _current_profile(p_llm: dict) -> str:
     if "openai.com" in url or p_llm.get("model", "").startswith(("gpt", "o")):
         return "4"
     return "5"
+
+
+def _workflow_choice(preguntar, salida, t, previous, data) -> None:
+    """Choose which parts of the Novus workflow are active.
+
+    An existing explicit choice is kept. With no choice yet, a repo that already
+    has AGENTS.md/CLAUDE.md/.cursorrules defaults to "choose parts"; an empty
+    repo defaults to the full Novus workflow. Nothing here changes behaviour for
+    installs that already have a config.
+    """
+    old = dict(previous.get("workflow") or {})
+    if old:
+        data["workflow"] = old
+        return
+    if previous:
+        # An existing install keeps its behaviour: no new question during a
+        # reconfiguration. New users are the ones who choose the workflow.
+        data["workflow"] = cfg.DEFAULTS["workflow"]
+        return
+    own_workflow = any((Path.cwd() / name).exists()
+                       for name in ("AGENTS.md", "CLAUDE.md", ".cursorrules"))
+    mode = preguntar(t["workflow_mode"], "2" if own_workflow else "1").strip()
+    if mode not in ("1", "2", "3"):
+        mode = "1"
+    if mode == "1":
+        data["workflow"] = cfg.DEFAULTS["workflow"]
+    elif mode == "3":
+        data["workflow"] = {"mode": "evidence", "plans": False, "reviews": False,
+                            "probes": False, "memory": False, "hooks": False}
+    else:
+        data["workflow"] = {
+            "mode": "custom",
+            "plans": _yes(preguntar(t["workflow_plans"], "s")),
+            "reviews": _yes(preguntar(t["workflow_reviews"], "s")),
+            "probes": _yes(preguntar(t["workflow_probes"], "s")),
+            "memory": _yes(preguntar(t["workflow_memory"], "s")),
+            "hooks": _yes(preguntar(t["hooks"], "s")),
+        }
+        salida(t["workflow_off"])
 
 
 def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:
@@ -370,6 +422,7 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
         data.pop("review", None)
 
     data.setdefault("workspace", {})["name"] = preguntar(t["workspace"], (previous.get("workspace") or {}).get("name", "default"))
+    _workflow_choice(preguntar, salida, t, previous, data)
     if not previous:
         data.setdefault("mcp", {}).setdefault("transport", "stdio")
     write_toml(cfg.USER_CONFIG, data)
@@ -397,12 +450,17 @@ def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> N
     import subprocess
     if os.environ.get("NOVUS_NO_EXTRAS") and not (instalar_hooks or instalar_engram):
         return
-    if _yes(preguntar(t["hooks"], "s")):
+    if not cfg.workflow_enabled("hooks"):
+        salida(t["workflow_off"])
+    elif _yes(preguntar(t["hooks"], "s")):
         if instalar_hooks:
             instalar_hooks()
         else:
             import novus_hooks
             novus_hooks.instalar(salida)
+    if not cfg.workflow_enabled("memory"):
+        salida(t["workflow_off"])
+        return
     if shutil.which("engram"):
         salida(t["engram_already"])
         return

@@ -62,6 +62,15 @@ commented template). It ends with two more questions, also asked when you keep y
 - **Engram** (memory across chats): installed with Homebrew or Go when missing. See
   [ENGRAM.md](ENGRAM.md).
 
+The wizard also asks which parts of the **Novus workflow** you want: full (plans, reviews, probe
+verification, memory writes and hooks), choose the parts one by one, or **evidence only**. If your
+repo already has `AGENTS.md`, `CLAUDE.md` or `.cursorrules`, the question defaults to choosing parts
+instead of adopting the whole flow. An existing install keeps its behaviour without a new question;
+`mode = "evidence"` disables every part at once. Change it later with
+`novus-rag config set workflow.plans false` (or `reviews`, `probes`, `memory`, `hooks`). Disabled
+tools answer with a clear message instead of failing; the evidence tools (`analyze_feature`,
+`analyze_implementation_task`, `search_novus_knowledge`) keep working.
+
 Then:
 
 ```bash

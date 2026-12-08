@@ -486,6 +486,14 @@ mcp = FastMCP("Novus-RAG-Engine", instructions=CORE_CONTRACT)
 _LATENCY_CTX: ContextVar = ContextVar("novus_latency", default=None)
 
 
+_WORKFLOW_DISABLED = {
+    "plans": "⚠️ Los planes de Novus están desactivados ([workflow] plans). Usa tu planificador o activa `novus-rag config set workflow.plans true`.",
+    "reviews": "⚠️ review_change está desactivado ([workflow] reviews). Usa tu revisor o activa `novus-rag config set workflow.reviews true`.",
+    "probes": "⚠️ Las sondas están desactivadas ([workflow] probes). Usa tus pruebas o activa `novus-rag config set workflow.probes true`.",
+    "memory": "⚠️ La escritura de memoria está desactivada ([workflow] memory). Usa tu memoria o activa `novus-rag config set workflow.memory true`.",
+}
+
+
 def _latency_span(dimension: str):
     """Open a measured span only for the single-project tool path."""
     ctx = _LATENCY_CTX.get()
@@ -17123,6 +17131,8 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
     If it contradicts the memory (a rule with another value, or an entry with almost the same
     title) nothing is saved and the answer says what clashes: ask the user which one holds, then
     call again with replace=True (the old rule is dropped) or reuse the existing title."""
+    if not novus_config.workflow_enabled("memory"):
+        return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
     if re.match(r"^\s*P\d+(?:-[A-Z]+)?\s*:", title or ""):
@@ -17153,6 +17163,8 @@ async def forget(kind: str, title: str, project: str | None = None) -> str:
     belongs to the RAG: keep it true. A task that was simply dropped is better kept with
     status="cancelled" (the history matters); forget is for what should never have been saved
     or the user explicitly wants gone."""
+    if not novus_config.workflow_enabled("memory"):
+        return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
     try:
@@ -17175,6 +17187,8 @@ async def register_plan(title: str, task: str, subtasks: list[dict], project: st
     sub-agent repeats them from the cache instead of asking new ones. Hand each
     brief to its sub-agent as it comes: it carries the guide call, the review with its ticket,
     the project's commit style and what to return."""
+    if not novus_config.workflow_enabled("plans"):
+        return _WORKFLOW_DISABLED["plans"]
     import orchestrator as _orq
     proj = project or os.path.basename(os.getcwd())
     try:
@@ -17225,6 +17239,8 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
     thread and model when it launches a sub-agent; the executor sets done with its commit, or with
     `reason` when nothing had to change (it already existed). `done` requires the ticket's probe to
     pass; without a probe, `reason` is the explicit waiver."""
+    if not novus_config.workflow_enabled("plans"):
+        return _WORKFLOW_DISABLED["plans"]
     import orchestrator as _orq
     proj = project or os.path.basename(os.getcwd())
     if status == "done":
@@ -17248,6 +17264,8 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
 async def plan_status(plan: str, project: str | None = None) -> str:
     """The plan's summary from the memory: each subtask with its state, model, thread and commit,
     and what is left. The planner closes a plan with it; a new chat resumes from it."""
+    if not novus_config.workflow_enabled("plans"):
+        return _WORKFLOW_DISABLED["plans"]
     import orchestrator as _orq
     proj = project or os.path.basename(os.getcwd())
     return await asyncio.get_running_loop().run_in_executor(None, _orq.plan_state, proj, plan)
@@ -17488,6 +17506,8 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
     result. After `orchestrator.MAX_INTENTOS` failed runs the ticket is BLOCKED
     and must return to the planner. A reindex marks the probe stale.
     """
+    if not novus_config.workflow_enabled("probes"):
+        return _WORKFLOW_DISABLED["probes"]
     import novus_probes as _p
 
     proj = project or os.path.basename(os.getcwd())
@@ -17596,6 +17616,8 @@ async def review_change(paths: list[str] | str, project: str | None = None,
     with `ticket` (a plan's subtask) the third failure blocks the subtask and hands it back to
     the planner; without one, ask the user.
     `paths` are relative to the project root (or absolute)."""
+    if not novus_config.workflow_enabled("reviews"):
+        return _WORKFLOW_DISABLED["reviews"]
     import task_resolver as _tr
     if isinstance(paths, str):
         paths = [x.strip() for x in paths.split(",") if x.strip()]

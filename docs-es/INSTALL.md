@@ -62,6 +62,15 @@ Termina con dos preguntas más, que también hace cuando conservas tu configurac
 - **Engram** (memoria entre chats): se instala con Homebrew o Go si falta. Ver
   [ENGRAM.md](ENGRAM.md).
 
+El asistente también pregunta qué partes del **workflow de Novus** activar: completo (planes,
+revisiones, sondas, escritura de memoria y hooks), elegirlas una a una, o **solo evidencia**. Si el
+repo ya tiene `AGENTS.md`, `CLAUDE.md` o `.cursorrules`, la pregunta propone elegir partes en vez de
+adoptar el flujo completo. Una instalación existente conserva su comportamiento sin nueva pregunta;
+`mode = "evidence"` desactiva todas las partes a la vez. Cambia cada una después con
+`novus-rag config set workflow.plans false` (o `reviews`, `probes`, `memory`, `hooks`). Las tools
+desactivadas responden con un mensaje claro, sin fallar; las de evidencia (`analyze_feature`,
+`analyze_implementation_task`, `search_novus_knowledge`) siguen funcionando.
+
 Después:
 
 ```bash

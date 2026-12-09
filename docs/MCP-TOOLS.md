@@ -288,7 +288,9 @@ implementation symbol instead of only its contract.
   timeout, and provider errors are reported by cause. An opt-in `NOVUS_RAG_QUERY_TIMEOUT` or
   `[mcp] query_timeout` sets a finite deadline if you want one; see `docs/TIMEOUTS.md`.
 - **`[CUERPO NO INDEXADO]`:** now comes with the exact follow-up query. A missing body is not the same
-  as missing data; run that query before falling back to the filesystem.
+  as missing data; run that query before falling back to the filesystem. Anonymous handlers
+  (`addEventListener('message', …)`) have no symbol to declare, so a literal token such as
+  `TRIGGER_SYNC` also rescues the real chunk, quoted with its own `path:line`.
 
 | Parameter | Valid values | Description |
 |---|---|---|

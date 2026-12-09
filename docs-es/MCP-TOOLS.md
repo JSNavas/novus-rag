@@ -293,7 +293,9 @@ la respuesta pueda nombrar el símbolo exacto de implementación y no solo su co
   finito, define `NOVUS_RAG_QUERY_TIMEOUT` o `[mcp] query_timeout`; véase
   `docs-es/TIMEOUTS.md`.
 - **`[CUERPO NO INDEXADO]`:** ahora trae la query exacta de seguimiento. Un cuerpo ausente no es lo
-  mismo que un dato ausente; lanza esa query antes de caer al filesystem.
+  mismo que un dato ausente; lanza esa query antes de caer al filesystem. Los handlers anónimos
+  (`addEventListener('message', …)`) no tienen símbolo que declare: un token literal como
+  `TRIGGER_SYNC` también rescata el chunk real, citado con su `path:line`.
 
 **Las preguntas normales son válidas.** No necesitas keyword ni `type_filter` para preguntar en
 lenguaje natural: se busca libremente y el tipo detectado decide la sección. La keyword o el

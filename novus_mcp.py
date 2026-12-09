@@ -13815,7 +13815,42 @@ async def _rescue_bodies(project: str, symbols: list[str],
         if _chosen:
             _elegidos.append((_s, _chosen))
     if not _elegidos:
-        return {}
+        # Anonymous handlers have NO declared name: `self.addEventListener(
+        # 'message', ...)` cannot be rescued by `select_body_candidate`, and
+        # asking "body of TRIGGER_SYNC" used to end in a dead `Lanzar:` loop.
+        # A literal token that appears in a REAL code chunk is still valid
+        # evidence: return the chunk itself with its own path, never a
+        # fabricated signature. Prefer the path named in the query.
+        _tok_elegidos: list[tuple[str, dict]] = []
+        _toks = {t for t in re.findall(r"[a-z]{3,}", (query_text or "").lower())}
+        for _s in _sanos:
+            def _fetch_literal(_s=_s):
+                return (table.search()
+                        .where(f"project = '{(project or '').replace(chr(39), chr(39) * 2)}' "
+                               f"AND branch = '{_br.replace(chr(39), chr(39) * 2)}' "
+                               f"AND type = 'code' AND text LIKE '%{_s}%'")
+                        .select(["path", "text"]).limit(40).to_arrow().to_pylist())
+            try:
+                _filas = await loop.run_in_executor(None, _fetch_literal)
+            except Exception:
+                continue
+            _cand = []
+            for _r in _filas:
+                _txt = _r.get("text") or ""
+                if _txt.lstrip().startswith(("INTENT:", "ERROR_PATH:",
+                                             "CONTRACT:", "DB_SCHEMA:")):
+                    continue
+                _body = _split_chunk(_txt)[1]
+                if _s in _body[:400] and len(_body) > 40:
+                    _cand.append({"path": _r.get("path", ""), "text": _txt,
+                                  "others": []})
+            if _cand:
+                _tok_elegidos.append((_s, max(
+                    _cand, key=lambda r: (sum(1 for t in _toks if t in (r.get("path") or "").lower()),
+                                          len(r.get("text") or "")))))
+        if not _tok_elegidos:
+            return {}
+        _elegidos = _tok_elegidos
 
     # D8 — the rescued body may be only `[parte k/N]` of a split function.
     # The other parts of the SAME path are fetched and joined: the literal of

@@ -27,6 +27,15 @@ def test_index_alias_finds_accented_term():
     assert "transaction" in alias
 
 
+def test_ui_string_in_one_file_becomes_an_alias():
+    one = {"project": "app", "codigo": [
+        {"path": "frontend/src/components/Layout/StatusBanners.tsx",
+         "body": "  <span>Sincronizando {pendingCount} transacción...</span>\n"},
+    ]}
+    alias = tr._index_alias(one, "sincronizando")
+    assert any(a.startswith(("statu", "banner")) for a in alias)
+
+
 def test_unaccented_term_still_works():
     plain = {"project": "app", "codigo": [
         {"path": "frontend/src/items/use-item.ts", "body": "Power Ups"},

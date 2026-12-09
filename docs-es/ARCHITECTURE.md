@@ -197,7 +197,9 @@ primero: su `package.json` raíz no tiene marcador de framework, solo workspaces
    no de un proyecto) + formas conjugadas/plurales. **La jerga de cada proyecto** se aprende de su
    índice al consultar (si "Power Ups" solo vive en textos, su nombre en el código sale de las rutas de
    esos ficheros). La coincidencia es **insensible a acentos**: `transacción` en la tarea encuentra
-   código que escribe `transacción`, sin entrada de glosario por palabra. Las enumeraciones
+   código que escribe `transacción`, sin entrada de glosario por palabra. Un rótulo de UI que vive
+   en un solo componente («Sincronizando 1 transacción...») también da alias, y un candidato cuyo
+   nombre o ruta contiene ese alias gana sobre una mención puntual con más peso. Las enumeraciones
    ("A, B, C y D") son un solo concepto.
 2. **Puntuación**: nombre y ruta del símbolo, y el **contenido** de cada chunk ponderado por rareza
    (IDF); los verbos genéricos pesan menos; gana quien cubre más conceptos; un DTO que encaja arrastra

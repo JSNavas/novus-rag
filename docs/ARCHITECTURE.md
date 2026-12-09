@@ -198,7 +198,9 @@ before Express, Nuxt before Vue, SvelteKit before Svelte. The monorepo is checke
    a project) + conjugated/plural forms. **Each project's jargon** is learned from its index at
    query time (if "Power Ups" only lives in strings, its name in code comes from the paths of
    those files). Alias matching is **accent-insensitive**: the task's `transacción` finds code that
-   writes `transacción`, so no per-word glossary entry is needed. Enumerations ("A, B, C and D")
+   writes `transacción`, so no per-word glossary entry is needed. A UI label that lives in a single
+   component ("Sincronizando 1 transacción...") still yields an alias, and a candidate whose name or
+   path contains that alias outranks a high-scoring body mention. Enumerations ("A, B, C and D")
    are one concept.
 2. **Scoring**: the symbol's name and path, and each chunk's **content** weighted by rarity (IDF);
    generic verbs weigh less; whoever covers more concepts wins; a matching DTO pulls in the method

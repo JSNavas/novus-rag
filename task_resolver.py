@@ -536,6 +536,13 @@ def _project_ident_parts(d: dict) -> set:
             out.update(_partes(m["name"])); out.update(_partes(m.get("cls") or ""))
         for c in d.get("codigo", []):
             for ident in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{3,}\b", re.sub(r"(['\"`]).*?\1|//.*|#.*", " ", c["body"])):
+                # JSX text ("Sincronizando 1 transacción...") survives the
+                # string/comment stripper and was counted as an identifier.
+                # That made the resolver skip alias learning for exactly the
+                # clue the agent read from the screen. Only code-shaped names
+                # (camelCase, PascalCase, snake_case) count as identifiers.
+                if ident.islower() and "_" not in ident:
+                    continue
                 out.update(_partes(ident)); out.add(ident.lower())
         _IDENT_CACHE[k] = out
     return _IDENT_CACHE[k]
@@ -582,9 +589,18 @@ def _index_alias(d: dict, base: str) -> list[str]:
                         and not rx_lit.fullmatch(parte):
                     por_parte.setdefault(parte, set()).add(c["path"])
     alias = []
-    if len(ficheros) >= 2:
-        minimo = max(2, -(-len(ficheros) * 2 // 5))      # in at least 40% of those files
-        cand = sorted(((p_, len(fs)) for p_, fs in por_parte.items() if len(fs) >= minimo), key=lambda kv: -kv[1])
+    if ficheros:
+        # A UI string ("Sincronizando 1 transacción...") normally lives in ONE
+        # component. Requiring 2+ files made that clue useless: the agent read
+        # it from a screenshot, gave it to the RAG, and the resolver still
+        # pointed at unrelated code. With one file the path itself is the
+        # evidence, so take its parts without the 40% majority rule.
+        minimo = max(2, -(-len(ficheros) * 2 // 5)) if len(ficheros) >= 2 else 1
+        # Prefer the LONGEST distinctive part on ties. With one file, every
+        # part has count 1 and "statusbanners" must win over "statu", which
+        # points at every status service instead of the banner component.
+        cand = sorted(((p_, len(fs)) for p_, fs in por_parte.items() if len(fs) >= minimo),
+                      key=lambda kv: (-kv[1], -len(kv[0])))
         alias = [p_ for p_, _ in cand[:2]]
     _ALIAS_CACHE[k] = alias
     return alias
@@ -629,9 +645,16 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
         d0 = load_state(table, p0)
         if not d0 or d0.get("vacio"):
             continue
-        idents = _project_ident_parts(d0)
+        # Only DECLARED names mean "the task already names the symbol". A
+        # UI word inside JSX text ("Sincronizando ...") is neither a method
+        # nor a class: treating it as one skipped the alias that would have
+        # resolved it to `StatusBanners`.
+        declared = {str(m.get("name") or "").lower()
+                    for m in d0.get("metodos", [])} | {
+                        str(m.get("cls") or "").lower()
+                        for m in d0.get("metodos", [])}
         for b in list(terms):
-            if any(v in idents for v in terms[b]):
+            if any(v in declared for v in terms[b]):
                 continue
             de_otros = {v.rstrip("s") for o, vs in terms.items() if o != b for v in vs}
             extra = [a for a in _index_alias(d0, b) if a not in terms[b] and a.rstrip("s") not in de_otros]
@@ -1857,7 +1880,11 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
     for base, variantes in res["terms"].items():
         if base in _CONCEPT_NOISE:
             continue
-        raw = [c for p in res["orden"] for c in pp[p]["cands"][:40] if base in c["hits"]]
+        # Pick the best candidate for THIS concept from the whole list, not
+        # from the global top 40. A UI label learned from the index ("Sincronizando
+        # 1 transacción...") points at one component that generic words can push
+        # far down the global ranking; the concept still deserves its own line.
+        raw = [c for p in res["orden"] for c in pp[p]["cands"] if base in c["hits"]]
         # A concept is not "where the code lives" when its only hits are SQL plumbing
         # (`check`, `coalesce`, `and`) or a migration that merely mentions the word: on
         # flask every task word pointed at `supabase/migrations` (`round`, `count`, `when`).
@@ -1865,7 +1892,20 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
                 if str(c.get("name", "")).split(".")[-1] not in _CONCEPT_NOISE
                 and "/migrations/" not in str(c.get("path", "")).replace("\\", "/")
                 and not str(c.get("path", "")).lower().endswith(".sql")]
-        hits.sort(key=lambda c: -c["score"])
+        # A concept whose learned alias is LITERALLY in the symbol's name or
+        # path beats a high-scoring body mention. The UI label "Sincronizando
+        # 1 transacción..." resolves to `StatusBanners` this way, even though
+        # a generic scorer ranks notification services above the component.
+        def _named(c: dict, variantes=variantes) -> bool:
+            toks = set(_partes(str(c.get("name") or "")))
+            toks |= set(re.split(r"[/._\-]", str(c.get("path") or "").lower()))
+            # `frontend` is a directory, not the concept: counting it made
+            # every frontend candidate look like an exact name match.
+            genericas = {"frontend", "backend", "src", "app", "components",
+                         "layout", "services", "controllers", "modules",
+                         "utils", "common", "shared", "pages", "types"}
+            return any(v in toks for v in variantes if v not in genericas)
+        hits.sort(key=lambda c: (not _named(c), -c["score"]))
         tablas = [tb for p in res["orden"] for tb, v in pp[p]["tablas"].items() if base in v["hits"]]
         if not hits and not tablas:
             if not raw:

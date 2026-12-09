@@ -585,6 +585,7 @@ CLI_ES_EN = [
     ("   Añade una key en ~/.novus-rag/.env (OPENCODE_API_KEY=...) o usa --progressive para fase AST-only.",
      "   Add a key to ~/.novus-rag/.env (OPENCODE_API_KEY=...) or use --progressive for AST-only."),
     ("Error listando proyectos:", "Error listing projects:"),
+    ("💾 Base de datos:", "💾 Database:"),
     # Exact template/value aliases from the CLI source, kept so the runtime
     # regression audit can prove coverage of the old demo-patch strings. They
     # are literal pairs, never general word substitutions.

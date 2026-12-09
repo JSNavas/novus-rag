@@ -31,7 +31,7 @@ Los mensajes de la CLI siguen `[output] language` (o `NOVUS_OUTPUT_LANGUAGE`): i
 | `novus-rag mcp-config <cliente>` | Registro del MCP para `claude`, `codex`, `opencode`, `cursor`, `antigravity`, `gemini`, `claude-desktop` o `pi`; `--home <dir>` para una segunda cuenta del cliente. |
 | `novus-rag init` | **Asistente interactivo**: idioma, proveedor de LLM, claves (ocultas; se guardan en `~/.novus-rag/.env`, permisos 600), embeddings y workspace. Sin terminal interactiva (o con `--defaults`) escribe la plantilla comentada. |
 | `novus-rag config [show]` / `get s.clave` / `set s.clave valor` / `--exclude <ruta>` / `--remove <ruta>` | Ver o cambiar un valor suelto, p. ej. `novus-rag config set output.language es` o `novus-rag config set accounts.mode pinned` + `accounts.account 3` para fijar una cuenta para embeddings y LLM; los flags de exclusión escriben `[index] exclude` en el `.novus-rag.toml` del proyecto. |
-| `novus-rag list` | Proyectos, ramas, chunks y fechas de la base activa. |
+| `novus-rag list` | Tamaño actual de la base activa en disco (`GiB` y ruta) y, después, proyectos, ramas, chunks y fechas. Las URIs remotas no tienen tamaño local. |
 
 ## Tools del MCP para la verificación
 

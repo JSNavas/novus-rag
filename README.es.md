@@ -35,6 +35,7 @@ flowchart LR
 - **Convenciones medidas del proyecto:** patrones de nombres, capas, logging, validación y DTOs extraídos de tu código real.
 - **Memoria entre sesiones:** decisiones y tareas aplazadas recuperadas entre sesiones con la memoria opcional de Engram.
 - **Modelos pequeños con mejor contexto:** entrega a modelos rápidos o baratos el mapa arquitectónico de entrada en vez de pagar por redescubrirlo con shell.
+- **Preguntas normales, sin sintaxis especial:** pregunta en lenguaje natural; Novus resuelve la intención y devuelve el mapa con `path:line`, sin keywords ni `type_filter`.
 
 No es un buscador genérico de código ni un trazador en ejecución: el mapa es estático y depende de un índice fresco. Para un repositorio pequeño y aislado puede bastar leer directamente; el valor se multiplica con varios repositorios, rutas, tablas y convenciones.
 
@@ -60,6 +61,8 @@ novus-rag ask "¿qué afecta cambiar el endpoint de pedidos?"
 ```
 
 > Si tu `python3` por defecto queda fuera de 3.13–3.15, fija uno con `uv tool install --python 3.15 novus-rag` (o `3.13`/`3.14`).
+
+`novus-rag list` también muestra el tamaño de la base activa en GiB y su ruta. Para usar una sola cuenta para LLM y embeddings, fija `novus-rag config set accounts.mode pinned` y `accounts.account N`; en modo `auto`, ambos rotan a la siguiente cuenta ante el primer error de cuota.
 
 **O desde el código fuente (desarrollo):**
 
@@ -148,6 +151,18 @@ Mediciones sobre las tareas demo del repositorio (3 ejecuciones por lado en la t
 | Feature de registro de actividad (11 ficheros, compilada, revisada y fusionada con modelo pequeño) | **0 $** en esa ejecución |
 | Modelos pequeños que alcanzaron la calidad de un modelo grande en las mismas tareas | **7 / 7** |
 
+### Benchmark público reproducible
+
+Un A/B independiente sobre tres repositorios públicos fijados —`nestjs/nest` (MIT, `b60a70f`), `pallets/flask` (BSD-3-Clause, `49943b5`) y `fastify/fastify` (MIT, `45a7975`)— hace preguntas normales sin rutas de archivo; el otro brazo usa `rg` y abre hasta cinco ficheros completos.
+
+| Métrica (11 preguntas simples) | Con Novus Rag | Sin RAG |
+|---|---:|---:|
+| Marcadores acertados | **44 / 44** | 39 / 44 |
+| Tokens de entrada | **48.035** | 256.775 |
+| Tokens de entrada + salida | **82.183** | 293.712 |
+
+Los tokens los informa el proveedor en corridas de replicación con el mismo protocolo; los commits fijados, los comandos exactos y los límites están en [evaluation/novus-ab/RESULTS.md](https://github.com/JSNavas/novus-rag/blob/main/evaluation/novus-ab/RESULTS.md). La ganancia es conocimiento entregado en una respuesta en vez de lecturas repetidas; los tokens de salida fueron similares y no se promete aceleración universal.
+
 <details>
 <summary><b>Metodología, límites y evidencia completa</b></summary>
 
@@ -182,6 +197,8 @@ El índice describe una rama commiteada, no cambios sin commitear, y cada cabece
 | Ficheros sin commitear en la rama indexada | RAG fresco + lista de ficheros | releer solo esos ficheros antes de editar |
 | Otra rama | otra rama, verificada contra el índice | usarla como referencia |
 | La punta se movió sin reindexar | sin respuesta, con ambos commits | `novus-rag update` o `sync` |
+
+Un `git push` confirmado dispara una actualización automática en segundo plano mediante el hook instalado; registra el avance en `.novus-reindex.log` y se pausa con un mensaje claro si el disco no puede sostener una reescritura. Tras cada escritura el indexador poda las versiones antiguas de LanceDB, así que las actualizaciones repetidas no acumulan fragmentos.
 
 ## Cuándo usarlo
 
@@ -235,6 +252,8 @@ Engram guarda tareas y su estado, aplazamientos, decisiones, convenciones del us
 | [docs-es/INTERNALS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/INTERNALS.md) | Protección contra cuelgues, cachés versionadas |
 | [docs-es/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ENGRAM.md) | Memoria opcional entre sesiones |
 | [docs-es/DECISIONS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/DECISIONS.md) | Los porqués no obvios, con mediciones |
+| [docs-es/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMPARATIVE.md) | Criterios de adopción, comparación honesta con `rg`, contabilidad de tokens |
+| [docs-es/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md) | Evaluador offline y reglas de verdad fundamental |
 
 ## Compatibilidad
 

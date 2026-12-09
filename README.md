@@ -35,6 +35,7 @@ flowchart LR
 - **Measured project conventions:** naming, layering, logging, validation, and DTO patterns extracted from your actual codebase.
 - **Cross-session memory:** decisions and postponed tasks recovered across sessions with optional Engram memory.
 - **Smaller models with better context:** give fast/cheap models the architectural map upfront instead of paying to rediscover it with shell calls.
+- **Plain questions, no special syntax:** ask in normal language; Novus resolves the intent and returns the map with `path:line`, without keywords or `type_filter`.
 
 It is not a generic code search engine or a runtime tracer: the map is static and depends on a fresh index. For a tiny, single-file repo a direct read may suffice; value scales rapidly with multiple repos, routes, tables, and conventions.
 
@@ -60,6 +61,8 @@ novus-rag ask "what does changing the orders endpoint affect?"
 ```
 
 > If your default `python3` is outside 3.13–3.15, pin one with `uv tool install --python 3.15 novus-rag` (or `3.13`/`3.14`).
+
+`novus-rag list` also prints the active database size in GiB and its path. To use one account for both the LLM and embeddings, set `novus-rag config set accounts.mode pinned` and `accounts.account N`; in `auto` mode both rotate to the next account on the first quota error.
 
 **Or from source (development):**
 
@@ -148,6 +151,18 @@ Measured on the repository's own demo tasks (3 runs per side on the shipment tas
 | Activity-log feature (11 files, compiled, reviewed, merged by a small model) | **$0** in that run |
 | Small models reaching big-model quality on the same tasks | **7 / 7** |
 
+### Reproducible public benchmark
+
+An independent A/B on three fixed public repositories—`nestjs/nest` (MIT, `b60a70f`), `pallets/flask` (BSD-3-Clause, `49943b5`) and `fastify/fastify` (MIT, `45a7975`)—asks plain questions with no file paths; the other arm uses `rg` and opens up to five full files.
+
+| Metric (11 simple questions) | With Novus Rag | Without RAG |
+|---|---:|---:|
+| Needles answered | **44 / 44** | 39 / 44 |
+| Input tokens | **48,035** | 256,775 |
+| Input + output tokens | **82,183** | 293,712 |
+
+Tokens are provider-reported on replication runs with the same protocol; fixed commits, exact commands and limits are public in [evaluation/novus-ab/RESULTS.md](https://github.com/JSNavas/novus-rag/blob/main/evaluation/novus-ab/RESULTS.md). The gain is knowledge delivered in one answer instead of repeated file reads; output tokens were similar and no universal speedup is claimed.
+
 <details>
 <summary><b>Methodology, limits, and full raw evidence</b></summary>
 
@@ -182,6 +197,8 @@ The index tracks one committed branch, not dirty working-tree edits, and every r
 | Uncommitted files on the indexed branch | fresh RAG + file list | re-read only those files before editing |
 | Different branch | other branch, verified against the index | use it as reference |
 | Branch tip moved without re-indexing | no answer, with both commits | `novus-rag update` or `sync` |
+
+A confirmed `git push` triggers a background auto-update through the installed hook; it logs to `.novus-reindex.log` and pauses with a clear message if the disk cannot hold a rewrite. After every write the indexer prunes old LanceDB versions, so repeated updates do not accumulate fragments.
 
 ## When to use it
 
@@ -235,6 +252,8 @@ Engram stores tasks and their state, postponements, decisions, user conventions,
 | [docs/INTERNALS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/INTERNALS.md) | Hang protection, versioned caches |
 | [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md) | Optional memory across sessions |
 | [docs/DECISIONS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/DECISIONS.md) | The non-obvious whys, with measurements |
+| [docs/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMPARATIVE.md) | Adoption criteria, honest `rg` comparison, token accounting |
+| [docs/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md) | Offline evaluator and ground-truth rules |
 
 ## Compatibility
 

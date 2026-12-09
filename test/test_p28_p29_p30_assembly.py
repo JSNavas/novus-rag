@@ -1,4 +1,4 @@
-"""P28/P29/P30 from the final sample-app evaluation (deterministic regressions).
+"""P28/P29/P30 from the final flask evaluation (deterministic regressions).
 
 P28: a tables section is not NO_DATA when the business rules, a migration or
 the prose name tables; the extractive list carries each source.

@@ -1,4 +1,4 @@
-"""P60/P61 from RAG-EVAL-2026-12-02 (deterministic suite on sample-app).
+"""P60/P61 from RAG-EVAL-2026-12-02 (deterministic suite on flask).
 
 P60: every DB_IMPACT row of a SQL migration carries the line of ITS
 CREATE/ALTER TABLE statement. Two CREATE TABLEs were grouped under the first
@@ -125,7 +125,7 @@ def test_symbols_by_concept_finds_the_declared_exported_symbol(monkeypatch):
     monkeypatch.setattr(M, "_get_table", lambda: _FakeTable([_BACKFILL_ROW]))
 
     symbols = asyncio.run(M._symbols_by_concept(
-        "sample-app", "main", "backfill de rationales degradados de MLB"))
+        "flask", "main", "backfill de rationales degradados de MLB"))
 
     assert "backfillRationales" in symbols, symbols
 

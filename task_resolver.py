@@ -1856,7 +1856,7 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
         raw = [c for p in res["orden"] for c in pp[p]["cands"][:40] if base in c["hits"]]
         # A concept is not "where the code lives" when its only hits are SQL plumbing
         # (`check`, `coalesce`, `and`) or a migration that merely mentions the word: on
-        # sample-app every task word pointed at `supabase/migrations` (`round`, `count`, `when`).
+        # flask every task word pointed at `supabase/migrations` (`round`, `count`, `when`).
         hits = [c for c in raw
                 if str(c.get("name", "")).split(".")[-1] not in _CONCEPT_NOISE
                 and "/migrations/" not in str(c.get("path", "")).replace("\\", "/")

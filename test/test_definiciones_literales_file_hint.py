@@ -48,7 +48,7 @@ class _Query:
 
 def test_named_file_wins_over_the_domain_layer(monkeypatch):
     monkeypatch.setattr(M, "_get_table", lambda: _Query())
-    res = M._definiciones_literales("sample-app", TASK)
+    res = M._definiciones_literales("flask", TASK)
     assert res, "the named definitions must be found"
     assert res[0][1].startswith(VUE + ":")
     assert res[0][2] == "v6Records"

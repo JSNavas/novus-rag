@@ -7965,7 +7965,7 @@ async def index_project():
         # `novus-rag sync --force` must actually re-chunk everything: it used to
         # clear a JSON hash file that is no longer the source of truth (the DB
         # `file_hash` is), so it printed "Everything in sync" and reindexed
-        # nothing (measured on sample-app: 10 s, zero changes).
+        # nothing (measured on flask: 10 s, zero changes).
         if os.getenv("NOVUS_FORCE_REINDEX") == "1" and fs_paths:
             changed = sorted(fs_paths)
         if _STAMP_MISMATCH and fs_paths:

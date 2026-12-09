@@ -3441,7 +3441,7 @@ _DEPS_QUERY_STOP = frozenset({
 
 # `SampleView.vue` matches the Class.method shape. Without this list the
 # exact-symbol path read the symbol as "vue" and returned the whole file instead of
-# `v6Records` (measured on sample-app).
+# `v6Records` (measured on flask).
 _FILE_EXTENSIONS = {
     "vue", "ts", "tsx", "js", "jsx", "py", "php", "java", "rb", "go", "cs",
     "sql", "md", "svelte", "html", "css", "scss", "json", "yml", "yaml",
@@ -4093,7 +4093,7 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
             continue
         line, body = _split_chunk(row['text'])
         # A chunk can hold several symbols: the declaration is not always the first
-        # line (sample-app's `const v6Records = computed(...)` was in a multi-symbol
+        # line (flask's `const v6Records = computed(...)` was in a multi-symbol
         # block, so the anchored check returned NO_DATA for a symbol that IS indexed).
         _m = next((m for m in (re.search(p, body, re.M) for p in _decl_patterns) if m), None)
         if _m:
@@ -8467,7 +8467,7 @@ def select_body_candidate(symbol: str, rows: list[dict],
     body (the body, not a lone signature).
     """
     # `const v6Records = computed(...)` is a declaration too; the old pattern only
-    # knew `name(` / `name = (` and missed a named value (sample-app).
+    # knew `name(` / `name = (` and missed a named value (flask).
     pattern = (rf"\b{re.escape(symbol)}\s*(?:=\s*(?:async\s*)?"
                rf"(?:\(|[A-Za-z_$][\w$.]*\s*\()|[(<])")
     all_matches = [r for r in (rows or [])
@@ -12428,7 +12428,7 @@ _TABLE_SQL_STOP = frozenset({
 # P66 — PostgREST query parameters are not code symbols either. `on_conflict`
 # comes back backticked in `params={"on_conflict": ...}` and ended up in the
 # omission manifest as `body of on_conflict`, a query that can never return a
-# body (measured on sample-app's backfill feature).
+# body (measured on flask's backfill feature).
 _DB_API_PARAM_NAMES = frozenset({"on_conflict"})
 _TABLE_NAME_PATTERNS = (
     re.compile(r"\btable\s+'([A-Za-z_][\w.]*)'", re.IGNORECASE),
@@ -12527,7 +12527,7 @@ async def _db_impact_table_names(project: str | None,
     """P66 — DB_IMPACT `tables=[...]`/`columns=[...]` names for `candidates`.
 
     The tables subquery can answer `NO_DATA` while the index still has
-    DB_IMPACT rows for the feature's files (measured on sample-app's backfill),
+    DB_IMPACT rows for the feature's files (measured on flask's backfill),
     so the answer text alone is not enough to classify `football_xg` or
     `sofascore_event_id`: they arrive backticked in prose and were listed as
     omitted bodies. One bounded query against the same branch resolves them.
@@ -15323,12 +15323,12 @@ def _definiciones_literales(project: str, task: str) -> list[tuple[int, str, str
     name_values = [n for n in dict.fromkeys(re.findall(r"\b([a-z_$][a-z0-9_$]*[A-Z][\w$]*|[a-z]+_[a-z_]+)\b", task or ""))][:6]
     import implementation_plan as _ip
     # The file the task names outranks the layer bonus: `lineOf (SampleView.vue)` must not
-    # resolve to a same-named domain service in another app (measured on sample-app).
+    # resolve to a same-named domain service in another app (measured on flask).
     hints = _ip._task_file_hints(task)
     t = _get_table()
     out = []
     for n in name_values:
-        # `%n(%` missed `const v6Records = computed(...)` (sample-app): a named value is
+        # `%n(%` missed `const v6Records = computed(...)` (flask): a named value is
         # not always a call. The declaration regex below keeps the match honest.
         rows = (t.search().where(f"project = '{project}' AND type = 'code' AND text LIKE '%{n}%'")
                  .limit(200).select(["path", "text", "branch", "indexed_at"]).to_list())
@@ -19276,7 +19276,7 @@ async def analyze_feature(feature_name: str,
                 list(dict.fromkeys(list(_usados) + list(_simb_clave))))
         # P64/P66 — the refill is the LAST word on the 📎 block. It used to
         # run before the final byte cap, which then dropped the body again
-        # and left "no bodies" with 7 omissions (measured: sample-app 39.130 B).
+        # and left "no bodies" with 7 omissions (measured: flask 39.130 B).
         _text = await _refill_empty_literal_block(
             _text, _usados, _project_hint, _TOPE_ANALYZE,
             symbols=_simb_clave, hints=_hints,

@@ -63,7 +63,7 @@ def test_empty_block_is_refilled_by_name(monkeypatch):
     monkeypatch.setattr(M, "_rescue_bodies", _rescue)
 
     out = asyncio.run(M._refill_empty_literal_block(
-        text, expected, "sample-app", 40_000,
+        text, expected, "flask", 40_000,
         symbols=["backfillRationales"], mandatory_heads=(), ordered=[]))
 
     assert "### 📎 CUERPOS LITERALES" in out
@@ -87,7 +87,7 @@ def test_empty_block_keeps_the_honest_line_without_body(monkeypatch):
     monkeypatch.setattr(M, "_rescue_bodies", _rescue)
 
     out = asyncio.run(M._refill_empty_literal_block(
-        text, expected, "sample-app", 40_000,
+        text, expected, "flask", 40_000,
         symbols=["backfillRationales"], mandatory_heads=(), ordered=[]))
 
     assert "```" not in out

@@ -1,4 +1,4 @@
-"""P56/P57/P58 from RAG-EVAL-2026-12-02 (deterministic suite on sample-app).
+"""P56/P57/P58 from RAG-EVAL-2026-12-02 (deterministic suite on flask).
 
 P56: `type_filter=tables` and the mixed path list tables declared by SQL
 migrations (`CREATE TABLE`, `ALTER TABLE`, `public.x`) with `path:line`, even

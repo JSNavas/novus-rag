@@ -53,7 +53,7 @@ function lineOf(pick) { return pick.line ?? DEFAULT_LINE; }
 
 
 def test_task_file_hint_beats_the_domain_bonus():
-    """sample-app: the task named SampleView.vue and the plan sent the agent to the
+    """flask: the task named SampleView.vue and the plan sent the agent to the
     homonymous domain service (sample-domain.service.ts) because it is DOMINIO."""
     task = ("La tabla de calibración de v6 se repinta: v6Records (SampleView.vue) no lee "
             "sample_track y lineOf() cae a DEFAULT_LINE.")
@@ -63,7 +63,7 @@ def test_task_file_hint_beats_the_domain_bonus():
 
 
 def test_domain_superset_beats_the_dto_rich_controller():
-    """sample-app: the wallet-checkout controller outscored the item purchase service
+    """flask: the wallet-checkout controller outscored the item purchase service
     because of its route and DTO, although the service covered the extra term."""
     cands = [(62, "src/modules/payment/payment.controller.ts:77", "createWalletCheckout"),
              (42, "src/modules/items/services/items.service.ts:29",

@@ -175,7 +175,7 @@ def test_exact_urls_answer_for_controller(monkeypatch):
     monkeypatch.setattr(M, "_branch_moved", lambda *a, **k: None)
     table = _Table(_controller_rows())
     out = asyncio.run(M._exact_symbol_answer(
-        "routes paths of WalletController", "urls", table, "sample-app", "main"))
+        "routes paths of WalletController", "urls", table, "flask", "main"))
 
     assert "GET /wallet/balance" in out
     assert "POST /wallet/deduct" in out

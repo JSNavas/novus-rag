@@ -592,7 +592,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [11.9.212] — 2026-12-03
 
-- The implementation plan's main symbol respects a file the task names: on sample-app, a task about
+- The implementation plan's main symbol respects a file the task names: on flask, a task about
   `v6Records (SampleView.vue)` was sent to the homonymous domain service
   (`sample-domain.service.ts`) because it sits in a domain layer. The named file now outweighs the
   layer bonus, and the test uses that exact case.
@@ -603,7 +603,7 @@ All notable changes to this project are documented here. The format follows
 
 - The named symbol resolves to the file the task names even when it is a value, not a call:
   `_definiciones_literales` only looked for `name(` and missed `const v6Records =
-  computed(...)`; on sample-app the plan sent the agent to a homonymous domain service. It now also
+  computed(...)`; on flask the plan sent the agent to a homonymous domain service. It now also
   matches `const name = <expr>(`, searches the bare name, and the named file outweighs the layer
   bonus. The plan now points to `v6Records` in `apps/web/src/views/SampleView.vue`.
 - The concept glossary ignores hits that live in migrations: on a large project they are SQL
@@ -622,7 +622,7 @@ All notable changes to this project are documented here. The format follows
 ## [11.9.215] — 2026-12-04
 
 - Candidate ranking: a domain method that covers every term of the leading adapter and one more
-  wins over it. Measured on sample-app: `createWalletCheckout` (controller, with its route and DTO)
+  wins over it. Measured on flask: `createWalletCheckout` (controller, with its route and DTO)
   scored 62 over `purchaseItemWithFunds` (service) at 42, and the plan sent the agent to
   **buy** funds instead of **spending** them. The plan now points to the service.
 
@@ -632,7 +632,7 @@ All notable changes to this project are documented here. The format follows
   domain method's name carries at least two of the task's salient terms and its body covers at
   least three plus a transaction/call/SQL, `analyze_implementation_task(role="planner")` returns
   the symbol, the literal evidence and the question "is this what you wanted or something
-  additional?" instead of a guide. Measured on sample-app: `purchaseItemWithFunds` already
+  additional?" instead of a guide. Measured on flask: `purchaseItemWithFunds` already
   deducted funds in a transaction and was being planned as new work. Executors are not blocked:
   after the user confirms, the ticket builds the guide as before.
 

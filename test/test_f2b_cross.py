@@ -135,7 +135,7 @@ def test_analyze_feature_seeds_business_rule_paths(monkeypatch):
                         lambda *a, **k: _as_awaitable(seeds))
 
     asyncio.run(M.analyze_feature(
-        "desglose de votos del consenso", projects=["sample-app"]))
+        "desglose de votos del consenso", projects=["flask"]))
 
     by_intent = {i: q for i, q, _ in launched}
     for intent in ("architecture", "urls", "snippets"):

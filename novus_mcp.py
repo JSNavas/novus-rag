@@ -29,6 +29,7 @@ except ImportError:
 
 import lancedb
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 from openai import AsyncOpenAI
 
 import i18n as _i18n
@@ -53,6 +54,20 @@ from novus_rules import (
     contract_sections,
 )
 from novus_telemetry import LatencyTracker, latency_summary, record_latency
+
+
+# MCP tool hints. Hosts use them to warn before a destructive call, and some
+# directories reject tools that do not declare all four explicitly. They must
+# describe the REAL handler: a "read" tool that writes its local cache/log is
+# not read-only, and `forget` really deletes a memory entry.
+def _hints(read: bool, write_cache: bool = False, *, destructive: bool = False,
+           open_world: bool = False, idempotent: bool = True) -> ToolAnnotations:
+    return ToolAnnotations(
+        readOnlyHint=read and not write_cache,
+        destructiveHint=destructive,
+        idempotentHint=idempotent,
+        openWorldHint=open_world,
+    )
 
 # Stdio defense: ensure stdout/stderr do not stay block-buffered when
 # the MCP runs under a pipe (Claude Code extension). Without this, small
@@ -7761,7 +7776,7 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
             f"{len(blocks)} bloques]\n\n" + "\n\n".join(blocks))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
 @_doc_language
@@ -7808,6 +7823,11 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
       ("why/how/explain/compare/strategy"); otherwise it uses the summarizer.
       True/False force the mode. Literal returns the indexed text with NO LLM
       call: one small answer instead of several file reads in the context.
+
+    Side effects: it records local usage/latency counters in `~/.novus-rag` and
+    may refresh a query cache there. No use of the filesystem to answer: the
+    evidence always comes from the index, and nothing is sent to third parties
+    beyond your configured model/embedding provider.
     """
     _proj = None
     if isinstance(projects, str):
@@ -7832,7 +7852,7 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     return _compact_mcp_answer(answer)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(True))
 def novus_latency_summary(name: str | None = None, project: str | None = None,
                           as_text: bool = False) -> str:
     """Local latency/context measurements recorded for RAG tool calls.
@@ -8219,7 +8239,7 @@ async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
     return "\n".join(out)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(True))
 @_doc_language
 async def novus_rag_contract(section: str | None = None) -> str:
     """
@@ -8246,7 +8266,7 @@ async def novus_rag_contract(section: str | None = None) -> str:
     return AGENT_CONTRACT
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False, True))
 @_i18n.in_language
 @_doc_language
 async def list_indexed_projects() -> str:
@@ -8257,6 +8277,9 @@ async def list_indexed_projects() -> str:
     running `novus-rag sync`). A query from inside that repo uses the checked-out
     branch when it is indexed; otherwise, and for a foreign project, the branch
     marked "más reciente" (the last one indexed).
+
+    Side effect: it records a local usage counter in `~/.novus-rag/telemetry.json`
+    (disable with `[telemetry] enabled = false`). Nothing leaves your machine.
     """
     loop = asyncio.get_running_loop()
     try:
@@ -15908,7 +15931,7 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
     notice, _warning = await _existing_implementation_scan(project, task)
     return notice
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
 @_doc_language
@@ -17277,7 +17300,7 @@ def _filter_unrelated_domain(chunks: list[dict], seed_paths: list[str],
     return related
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False))
 @_i18n.in_language
 @_doc_language
 async def remember(kind: str, title: str, project: str | None = None, detail: str = "",
@@ -17329,7 +17352,7 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
     return f"🧠 Guardado en la memoria de `{proj}` ({kind}: {title}) {ref}."
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False, destructive=True))
 @_i18n.in_language
 @_doc_language
 async def forget(kind: str, title: str, project: str | None = None) -> str:
@@ -17350,7 +17373,7 @@ async def forget(kind: str, title: str, project: str | None = None) -> str:
             else f"⚠️ No hay nada en la memoria de `{proj}` que se parezca a ({kind}: {title}).")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False))
 @_i18n.in_language
 @_doc_language
 async def register_plan(title: str, task: str, subtasks: list[dict], project: str | None = None) -> str:
@@ -17403,7 +17426,7 @@ def _warm_subtask_guides(project: str, queries: list[str]) -> None:
     task.add_done_callback(_WARMING.discard)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False))
 @_i18n.in_language
 @_doc_language
 async def update_subtask(ticket: str, status: str | None = None, thread: str | None = None,
@@ -17433,7 +17456,7 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
     return f"🧭 `{ticket}` actualizada" + (f" ({status})" if status else "") + "."
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(True))
 @_i18n.in_language
 @_doc_language
 async def plan_status(plan: str, project: str | None = None) -> str:
@@ -17446,7 +17469,7 @@ async def plan_status(plan: str, project: str | None = None) -> str:
     return await asyncio.get_running_loop().run_in_executor(None, _orq.plan_state, proj, plan)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(True))
 @_i18n.in_language
 @_doc_language
 async def project_memory(project: str | None = None, query: str | None = None) -> str:
@@ -17660,7 +17683,7 @@ async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict])
     return None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False))
 @_with_directive
 @_i18n.in_language
 @_doc_language
@@ -17760,7 +17783,7 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
     return (header + "❌ **FAIL** — la sonda no pasa; el ticket NO está terminado.\n\n" + body)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False))
 @_with_directive
 @_i18n.in_language
 @_doc_language
@@ -18038,7 +18061,7 @@ def _analyze_cache_put(key: str, text: str) -> None:
         _ANALYZE_FEATURE_CACHE.pop(next(iter(_ANALYZE_FEATURE_CACHE)))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
 @_doc_language

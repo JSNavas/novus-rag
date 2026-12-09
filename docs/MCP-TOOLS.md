@@ -7,6 +7,11 @@ The server's fourteen tools (`analyze_implementation_task`, `analyze_feature`, `
 `register_plan`, `update_subtask`, `plan_status`; the last three in [ORCHESTRATION.md](ORCHESTRATION.md)), their answer
 modes, the intent catalog and the tests that protect them.
 
+Every tool declares all four MCP hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+`openWorldHint`) from its real handler. A query that writes local telemetry or cache is **not**
+advertised as read-only; `forget` is the only destructive one. Directories that require explicit
+hints can therefore list the server.
+
 ## `novus_latency_summary(name=None, project=None, as_text=False)` — measured, not assumed
 
 Returns the local latency samples recorded for completed tool calls: cache/retrieval/triage/provider

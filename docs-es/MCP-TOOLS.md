@@ -8,6 +8,11 @@ Las catorce herramientas del servidor (`analyze_implementation_task`, `analyze_f
 [ORCHESTRATION.md](ORCHESTRATION.md)),
 sus modos de respuesta, el catálogo de intents y los tests que las protegen.
 
+Cada herramienta declara las cuatro pistas del MCP (`readOnlyHint`, `destructiveHint`,
+`idempotentHint`, `openWorldHint`) según su handler real. Una consulta que escribe telemetría o caché
+local **no** se anuncia como de solo lectura; `forget` es la única destructiva. Así los directorios
+que exigen pistas explícitas pueden listar el servidor.
+
 ## `novus_latency_summary(name=None, project=None, as_text=False)` — medido, no supuesto
 
 Devuelve las muestras locales registradas para las llamadas completadas: milisegundos de

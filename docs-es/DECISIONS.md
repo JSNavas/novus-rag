@@ -157,7 +157,9 @@ Qué hace hoy la respuesta, en orden:
    y el homónimo se declara.
 2. **Puntero** (`_body_to_pointer`). El cuerpo redactado se sustituye por
    `[CUERPO LITERAL → path:line, código en 📎 CUERPOS LITERALES]`, y **la firma se reemplaza también
-   por la del literal**. Un puntero no puede estar mal; un cuerpo redactado sí.
+   por la del literal**. Un puntero no puede estar mal; un cuerpo redactado sí. La validación lee el
+   símbolo de la línea del puntero **o de la declaración entre cercos justo encima**: si el modelo
+   dice que el cuerpo no está indexado y luego apunta al `path:line` de otro símbolo, se descarta.
 3. **Limpieza de lo que el LLM ya había dicho.** Los motivos y los huecos se escriben antes del
    reintento, así que un cuerpo entregado podía llevar al lado su propio `Lanzar: ...`. Se recorta
    solo la cláusula falsa; un `Lanzar:` de un hueco real no se toca.

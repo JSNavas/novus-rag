@@ -157,7 +157,9 @@ What the answer does today, in order:
    Homonyms are resolved with the path the answer wrote next to it, and the homonym is declared.
 2. **Pointer** (`_body_to_pointer`). The written body is replaced by
    `[LITERAL BODY → path:line, code in 📎 LITERAL BODIES]`, and **the signature is replaced by the
-   literal's too**. A pointer cannot be wrong; a written body can.
+   literal's too**. A pointer cannot be wrong; a written body can. Validation reads the symbol
+   from the pointer's own line **or the fenced declaration just above it**: a model that says a
+   body is not indexed and then points at another symbol's `path:line` is discarded, not followed.
 3. **Cleaning what the LLM already said.** Reasons and gap bullets are written before the retry, so
    a delivered body could carry its own `Run: ...` next to it. Only the false clause is trimmed; a
    `Run:` for a real gap is left alone.

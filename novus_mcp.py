@@ -9936,7 +9936,15 @@ def _validate_pointers(text_value: str, usados: dict[str, dict],
         # brings back the wrong method believing it is theirs.
         # With the symbol in front there is nothing to discard — it is corrected,
         # because we have the good `path:line` literally from the index.
-        _line = text_value[text_value.rfind("\n", 0, _m.start()) + 1:_m.start()]
+        _ini = text_value.rfind("\n", 0, _m.start()) + 1
+        _line = text_value[_ini:_m.start()]
+        # The model sometimes puts the pointer on its OWN line, right after a
+        # fenced declaration. Looking only at the pointer's line saw nothing and
+        # let the crossed pair through (money-manage, `processPendingItems`).
+        if not _line.strip():
+            _fin = _ini - 1
+            _ini = text_value.rfind("\n", 0, _fin) + 1
+            _line = text_value[_ini:_fin]
         _duenos = [_s for _s in re.findall(r"[A-Za-z_]\w{2,}", _line)
                    if _s in usados]
         if _duenos:
@@ -9963,6 +9971,17 @@ def _validate_pointers(text_value: str, usados: dict[str, dict],
         # —it was `validateRemindAt`'s body— and the crossed pointer passed
         # again. Same bug as the previous round, saved by a parenthesis.
         _nombrados = re.findall(r"`([A-Za-z_]\w{2,})\s*(?:\([^`]*\))?`", _line)
+        # V11.9.241 — a declaration in a fenced code block has NO backticks.
+        # Measured on money-manage: the answer said "processPendingItems no está
+        # en [CODE INDEX]" and, on the very next line, pointed at
+        # `frontend/src/services/categories.ts:16` — the body of `createCategory`.
+        # The name-only check saw no backticked symbol and the pair was valid in
+        # `usados`, so the crossed pointer passed. Read the declared name too.
+        _declarado = re.search(
+            r"\b(?:const|let|var|function|class|async\s+function)\s+([A-Za-z_$]\w{2,})",
+            _line)
+        if _declarado and _declarado.group(1) not in _nombrados:
+            _nombrados.append(_declarado.group(1))
         if _nombrados and not any(_s in usados for _s in _nombrados):
             # V11.9.97 — IF THE SYMBOL DOES NOT EXIST, THERE IS NO QUERY TO ASK.
             # `filter` has been showing up for six rounds: the model invents it from

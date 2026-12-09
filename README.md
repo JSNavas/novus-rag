@@ -5,6 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
 [![CI tests](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml)
 [![MCP](https://img.shields.io/badge/MCP-stdio-purple)](https://github.com/JSNavas/novus-rag/blob/main/docs/MCP-TOOLS.md)
+[![M8ven Verified](https://m8ven.ai/badge/mcp/jsnavas-novus-rag-wghvtf?variant=verified&v=c81f916bb0d52ce2077ae91c55080582)](https://m8ven.ai/mcp/jsnavas-novus-rag-wghvtf?s=readme)
 
 > **See what a code change affects—routes, callers, tables, and rules—before your AI agent edits.**
 

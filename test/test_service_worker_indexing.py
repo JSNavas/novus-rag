@@ -26,3 +26,10 @@ def test_should_ignore_keeps_sw_only():
     assert ip.should_ignore("public/sw.js") is False
     assert ip.should_ignore("public/service-worker.js") is False
     assert ip.should_ignore("public/logo.svg") is True
+
+
+def test_walk_keeps_public_directory_with_service_worker(tmp_path):
+    (tmp_path / "public").mkdir()
+    (tmp_path / "public" / "sw.js").write_text("self.addEventListener('sync', () => {});\n")
+
+    assert "public" in ip.prune_walk_dirs(["public", "src"], str(tmp_path))

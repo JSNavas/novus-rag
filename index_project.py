@@ -6149,9 +6149,11 @@ def prune_walk_dirs(dirs: list[str], parent: str = "") -> list[str]:
             and d not in extra
             and not _VENV_DIR_RE.match(d)
             # Keep walking `public/` when it holds a service worker: the SW is
-            # application logic, but `**/public/**` otherwise hides it.
-            and not (d == "public" and _pack.has_service_worker(os.path.join(parent, d)))
-            and not should_ignore(os.path.join(parent, d, "x.ts") if parent else f"{d}/x.ts")]
+            # application logic, but `**/public/**` otherwise hides it. The
+            # exception has to win over `should_ignore`, which sees a dummy
+            # `x.ts` and would prune the directory before its files are read.
+            and ((d == "public" and _pack.has_service_worker(os.path.join(parent, d)))
+                 or not should_ignore(os.path.join(parent, d, "x.ts") if parent else f"{d}/x.ts"))]
 
 
 # NOVUS_MASTER_IA_IGNORE is the list `mix` uses to build the pack: the source

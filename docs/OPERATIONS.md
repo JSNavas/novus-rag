@@ -80,9 +80,10 @@ cd ~/my-project && novus-rag sync     # on the branch you want to index (usually
 minute (READY); embeddings, summaries, graph and conventions continue in the background (COMPLETE)
 and an interrupted run resumes where it stopped. `novus-rag sync --wait` waits for the LLM phases;
 `--force` reindexes from zero, and `--no-hints` silences the exclusion recommendations.
-After every write the indexer compacts the LanceDB table and prunes old versions immediately, so
-repeated updates do not accumulate fragments; `NOVUS_COMPACT_OLDER_THAN_DAYS` relaxes that window
-when time travel is needed.
+After every write the indexer compacts the LanceDB table and prunes old versions older than 10
+minutes, so repeated updates do not accumulate fragments without invalidating queries still in
+flight (zero is unsafe: it deletes fragments a concurrent reader has open). `NOVUS_COMPACT_OLDER_THAN_MINUTES`
+tunes that window and `NOVUS_COMPACT_OLDER_THAN_DAYS` overrides it when time travel is needed.
 
 From then on the hook recognizes the project.
 

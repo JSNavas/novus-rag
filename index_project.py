@@ -850,15 +850,25 @@ def _compact_after_write(table):
     Without this, every incremental sync leaves a new fragment and the table
     grows for days: measured 803 fragments / 43 GiB for 59k rows whose live
     vectors were 0.7 GiB. A seven-day window was keeping the daily versions.
-    Default: prune everything older than now (the current version stays).
-    `NOVUS_COMPACT_OLDER_THAN_DAYS` relaxes it when time travel is needed.
+    Default: prune versions older than 10 minutes. Zero is NOT safe: a query
+    in flight keeps a handle to the version it opened, and deleting it during
+    a concurrent write/compact makes that reader fail with "Not found:
+    .../<fragment>.lance" (observed on a 12-question A/B while the push hook
+    compacted). Ten minutes is longer than the 300 s query timeout and still
+    keeps only a handful of fragments. `NOVUS_COMPACT_OLDER_THAN_MINUTES`
+    tunes it; `NOVUS_COMPACT_OLDER_THAN_DAYS` overrides it for time travel.
     """
     try:
-        days = float(os.getenv("NOVUS_COMPACT_OLDER_THAN_DAYS", "0"))
+        minutes = float(os.getenv("NOVUS_COMPACT_OLDER_THAN_MINUTES", "10"))
     except (TypeError, ValueError):
-        days = 0.0
+        minutes = 10.0
     try:
-        return table.optimize(cleanup_older_than=timedelta(days=days),
+        days = float(os.getenv("NOVUS_COMPACT_OLDER_THAN_DAYS", ""))
+    except (TypeError, ValueError):
+        days = None
+    window = timedelta(days=days) if days is not None else timedelta(minutes=minutes)
+    try:
+        return table.optimize(cleanup_older_than=window,
                               delete_unverified=False)
     except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
         return None

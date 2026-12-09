@@ -6148,6 +6148,9 @@ def prune_walk_dirs(dirs: list[str], parent: str = "") -> list[str]:
             and d not in vendored
             and d not in extra
             and not _VENV_DIR_RE.match(d)
+            # Keep walking `public/` when it holds a service worker: the SW is
+            # application logic, but `**/public/**` otherwise hides it.
+            and not (d == "public" and _pack.has_service_worker(os.path.join(parent, d)))
             and not should_ignore(os.path.join(parent, d, "x.ts") if parent else f"{d}/x.ts")]
 
 
@@ -6189,6 +6192,10 @@ def _build_dir_is_source(path: str) -> bool:
 
 
 def should_ignore(path):
+    # Service workers live in `public/` but are code, not static assets. This
+    # check runs BEFORE `**/public/**` so their bodies reach the index.
+    if _pack.is_service_worker(path):
+        return False
     if _build_dir_is_source(path):
         # Strip the segment for the ignore checks: the directory is source, so
         # `**/build/**` and the `build` entry must not match. Anything else

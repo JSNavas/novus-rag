@@ -190,7 +190,9 @@ carga sus datos ahí aparece como llamadora de la función de la API.
 **Una sola lista** para el pack y el indexador (`sync`, `update`, auto-parche):
 `novus_pack.ignore_list()`. Por defecto `novus_pack.DEFAULT_IGNORE` (dependencias, builds, tests,
 fuentes, SVG, CSS, changelogs, plantillas de PR, `.gitignore`, `DataFixtures/`, `PHPUnit/`,
-`lang/vendor/`, `database/factories/`…). Cada capa la ajusta en `[pack]`, de menos a más fuerte:
+`lang/vendor/`, `database/factories/`…). Los service workers (`sw.js`, `service-worker.js`,
+`firebase-messaging-sw.js`) son código, no recursos estáticos: se indexan aunque estén en
+`public/**`, que sí se excluye. Cada capa la ajusta en `[pack]`, de menos a más fuerte:
 
 | Capa | Fichero | Para |
 |---|---|---|

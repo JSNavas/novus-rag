@@ -188,8 +188,10 @@ a caller of the API function.
 
 **One list** for the pack and the indexer (`sync`, `update`, auto-patch): `novus_pack.ignore_list()`.
 By default `novus_pack.DEFAULT_IGNORE` (dependencies, builds, tests, fonts, SVG, CSS, changelogs, PR
-templates, `.gitignore`, `DataFixtures/`, `PHPUnit/`, `lang/vendor/`, `database/factories/`…). Each
-layer adjusts it in `[pack]`, from weakest to strongest:
+templates, `.gitignore`, `DataFixtures/`, `PHPUnit/`, `lang/vendor/`, `database/factories/`…). Service
+workers (`sw.js`, `service-worker.js`, `firebase-messaging-sw.js`) are code, not static assets: they
+are indexed even inside `public/**`, which is otherwise excluded. Each layer adjusts the list in
+`[pack]`, from weakest to strongest:
 
 | Layer | File | For |
 |---|---|---|

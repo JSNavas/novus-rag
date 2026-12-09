@@ -77,6 +77,27 @@ _CODE_SOURCE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php"
 _SOURCE_DIR_CACHE: dict[str, bool] = {}
 
 
+# A service worker is real application logic (background sync, push, cache),
+# not a static asset. `public/**` is excluded as a bundle directory, but these
+# files must stay queryable: on money-manage their absence made the RAG declare
+# a false GAP and blame the app for a consumer that did exist.
+SERVICE_WORKER_FILES = frozenset({
+    "sw.js", "sw.ts", "service-worker.js", "service-worker.ts",
+    "service_worker.js", "service_worker.ts", "firebase-messaging-sw.js",
+})
+
+
+def is_service_worker(path: str) -> bool:
+    return os.path.basename((path or "").replace("\\", "/")) in SERVICE_WORKER_FILES
+
+
+def has_service_worker(dir_path: str) -> bool:
+    try:
+        return any(name in SERVICE_WORKER_FILES for name in os.listdir(dir_path))
+    except OSError:
+        return False
+
+
 def _dir_has_code_source(path: str) -> bool:
     """True when `path` holds real code, not only compiled bundles.
 
@@ -755,7 +776,7 @@ def pack_files(raiz: str = ".", log=None) -> list:
                     break
             if not ignored_dir and _gitignore_ignored(rel, gitignores, True):
                 ignored_dir = True
-            if ignored_dir:
+            if ignored_dir and not (d == "public" and has_service_worker(full)):
                 continue
             new_dirs.append(d)
         dirnames[:] = new_dirs
@@ -766,8 +787,9 @@ def pack_files(raiz: str = ".", log=None) -> list:
                 continue
             rel = (rel_dir + "/" + fn) if rel_dir else fn
             rel_posix = rel.replace(os.sep, "/")
-            # include check
-            if not any(_match_glob(rel_posix, p) for p in inc):
+            # include check — a service worker is application logic even when
+            # the stack's include pattern only names `src/**`.
+            if not any(_match_glob(rel_posix, p) for p in inc) and not is_service_worker(rel_posix):
                 continue
             # ignore globs
             ignored = False
@@ -775,7 +797,7 @@ def pack_files(raiz: str = ".", log=None) -> list:
                 if _match_glob(rel_posix, pat):
                     ignored = True
                     break
-            if ignored:
+            if ignored and not is_service_worker(rel_posix):
                 continue
             # gitignore
             if _gitignore_ignored(rel_posix, gitignores, False):

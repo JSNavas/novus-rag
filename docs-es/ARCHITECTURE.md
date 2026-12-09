@@ -196,7 +196,9 @@ primero: su `package.json` raíz no tiene marcador de framework, solo workspaces
 1. **Términos**: las palabras de la tarea + un vocabulario español→inglés de software (de la lengua,
    no de un proyecto) + formas conjugadas/plurales. **La jerga de cada proyecto** se aprende de su
    índice al consultar (si "Power Ups" solo vive en textos, su nombre en el código sale de las rutas de
-   esos ficheros). Las enumeraciones ("A, B, C y D") son un solo concepto.
+   esos ficheros). La coincidencia es **insensible a acentos**: `transacción` en la tarea encuentra
+   código que escribe `transacción`, sin entrada de glosario por palabra. Las enumeraciones
+   ("A, B, C y D") son un solo concepto.
 2. **Puntuación**: nombre y ruta del símbolo, y el **contenido** de cada chunk ponderado por rareza
    (IDF); los verbos genéricos pesan menos; gana quien cubre más conceptos; un DTO que encaja arrastra
    al método que lo recibe.

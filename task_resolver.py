@@ -569,7 +569,11 @@ def _index_alias(d: dict, base: str) -> list[str]:
     por_parte: dict[str, set] = {}
     ficheros = set()
     for c in d.get("codigo", []):
-        if not rx_lit.search(c["body"]):
+        # `terminos()` strips accents from the task, but the code writes
+        # "transacción"/"sincronización". Comparing raw bodies made every
+        # accented UI label invisible to this dynamic alias and forced the
+        # hand-written glossary to carry every Spanish word.
+        if not rx_lit.search(_strip_accents(c["body"] or "")):
             continue
         ficheros.add(c["path"])
         for seg in re.split(r"[/.]", c["path"]):

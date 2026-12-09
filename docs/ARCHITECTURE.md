@@ -197,7 +197,9 @@ before Express, Nuxt before Vue, SvelteKit before Svelte. The monorepo is checke
 1. **Terms**: the task's words + a Spanish→English software vocabulary (from the language, not from
    a project) + conjugated/plural forms. **Each project's jargon** is learned from its index at
    query time (if "Power Ups" only lives in strings, its name in code comes from the paths of
-   those files). Enumerations ("A, B, C and D") are one concept.
+   those files). Alias matching is **accent-insensitive**: the task's `transacción` finds code that
+   writes `transacción`, so no per-word glossary entry is needed. Enumerations ("A, B, C and D")
+   are one concept.
 2. **Scoring**: the symbol's name and path, and each chunk's **content** weighted by rarity (IDF);
    generic verbs weigh less; whoever covers more concepts wins; a matching DTO pulls in the method
    that receives it.

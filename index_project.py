@@ -8,7 +8,7 @@ import os
 import sys
 import warnings
 from contextlib import aclosing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
@@ -844,6 +844,26 @@ def _require_disk_headroom(reserve: int) -> None:
         raise DiskHeadroomError(free, reserve, volume_path)
 
 
+def _compact_after_write(table):
+    """Prune old LanceDB versions after an index write.
+
+    Without this, every incremental sync leaves a new fragment and the table
+    grows for days: measured 803 fragments / 43 GiB for 59k rows whose live
+    vectors were 0.7 GiB. A seven-day window was keeping the daily versions.
+    Default: prune everything older than now (the current version stays).
+    `NOVUS_COMPACT_OLDER_THAN_DAYS` relaxes it when time travel is needed.
+    """
+    try:
+        days = float(os.getenv("NOVUS_COMPACT_OLDER_THAN_DAYS", "0"))
+    except (TypeError, ValueError):
+        days = 0.0
+    try:
+        return table.optimize(cleanup_older_than=timedelta(days=days),
+                              delete_unverified=False)
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+        return None
+
+
 def _refresh_fts_index(table):
     """Updates the FTS index incrementally when possible.
 
@@ -859,9 +879,7 @@ def _refresh_fts_index(table):
         has_fts = False  # old driver without list_indices/FTS: compatibility
     _require_disk_headroom(_disk_headroom_bytes())
     if has_fts:
-        from datetime import timedelta
-
-        table.optimize(cleanup_older_than=timedelta(days=7), delete_unverified=False)
+        _compact_after_write(table)
     else:
         table.create_fts_index('text', replace=True)
 

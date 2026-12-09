@@ -82,6 +82,9 @@ cd ~/mi-proyecto && novus-rag sync     # en la rama que quieras indexar (normalm
 en torno a un minuto (READY); los embeddings, resúmenes, grafo y convenciones siguen en segundo plano
 (COMPLETE) y una ejecución interrumpida se reanuda donde se quedó. `novus-rag sync --wait` espera a
 las fases LLM; `--force` reindexa desde cero y `--no-hints` silencia las recomendaciones de exclusión.
+Tras cada escritura el indexador compacta la tabla LanceDB y poda las versiones antiguas de inmediato,
+así que las actualizaciones repetidas no acumulan fragmentos; `NOVUS_COMPACT_OLDER_THAN_DAYS` amplía
+esa ventana cuando se necesita viajar en el tiempo.
 
 A partir de ahí el hook reconoce el proyecto.
 

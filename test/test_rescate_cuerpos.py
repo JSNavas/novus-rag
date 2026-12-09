@@ -171,7 +171,7 @@ def test_analyze_markers_no_longer_become_not_recovered(monkeypatch):
     monkeypatch.setattr(M, "_latest_branch", _branch)
 
     rescued = asyncio.run(M._rescue_bodies(
-        "SonarAutomation", symbols, presupuesto=12000))
+        "nestjs", symbols, presupuesto=12000))
 
     assert set(rescued) == set(symbols)
 
@@ -247,7 +247,7 @@ def test_split_part_lookups_run_concurrently(monkeypatch):
     monkeypatch.setattr(M, "_latest_branch", _branch)
 
     rescued = asyncio.run(M._rescue_bodies(
-        "SonarAutomation",
+        "nestjs",
         ["propagarNuevasEnCuenta", "otraFuncion"],
         presupuesto=12000))
 
@@ -266,7 +266,7 @@ def test_rescue_joins_all_parts_without_lancedb(monkeypatch):
     monkeypatch.setattr(M, "_latest_branch", _branch)
 
     rescued = asyncio.run(M._rescue_bodies(
-        "SonarAutomation", ["propagarNuevasEnCuenta", "generosDeTematica"],
+        "nestjs", ["propagarNuevasEnCuenta", "generosDeTematica"],
         presupuesto=12000))
 
     assert list(rescued) == ["propagarNuevasEnCuenta"]

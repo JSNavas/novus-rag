@@ -83,7 +83,7 @@ def test_matching_memory_seeds_paths_and_title(monkeypatch):
     monkeypatch.setattr(M, "_mcp_log", lambda msg, *a, **k: logs.append(msg))
     launched = _install_mocks(monkeypatch, [MATCHING], files_indexed=True)
 
-    asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
 
     by_intent = dict(launched)
     assert len(by_intent) == len(M._ANALYZE_FEATURE_SUBQUERIES)
@@ -108,7 +108,7 @@ def test_unrelated_memory_seeds_nothing(monkeypatch):
     monkeypatch.setattr(M, "_mcp_log", lambda msg, *a, **k: logs.append(msg))
     launched = _install_mocks(monkeypatch, [UNRELATED], files_indexed=False)
 
-    asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
 
     assert {intent: q for intent, q in launched} == {
         intent: template.format(f=FEATURE)
@@ -123,7 +123,7 @@ def test_no_memory_keeps_the_old_query_set(monkeypatch):
     monkeypatch.setattr(M, "_mcp_log", lambda msg, *a, **k: logs.append(msg))
     launched = _install_mocks(monkeypatch, [], files_indexed=False)
 
-    asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
 
     assert launched == [
         (intent, template.format(f=FEATURE))
@@ -138,8 +138,8 @@ def test_file_present_in_index_qualifies_without_title_overlap(monkeypatch):
     launched = _install_mocks(monkeypatch, [entry], files_indexed=True)
 
     paths, titles = asyncio.run(
-        M._engram_seeds("SonarAutomation", FEATURE, None))
-    asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+        M._engram_seeds("nestjs", FEATURE, None))
+    asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
 
     assert paths == ["scripts/propagar-nuevas.mjs", "src/propagacion-nuevas.js"]
     assert titles == [entry["title"]]

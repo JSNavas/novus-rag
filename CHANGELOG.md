@@ -452,7 +452,7 @@ All notable changes to this project are documented here. The format follows
 
 - The code-language verdict no longer flips to English just because the sample words are not in the
   Spanish word list. It now needs positive English evidence in **all** cited examples: measured on
-  SonarAutomation, `IDIOMA_VARIABLES: español — fuentes, propias, estimatedDurationMs` was being
+  A Spanish conventions chunk (`IDIOMA_VARIABLES: español — fuentes, propias, estimatedDurationMs`) was being
   rewritten to "inglés", which also disabled the new query-language notice for that project.
 - The Spanish list gains audio/music vocabulary (`fuente`, `propio`, `pista`, `canción`, `género`…).
   A project indexed before this release keeps the old verdict until its conventions are re-indexed.
@@ -460,7 +460,7 @@ All notable changes to this project are documented here. The format follows
 ## [11.9.200] — 2026-12-02
 
 - Documentation no longer counts as code evidence anywhere: `_kw_sin_match` excluded it, so a word
-  that only appeared in `docs/` (`propagation` in SonarAutomation's incident report) looked present
+  that only appeared in `docs/` (`propagation` in an incident report) looked present
   and the language notice never fired. Measured: the notice now appears and the cold call dropped
   from 133 s to 82 s.
 - Split chunks are rescued by `_rescue_bodies` again: it judged the body by the first raw line, and
@@ -472,7 +472,7 @@ All notable changes to this project are documented here. The format follows
 ## [11.9.201] — 2026-12-02
 
 - `search_novus_knowledge` now rescues by name the bodies its own summary marked as "not indexed":
-  the marker means "not in this query's context", not "missing". Measured on SonarAutomation, 7
+  the marker means "not in this query's context", not "missing". With 7
   symbols came back as `CUERPO NO INDEXADO` while `body of` returned them; now they arrive as literal
   bodies, and one large function is declared as omitted with its real `path:line` instead of
   pretending to be missing.
@@ -493,7 +493,7 @@ All notable changes to this project are documented here. The format follows
 - Latency: `llm.py` referenced `urllib.err` in the OpenCode path and every call failed before the
   API; an indentation regression left `stale_badge` undefined for single search with no trace; the
   summarizer no longer repeats an identical call after an empty retry, and rescue lookups run
-  concurrently. Measured on SonarAutomation: search 85 s → 9–35 s, `analyze_feature` 153 s → 81–95 s.
+  concurrently. Search 85 s → 9–35 s, `analyze_feature` 153 s → 81–95 s.
 - `index_project.py`, `novus_cli.py`, `novus_rules.py` and `task_resolver.py` code translated to
   English (comments, docstrings, internal identifiers); index output, prompts and i18n keys stay as
   they were.

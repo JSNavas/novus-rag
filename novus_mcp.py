@@ -2423,7 +2423,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
             _tope2 = min(_max_tokens * 3, 12000)
             _ctx_red = _reduced_context(code_context, 3)
             _n_chunks = len(_context_chunks(code_context))
-            # Measured on SonarAutomation (7 subqueries, 39 KB): with more
+            # Measured with 7 subqueries and 39 KB: with more
             # than six chunks the bigger FULL-context retry came back empty
             # every time (tables, deps, urls, snippets) — the model spent the
             # whole budget in thinking again. What answers is the reduced
@@ -6491,7 +6491,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             _avisos_p_c: list[str] = []
             # Bodies the summarizer marked as not indexed are retried by
             # name too: the marker says "not in THIS context", not "not in
-            # the index". Measured on SonarAutomation — seven symbols came
+            # the index". Seven symbols came
             # back as `[CUERPO NO INDEXADO — Lanzar: body of ...]` while
             # `body of propagarNuevasEnCuenta` returned the whole function
             # from the same branch. The marker only survives when the index
@@ -10226,7 +10226,7 @@ def _presupuesto_single(fijo: str, blocks: dict[str, str], query: str,
 # ---------------------------------------------------------------------------
 # Hard budget for analyze_feature. The per-block caps above split
 # prose and appendices, but do not guarantee the WHOLE answer fits: if
-# the prose alone exceeds the cap (measured on SonarAutomation: 49 KB with a
+# the prose alone exceeds the cap (49 KB with a
 # 40 KB cap), the notice was added afterwards and the client truncated the
 # `### 📎 CUERPOS LITERALES` block in half. Here the budget is applied BEFORE
 # delivery: prose and secondary sections first, surface next, and

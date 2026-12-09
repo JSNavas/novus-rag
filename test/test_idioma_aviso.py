@@ -170,8 +170,8 @@ def test_code_language_state_reads_mixto_as_spanish(monkeypatch):
     monkeypatch.setattr(M, "_get_table", lambda: _Table())
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
 
-    assert asyncio.run(M._code_language_state("SonarAutomation")) == ("es", True)
-    assert asyncio.run(M._language_code("SonarAutomation")) == "es"
+    assert asyncio.run(M._code_language_state("nestjs")) == ("es", True)
+    assert asyncio.run(M._language_code("nestjs")) == "es"
 
 
 def test_without_index_does_not_break_or_warn(monkeypatch):

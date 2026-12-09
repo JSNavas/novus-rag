@@ -2,7 +2,7 @@
 
 `_language_consistency` corrects to English a field that says Spanish and cites
 only English examples. The previous version did so when no example had a
-*known* Spanish marker, and in SonarAutomation (`fuentes`, `propias`,
+*known* Spanish marker, and in a real index (`fuentes`, `propias`,
 `estimatedDurationMs`, Spanish code) it left the verdict as "English". Now
 positive evidence of English is required in ALL examples.
 """

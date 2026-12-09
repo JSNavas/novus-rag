@@ -6,7 +6,7 @@ _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
     _os.path.abspath(__file__))))  # repo root: tests live in test/
 """The single-query search path must retry marked bodies by name.
 
-Measured on SonarAutomation's real index: seven symbols came back as
+On a real index: seven symbols came back as
 `[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge("body of
 propagarNuevasEnCuenta implementation", ...)]` while the direct call
 `body of propagarNuevasEnCuenta` returned the whole function. The marker
@@ -93,7 +93,7 @@ def test_split_body_is_rescued_whole_for_a_marked_symbol(monkeypatch):
     )
 
     pieces, omitted = asyncio.run(M._rescue_marked_bodies(
-        "SonarAutomation", summary,
+        "nestjs", summary,
         "propagación de pistas nuevas a listas compatibles por cuenta",
         presupuesto=12_000))
 
@@ -116,7 +116,7 @@ def test_rescued_marker_becomes_a_pointer_to_the_literal(monkeypatch):
                + _marker("elegirListasParaPista") + "\n")
 
     pieces, _ = asyncio.run(M._rescue_marked_bodies(
-        "SonarAutomation", summary, "propagación de pistas nuevas",
+        "nestjs", summary, "propagación de pistas nuevas",
         presupuesto=12_000))
     literal_map = {p["symbol"]: {"path": p["path"], "line": p["line"],
                                  "text": p["text"]} for p in pieces}
@@ -135,7 +135,7 @@ def test_unknown_symbol_keeps_the_honest_marker(monkeypatch):
                + _marker("generosDeTematica") + "\n")
 
     pieces, omitted = asyncio.run(M._rescue_marked_bodies(
-        "SonarAutomation", summary, "propagación de pistas nuevas",
+        "nestjs", summary, "propagación de pistas nuevas",
         presupuesto=12_000, rescue_budget=12_000))
 
     assert pieces == []
@@ -152,7 +152,7 @@ def test_missing_body_never_gets_model_generated_code(monkeypatch):
                + _marker("generosDeTematica") + "\n")
 
     pieces, omitted = asyncio.run(M._rescue_marked_bodies(
-        "SonarAutomation", summary, "propagación de pistas nuevas"))
+        "nestjs", summary, "propagación de pistas nuevas"))
 
     rendered = "\n".join(p.get("text") or "" for p in pieces)
     assert "generosDeTematica" not in rendered
@@ -171,7 +171,7 @@ def test_bodies_beyond_budget_are_declared_not_dropped(monkeypatch):
                + _marker("elegirListasParaPista") + "\n")
 
     pieces, omitted = asyncio.run(M._rescue_marked_bodies(
-        "SonarAutomation", summary, "propagación de pistas nuevas",
+        "nestjs", summary, "propagación de pistas nuevas",
         presupuesto=400))
 
     assert [p["symbol"] for p in pieces] == ["propagarNuevasEnCuenta"]

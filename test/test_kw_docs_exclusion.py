@@ -1,6 +1,6 @@
 """Keyword matching must not count documentation as code.
 
-Measured in SonarAutomation: the English word `propagation` exists only in
+In a real index: the English word `propagation` exists only in
 `docs/RAG-INCIDENTE-2026-12-02.md`, so the language notice never fired: the
 keyword looked present because a document mentioned it. Documentation is not
 code evidence.

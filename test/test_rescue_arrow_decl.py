@@ -2,7 +2,7 @@
 
 `const esPropia = (pista, principal) => ...` declares the symbol, but the SQL
 lookup used `text LIKE '%name(%'`, so a declaration with `= (` was never even
-returned to the declaration check. Measured on SonarAutomation: the chunk was
+returned to the declaration check. On a real index: the chunk was
 indexed at `src/propagacion-principal.js:73` and `body of esPropia` still said
 `CUERPO NO INDEXADO`.
 """
@@ -50,7 +50,7 @@ def test_arrow_const_is_rescued_by_name(monkeypatch):
     monkeypatch.setattr(M, "_latest_branch",
                         lambda *a, **k: _done("main"))
 
-    out = asyncio.run(M._rescue_bodies("SonarAutomation", ["esPropia"]))
+    out = asyncio.run(M._rescue_bodies("nestjs", ["esPropia"]))
 
     assert "esPropia" in out
     assert out["esPropia"]["path"] == "src/propagacion-principal.js"

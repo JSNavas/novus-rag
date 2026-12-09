@@ -87,7 +87,7 @@ def test_context_dedups_files_and_caps_size(monkeypatch):
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table(rows))
     captured = _capture(monkeypatch)
-    output = asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    output = asyncio.run(novus_cli._answer_question("pregunta", ["nestjs"]))
     assert output == "respuesta"
     assert captured["prompt"].count("### `rep.py`") == 3      # cap 4/file: all 3 fit
     assert "### `a0.py`" in captured["prompt"]                # the rest get in
@@ -113,7 +113,7 @@ def test_uncommitted_diff_goes_into_the_prompt(monkeypatch):
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
     captured = _capture(monkeypatch)
-    asyncio.run(novus_cli._answer_question("que estoy cambiando", ["AuraTagger"]))
+    asyncio.run(novus_cli._answer_question("que estoy cambiando", ["nestjs"]))
     assert "CAMBIOS SIN COMMITEAR" in captured["prompt"]
     assert "diff --git a/x.py b/x.py" in captured["prompt"]
     assert "work in progress" in captured["system"]
@@ -133,7 +133,7 @@ def test_rephrased_variant_triggers_a_second_search(monkeypatch):
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _Table())
     _capture(monkeypatch)
-    asyncio.run(novus_cli._answer_question("pregunta vaga", ["AuraTagger"]))
+    asyncio.run(novus_cli._answer_question("pregunta vaga", ["nestjs"]))
     assert len(searches) == 2        # original + variant
 
 
@@ -149,7 +149,7 @@ def test_without_variant_only_one_search(monkeypatch):
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _Table())
     _capture(monkeypatch)
-    asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    asyncio.run(novus_cli._answer_question("pregunta", ["nestjs"]))
     assert len(searches) == 1
 
 
@@ -166,11 +166,11 @@ def test_ask_answer_has_no_internal_model_deadline(monkeypatch):
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
     monkeypatch.setattr(novus_deadlines, "query_timeout", lambda: None)
-    asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    asyncio.run(novus_cli._answer_question("pregunta", ["nestjs"]))
     assert seen == [None]
 
     monkeypatch.setattr(novus_deadlines, "query_timeout", lambda: 77.0)
-    asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    asyncio.run(novus_cli._answer_question("pregunta", ["nestjs"]))
     assert seen == [None, 77.0]
 
 
@@ -211,5 +211,5 @@ def test_empty_answer_is_not_available_string(monkeypatch):
         return llm.Completion("", "stop", 0)
 
     monkeypatch.setattr(llm, "complete", _empty)
-    out = asyncio.run(novus_cli._answer_question("pregunta", ["AuraTagger"]))
+    out = asyncio.run(novus_cli._answer_question("pregunta", ["nestjs"]))
     assert "respondió vacío" in out or "Evidencia" in out

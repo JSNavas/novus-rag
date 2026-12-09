@@ -6669,7 +6669,7 @@ _ES_PALABRAS = {
     "tope", "recorte", "ronda", "fallo", "ficheros", "fichero",
     "vacio", "lleno", "ancho", "largo", "corto", "nivel", "paso",
     "rutas", "ruta", "tabla", "linea", "palabra", "numero", "cadena",
-    # V11.9.199 — audio/music vocabulary cited by SonarAutomation and
+    # V11.9.199 — audio/music vocabulary (`fuentes`, `propias`, `track`) and
     # missing: `fuentes`/`propias` were not recognized and the Spanish
     # verdict was overwritten to English without any evidence.
     "fuente", "propio", "propia", "lista", "pista", "cancion", "genero",
@@ -6704,7 +6704,7 @@ def _has_spanish_marker(ident: str) -> bool:
 # Words that ARE English on their own. The corrector below only overrides
 # a "Spanish" verdict when ALL examples are English: a Spanish word not
 # being recognized does not prove it is English. Measured in
-# SonarAutomation: `IDIOMA_VARIABLES: español — fuentes, propias,
+# `IDIOMA_VARIABLES: español — fuentes, propias,
 # estimatedDurationMs` was corrected to "English", and the code is Spanish.
 _EN_WORDS = {
     "the", "and", "with", "from", "for", "get", "set", "load", "save",

@@ -73,9 +73,9 @@ def test_second_identical_call_hits_cache(monkeypatch):
     monkeypatch.setattr(M, "_mcp_log", lambda msg, *a, **k: logs.append(msg))
     lanzadas = _install_mocks(monkeypatch, version=7)
 
-    first = asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    first = asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
     after_first = len(lanzadas)
-    second = asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    second = asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
 
     assert after_first == len(M._ANALYZE_FEATURE_SUBQUERIES)
     # Same text, and no second pass through the pipeline.
@@ -89,12 +89,12 @@ def test_dataset_version_change_invalidates_cache(monkeypatch):
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
     lanzadas = _install_mocks(monkeypatch, version=7)
 
-    asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
     assert len(lanzadas) == len(M._ANALYZE_FEATURE_SUBQUERIES)
 
     # Re-index: the old entry describes another index and must not be used.
     monkeypatch.setattr(M, "_get_table", lambda: _FakeTable(8))
-    asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
 
     assert len(lanzadas) == 2 * len(M._ANALYZE_FEATURE_SUBQUERIES)
 
@@ -104,10 +104,10 @@ def test_feature_name_normalized_for_the_key(monkeypatch):
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
     lanzadas = _install_mocks(monkeypatch, version=7)
 
-    first = asyncio.run(M.analyze_feature(FEATURE, projects=["SonarAutomation"]))
+    first = asyncio.run(M.analyze_feature(FEATURE, projects=["nestjs"]))
     second = asyncio.run(
         M.analyze_feature("  " + FEATURE.replace(" ", "   ") + "  ",
-                          projects=["SonarAutomation"]))
+                          projects=["nestjs"]))
 
     assert second == first
     assert len(lanzadas) == len(M._ANALYZE_FEATURE_SUBQUERIES)

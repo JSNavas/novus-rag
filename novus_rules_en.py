@@ -80,6 +80,12 @@ A single-project query with NEITHER is REJECTED. One query = one intention:
 - gaps: gaps, missing, incomplete
 - business: business rule, requirement, policy
 Write it in English with the exact class/method names (PascalCase).
+
+SPEED (V11.9.242): if you already know the file or symbol, pass `literal=True`:
+it returns indexed text with NO model call (~1 s instead of ~2 min for a
+summarized query). Round 2 queries (`body of X`, `show me the snippet of X`)
+with a known path should use literal. Reword as little as possible: the cache is
+normalized for accents, case and punctuation, not for synonyms.
 An EXPLICIT `type_filter` already states the intent: `code|contract|error_path`→snippets,
 `architecture|summary|flow|cross_call`→architecture, `db_impact`→tables, `dependencies`→deps,
 `conventions`→conventions, `business_rule`→business, `health`→gaps. If both disagree, the

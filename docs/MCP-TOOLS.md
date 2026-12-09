@@ -12,6 +12,11 @@ Every tool declares all four MCP hints (`readOnlyHint`, `destructiveHint`, `idem
 advertised as read-only; `forget` is the only destructive one. Directories that require explicit
 hints can therefore list the server.
 
+For latency: a summarized `search_novus_knowledge` costs ~2 min median (model calls dominate;
+retrieval from LanceDB is ~1 s). When the file or symbol is already known, pass `literal=True` to
+get the indexed text with no model call. Cache keys are normalized for case, accents and trailing
+punctuation, so small rewording differences still hit the cache.
+
 ## `novus_latency_summary(name=None, project=None, as_text=False)` — measured, not assumed
 
 Returns the local latency samples recorded for completed tool calls: cache/retrieval/triage/provider

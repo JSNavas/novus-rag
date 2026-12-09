@@ -128,6 +128,12 @@ intención:
 - business: business rule, regla de negocio, policy
 Escribila en inglés y con los nombres de clase/método exactos (PascalCase).
 
+VELOCIDAD (V11.9.242): si ya conocés el fichero o el símbolo, pasá `literal=True`:
+devuelve el texto indexado SIN llamar al modelo (~1 s frente a ~2 min de una query
+con resumidor). Las queries de Ronda 2 (`body of X`, `show me the snippet of X`)
+con ruta conocida deben usar literal. Reformulá lo menos posible: la caché se
+normaliza por acentos, mayúsculas y puntuación, pero no por sinónimos.
+
 ATAJO (V11.9.107): un `type_filter` EXPLÍCITO ya dice la intención, así que
 no necesitás keyword si lo pasás. `code|contract|error_path`→snippets,
 `architecture|summary|flow|cross_call`→architecture, `db_impact`→tables,

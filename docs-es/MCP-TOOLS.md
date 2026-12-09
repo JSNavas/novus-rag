@@ -13,6 +13,11 @@ Cada herramienta declara las cuatro pistas del MCP (`readOnlyHint`, `destructive
 local **no** se anuncia como de solo lectura; `forget` es la única destructiva. Así los directorios
 que exigen pistas explícitas pueden listar el servidor.
 
+En latencia: una `search_novus_knowledge` con resumen cuesta ~2 min de mediana (el modelo manda;
+la recuperación en LanceDB es ~1 s). Si ya conoces el fichero o el símbolo, pasa `literal=True` para
+obtener el texto indexado sin llamar al modelo. Las claves de caché se normalizan para mayúsculas,
+acentos y puntuación final, así que pequeñas diferencias de redacción siguen dando *hit*.
+
 ## `novus_latency_summary(name=None, project=None, as_text=False)` — medido, no supuesto
 
 Devuelve las muestras locales registradas para las llamadas completadas: milisegundos de

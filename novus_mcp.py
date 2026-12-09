@@ -191,11 +191,23 @@ def _record_probe_telemetry(name: str, project, ticket: str, passed: bool | None
 
 DB_PATH = _cfg.db_path()
 
+
+def _norm_query(text: str) -> str:
+    """Canonical query for caches: same words in a different case, accent or
+    punctuation are the SAME question. Measured: two agents asking "body of X"
+    and "body of X?" missed the cache and paid ~2 min each in model calls."""
+    s = unicodedata.normalize("NFKD", text or "")
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"\s+", " ", s).strip().lower()
+    return s.strip("¿?¡!.,;: ")
+
 # OpenRouter route: summarizer model configurable (`[llm] summarizer_model` or
 # NOVUS_SUMMARIZER_MODEL) instead of editing this file. Fidelity rules here: a cheaper
 # model invented tables without a DB_IMPACT chunk (measured), hence this default.
 SUMMARIZER_MODEL = os.getenv("NOVUS_SUMMARIZER_MODEL") or "anthropic/claude-haiku-5.5"
-TRIAGE_MODEL = "google/gemini-2.5-flash-lite"
+# Triage is the biggest single latency in `search_novus_knowledge` (measured
+# ~40 s median). Let a deployment point it at a faster model without a code edit.
+TRIAGE_MODEL = os.getenv("NOVUS_TRIAGE_MODEL") or "google/gemini-2.5-flash-lite"
 PROVIDERS = ["Anthropic"]          # summarizer — Claude Haiku 5.5
 TRIAGE_PROVIDERS = ["Google"]      # triage — Gemini is native to Google, no fallback to Alibaba
 LIMIT = 25
@@ -832,7 +844,7 @@ _load_embed_cache()
 
 async def get_embedding_async(query: str) -> tuple[list[float], bool]:
     """Non-blocking embedding with persistent cache. Returns (embedding, cache_hit)."""
-    key = hashlib.md5(query.encode()).hexdigest()
+    key = hashlib.md5(_norm_query(query).encode()).hexdigest()
     if key in _embed_cache:
       with _latency_span("cache"):
         print(f"⚡ [Cache HIT] query='{query[:60]}...' key={key[:8]}")
@@ -885,7 +897,7 @@ async def get_all_scores(query: str, results: list, use_cache: bool = False) -> 
     if not results:
         return []
 
-    query_key = hashlib.md5(query.encode()).hexdigest()[:8]
+    query_key = hashlib.md5(_norm_query(query).encode()).hexdigest()[:8]
     # A score produced under a short, user-set deadline may be a fallback from
     # a truncated batch. The explicit-deadline policy is part of the key so
     # removing or changing that deadline recomputes instead of reusing it.
@@ -4645,7 +4657,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         emb, embed_cache_hit = await get_embedding_async(query)
 
         # Cache keys for LanceDB (project+branch+query_hash+type)
-        q_hash = hashlib.md5(query.encode()).hexdigest()[:12]
+        q_hash = hashlib.md5(_norm_query(query).encode()).hexdigest()[:12]
         ck_arch   = f"{current_project}:{_resolved_branch}:{q_hash}:arch"
         ck_vector = f"{current_project}:{_resolved_branch}:{q_hash}:{type_label}:vec"
         ck_fts    = f"{current_project}:{_resolved_branch}:{q_hash}:{type_label}:fts"
@@ -5801,7 +5813,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # version bump covers the one-off case; the model in the key fixes it
         # for good and allows A/B testing without deleting the cache by hand.
         summarizer_cache_key = hashlib.md5(
-            (query + raw_context + _scope_key + str(effective_max)
+            (_norm_query(query) + raw_context + _scope_key + str(effective_max)
              + _mode_tag + NOVUS_RAG_VERSION + _modelo_efectivo() + _language_output()
              + "|".join(multi_block or [])).encode()
         ).hexdigest()[:16]
@@ -7823,6 +7835,8 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
       ("why/how/explain/compare/strategy"); otherwise it uses the summarizer.
       True/False force the mode. Literal returns the indexed text with NO LLM
       call: one small answer instead of several file reads in the context.
+      Prefer `literal=True` when the file or symbol is already known: it skips
+      the model entirely (~1 s vs ~2 min median for a summarized query).
 
     Side effects: it records local usage/latency counters in `~/.novus-rag` and
     may refresh a query cache there. No use of the filesystem to answer: the
@@ -8405,6 +8419,17 @@ _ANALYZE_FEATURE_SUBQUERIES = [
     # tokens in _MAX_TOKENS_BY_INTENT.
     ("urls",         "routes paths and files where {f} lives"),
 ]
+
+# Latency lever: each subquery is a full RAG query with its own model calls.
+# Default keeps all seven (measured report quality). A deployment that needs
+# lower latency can keep only the sections it uses, e.g.
+# `NOVUS_ANALYZE_SUBQUERIES=business,snippets,architecture,tables`.
+_ANALYZE_SUBQUERIES_ENV = os.getenv("NOVUS_ANALYZE_SUBQUERIES", "").strip()
+if _ANALYZE_SUBQUERIES_ENV:
+    _wanted = {s.strip().lower() for s in _ANALYZE_SUBQUERIES_ENV.split(",") if s.strip()}
+    _picked = [q for q in _ANALYZE_FEATURE_SUBQUERIES if q[0] in _wanted]
+    if _picked:
+        _ANALYZE_FEATURE_SUBQUERIES = _picked
 
 # Engram seeds (D5): a matching task/decision from the project memory biases the
 # retrieval queries with its paths and its title. The marker separates those
@@ -16076,13 +16101,17 @@ async def analyze_implementation_task(
         _secciones = ""
         try:
             import task_resolver as _tr
-            _res = await asyncio.get_running_loop().run_in_executor(
-                None, _tr.resolve_symbol, _get_table(), valid_projects or [primary], task)
-            if valid_projects and _res["orden"] and _res["por_project"][_res["orden"][0]]["evidencia"] > 0:
-                primary = _res["orden"][0]
-                related_projects = [p for p in valid_projects if p != primary] or None
-            _secciones = await asyncio.get_running_loop().run_in_executor(
-                None, _tr.sections, _get_table(), _res, primary, valid_projects or [primary], task)
+            # Previously this tool reported total_ms=0: no span was ever opened
+            # here, so the slowest path in the agent was invisible in
+            # `novus_latency_summary`.
+            with _latency_span("retrieval"):
+                _res = await asyncio.get_running_loop().run_in_executor(
+                    None, _tr.resolve_symbol, _get_table(), valid_projects or [primary], task)
+                if valid_projects and _res["orden"] and _res["por_project"][_res["orden"][0]]["evidencia"] > 0:
+                    primary = _res["orden"][0]
+                    related_projects = [p for p in valid_projects if p != primary] or None
+                _secciones = await asyncio.get_running_loop().run_in_executor(
+                    None, _tr.sections, _get_table(), _res, primary, valid_projects or [primary], task)
         except Exception as _e:
             _secciones = f"_⚠️ Resolución de la tarea contra el índice incompleta: {_e}_\n"
 
@@ -16105,10 +16134,11 @@ async def analyze_implementation_task(
 
         # `analyze_feature` is single-project by design; the explicit cross-project
         # map below adds related services without mixing their code snippets.
-        feature_context = await analyze_feature(
-            task,
-            projects=[primary] if valid_projects else None,
-        )
+        with _latency_span("provider"):
+            feature_context = await analyze_feature(
+                task,
+                projects=[primary] if valid_projects else None,
+            )
         feature_context = _compact_implementation_context(feature_context)
         if _secciones:
             # H2/H3/H6/H8: with the literal sections above, all that remains of analyze_feature are
@@ -16397,7 +16427,7 @@ def _guide_cache_key(task: str, projects: list[str]) -> str:
     `novus_deadlines.signature()`; either invalidates a guide generated under a
     shorter user-set deadline."""
     import hashlib
-    base = "\x1f".join([task.strip(), ",".join(projects), _index_stamp(projects), NOVUS_VER,
+    base = "\x1f".join([_norm_query(task), ",".join(projects), _index_stamp(projects), NOVUS_VER,
                          str(novus_config.output_language()), "operation-evidence-v1",
                          novus_deadlines.signature()])
     return hashlib.sha256(base.encode()).hexdigest()[:32]
@@ -18074,7 +18104,7 @@ def _analyze_cache_key(feature_name: str, project: str,
                        extra: str = "") -> str:
     """Same feature + same project + same branch + same index = same report."""
     base = "\x1f".join([
-        re.sub(r"\s+", " ", feature_name or "").strip().lower(),
+        _norm_query(feature_name),
         project,
         branch or "",
         dataset_version,

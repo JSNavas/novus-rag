@@ -273,6 +273,9 @@ or `type_filter` only forces one section. When the question names an endpoint (`
 or a long lifecycle hook (`onModuleDestroy`), the tool resolves it to the literal code of the
 handler instead of summarizing nearby tests. Docs represent the logic that *should* be; code shows
 where it is *applied* — a question about behaviour goes to flow/code, not to documentation.
+`How does X ...?` questions (detected as `flow`) also carry the literal code bodies of the retrieved
+symbols, with the same three-chunk cap as snippet mode, so the answer can name the exact
+implementation symbol instead of only its contract.
 
 - **Unindexed project:** if the current directory's project has no index, the answer lists the indexed
   candidates and asks for an explicit `projects=[...]`; it does not search other projects silently.

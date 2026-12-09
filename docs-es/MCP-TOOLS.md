@@ -276,6 +276,9 @@ Engram y vuelve en cada chat nuevo; tus convenciones ganan al patrón medido.
 
 Pedir un fichero entero (`"show me the snippet of notes.routes.ts"`) devuelve los bloques de ese
 fichero con su línea, hasta un presupuesto; lo que no cabe se declara con la query para pedirlo.
+Las preguntas «¿Cómo hace X …?» (detectadas como `flow`) llevan también los cuerpos literales de
+código de los símbolos recuperados, con el mismo límite de tres chunks que el modo snippet, para que
+la respuesta pueda nombrar el símbolo exacto de implementación y no solo su contrato.
 
 - **Proyecto no indexado:** si el proyecto del directorio actual no tiene índice, la respuesta lista
   los candidatos indexados y pide un `projects=[...]` explícito; no busca en otros proyectos en

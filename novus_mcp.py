@@ -6445,7 +6445,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # section that no longer carried code and letting through the one that did.
         # Multi had been sending full bodies ever since (8,430 chars, 14%
         # of the measured block) with no check noticing.
-        if not map_only and intent in (None, "snippets"):
+        # `flow` questions ("How does X ...?") are answered from contracts, which
+        # name real symbols but carry no bodies. Without the literal block the
+        # summarizer cannot cite the exact implementation symbol and the answer
+        # looks complete while the evidence is missing. The same three-chunk cap
+        # and the name rescue apply, so this is bounded, not a context dump.
+        if not map_only and intent in (None, "snippets", "flow"):
             _vistos_c, _trozos_c, _gastado_c = set(), [], 0
             for _r, _ in scored_results:
                 if _r.get("type") != "code":

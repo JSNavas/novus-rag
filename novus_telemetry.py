@@ -163,6 +163,20 @@ class LatencyTracker:
         """Completed spans per bucket, to prove where repeated work happens."""
         return dict(self._counts)
 
+    def merge(self, other: LatencyTracker) -> None:
+        """Add another tracker's completed spans (parallel subqueries).
+
+        Each child keeps its own tracker so two concurrent spans of the same
+        dimension never collide; the parent aggregates them once, after all
+        children finish. Unfinished child spans are not measurements.
+        """
+        self._require_unfinished()
+        snap = other.breakdown().snapshot()
+        counts = other.span_counts()
+        for dimension in LATENCY_DIMENSIONS:
+            self._values[f"{dimension}_ms"] += snap[f"{dimension}_ms"]
+            self._counts[dimension] += counts.get(dimension, 0)
+
     def finish(self) -> LatencyBreakdown:
         """Freeze the breakdown; unfinished spans are not measurements."""
         if self._final is not None:

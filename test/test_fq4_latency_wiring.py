@@ -88,3 +88,69 @@ def test_cancelled_tool_does_not_record_a_measurement(tmp_path, monkeypatch):
         raise AssertionError("the cancellation must reach the caller")
 
     assert tel.latency_summary(name="cancelled_tool") == {}
+
+
+def test_analyze_feature_single_project_records_total_ms(tmp_path, monkeypatch):
+    _isolated_telemetry(tmp_path, monkeypatch)
+    clock = iter([0.0, 0.05])
+    monkeypatch.setattr(tel.time, "perf_counter", lambda: next(clock, 1.0))
+    seen = []
+
+    @mcp._with_directive
+    async def analyze_feature(feature_name, projects=None):
+        seen.append(mcp._LATENCY_CTX.get()[1])
+        with mcp._latency_span("cache"):
+            pass
+        return "report"
+
+    asyncio.run(analyze_feature("feature", ["demo"]))
+
+    assert seen == [True]
+    info = tel.latency_summary(name="analyze_feature")
+    latest = info["analyze_feature"]["projects"]["demo"]["latest"]
+    assert latest["cache_ms"] == 50.0
+    assert latest["total_ms"] == 50.0
+    assert info["analyze_feature"]["count"] == 1
+
+
+def test_analyze_feature_cache_hit_is_measured_without_a_provider(tmp_path, monkeypatch):
+    _isolated_telemetry(tmp_path, monkeypatch)
+    monkeypatch.setattr(mcp, "_analyze_cache_get", lambda key: "cached report")
+    monkeypatch.setattr(mcp, "_analyze_cache_dataset_version", lambda project: "0")
+    monkeypatch.setattr(mcp, "_record_telemetry", lambda *a, **kw: None)
+
+    async def _no_branch(project):
+        return None
+
+    monkeypatch.setattr(mcp, "_latest_branch", _no_branch)
+
+    out = asyncio.run(mcp.analyze_feature("feature", projects=["demo"]))
+
+    assert "cached report" in out
+    info = tel.latency_summary(name="analyze_feature")
+    latest = info["analyze_feature"]["projects"]["demo"]["latest"]
+    assert latest["response_bytes"] > 0
+    assert latest["cache_ms"] >= 0
+    assert info["analyze_feature"]["count"] == 1
+
+
+def test_subquery_trackers_reach_the_feature_summary(tmp_path, monkeypatch):
+    _isolated_telemetry(tmp_path, monkeypatch)
+    clock = iter([0.0, 0.05])
+    monkeypatch.setattr(tel.time, "perf_counter", lambda: next(clock, 1.0))
+
+    @mcp._with_directive
+    async def analyze_feature(feature_name, projects=None):
+        child = tel.LatencyTracker()
+        with child.measure("provider"):
+            pass
+        mcp._merge_subquery_latency({"business": child})
+        return "report"
+
+    asyncio.run(analyze_feature("feature", ["demo"]))
+
+    info = tel.latency_summary(name="analyze_feature")
+    latest = info["analyze_feature"]["projects"]["demo"]["latest"]
+    assert latest["provider_ms"] == 50.0
+    assert latest["total_ms"] == 50.0
+

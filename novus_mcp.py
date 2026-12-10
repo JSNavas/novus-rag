@@ -541,6 +541,15 @@ def _latency_span(dimension: str):
     return ctx[0].measure(dimension)
 
 
+def _merge_subquery_latency(sub_trackers: dict) -> None:
+    """Fold parallel subquery trackers into the enclosing tool tracker."""
+    ctx = _LATENCY_CTX.get()
+    if not ctx or not ctx[1]:
+        return
+    for tracker in sub_trackers.values():
+        ctx[0].merge(tracker)
+
+
 def _with_directive(fn):
     """
     Add TOOL_DIRECTIVE at the end of a query tool's answer.
@@ -558,8 +567,10 @@ def _with_directive(fn):
             _projects = args[1]
         _project = (_projects[0] if isinstance(_projects, (list, tuple)) and _projects
                     else _projects if isinstance(_projects, str) else None)
-        _allow_spans = (getattr(fn, "__name__", "") != "analyze_feature"
-                        and not (isinstance(_projects, (list, tuple)) and len(_projects) > 1))
+        # Single-project tools are measured, including `analyze_feature`: its
+        # parallel subqueries keep their OWN trackers (see `_sub_trackers` there)
+        # and are merged once, so no dimension ever holds two concurrent spans.
+        _allow_spans = not (isinstance(_projects, (list, tuple)) and len(_projects) > 1)
         _lt = LatencyTracker()
         _ctx_token = _LATENCY_CTX.set((_lt, _allow_spans))
         try:
@@ -18234,7 +18245,10 @@ async def analyze_feature(feature_name: str,
     _cache_key = _analyze_cache_key(
         feature_name, _project_hint, _scope_branch, _cache_version,
         extra=",".join(_cross_projects))
-    _cached = _analyze_cache_get(_cache_key)
+    # A cache hit is real work too: without a span here a repeated feature
+    # reported total_ms=0 and disappeared from `novus_latency_summary`.
+    with _latency_span("cache"):
+        _cached = _analyze_cache_get(_cache_key)
     if _cached is not None:
         _mcp_log(
             f"ANALYZE_FEATURE_CACHE hit feature='{_q_short}' "
@@ -18311,7 +18325,22 @@ async def analyze_feature(feature_name: str,
         # single flow (with its strict intent, cache, fast paths, etc.).
         # We do not use _run_single because we want the direct result without
         # the (project, result) wrap — we already know the project here.
+        _sub_trackers: dict[str, LatencyTracker] = {}
+
         async def _one(intent_name: str, query_template: str):
+            # Seven subqueries run in parallel. One shared tracker would reject
+            # a second concurrent span for the same dimension, so each task
+            # measures into its own tracker; the macro merges them once after
+            # `gather` (see below).
+            _sub_lt = LatencyTracker()
+            _sub_token = _LATENCY_CTX.set((_sub_lt, True))
+            try:
+                return await _one_tracked(intent_name, query_template)
+            finally:
+                _LATENCY_CTX.reset(_sub_token)
+                _sub_trackers[intent_name] = _sub_lt
+
+        async def _one_tracked(intent_name: str, query_template: str):
             if intent_name == "deps" and _ui_kind == "frontend":
                 query_template = _DEPS_QUERY_UI
             q = _expand_with_seeds(intent_name, query_template.format(f=_retrieval_scope),
@@ -18378,6 +18407,7 @@ async def analyze_feature(feature_name: str,
             _one(intent_name, query_template)
             for intent_name, query_template in _ANALYZE_FEATURE_SUBQUERIES
         ])
+        _merge_subquery_latency(_sub_trackers)
 
         # D6 — compact trace, one line per subquery. Built once and appended
         # before the size budget, so it can never push the report past 40 KB.

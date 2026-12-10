@@ -129,6 +129,31 @@ def test_nested_measure_of_the_same_dimension_does_not_double_count():
     assert t.span_counts()["triage"] == 1
 
 
+def test_merge_combines_parallel_children_without_double_counting():
+    clock = FakeClock()
+    parent = telemetry.LatencyTracker(now=clock)
+    child_a = telemetry.LatencyTracker(now=clock)
+    child_b = telemetry.LatencyTracker(now=clock)
+    with child_a.measure("retrieval"):
+        clock.advance(0.010)
+    with child_b.measure("provider"):
+        clock.advance(0.030)
+    with child_b.measure("cache"):
+        clock.advance(0.002)
+    # An unfinished child span is not a measurement.
+    child_c = telemetry.LatencyTracker(now=clock)
+    child_c.start("triage")
+    clock.advance(0.100)
+    for child in (child_a, child_b, child_c):
+        parent.merge(child)
+    snap = parent.breakdown()
+    assert (snap.retrieval_ms, snap.provider_ms, snap.cache_ms) == (10.0, 30.0, 2.0)
+    assert snap.triage_ms == 0.0
+    assert snap.total_ms == 42.0
+    assert parent.span_counts() == {"cache": 1, "retrieval": 1,
+                                    "triage": 0, "provider": 1}
+
+
 def test_response_bytes_set_is_idempotent_and_add_is_explicit():
     t = telemetry.LatencyTracker(now=FakeClock())
     t.set_response_bytes(100)

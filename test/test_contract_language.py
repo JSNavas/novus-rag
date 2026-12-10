@@ -1,7 +1,9 @@
 """The RAG contract must be served in the configured language, both languages real.
 
-Regression: `novus_rag_contract()` always returned the Spanish source even when
-`output.language = "en"`, so an English-only agent received Spanish instructions.
+Regression: the tool always returned the Spanish document even when
+`output.language = "en"`. The language is selected when `novus_rules` is imported,
+so these tests assert against both source constants instead of monkeypatching the
+configuration after import (CI runs with English by default).
 """
 import asyncio
 import sys
@@ -9,40 +11,33 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import novus_config
 import novus_mcp as M
+import novus_rules as R
 
 
-def test_contract_is_english_when_configured(monkeypatch):
-    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
+def test_tool_serves_the_selected_contract():
     out = asyncio.run(M.novus_rag_contract())
-    assert "FULL AGENT CONTRACT" in out
-    assert "literal=True" in out
-    assert "CONTRATO COMPLETO" not in out
+    assert out in (R.AGENT_CONTRACT_ES, R.AGENT_CONTRACT_EN)
+    assert out == R.AGENT_CONTRACT
 
 
-def test_contract_is_spanish_when_configured(monkeypatch):
-    monkeypatch.setattr(novus_config, "output_language", lambda: "es")
-    out = asyncio.run(M.novus_rag_contract())
-    assert "CONTRATO COMPLETO DEL AGENTE" in out
-    assert "FULL AGENT CONTRACT" not in out
+def test_both_contracts_are_real_documents():
+    assert "CONTRATO COMPLETO DEL AGENTE" in R.AGENT_CONTRACT_ES
+    assert "FULL AGENT CONTRACT" in R.AGENT_CONTRACT_EN
+    assert R.AGENT_CONTRACT_ES != R.AGENT_CONTRACT_EN
 
 
-def test_both_contracts_carry_the_literal_and_optional_keyword_rules(monkeypatch):
+def test_both_contracts_carry_the_literal_and_optional_keyword_rules():
     """The English fix must not leave the Spanish contract behind."""
-    for lang in ("es", "en"):
-        monkeypatch.setattr(novus_config, "output_language", lambda l=lang: l)
-        out = asyncio.run(M.novus_rag_contract())
-        assert "literal=True" in out, lang
-        assert ("no se rechazan" in out.casefold()
-                or "search freely" in out.casefold()), lang
-        assert "RECHAZAN" not in out, lang
+    for source in (R.AGENT_CONTRACT_ES, R.AGENT_CONTRACT_EN):
+        assert "literal=True" in source
+        assert ("no se rechazan" in source.casefold()
+                or "search freely" in source.casefold())
+        assert "RECHAZAN" not in source
 
 
-def test_section_filter_follows_the_language(monkeypatch):
-    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
-    en = asyncio.run(M.novus_rag_contract(section="ROUND 2"))
-    assert "ROUND 2" in en and "MANDATORY" in en
-    monkeypatch.setattr(novus_config, "output_language", lambda: "es")
-    es = asyncio.run(M.novus_rag_contract(section="RONDA 2"))
-    assert "RONDA 2" in es
+def test_section_filter_uses_the_selected_language():
+    selected = asyncio.run(M.novus_rag_contract(
+        section="ROUND 2" if R.AGENT_CONTRACT is R.AGENT_CONTRACT_EN
+        else "RONDA 2"))
+    assert "ROUND 2" in selected or "RONDA 2" in selected

@@ -28,6 +28,17 @@ def test_contract_is_spanish_when_configured(monkeypatch):
     assert "FULL AGENT CONTRACT" not in out
 
 
+def test_both_contracts_carry_the_literal_and_optional_keyword_rules(monkeypatch):
+    """The English fix must not leave the Spanish contract behind."""
+    for lang in ("es", "en"):
+        monkeypatch.setattr(novus_config, "output_language", lambda l=lang: l)
+        out = asyncio.run(M.novus_rag_contract())
+        assert "literal=True" in out, lang
+        assert ("no se rechazan" in out.casefold()
+                or "search freely" in out.casefold()), lang
+        assert "RECHAZAN" not in out, lang
+
+
 def test_section_filter_follows_the_language(monkeypatch):
     monkeypatch.setattr(novus_config, "output_language", lambda: "en")
     en = asyncio.run(M.novus_rag_contract(section="ROUND 2"))

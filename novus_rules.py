@@ -250,10 +250,14 @@ ya las trae en su propia sección.
 ### PASO 0b: INTENTS ESTRICTOS (solo search_novus_knowledge)
 
 #### 🎯 UNA QUERY = UNA INTENCIÓN (un proyecto)
-Las consultas de un solo proyecto SIN palabra clave de intent (ni type_filter explícito) se
-RECHAZAN. Cada query lleva UNA palabra clave en inglés que dice qué sección quieres, y el MCP
-devuelve SOLO esa sección. Consultas cortas y concretas en vez de "todo a la vez" (que inundaba
-y colgaba al cliente).
+Las consultas de un solo proyecto SIN palabra clave de intent (ni type_filter explícito) buscan
+libremente en todos los tipos: NO se rechazan. La palabra clave o el type_filter solo FUERZAN una
+sección. Consultas cortas y concretas en vez de "todo a la vez" (que inundaba y colgaba al cliente).
+
+VELOCIDAD: si ya conocés el fichero o el símbolo, pasá `literal=True`: devuelve todos los cuerpos
+indexados de esa ruta SIN llamar al modelo (~1 s frente a ~2 min de una query con resumidor). Las
+queries de Ronda 2 (`body of X`, `show me the snippet of X`) con ruta conocida deben usar literal.
+Reformulá lo menos posible: la caché se normaliza por acentos, mayúsculas y puntuación, no por sinónimos.
 
 | Intent       | Palabras clave (cualquiera)                                                     | Devuelve                        |
 |--------------|---------------------------------------------------------------------------------|---------------------------------|
@@ -266,7 +270,7 @@ y colgaba al cliente).
 | gaps         | gaps, missing, incomplete, what's missing                                        | Gaps detectados                 |
 | business     | business rule, requirement, prd, formula, business logic, spec                   | Sección exacta de los docs de negocio |
 
-  ❌ MAL (rechazada, sin palabra clave):
+  ❌ MENOS PRECISO (búsqueda libre, sin palabra clave):
     search_novus_knowledge("OrderService createOrder")
   ✅ BIEN:
     search_novus_knowledge("architecture of OrderService createOrder flow")  → mapa

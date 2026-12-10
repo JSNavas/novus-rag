@@ -7,8 +7,8 @@
   token block is no longer hidden by a longer Echo block in the same file.
 - `novus_rag_contract()` serves the real English contract (and its English
   section index) when `output.language = "en"`, instead of always returning the
-  Spanish document. The English contract now states that intent keywords are
-  optional and documents `literal=True`.
+  Spanish document. Both contracts now state that intent keywords are optional
+  and document `literal=True`, with a parity regression covering both languages.
 
 - New `[workflow]` configuration and `novus-rag init` choice: enable the full Novus workflow,
   pick individual parts (plans, reviews, probes, memory, hooks), or run evidence-only. Existing

@@ -61,6 +61,41 @@ def test_literal_mode_returns_only_the_named_file(monkeypatch):
     assert CALLS == []
 
 
+def test_literal_keeps_distinct_bodies_of_the_same_file(monkeypatch):
+    """A short CSRF block must survive even when a longer Echo block exists.
+
+    Found in a real review: `bootstrap.js` had the token at line 48 and Echo at
+    line 73; literal mode kept only the longest body, so the agent could not see
+    the token without opening the file (which breaks the RAG contract).
+    """
+    rows = [
+        {"path": "resources/js/bootstrap.js", "type": "code",
+         "text": "FILE: resources/js/bootstrap.js (Line 48)\nconst token = document.head.querySelector('meta[name=\"csrf-token\"]');"},
+        {"path": "resources/js/bootstrap.js", "type": "code",
+         "text": "FILE: resources/js/bootstrap.js (Line 73)\nwindow.Echo = new Echo({ broadcaster: 'pusher', key: process.env.MIX_PUSHER_APP_KEY });"},
+    ]
+    monkeypatch.setattr(M, "_get_table", lambda: _TableWith(rows))
+
+    async def _branch(_project):
+        return "main"
+
+    monkeypatch.setattr(M, "_latest_branch", _branch)
+    out = asyncio.run(M.search_novus_knowledge(
+        "show resources/js/bootstrap.js", projects=["demo"], literal=True))
+    assert "csrf-token" in out and "Line 48" in out
+    assert "Echo" in out and "Line 73" in out
+
+
+class _TableWith:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def search(self):
+        query = _Query()
+        query.to_list = lambda: self._rows
+        return query
+
+
 def test_config_paths_are_recognised():
     assert M._LITERAL_PATH_RE.findall(
         "show config/settings/gateway.json app/service.ts") == [

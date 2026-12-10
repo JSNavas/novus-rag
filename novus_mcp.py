@@ -53,6 +53,11 @@ from novus_rules import (
     contract_section,
     contract_sections,
 )
+from novus_rules_en import (
+    AGENT_CONTRACT_EN,
+    contract_section_en,
+    contract_sections_en,
+)
 from novus_telemetry import LatencyTracker, latency_summary, record_latency
 
 
@@ -7624,6 +7629,8 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
     return "\n".join(_lines)
 
 
+_LITERAL_MAX_BODIES_PER_PATH = 40
+
 _LITERAL_PATH_RE = re.compile(
     r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php|go|sql|md|json|jsonc|ya?ml|toml)\b")
 # A route named in plain language (e.g. "cron/parlay/tick") needs the literal
@@ -7764,8 +7771,29 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
                 # for one service file).
                 bodies = [r for r in matching if r.get("type") == "code"]
                 contracts = [r for r in matching if r.get("type") == "contract"]
-                selected = ([max(bodies, key=lambda r: len(str(r.get("text") or "")))]
-                            if bodies else []) + contracts
+                # Distinct bodies of the same file are distinct evidence: in a
+                # real review, keeping only the longest body of `bootstrap.js`
+                # dropped the CSRF-token block and left the shorter line 48
+                # invisible, so the agent had to open the file. Order by the
+                # indexed line, drop overlapping slices with the same start,
+                # and let the byte cap bound the answer.
+                def _start(row):
+                    match = re.search(r"\(Line\s+(\d+)\)",
+                                      str(row.get("text") or ""))
+                    return int(match.group(1)) if match else 0
+
+                bodies.sort(key=lambda r: (_start(r),
+                                           -len(str(r.get("text") or ""))))
+                seen = set()
+                distinct = []
+                for row in bodies:
+                    start = _start(row)
+                    key = start if start else str(row.get("text") or "")
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    distinct.append(row)
+                selected = distinct[:_LITERAL_MAX_BODIES_PER_PATH] + contracts
                 groups.append((project, name, selected))
     blocks: list[str] = []
     used = 0
@@ -8269,15 +8297,21 @@ async def novus_rag_contract(section: str | None = None) -> str:
             that — useful with short contexts. Without it, the whole contract.
             An unknown name returns the list of sections.
     """
+    # The contract body is a fixed document: serve the real English source
+    # when the configured output language is English, not a partial rewrite of
+    # the Spanish one. The section index follows the same language.
+    en = _language_output() != "es"
     if section:
-        found = contract_section(section)
+        found = (contract_section_en(section) if en
+                 else contract_section(section))
         if found:
             return found
-        idx = "\n".join(f"  - {t}" for t in contract_sections())
-        if _language_output() == "es":
+        titles = contract_sections_en() if en else contract_sections()
+        idx = "\n".join(f"  - {t}" for t in titles)
+        if not en:
             return f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\nSecciones availables:\n{idx}"
         return f"⚠️ No section matches {section!r}.\n\nAvailable sections:\n{idx}"
-    return AGENT_CONTRACT
+    return AGENT_CONTRACT_EN if en else AGENT_CONTRACT
 
 
 @mcp.tool(annotations=_hints(False, True))

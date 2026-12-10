@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Literal retrieval returns every distinct indexed body of a named file, ordered
+  by line, instead of discarding shorter ones next to a longer body. A short CSRF
+  token block is no longer hidden by a longer Echo block in the same file.
+- `novus_rag_contract()` serves the real English contract (and its English
+  section index) when `output.language = "en"`, instead of always returning the
+  Spanish document. The English contract now states that intent keywords are
+  optional and documents `literal=True`.
+
 - New `[workflow]` configuration and `novus-rag init` choice: enable the full Novus workflow,
   pick individual parts (plans, reviews, probes, memory, hooks), or run evidence-only. Existing
   installs keep their behaviour; disabled tools return a clear message instead of failing.

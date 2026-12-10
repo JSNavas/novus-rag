@@ -70,7 +70,8 @@ omitted for budget`), run THAT query. Do not fall back to the filesystem.
   code style).
 
 ## 3. A query needs an intent keyword (or an explicit type_filter)
-A single-project query with NEITHER is REJECTED. One query = one intention:
+A single-project query with NEITHER runs free across all chunk types. A keyword or
+an explicit type_filter only FORCES a section. One query = one intention:
 - architecture: architecture, flow, communities, modules, how connects, map
 - snippets: snippet, code of, body of, show me, implementation of
 - urls: paths, files, urls, where is, location, routes
@@ -192,8 +193,8 @@ brings them in their own section.
 ### STEP 0b: STRICT INTENTS (search_novus_knowledge only)
 
 #### 🎯 ONE QUERY = ONE INTENTION (single project)
-Single-project queries WITHOUT an intent keyword (or explicit type_filter) are REJECTED. Each
-query carries ONE English keyword that says which section you want, and the MCP returns ONLY
+Single-project queries without an intent keyword (or explicit type_filter) search freely across
+all types; adding ONE English keyword says which section you want, and the MCP returns ONLY
 that section. Short, specific queries instead of "everything at once" (which flooded and hung
 the client).
 
@@ -273,6 +274,13 @@ The query goes to the embeddings engine: the match depends on using the EXACT na
 - Never translate into another language if the code is in English.
 - Include the file name if you know it.
 - Combine: ClassName + methodName + domain concept in English.
+
+SPEED: if you already know the file or symbol, call `search_novus_knowledge` with
+`literal=True`: it returns the indexed text with NO model call (~1 s vs ~2 min for a
+summarized query). Round 2 queries (`body of X`, `show me the snippet of X`) with a known
+path should use literal. All distinct bodies of that path are returned, in indexed line
+order. Reword as little as possible: the cache is normalized for accents, case and
+punctuation, not synonyms.
 Per stack (the CONVENTIONS chunk tells you which applies):
 - NestJS / Node: PascalCase classes with suffix (OrderStatusService), camelCase methods,
   kebab-case files; injection → type_filter="dependencies".
@@ -433,6 +441,31 @@ HARD RULES:
 * Technical prose YES: intermediate summaries and plans are mandatory (breathing rule).
 * Final answer: code + technical matrix + gaps if any.
 """
+
+def contract_sections_en() -> list[str]:
+    """Titles of the English AGENT_CONTRACT, in order."""
+    return [line.lstrip("# ").strip()
+            for line in AGENT_CONTRACT_EN.split("\n")
+            if line.startswith("#") and line.strip("# ").strip()]
+
+
+def contract_section_en(name: str) -> str | None:
+    """Return one English section by partial title match (case-insensitive)."""
+    needle = name.lower().strip()
+    lines = AGENT_CONTRACT_EN.split("\n")
+    start = None
+    level = 0
+    for i, line in enumerate(lines):
+        if not line.startswith("#"):
+            continue
+        if start is None:
+            if needle in line.lower():
+                start, level = i, len(line) - len(line.lstrip("#"))
+                continue
+        elif len(line) - len(line.lstrip("#")) <= level:
+            return "\n".join(lines[start:i]).strip()
+    return "\n".join(lines[start:]).strip() if start is not None else None
+
 
 TOOL_DIRECTIVE_EN = """
 ---

@@ -49,3 +49,6 @@ bench-projects/
 
 # uv.lock: el CI resuelve fresco sobre los pins == (bench/plans/RELEASE.md)
 uv.lock
+
+# Private audit screenshots
+.m8_*.png

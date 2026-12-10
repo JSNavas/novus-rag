@@ -24,9 +24,9 @@ flowchart LR
   MAP --> AGENT["AI Coding Agent"]
 ```
 
-![Novus Rag: 19-second evidence clip — 44/44 vs 39/44 needles, 5.3x fewer input tokens](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-short.gif)
+![Novus Rag: clean install, isolated index and a real OpenCode MCP task](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en-clean.gif)
 
-*Short clip built from the public A/B evidence. Full pre-release recording (`uv tool install novus-rag` → `init` → `doctor` → `sync --wait` → `status` → live OpenCode `analyze_implementation_task`), with long waits trimmed: [demo-en-clean.gif](https://github.com/JSNavas/novus-rag/blob/main/docs/img/demo-en-clean.gif). See [docs/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md) for the offline citation evaluator.*
+*Isolated pre-release recording (`uv tool install novus-rag` → `init` → `doctor` → `sync --wait` → `status` → live OpenCode `analyze_implementation_task`); long waits trimmed. See [docs/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md) for the offline citation evaluator.*
 
 ## What Novus Rag is best at
 

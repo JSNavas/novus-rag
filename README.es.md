@@ -24,9 +24,9 @@ flowchart LR
   MAP --> AGENT["Agente de Código IA"]
 ```
 
-![Novus Rag: clip de evidencia de 19 s — 44/44 frente a 39/44 agujas, 5,3x menos tokens de entrada](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-short-es.gif)
+![Novus Rag: instalación limpia, índice aislado y una tarea MCP real de OpenCode](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en-clean.gif)
 
-*Clip corto construido con la evidencia A/B pública. Grabación completa previa al lanzamiento (`uv tool install novus-rag` → `init` → `doctor` → `sync --wait` → `status` → llamada real `analyze_implementation_task` en OpenCode), con esperas recortadas: [demo-en-clean.gif](https://github.com/JSNavas/novus-rag/blob/main/docs/img/demo-en-clean.gif). Consulta [docs-es/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md) para el evaluador offline de citas.*
+*Grabación aislada previa al lanzamiento (`uv tool install novus-rag` → `init` → `doctor` → `sync --wait` → `status` → llamada real `analyze_implementation_task` en OpenCode); esperas recortadas. Consulta [docs-es/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md) para el evaluador offline de citas.*
 
 ## En qué somos mejores
 

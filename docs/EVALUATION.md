@@ -227,3 +227,14 @@ from a fresh generation.
   re-review described above.
 - No task is claimed solved here, and no agent or model comparison is included: both exist only
   after somebody runs the protocol above and records the runs.
+
+## Current public evidence (10 Dec 2026)
+
+The independent A/B on three pinned public repositories reports 44/44 literal needles with Novus
+Rag versus 39/44 for an agent using `rg`, and 82,183 total tokens versus 293,712. The needles
+measure symbol presence, not reasoning; the 10 s vs 22 s figure is a warm-cache comparison.
+
+A valid known-file case where `rg` wins on latency is recorded in the private harness and is not
+published as public evidence. The public cross-repo question, the agent-with-tokens run of that
+case, and an external 50–100 question set with audited ground truth remain pending. No universal
+speedup is claimed.

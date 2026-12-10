@@ -2,8 +2,8 @@
 
 # Comparative demo: the same task, with and without Novus Rag
 
-This page has two comparisons, both with the same model and the same repositories.
-The first one is the feature task from the README recording and carries full time,
+This page has two comparisons from **different runs**: they do not share a model, a
+dataset or a denominator, and their numbers must not be combined. The first one is the feature task from the README recording and carries full time,
 token, tool and quality numbers. The second is the older postponed-task run, which
 shows a behavioural difference but is not a cost benchmark.
 

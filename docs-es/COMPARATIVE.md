@@ -2,8 +2,8 @@
 
 # Demo comparativa: la misma tarea, con y sin Novus Rag
 
-Esta página tiene dos comparaciones, ambas con el mismo modelo y los mismos repositorios.
-La primera es la tarea de la grabación del README y lleva tiempos, tokens, herramientas y
+Esta página tiene dos comparaciones de **ejecuciones distintas**: no comparten modelo,
+dataset ni denominador, y sus cifras no deben combinarse. La primera es la tarea de la grabación del README y lleva tiempos, tokens, herramientas y
 calidad completos. La segunda es la ejecución antigua de la tarea aplazada: muestra una
 diferencia de comportamiento, pero no es un benchmark de coste.
 

@@ -237,3 +237,15 @@ generación nueva.
 - Aquí no se afirma ninguna tarea resuelta y no se incluye ninguna comparación de agentes ni
   modelos: ambas existen sólo cuando alguien ejecuta el protocolo de arriba y registra las
   ejecuciones.
+
+## Evidencia pública actual (10 dic 2026)
+
+El A/B independiente sobre tres repositorios públicos fijados informa 44/44 agujas literales con
+Novus Rag frente a 39/44 de un agente que usa `rg`, y 82.183 tokens totales frente a 293.712.
+Las agujas miden presencia de símbolos, no razonamiento; la cifra 10 s frente a 22 s corresponde a
+comparación con caché caliente.
+
+Un caso válido de fichero conocido donde gana `rg` en latencia está registrado en el arnés privado
+y no se publica como evidencia pública. La pregunta cross-repo pública, la corrida de agente con
+tokens de ese caso y un conjunto externo de 50–100 preguntas con verdad fundamental auditada
+siguen pendientes. No se afirma aceleración universal.

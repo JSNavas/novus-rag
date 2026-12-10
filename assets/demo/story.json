@@ -1,0 +1,27 @@
+{
+  "title": "Novus RAG — evidence clip",
+  "source": "evaluation/novus-ab/RESULTS.md",
+  "conditions": "Three public repos, fixed commits, index built once, plain questions without paths, one RAG call per question.",
+  "language": "en",
+  "scenes": [
+    {"seconds": 3, "headline": "Stop paying your agent to grep", "detail": "A structural map, not another workflow."},
+    {"seconds": 3, "headline": "3 public repos · fixed commits", "detail": "One index. Plain-language questions, no paths."},
+    {"seconds": 3, "headline": "44/44 needles with RAG", "detail": "39/44 without it, same model and baseline."},
+    {"seconds": 3, "headline": "5.3x fewer input tokens", "detail": "48,035 vs 256,775 reported by the provider."},
+    {"seconds": 3, "headline": "Known file? rg is faster", "detail": "No universal speedup. This is measured, not promised."},
+    {"seconds": 3, "headline": "Reproducible in public", "detail": "evaluation/novus-ab · run_ab.py --baseline grep"},
+    {"seconds": 1, "headline": "Stop paying your agent to grep", "detail": "A structural map, not another workflow."}
+  ],
+  "variant_es": {
+    "language": "es",
+    "scenes": [
+      {"seconds": 3, "headline": "Deja de pagar por grepear", "detail": "Un mapa estructural, no otro workflow."},
+      {"seconds": 3, "headline": "3 repos públicos · commits fijos", "detail": "Un índice. Preguntas normales, sin rutas."},
+      {"seconds": 3, "headline": "44/44 agujas con RAG", "detail": "39/44 sin él, mismo modelo y línea base."},
+      {"seconds": 3, "headline": "5,3x menos tokens de entrada", "detail": "48.035 frente a 256.775, reportados por el proveedor."},
+      {"seconds": 3, "headline": "Fichero conocido? rg gana", "detail": "Sin ventaja universal. Medido, no prometido."},
+      {"seconds": 3, "headline": "Reproducible en público", "detail": "evaluation/novus-ab · run_ab.py --baseline grep"},
+      {"seconds": 1, "headline": "Deja de pagar por grepear", "detail": "Un mapa estructural, no otro workflow."}
+    ]
+  }
+}

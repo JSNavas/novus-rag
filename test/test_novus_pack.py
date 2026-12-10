@@ -27,6 +27,18 @@ def test_laravel_and_vendored_dependency(tmp_path):
     assert "Laravel" in labels and "app/**/*" in inc and not any(i.startswith("nova/") for i in inc)
 
 
+def test_symfony_includes_config_templates_and_translations(tmp_path):
+    r = _mk(tmp_path, {
+        "composer.json": "{}", "src/K.php": "x", "config/routes.yaml": "x",
+        "templates/index.html.twig": "x", "translations/en.yaml": "x",
+        "tests/KTest.php": "noise", "public/index.php": "noise",
+    })
+    inc, labels = pk.includes(r, log=lambda *a: None)
+    assert "Symfony" in labels
+    assert "config/**/*" in inc and "templates/**/*" in inc and "translations/**/*" in inc
+    assert not any(i.startswith(("tests/", "public/")) for i in inc)
+
+
 def test_autodetects_code_outside_the_template_and_skips_hidden_ones(tmp_path):
     files = {"package.json": json.dumps({"dependencies": {"express": "1"}}), "src/a.js": "x"}
     files.update({f"server/f{i}.js": "x" for i in range(6)})

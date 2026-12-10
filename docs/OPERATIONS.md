@@ -190,8 +190,9 @@ a caller of the API function.
 By default `novus_pack.DEFAULT_IGNORE` (dependencies, builds, tests, fonts, SVG, CSS, changelogs, PR
 templates, `.gitignore`, `DataFixtures/`, `PHPUnit/`, `lang/vendor/`, `database/factories/`…). Service
 workers (`sw.js`, `service-worker.js`, `firebase-messaging-sw.js`) are code, not static assets: they
-are indexed even inside `public/**`, which is otherwise excluded. Each layer adjusts the list in
-`[pack]`, from weakest to strongest:
+are indexed even inside `public/**`, which is otherwise excluded. A Symfony repo (`composer.json` +
+`src/` + `config/` + `templates/`) packs its routes, DI and Twig views too, not just `src/`. Each
+layer adjusts the list in `[pack]`, from weakest to strongest:
 
 | Layer | File | For |
 |---|---|---|

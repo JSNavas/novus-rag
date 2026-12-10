@@ -262,6 +262,13 @@ def _template(root: str, stack: str, label: str) -> tuple[list[str], str]:
         inc += ["app/**/*", "routes/**/*", "config/**/*", "database/migrations/**/*"]
         if E("bootstrap"): inc.append("bootstrap/**/*")
         return inc, "🐘 Estructura: Laravel/PHP Detectado"
+    if E("composer.json") and E("src") and E("config") and E("templates"):
+        # Symfony: routes, DI and Twig views live here, not in src. Without them
+        # the RAG sees entities/services but not the wiring that exposes them.
+        inc += ["src/**/*", "config/**/*", "templates/**/*", "composer.json"]
+        if E("translations"): inc.append("translations/**/*")
+        if E("assets"): inc.append("assets/**/*")
+        return inc, "🐘 Estructura: Symfony Detectado"
     if not stack and any(E(f) for f in
                          ("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg")):
         inc += ["**/*.py", "pyproject.toml", "requirements.txt", "setup.py", "setup.cfg"]

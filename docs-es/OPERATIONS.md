@@ -192,7 +192,9 @@ carga sus datos ahí aparece como llamadora de la función de la API.
 fuentes, SVG, CSS, changelogs, plantillas de PR, `.gitignore`, `DataFixtures/`, `PHPUnit/`,
 `lang/vendor/`, `database/factories/`…). Los service workers (`sw.js`, `service-worker.js`,
 `firebase-messaging-sw.js`) son código, no recursos estáticos: se indexan aunque estén en
-`public/**`, que sí se excluye. Cada capa la ajusta en `[pack]`, de menos a más fuerte:
+`public/**`, que sí se excluye. Un repo Symfony (`composer.json` + `src/` + `config/` +
+`templates/`) empaqueta también rutas, DI y vistas Twig, no solo `src/`. Cada capa la ajusta en
+`[pack]`, de menos a más fuerte:
 
 | Capa | Fichero | Para |
 |---|---|---|

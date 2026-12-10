@@ -3059,6 +3059,41 @@ _VALUES_IN_SECOND = {"findOneAndUpdate", "findByIdAndUpdate", "findOneAndReplace
                        "updateOne", "updateMany", "replaceOne"}
 
 
+# Django ORM writes: `User.objects.create(username=u)`,
+# `Order.objects.filter(pk=1).update(status="x")`, `get_or_create`, `bulk_create`.
+# The columns are keyword arguments, not an object literal.
+_DJANGO_WRITE_RE = re.compile(
+    r"\.objects\s*\.\s*(?:\w+\s*\((?:[^()]|\([^()]*\))*\)\s*\.\s*)*"
+    r"(create|update|update_or_create|get_or_create|bulk_create)\s*\(")
+_DJANGO_KWARG_RE = re.compile(r"(\w+)\s*=(?!=)")
+# `get_or_create(name=n, defaults={...})`: `defaults` is a dict, not a column.
+_DJANGO_NOT_COLUMN = {"defaults", "batch_size", "ignore_conflicts", "update_conflicts",
+                      "update_fields", "unique_fields"}
+
+
+def _django_written_columns(text: str) -> list[str]:
+    """Columns written by Django ORM calls (keyword arguments), in order."""
+    _cols: list[str] = []
+
+    def _add(_args: list[str]) -> None:
+        for _a in _args:
+            _k = _DJANGO_KWARG_RE.match(_a.strip())
+            if _k and _k.group(1) not in _DJANGO_NOT_COLUMN and _k.group(1) not in _cols:
+                _cols.append(_k.group(1))
+
+    for _m in _DJANGO_WRITE_RE.finditer(text):
+        _args, _ = _args_equilibrados(text, _m.end())
+        if _m.group(1) == "bulk_create":
+            # `bulk_create([User(name=a), User(name=b)])`: the first instance's kwargs.
+            if _args:
+                _inst = re.search(r"\b[A-Z]\w*\s*\(", _args[0])
+                if _inst:
+                    _add(_args_equilibrados(_args[0], _inst.end())[0])
+            continue
+        _add(_args)
+    return _cols
+
+
 def _written_columns(text: str, comentarios: bool = False,
                        ops: tuple[str, ...] | None = None) -> list[str]:
     """Columns written by the text's ORM calls, in order and without repeats.
@@ -3088,6 +3123,11 @@ def _written_columns(text: str, comentarios: bool = False,
             _val = _args[0]
         for _k in _object_keys(_val, comentarios):
             if _k not in _cols:
+                _cols.append(_k)
+    if ".objects" in text:
+        for _k in _django_written_columns(text):
+            if _k not in _cols and (not ops or any(
+                    _o in ops for _o in ("create", "update", "bulk_create"))):
                 _cols.append(_k)
     return _cols
 

@@ -7632,7 +7632,7 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 _LITERAL_MAX_BODIES_PER_PATH = 40
 
 _LITERAL_PATH_RE = re.compile(
-    r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|vue|php|go|sql|md|json|jsonc|ya?ml|toml)\b")
+    r"\b[\w./-]+\.(?:py|ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|php|go|sql|md|json|jsonc|ya?ml|toml)\b")
 # A route named in plain language (e.g. "cron/parlay/tick") needs the literal
 # body of whatever implements it, not a summary of the module graph.
 _ROUTE_QUERY_RE = re.compile(

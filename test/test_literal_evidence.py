@@ -96,6 +96,12 @@ class _TableWith:
         return query
 
 
+def test_module_paths_are_recognised():
+    assert M._LITERAL_PATH_RE.findall(
+        "scripts/advance-session.mjs backend/eslint.config.mjs src/a.cjs"
+    ) == ["scripts/advance-session.mjs", "backend/eslint.config.mjs", "src/a.cjs"]
+
+
 def test_config_paths_are_recognised():
     assert M._LITERAL_PATH_RE.findall(
         "show config/settings/gateway.json app/service.ts") == [

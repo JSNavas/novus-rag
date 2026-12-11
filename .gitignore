@@ -51,4 +51,3 @@ bench-projects/
 uv.lock
 
 # Private audit screenshots
-.m8_*.png

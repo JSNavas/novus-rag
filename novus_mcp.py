@@ -10033,7 +10033,7 @@ def _validate_pointers(text_value: str, usados: dict[str, dict],
         _line = text_value[_ini:_m.start()]
         # The model sometimes puts the pointer on its OWN line, right after a
         # fenced declaration. Looking only at the pointer's line saw nothing and
-        # let the crossed pair through (money-manage, `processPendingItems`).
+        # let the crossed pair through (an indexed app, `processPendingItems`).
         if not _line.strip():
             _fin = _ini - 1
             _ini = text_value.rfind("\n", 0, _fin) + 1
@@ -10065,7 +10065,7 @@ def _validate_pointers(text_value: str, usados: dict[str, dict],
         # again. Same bug as the previous round, saved by a parenthesis.
         _nombrados = re.findall(r"`([A-Za-z_]\w{2,})\s*(?:\([^`]*\))?`", _line)
         # V11.9.241 — a declaration in a fenced code block has NO backticks.
-        # Measured on money-manage: the answer said "processPendingItems no está
+        # Measured on an indexed app: the answer said "processPendingItems no está
         # en [CODE INDEX]" and, on the very next line, pointed at
         # `frontend/src/services/categories.ts:16` — the body of `createCategory`.
         # The name-only check saw no backticked symbol and the pair was valid in

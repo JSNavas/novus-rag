@@ -1,6 +1,6 @@
 """A crossed literal pointer must be discarded even when its line has no backticks.
 
-Measured on money-manage: the answer said `processPendingItems` had no indexed
+Measured on an indexed app: the answer said `processPendingItems` had no indexed
 body and, on the next line inside a fence, pointed at `categories.ts:16`, which
 is `createCategory`. The pair existed in the delivered bodies, so the old
 validation let it through: the agent would open another symbol's code believing

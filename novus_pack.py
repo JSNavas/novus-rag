@@ -79,7 +79,7 @@ _SOURCE_DIR_CACHE: dict[str, bool] = {}
 
 # A service worker is real application logic (background sync, push, cache),
 # not a static asset. `public/**` is excluded as a bundle directory, but these
-# files must stay queryable: on money-manage their absence made the RAG declare
+# files must stay queryable: on an indexed app their absence made the RAG declare
 # a false GAP and blame the app for a consumer that did exist.
 SERVICE_WORKER_FILES = frozenset({
     "sw.js", "sw.ts", "service-worker.js", "service-worker.ts",

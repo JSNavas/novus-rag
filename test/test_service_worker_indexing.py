@@ -1,6 +1,6 @@
 """Service workers are code: `public/**` must not hide them from the RAG.
 
-Observed on money-manage: `public/sw.js` holds the background-sync consumer,
+Observed on an indexed app: `public/sw.js` holds the background-sync consumer,
 but the pack excluded it, so the health section declared a false GAP ("no
 consumer drains the queue") while the app did have one.
 """

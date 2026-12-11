@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [11.9.242] — 2026-12-11
+
+- `register_plan` now warms both the subtask's own guide and the **exact RAG queries the planner
+  already ran** for that part. Each brief tells the sub-agent to repeat them character for
+  character: a reworded or translated query misses the cache and costs a new model call.
+
 ## [11.9.241] — 2026-12-11
 
 - Python 3.12 is supported: full suite passed on 3.12.10, `requires-python` is now

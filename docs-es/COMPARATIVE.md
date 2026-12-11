@@ -323,3 +323,15 @@ comandos exactos y las salvedades están publicados en `evaluation/novus-ab/RESU
 la corrida anterior con rutas explícitas: entregaba al otro brazo los archivos exactos y medía
 lectura, no búsqueda.
 
+## Posicionamiento frente a búsqueda de código y repo-maps
+
+| Herramienta | Qué da | Cuándo gana | Evidencia / condición |
+|---|---|---|---|
+| Novus Rag | Índice estructural persistente: rutas, llamadores, tablas, reglas y cuerpos literales con `path:line` | Preguntas normales entre ficheros, capas o repos | 44/44 marcadores frente a 39/44 en `evaluation/novus-ab/RESULTS.md`; commits `b60a70f`/`49943b5`/`45a7975`, tokens reportados por el proveedor; los marcadores son presencia por substring, no razonamiento |
+| `rg` / `fd` | Búsqueda de texto directa sobre el árbol de trabajo | Fichero o símbolo conocido; sin índice previo | Caso válido de fichero conocido en arnés privado: gana latencia 3/3; no publicado como evidencia pública. No hay aceleración universal |
+| Sourcegraph | Búsqueda de código alojada entre repos | Explorar muchos repos sin índice local | Categoría distinta: búsqueda, no mapa estructural para agentes; sin comparación directa aquí |
+| repo-map de aider | Mapa generado por tarea desde el árbol actual | Trabajo breve sin índice persistente | Sin comparación controlada aquí; no afirmar ventaja de tokens ni latencia |
+| Graphify | Grafo AST local de dependencias y comunidades | Análisis de topología y comunidades | Novus lo usa como componente, no se compara como herramienta de agente en este benchmark |
+
+No se afirma aceleración universal. Cada cifra lleva su dataset, commit, modelo y condición fría/caliente cuando existe; las cifras ausentes se marcan como ausentes, no se rellenan.
+

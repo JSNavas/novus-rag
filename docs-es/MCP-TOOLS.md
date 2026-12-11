@@ -203,7 +203,8 @@ Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llama
 
 1. **Compilador / linter** del proyecto sobre cada fichero (`tsc`, `eslint`, `phpstan`, `ruff`, o `mypy` si falta `ruff`):
    `[VERIFY_OK]`, `[VERIFY_FAILED]` con los errores tal cual, o `[VERIFY_SKIP] reason=…` (un
-   verificador ausente es un falso verde: instálalo).
+   verificador ausente es un falso verde: instálalo). El veredicto del pre-commit nunca dice `OK`
+   sobre un `VERIFY_SKIP`: termina con `SIN VERIFICAR` y te manda a leer `reason=`.
 2. **El patrón de nombres del propio proyecto**, medido sobre su índice (uno por lenguaje):
    - métodos: idioma del verbo, verbo al principio o al final (`editarUsuario` vs
      `usuarioEditar`), el verbo que usa para cada acción (`eliminar` vs `borrar`), estilo;

@@ -319,3 +319,16 @@ similar in both arms. The reproducible fixture, commits, exact commands and the 
 are published in `evaluation/novus-ab/RESULTS.md`. Do not cite the earlier explicit-path run:
 it gave the no-RAG arm the exact files and measured reading, not search.
 
+## Positioning against code-search and repo-map tools
+
+| Tool | What it gives | When it wins | Evidence / condition |
+|---|---|---|---|
+| Novus Rag | Persistent structural index: routes, callers, tables, rules, literal bodies with `path:line` | Plain questions across files, layers or repos | 44/44 needles vs 39/44 in `evaluation/novus-ab/RESULTS.md`; commits `b60a70f`/`49943b5`/`45a7975`, provider-reported tokens; needles are substring presence, not reasoning |
+| `rg` / `fd` | Direct text search over the working tree | Known file or symbol; no prior index | Valid known-file case in a private harness: faster on latency 3/3; not published as public evidence. No universal speedup |
+| Sourcegraph | Hosted cross-repo code search | Browsing many repositories without building an index locally | Different category: search, not an agent-facing structural map; no head-to-head run here |
+| aider repo-map | Repo map generated for a task from the current tree | Short-lived work without a persistent index | No controlled comparison here; do not claim token or latency advantage |
+| Graphify | Local AST dependency graph and communities | Community/topology analysis | Used by Novus as a component, not compared as an agent tool in this benchmark |
+
+No universal speedup is claimed. Every figure above carries its dataset, commit, model and
+cold/warm condition where it exists; absent figures are marked as absent, not filled in.
+

@@ -459,3 +459,24 @@ def test_unrelated_staged_file_does_not_block(cli_env, monkeypatch, capsys):
 
     assert code == 0
     assert "Falta verify" not in out
+
+
+def test_verify_skip_is_not_reported_as_ok(cli_env, monkeypatch, capsys):
+    from pathlib import Path
+
+    import novus_mcp as M
+
+    Path("a.py").write_text("x = 1\n")
+    _set_task(cli_env, monkeypatch, None)
+
+    async def _skip(_path):
+        return "⚠️ [VERIFY_SKIP | file=a.py | reason=verifier_not_installed]\n"
+
+    monkeypatch.setattr(M, "verify_file", _skip)
+
+    code = _run_review(cli_env)
+    out = capsys.readouterr().out
+
+    assert code == 0  # a skip warns, it does not block the commit
+    assert "SIN VERIFICAR" in out or "NOT VERIFIED" in out
+    assert "✅ OK" not in out

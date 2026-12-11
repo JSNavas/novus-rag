@@ -1629,8 +1629,20 @@ def cmd_review(a) -> int:
     out = [f"🧠 NOVUS RAG — revisión de {proyecto} ({len(ficheros)} fichero(s))"]
     out += [v.strip() for v in verif if "VERIFY_OK" not in v]
     out += bloquean + _sonda_avisa + info
+    # A VERIFY_SKIP is not a green light: without ruff/mypy/tsc the file was
+    # never checked. Do not print the OK verdict over a skipped verifier: the
+    # pre-commit used to look clean while the change was unverified.
+    razones_skip = [m.group(1) for v in verif
+                    if "VERIFY_SKIP" in v
+                    and (m := re.search(r"reason=([\w-]+)", v))]
+    falsos_verdes = [r for r in razones_skip
+                     if r not in ("unsupported_extension", "copy_without_dependencies")]
     if not bloquean and not fallos:
-        out.append("✅ OK: compilador y patrones del proyecto.")
+        if falsos_verdes:
+            out.append("⚠️ SIN VERIFICAR: hay VERIFY_SKIP; el cambio NO está verificado. "
+                       "Lee reason= en el detalle antes de continuar.")
+        else:
+            out.append("✅ OK: compilador y patrones del proyecto.")
     print(i18n.traducir("\n".join(out), lang))
     if (bloquean or fallos) and modo != "warn":
         if sonda_pendiente:

@@ -324,6 +324,8 @@ _ES_EN = [
     ("⚠️ No hay nada en la memoria de `", "⚠️ There is nothing in the memory of `"), ("` que se parezca a (", "` that resembles ("),
     ("🧠 NOVUS RAG — revisión de ", "🧠 NOVUS RAG — review of "), (" fichero(s))", " file(s))"),
     ("✅ OK: compilador y patrones del proyecto.", "✅ OK: compiler and the project's patterns."),
+    ("⚠️ SIN VERIFICAR: hay VERIFY_SKIP; el cambio NO está verificado. Lee reason= en el detalle antes de continuar.",
+     "⚠️ NOT VERIFIED: there is a VERIFY_SKIP; this change is NOT verified. Read reason= in the details before continuing."),
     ("⛔ Commit bloqueado por NOVUS RAG. Corrige lo de arriba (cada ❌ trae el nombre a usar). Emergencia: git commit --no-verify",
      "⛔ Commit blocked by NOVUS RAG. Fix what is above (each ❌ comes with the name to use). Emergency: git commit --no-verify"),
     (" error(es) previos del compilador/linter fuera de tus líneas (no bloquean): líneas ",

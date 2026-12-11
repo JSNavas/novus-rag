@@ -195,7 +195,8 @@ Mandatory after every edit and before declaring a task done. One call, four part
 
 1. **Compiler / linter** of the project on each file (`tsc`, `eslint`, `phpstan`, `ruff`, or `mypy` when `ruff` is missing):
    `[VERIFY_OK]`, `[VERIFY_FAILED]` with the raw errors, or `[VERIFY_SKIP] reason=…` (a missing
-   checker is a false green: install it).
+   checker is a false green: install it). The pre-commit verdict never prints `OK` over a
+   `VERIFY_SKIP`: it ends with `NOT VERIFIED` and tells you to read `reason=`.
 2. **The project's own naming pattern**, measured on its index (one pattern per language):
    - methods: verb language, verb first or last (`editUser` vs `userEdit`), the verb the project
      uses for each action (`delete` vs `remove`, `eliminar` vs `borrar`), case style;

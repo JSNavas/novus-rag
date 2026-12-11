@@ -202,3 +202,17 @@ def test_readmes_name_the_same_stacks():
         f"Stacks section differs: EN only {sorted(en_named - es_named)}, "
         f"ES only {sorted(es_named - en_named)}"
     )
+
+
+def test_english_docs_have_no_spanish_only_prompts():
+    """A translated doc must not keep a Spanish-only prompt inside a code block."""
+    phrases = ("usa el servidor", "no uses ninguna", "rutas absolutas",
+               "tras editar, review_change")
+    offenders = []
+    for path in [ROOT / "README.md", *sorted(DOCS.glob("*.md"))]:
+        for block in re.findall(r"(?ms)^```.*?^```\s*$", path.read_text(encoding="utf-8")):
+            low = block.casefold()
+            for phrase in phrases:
+                if phrase in low:
+                    offenders.append((str(path.relative_to(ROOT)), phrase))
+    assert not offenders, offenders

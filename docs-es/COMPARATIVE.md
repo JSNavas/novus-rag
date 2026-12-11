@@ -178,6 +178,8 @@ NO uses ninguna herramienta del servidor MCP novus-rag ni de engram: trabaja
 solo con la lectura de ficheros y la terminal.
 ```
 
+*El prompt original estaba en español; estos dos bloques son el texto original.*
+
 ## Resultados
 
 ### Con Novus Rag — paró, no escribió código

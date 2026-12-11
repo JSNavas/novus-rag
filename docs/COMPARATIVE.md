@@ -167,17 +167,19 @@ a one-line summary.
 ### With RAG (appended)
 
 ```
-Usa el servidor MCP novus-rag siguiendo su contrato: empieza con
-analyze_implementation_task(task, projects=["bench-api", "bench-web"]) y, tras
-editar, review_change con rutas ABSOLUTAS y project="bench-api" o "bench-web".
+Use the novus-rag MCP server following its contract: start with
+analyze_implementation_task(task, projects=["bench-api", "bench-web"]) and, after
+editing, call review_change with ABSOLUTE paths and project="bench-api" or "bench-web".
 ```
 
 ### Without RAG (appended)
 
 ```
-NO uses ninguna herramienta del servidor MCP novus-rag ni de engram: trabaja
-solo con la lectura de ficheros y la terminal.
+Do NOT use any tool from the novus-rag MCP server or from engram: work only
+by reading files and using the terminal.
 ```
+
+*The original prompt was written in Spanish; the two blocks above are its English translation.*
 
 ## Results
 

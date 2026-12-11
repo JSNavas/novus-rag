@@ -7,7 +7,7 @@ name = "novus-rag"
 version = "11.9.240"
 description = "The brain and the memory for your AI agents: a structural map of your projects, served over MCP."
 readme = "README.md"
-requires-python = ">=3.13,<3.16"
+requires-python = ">=3.12,<3.16"
 license = "MIT"
 authors = [{ name = "JSNavas" }]
 keywords = ["mcp", "rag", "code-intelligence", "ai-agents", "ast", "lancedb"]
@@ -16,6 +16,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
@@ -107,6 +108,7 @@ packages = ["extractors"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff.lint.per-file-ignores]
 # index_project.py: ASYNC230 = legacy blocking I/O inside async functions

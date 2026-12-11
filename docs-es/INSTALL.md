@@ -9,7 +9,7 @@ y verificación posterior con los problemas más comunes.
 
 - **Python lo gestiona `install.sh`**: usa [`uv`](https://docs.astral.sh/uv/) para instalar
   Python 3.13 automáticamente, incluso si el sistema trae 3.11/3.12. No hace falta instalar Python
-  a mano. Novus Rag soporta **Python 3.13–3.15**; con `uv tool install`, `uv` usa el `python3` por
+  a mano. Novus Rag soporta **Python 3.12–3.15**; con `uv tool install`, `uv` usa el `python3` por
   defecto que encuentre, así que fija uno si ese intérprete queda fuera del rango
   (`uv tool install --python 3.15 novus-rag`).
 - **Node.js 18+** (opcional), solo para Repomix, el fallback XML legacy y oráculo del contrato; el empaquetador por defecto es nativo en Python.
@@ -22,6 +22,17 @@ y verificación posterior con los problemas más comunes.
   ninguno de los dos, los `.py` pasan **sin analizarse** (`VERIFY_SKIP`). Ambos deben estar en el
   PATH global.
 - Sin Docker, sin Postgres, sin Redis: todo lo demás corre embebido.
+
+### Matriz de Python medida
+
+| Python | Estado | Evidencia |
+|---|---|---|
+| 3.11 | No soportado | `uv pip install -r requirements.txt` falla: `numpy==2.5.5` exige Python ≥3.12 |
+| 3.12 | Soportado por el código; los metadatos se amplían en la próxima versión | Suite completa en 3.12.10: 1243 pasadas, 3 omitidas; CLI `--help` e imports OK. PyPI 11.9.240 sigue declarando ≥3.13 |
+| 3.13 / 3.14 / 3.15 | Soportado | Matriz de CI y ejecución local en 3.15 |
+
+La ruta sin clave también está verificada: `init --defaults` elige `nomic-local`, `doctor` indica
+`Ollama + nomic-embed-text: listo` y el endpoint local `/api/embeddings` devuelve un vector de 768d.
 
 **Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Antigravity y Pi también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks obligatorios ✅ (una instalación de PyPI puede mostrar un ⚠️ opcional por Graphify; solo faltan las comunidades del grafo), `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
 
@@ -379,7 +390,7 @@ FCC). `NOVUS_LLM_API_KEY` si el endpoint la pide, `[llm] model` para el modelo.
 | **`lancedb`** | `requirements.txt` | Base vectorial local (Apache Arrow). Cada modelo de embeddings tiene la suya (`~/.novus_rag_db_nomic-embed-text`, `~/.novus_rag_db`). Búsqueda vectorial + full-text en la misma consulta. |
 | **`openai`**, **`anthropic`** (SDKs) | `requirements.txt` | Clientes HTTP async para OpenRouter, Ollama (compatible con OpenAI) y endpoints compatibles con Anthropic. |
 | **`mcp` + `fastmcp`** | `requirements.txt` | Servidor Model Context Protocol sobre stdio. |
-| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Parser AST multilenguaje (gramáticas modulares). El paquete parser soporta Python 3.11–3.13; Novus Rag corre en 3.13–3.15. |
+| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Parser AST multilenguaje (gramáticas modulares). El paquete parser soporta Python 3.11–3.13; Novus Rag corre en 3.12–3.15. |
 | **packer nativo** | (incluido en Python) | Empaqueta los ficheros del proyecto en memoria (sin Node ni XML). Reemplaza a repomix; `test_repomix_contract.py` se mantiene como oráculo mientras sea posible. |
 | **`graphify`** (opcional) | `install.sh` lo deja en `~/.novus-rag/.graphify-venv/` (o `uv tool install graphifyy` / `pipx install graphifyy`) | Extrae el grafo de dependencias a `graph.json` desde el AST local (sin claves). De ahí salen las comunidades Louvain de los chunks `architecture`. Va en su propio venv porque necesita un tree-sitter más nuevo; por eso no es dependencia PyPI de `novus-rag`: sin él el índice sigue respondiendo y `doctor` muestra un aviso (no un fallo). |
 | **`ruff`** | `brew install ruff` / `pipx install ruff` | Verificador de Python que ejecuta `review_change` (si falta, usa `mypy`). Global, se resuelve por el PATH. |
@@ -552,12 +563,12 @@ Si la fase de convenciones devuelve una respuesta vacía, reintenta solo esa fas
 
 ## Compatibilidad
 
-- **Python** 3.13–3.15 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
+- **Python** 3.12–3.15 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
 - **Embeddings**: OpenCode Gemini 3072d (por defecto), `nomic-embed-text` (768d, Ollama
   gratis/offline) u `openai/text-embedding-3-small` (1536d, OpenRouter)
 - **LLM**: OpenCode (`hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter o cualquier endpoint compatible
   con Anthropic
-- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; el paquete parser soporta Python 3.11-3.13, Novus Rag corre en 3.13-3.15)
+- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; el paquete parser soporta Python 3.11-3.13, Novus Rag corre en 3.12-3.15)
 
 ### Índice compartido e indexación progresiva
 

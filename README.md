@@ -1,7 +1,7 @@
 # 🧠 Novus Rag
 
 [![PyPI v11.9.240](https://img.shields.io/pypi/v/novus-rag?color=blue)](https://pypi.org/project/novus-rag/)
-[![Python 3.13–3.15](https://img.shields.io/badge/python-3.13--3.15-blue)](https://pypi.org/project/novus-rag/)
+[![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
 [![CI tests](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml)
 [![MCP](https://img.shields.io/badge/MCP-stdio-purple)](https://github.com/JSNavas/novus-rag/blob/main/docs/MCP-TOOLS.md)
@@ -42,7 +42,7 @@ It is not a generic code search engine or a runtime tracer: the map is static an
 
 ## Quickstart
 
-**Requirements:** [`uv`](https://docs.astral.sh/uv/), `git`, Python **3.13–3.15**, and an MCP client (macOS & Linux). **OpenCode is the recommended client and provider** (one account covers both the LLM and Gemini 3072d embeddings); without an interactive key, `init --defaults` configures the free local `nomic-local` profile (Ollama + `nomic-embed-text`).
+**Requirements:** [`uv`](https://docs.astral.sh/uv/), `git`, Python **3.12–3.15**, and an MCP client (macOS & Linux). **OpenCode is the recommended client and provider** (one account covers both the LLM and Gemini 3072d embeddings); without an interactive key, `init --defaults` configures the free local `nomic-local` profile (Ollama + `nomic-embed-text`).
 
 **Install from PyPI (no clone needed):**
 
@@ -61,7 +61,7 @@ novus-rag list
 novus-rag ask "what does changing the orders endpoint affect?"
 ```
 
-> If your default `python3` is outside 3.13–3.15, pin one with `uv tool install --python 3.15 novus-rag` (or `3.13`/`3.14`).
+> If your default `python3` is outside 3.12–3.15, pin one with `uv tool install --python 3.15 novus-rag` (or `3.13`/`3.14`).
 
 `novus-rag list` also prints the active database size in GiB and its path. To use one account for both the LLM and embeddings, set `novus-rag config set accounts.mode pinned` and `accounts.account N`; in `auto` mode both rotate to the next account on the first quota error.
 
@@ -258,7 +258,7 @@ Engram stores tasks and their state, postponements, decisions, user conventions,
 
 ## Compatibility
 
-- Python 3.13–3.15 · macOS and Linux
+- Python 3.12–3.15 · macOS and Linux
 - Any MCP-capable client over stdio. `novus-rag mcp-config` covers `claude`, `codex`, `opencode`, `antigravity`, `pi`, `cursor`, `gemini` and `claude-desktop`.
 
 ## Contributing

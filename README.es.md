@@ -1,7 +1,7 @@
 # 🧠 Novus Rag
 
 [![PyPI v11.9.240](https://img.shields.io/pypi/v/novus-rag?color=blue)](https://pypi.org/project/novus-rag/)
-[![Python 3.13–3.15](https://img.shields.io/badge/python-3.13--3.15-blue)](https://pypi.org/project/novus-rag/)
+[![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![Licencia: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
 [![CI tests](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml)
 [![MCP](https://img.shields.io/badge/MCP-stdio-purple)](https://github.com/JSNavas/novus-rag/blob/main/docs-es/MCP-TOOLS.md)
@@ -42,7 +42,7 @@ No es un buscador genérico de código ni un trazador en ejecución: el mapa es 
 
 ## Inicio rápido
 
-**Requisitos:** [`uv`](https://docs.astral.sh/uv/), `git`, Python **3.13–3.15** y un cliente MCP (macOS y Linux). **OpenCode es el cliente y proveedor recomendado** (una cuenta cubre LLM y embeddings Gemini 3072d); sin clave interactiva, `init --defaults` configura el perfil local gratuito `nomic-local` (Ollama + `nomic-embed-text`).
+**Requisitos:** [`uv`](https://docs.astral.sh/uv/), `git`, Python **3.12–3.15** y un cliente MCP (macOS y Linux). **OpenCode es el cliente y proveedor recomendado** (una cuenta cubre LLM y embeddings Gemini 3072d); sin clave interactiva, `init --defaults` configura el perfil local gratuito `nomic-local` (Ollama + `nomic-embed-text`).
 
 **Instalar desde PyPI (sin clonar):**
 
@@ -61,7 +61,7 @@ novus-rag list
 novus-rag ask "¿qué afecta cambiar el endpoint de pedidos?"
 ```
 
-> Si tu `python3` por defecto queda fuera de 3.13–3.15, fija uno con `uv tool install --python 3.15 novus-rag` (o `3.13`/`3.14`).
+> Si tu `python3` por defecto queda fuera de 3.12–3.15, fija uno con `uv tool install --python 3.15 novus-rag` (o `3.13`/`3.14`).
 
 `novus-rag list` también muestra el tamaño de la base activa en GiB y su ruta. Para usar una sola cuenta para LLM y embeddings, fija `novus-rag config set accounts.mode pinned` y `accounts.account N`; en modo `auto`, ambos rotan a la siguiente cuenta ante el primer error de cuota.
 
@@ -258,7 +258,7 @@ Engram guarda tareas y su estado, aplazamientos, decisiones, convenciones del us
 
 ## Compatibilidad
 
-- Python 3.13–3.15 · macOS y Linux
+- Python 3.12–3.15 · macOS y Linux
 - Cualquier cliente compatible con MCP por stdio. `novus-rag mcp-config` cubre `claude`, `codex`, `opencode`, `antigravity`, `pi`, `cursor`, `gemini` y `claude-desktop`.
 
 ## Contribuir

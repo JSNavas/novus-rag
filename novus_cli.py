@@ -38,7 +38,7 @@ sys.path.insert(0, REPO)
 
 # Python minors with wheels for every pinned dependency and a green full suite
 # (3.13, 3.14 and 3.15). Kept here so doctor and the install docs cannot drift.
-SUPPORTED_PYTHON_MINORS = ("3.13", "3.14", "3.15")
+SUPPORTED_PYTHON_MINORS = ("3.12", "3.13", "3.14", "3.15")
 
 import novus_config as cfg
 import novus_embeddings

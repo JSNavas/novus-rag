@@ -160,8 +160,8 @@ def test_supported_python_matches_package_metadata():
     root = Path(__file__).resolve().parents[1]
     with open(root / "pyproject.toml", "rb") as fh:
         requires = tomllib.load(fh)["project"]["requires-python"]
-    assert requires == ">=3.13,<3.16"
-    assert novus_cli.SUPPORTED_PYTHON_MINORS == ("3.13", "3.14", "3.15")
+    assert requires == ">=3.12,<3.16"
+    assert novus_cli.SUPPORTED_PYTHON_MINORS == ("3.12", "3.13", "3.14", "3.15")
 
 
 def test_doctor_packaged_invalid_python_has_packaged_fix(monkeypatch, tmp_path, capsys):

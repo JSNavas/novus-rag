@@ -9,7 +9,7 @@ post-install verification with troubleshooting.
 
 - **Python is managed by `install.sh`**: it uses [`uv`](https://docs.astral.sh/uv/) to install
   Python 3.13 automatically, even when your system ships 3.11/3.12. No manual Python install is
-  needed. Novus Rag supports **Python 3.13–3.15**; for `uv tool install`, `uv` uses the default
+  needed. Novus Rag supports **Python 3.12–3.15**; for `uv tool install`, `uv` uses the default
   `python3` it finds, so pin one if that interpreter is outside the range
   (`uv tool install --python 3.15 novus-rag`).
 - **Node.js 18+** (optional), only for Repomix, the legacy XML fallback and contract oracle; the default packer is native Python.
@@ -22,6 +22,17 @@ post-install verification with troubleshooting.
   with neither, `.py` files pass **without being analyzed** (`VERIFY_SKIP`). Both must be on the
   global PATH.
 - No Docker, no Postgres, no Redis: everything else runs embedded.
+
+### Measured Python matrix
+
+| Python | Status | Evidence |
+|---|---|---|
+| 3.11 | Unsupported | `uv pip install -r requirements.txt` fails: `numpy==2.5.5` requires Python ≥3.12 |
+| 3.12 | Supported by source; metadata widens in the next release | Full suite on 3.12.10: 1243 passed, 3 skipped; CLI `--help` and imports OK. PyPI 11.9.240 still declares ≥3.13 |
+| 3.13 / 3.14 / 3.15 | Supported | CI matrix and local 3.15 run |
+
+The no-key route is also verified: `init --defaults` selects `nomic-local`, `doctor` reports
+`Ollama + nomic-embed-text: ready`, and the local `/api/embeddings` endpoint returns a 768d vector.
 
 **Before the commands:** install `uv`, have `git`, and pick an MCP client. **OpenCode is the recommended client**; Claude Code, Codex, Cursor, Antigravity and Pi work too. **OpenCode is also the recommended provider** because one account covers the LLM and the Gemini embeddings; `novus-rag init` asks for the key. If you don't know what to choose in the wizard, choose **1) OpenCode** and **1) OpenCode Gemini 3072d**. At the end, `novus-rag doctor` should show every required check ✅ (a PyPI install may show an optional ⚠️ for Graphify; only graph communities are missing), `novus-rag list` should show your project, and `ask`/`task` should return `path:line` references.
 
@@ -377,7 +388,7 @@ hand in `[llm]`. The summarizer model is set with
 | **`lancedb`** | `requirements.txt` | Local vector database (Apache Arrow). Each embeddings model has its own (`~/.novus_rag_db_nomic-embed-text`, `~/.novus_rag_db`). Vector + full-text search in the same query. |
 | **`openai`**, **`anthropic`** (SDKs) | `requirements.txt` | Async HTTP clients for OpenRouter, Ollama (OpenAI-compatible) and Anthropic-compatible endpoints. |
 | **`mcp` + `fastmcp`** | `requirements.txt` | Model Context Protocol server over stdio. |
-| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Multi-language AST parser (modular grammars). The parser package supports Python 3.11–3.13; Novus Rag itself runs on 3.13–3.15. |
+| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Multi-language AST parser (modular grammars). The parser package supports Python 3.11–3.13; Novus Rag itself runs on 3.12–3.15. |
 | **native packer** | (bundled with Python) | Packs the project files in memory (no Node or XML). Replaces Repomix; `test_repomix_contract.py` remains as an oracle while possible. |
 | **`graphify`** (optional) | `install.sh` puts it in `~/.novus-rag/.graphify-venv/` (or `uv tool install graphifyy` / `pipx install graphifyy`) | Extracts the project's dependency graph to `graph.json` from the local AST (no keys). The Louvain communities behind the `architecture` chunks come from it. Its own venv because it needs a newer tree-sitter, which is why it is not a PyPI dependency of `novus-rag`; without it the index still answers, and `doctor` shows a warning (not a failure). |
 | **`ruff`** | `brew install ruff` / `pipx install ruff` | Python checker run by `review_change` (falls back to `mypy`). Global, resolved through PATH. |
@@ -549,12 +560,12 @@ If the conventions phase reports an empty response, retry only that phase with a
 
 ## Compatibility
 
-- **Python** 3.13–3.15 (managed automatically by `uv`; system Python is not required) · **OS**: macOS (Apple Silicon validated), Linux
+- **Python** 3.12–3.15 (managed automatically by `uv`; system Python is not required) · **OS**: macOS (Apple Silicon validated), Linux
 - **Embeddings**: OpenCode Gemini 3072d (default), `nomic-embed-text` (768d, free/offline
   Ollama) or `openai/text-embedding-3-small` (1536d, OpenRouter)
 - **LLM**: OpenCode (`hy4-flash-free` → paid `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter or any Anthropic-compatible
   endpoint
-- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; the parser package supports Python 3.11-3.13, Novus Rag runs on 3.13-3.15)
+- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; the parser package supports Python 3.11-3.13, Novus Rag runs on 3.12-3.15)
 
 
 ### Shared index and progressive indexing

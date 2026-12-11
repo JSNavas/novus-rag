@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [11.9.241] — 2026-12-11
+
+- Python 3.12 is supported: full suite passed on 3.12.10, `requires-python` is now
+  `>=3.12,<3.16` and the CI matrix includes 3.12. Python 3.11 remains unsupported because
+  `numpy==2.5.5` requires ≥3.12. The no-key route is verified: `init --defaults` selects
+  `nomic-local`, `doctor` reports Ollama + `nomic-embed-text` ready (768d).
+- `review_change` and the pre-commit no longer print `OK` over a false-green `VERIFY_SKIP`
+  (missing ruff/mypy/tsc): the verdict says `NOT VERIFIED` and points to `reason=`.
+- The pack recognises Symfony (`composer.json` + `src/` + `config/` + `templates/`) and includes
+  routes, DI and Twig views; service workers (`sw.js`, `service-worker.js`) are code and are
+  indexed even inside `public/`.
+- Literal retrieval returns every distinct body of a file in line order, and anonymous handlers
+  are rescued by a literal token, so an agent no longer has to open a file the contract forbids.
+- Jargon aliases are learned from the index with accent-insensitive matching, including UI labels
+  that live in a single component; no hand-written glossary entry is needed per project.
+- Cache keys are normalised for case, accents and trailing punctuation; `analyze_implementation_task`
+  and `analyze_feature` report real latency spans; `NOVUS_TRIAGE_MODEL` and
+  `NOVUS_ANALYZE_SUBQUERIES` allow faster retrieval profiles.
+- MCP tools declare all four hints explicitly; tool descriptions state local telemetry side effects.
 - Literal retrieval returns every distinct indexed body of a named file, ordered
   by line, instead of discarding shorter ones next to a longer body. A short CSRF
   token block is no longer hidden by a longer Echo block in the same file.

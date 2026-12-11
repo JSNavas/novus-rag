@@ -407,6 +407,7 @@ _B = {
                 "Copy and paste it as-is: do not reword, translate or change accents; a different query misses "
                 "the cache and costs a new model call. It brings where each thing lives, the bodies you will "
                 "change and the project's rules: read from disk only the lines you will edit, right before editing them.",
+        "modelo": "The planner launched you with model **`{m}`** (first in the configured chain). If that model fails, it will relaunch you with the next one in the chain.",
         "parte": "Your part: **{titulo}**.{det}{f} Nothing else.",
         "ya": ("The planner already ran these RAG queries for your part. Repeat them with the EXACT same text, "
                "character for character: a single different word misses the cache and costs a new model call. "

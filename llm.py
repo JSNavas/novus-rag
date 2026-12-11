@@ -40,11 +40,11 @@ _ENDPOINT_MAX_RETRIES = 0
 # THE 8 WAS AN ASSUMPTION, NOT A MEASUREMENT. It claimed 20/28 would "saturate"
 # the endpoint; nobody checked it, and it cost 2.5x the time of every index run. What was
 # measured against a subscription proxy with the intent's REAL prompt and context (8000
-# file chars, ~820 output tokens), on a test project:
+# file chars, ~820 output tokens), on indexed code:
 #     conc= 8 -> 1.25 req/s     conc=24 -> 2.87 req/s
 #     conc=16 -> 2.62 req/s     conc=32 -> 2.54 req/s  (no longer rises)
 # and under a sustained load of 150 calls in a row at 24: 4.29 req/s, p95 7.1s,
-# ZERO errors. The projection of a test project's 291 files goes from the
+# ZERO errors. The projection of 291 indexed files goes from the
 # 168s measured to 68s. 32 buys nothing, so the cap stays at 24.
 #
 # CAREFUL WHEN MEASURING: latency is driven by the number of OUTPUT tokens, not by

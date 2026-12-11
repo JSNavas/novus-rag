@@ -84,7 +84,7 @@ _NOT_SYMBOLS = {"if", "for", "while", "switch", "catch", "return", "constructor"
 
 # A file the task names explicitly ("v6Records (SampleView.vue)") is where the
 # change goes. Without this the layer bonus picked the homonymous domain service instead
-# (measured on flask: the guide sent an agent to sample-domain.service.ts when the task was
+# (on the public flask fixture: the guide sent an agent to sample-domain.service.ts when the task was
 # about SampleView.vue).
 _FILE_HINT_RE = re.compile(
     r"[\w./\\-]+\.(?:vue|tsx?|jsx?|py|php|go|java|rb|cs|sql|md)\b", re.IGNORECASE)
@@ -188,7 +188,7 @@ def prefer_domain_superset(candidatos: list[tuple[int, str, str]],
                            hits_por_nombre: dict[str, set]) -> list[tuple[int, str, str]]:
     """A domain method that covers every term of the leading adapter and more is the implementation.
 
-    Measured on flask: `createWalletCheckout` (controller, with its route and DTO) scored
+    Measured on the public flask fixture: `createWalletCheckout` (controller, with its route and DTO) scored
     62 over `purchaseItemWithFunds` (service) at 42, although the service covered one
     more task term (`consumible`). Route/DTO tokens outweighed the specific concept.
     """

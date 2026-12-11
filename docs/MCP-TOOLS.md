@@ -185,7 +185,7 @@ move is another query again. It costs one embedding, not an LLM call.
 | "Audit the payments module" | `analyze_feature("payments")` | Needs business + architecture + deps |
 | "Refactor OrderService" | `analyze_feature("OrderService")` | Needs conventions + architecture + snippet |
 
-Measured on the same large project (identical prompt, 4 runs): the serial pipeline of 5 searches took
+Observed (identical prompt, 4 runs): the serial pipeline of 5 searches took
 110s; `analyze_feature` takes 70s (**-36%**) with **1** MCP call instead of 5, at the same LLM cost.
 The sample output above is from a smaller project (`dt=32.0s`), so the two numbers are not the same run.
 

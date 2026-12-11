@@ -102,7 +102,7 @@ MAX_CONCURRENT_API_CALLS = 20
 # intent one has no effect. That is exactly what happened in V11.9.103: raising
 # ENDPOINT_MAX_PARALLEL to 24 changed nothing because this was at 16.
 # The old comment said "the real cost now is AST CPU": measured over the 400
-# PHP files of a Laravel project, the AST is 1ms per file, 0.3s in total. It is
+# PHP files of a PHP project, the AST is 1ms per file, 0.3s in total. It is
 # not the cost of anything. Measured with real nesting (120 files of a Laravel
 # project):
 #     files=16 -> 3.25 files/s    files=24 -> 4.80    files=32 -> 4.85
@@ -119,7 +119,7 @@ PROVIDERS = ["Alibaba"]
 #
 # The bottleneck NEVER was the model: it was the embedding cache, a 5.8 GB JSON
 # that was read and rewritten whole on every run (V11.9.77). Once that was
-# fixed, a test React project went from 682s to ~12s and the intent phase is
+# fixed, a React project went from 682s to ~12s and the intent phase is
 # the only thing left that can move. With the total in seconds instead of
 # minutes, the ~10s difference between models buys nothing, and the 3.31x
 # saving does.
@@ -127,7 +127,7 @@ PROVIDERS = ["Alibaba"]
 # RULE THAT STAYS: measure the breakdown before optimizing. The indexing
 # summary has been printed since V11.9.77 — looking at it costs zero.
 #
-# Measured on a test React project (54-57 files):
+# Observed (54-57 files):
 #   · intent: GLM 3.31x CHEAPER than gemini. Gemini is faster (8.4s at
 #     sem=8 vs 20.7s for GLM at sem=28), and that is the price.
 #   · communities: GLM 1.70x cheaper than deepseek-v4-flash and also more
@@ -347,7 +347,7 @@ _INTENT_LIMIT = llm.parallel_limit(28)
 file_semaphore = asyncio.Semaphore(max(MAX_CONCURRENT_FILES, _INTENT_LIMIT))
 # THE MODEL+SEMAPHORE PAIR GOES TOGETHER. GLM produces ~2x the output tokens
 # per file (its thinking cannot be turned off), so its bottleneck is
-# PARALLELISM, not latency: measured over the 56 files of a test React
+# PARALLELISM, not latency: measured over 56 files of a React
 # project, sem=8 -> 32.1s, sem=16 -> 26.4s, sem=28 -> 20.7s, with no retries
 # or empty responses. Gemini does not have that problem (8.4s at sem=8) but
 # does have a rate limit, and at 28 it asked for 429s. That is why this went
@@ -393,7 +393,7 @@ def get_file_hash(content):
 # That opening \n is added by repomix; it is not in the file. If it slips
 # through, EVERY `path:line` in the index comes out +1 — and `path:line` is
 # exactly what the agent uses to open the file before an Edit. Measured on a
-# test React project: 124 of 124 code chunks shifted.
+# React project: 124 of 124 code chunks shifted.
 #
 # Repomix does not version this format nor cover it with public tests, so it
 # is an IMPLICIT contract with an external dependency: an indentation or
@@ -402,7 +402,7 @@ def get_file_hash(content):
 # repomix, and why it must be run BEFORE every repomix version bump.
 REPOMIX_OUTPUT = "repomix-output.xml"
 # The \n goes INSIDE the opening pattern: it is not captured, so there is no
-# need to strip it later (which is how the test React project bug slipped in).
+# need to strip it later (which is how the React project bug slipped in).
 _REPOMIX_OPEN_RE = re.compile(r'<file path="([^"]+)">\n')
 _REPOMIX_CLOSE = "\n</file>"
 
@@ -516,7 +516,7 @@ def load_hashes():
         # get_indexed_hashes(), the hashes stored in LanceDB. Announcing
         # "re-indexing everything" there and re-indexing 15 files out of 291
         # is the kind of output that sends someone looking for a bug where
-        # there is none. Measured on a test project (V11.9.103) while
+        # there is none. Observed (V11.9.103) while
         # bumping the version.
         if _smart_all_mode() or (len(sys.argv) > 1 and sys.argv[1] == '--lang'):
             return {}
@@ -1185,7 +1185,7 @@ def branch_hash_key(project_name: str, branch: str) -> str:
 class EmbeddingCache:
     """SQLite embedding cache. It used to be a single JSON with everything in it.
 
-    V11.9.77 — THE JSON WAS THE BOTTLENECK. Measured on a test React project
+    V11.9.77 — THE JSON WAS THE BOTTLENECK. Observed
     (54 files, a tiny project): 682s of indexing, of which ~680 were this file.
     `~/.novus_indexer_embed_cache.json` had grown to **5.8 GB**, and:
       · `_ensure_loaded()` did `json.load` of all 5.8 GB on the FIRST get,
@@ -1575,7 +1575,7 @@ async def get_embedding_async(text: str) -> list[float]:
 # we looked for `graph.json` at the root, which never exists. The `return []`
 # was silent, so the summary printed "0 communities" as if the project had no
 # structure, and the timing breakdown showed 0.0s for the graph pillar.
-# Measured on a test project: 27 communities extracted, 0 indexed.
+# Observed: 27 communities extracted, 0 indexed.
 _GRAPH_CANDIDATES = ("graph.json", "graphify-out/graph.json", "src/graphify-out/graph.json",
                      "backend/src/graphify-out/graph.json", "api/src/graphify-out/graph.json",
                      "app/graphify-out/graph.json")
@@ -1592,7 +1592,7 @@ def _graph_json_path() -> str | None:
 
 
 # ── Communities: deterministic by default, LLM only for the biggest ──────────
-# Measured on a 1,438-file monorepo: 739 communities, one LLM call each, and
+# Observed: 739 communities, one LLM call each, and
 # the whole sync spent the bulk of its time there BEFORE the structural index
 # existed. A community chunk is an ARCH MAP (members + external deps), not
 # prose: the LLM only adds a one-line human summary, which does not justify
@@ -2416,9 +2416,9 @@ async def index_business_rules(
 #
 # WHY THIS EXISTS. The db_impact regexes looked for `.save(` WITH A DOT, i.e.
 # TypeORM and Mongoose. PHP writes `->save()` and `Model::create()`, so in four
-# Laravel projects the db_impact and deps pillars came out at ZERO — not
+# PHP projects the db_impact and deps pillars came out at ZERO — not
 # because there was nothing, but because the extractor only spoke JavaScript.
-# In one Laravel project 138 `::create(`, 120 `Schema::table(`, 61
+# In one PHP project 138 `::create(`, 120 `Schema::table(`, 61
 # `Schema::create(`, 60 `DB::table(` and 132 `__construct(` were invisible.
 #
 # And the zero LIES: it reads as "this code does not touch the database".
@@ -2807,7 +2807,7 @@ def _db_impact_php(method_name: str, body: str, path: str, mapping: dict[str, st
     """A DB_IMPACT entry for a PHP method, in the SAME format as the JS/TS
     path so the pillar reads the same no matter where it comes from."""
     # V11.9.116 — a migration's `down()` is the ROLLBACK, not the schema.
-    # Measured in a Laravel project: `add_payable_fields_to_payments` drops
+    # Observed: `add_payable_fields_to_payments` drops
     # payer_id in its up() and recreates it in down(), and the index published
     # `down ... tables=[payments] columns=[payer_id]` as one more fact: the
     # agent concluded that payments has payer_id, exactly the opposite.
@@ -3419,7 +3419,7 @@ def _laravel_prefixes_per_file(root: str) -> tuple:
 def _laravel_routes(content: str, path: str) -> list[tuple[int, str, str, str]]:
     """Laravel routes (`routes/*.php`): `$router->post('/x', [Ctrl::class, 'm'])`,
     `Route::get('/x', 'Ctrl@m')`, inside groups with `prefix`. Without this, a
-    Laravel project came out "with no indexed routes" (an inherited Laravel
+    PHP project came out "with no indexed routes" (an inherited Laravel
     microservice, 27-nov) and could not be joined to its gateway or compared
     with its successor."""
     if "Route::" not in content and "$router" not in content:
@@ -3905,7 +3905,7 @@ def _vue_a_script(content: str) -> tuple[str, str | None, int, int]:
     """The SFC with everything that is not <script> blanked, same offsets and lines.
 
     tree-sitter-languages ships no Vue grammar, and without a parser the 336
-    .vue files in the index (252 from a Laravel project, 84 from a Python
+    .vue files in the index (252 from a PHP project, 84 from a Python
     project) fell into blind chunking: no contract, invented path:line.
     Blanking instead of cutting is what keeps line numbers truthful — the
     same idea as strip_comments_for_scan.
@@ -4432,8 +4432,8 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                         # `required_parameter`: a parameter is a plain
                         # `identifier`, `assignment_pattern` with a default,
                         # `rest_pattern` for `...args`. This branch only knew
-                        # TypeScript nodes, and measured in a Laravel project,
-                        # a test project and a JS project: 893 of 894 JS method
+                        # TypeScript nodes, and observed in a PHP project,
+                        # two indexed projects: 893 of 894 JS method
                         # contracts came out WITHOUT parameters
                         # (`totalPayment()` instead of `totalPayment(state)`),
                         # including JS .vue files.
@@ -4526,7 +4526,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         # PHP: the parser gives `simple_parameter` /
         # `property_promotion_parameter` with the type in a `union_type`,
         # not `required_parameter` with `type_annotation`. Without this
-        # branch, the 132 `__construct(` of a Laravel project gave DEPS = 0.
+        # branch, the 132 `__construct(` of a PHP project gave DEPS = 0.
         # Scalars are discarded: `int $n` is not an injected dependency, and
         # letting them through turns the pillar into noise.
         if lang == 'php':
@@ -4702,7 +4702,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
 
         # V11.9.84 — READS. Until now the pillar only emitted chunks when
         # there was a WRITE: a method doing only SELECT left no trace in the
-        # index. Measured in a test React project — the whole DB_IMPACT list
+        # index. Observed in a React project — the whole DB_IMPACT list
         # was create/update/remove/moveToTrash/restore/setPinned/duplicate,
         # not one SELECT, and the answer repeated five times "no DB_IMPACT
         # chunk, there is no SELECT filtering by remind_at for the view".
@@ -5074,7 +5074,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 # stayed None and with it everything hanging off this block
                 # fell: contracts, deps, db_impact, flows, error_paths and
                 # symbols. SIX pillars out of twelve at zero in the four
-                # Laravel projects, and silently: chunks and health did fill,
+                # PHP projects, and silently: chunks and health did fill,
                 # so the file appeared indexed.
                 #
                 # Measured in app/Models/Invoice.php before the fix: 18
@@ -5411,7 +5411,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
 
 
 # V11.9.117 — A DOWN LLM MUST NOT REPLACE A GOOD INDEX WITH A WORSE ONE.
-# Measured in a large monorepo: with the subscription proxy returning 401
+# Observed: with the subscription proxy returning 401
 # (revoked token) the sync kept going, 7,471 intents skipped out of 7,467
 # files, an hour of running; had it finished, the good index would have been
 # replaced by one WITHOUT a single file summary (the `summary` retrieval
@@ -5423,7 +5423,7 @@ _INTENTS_WITHOUT_LLM = 0
 # A provider failure is per-file, but the abort that follows is per-run: keep the
 # narrow reason (429, exhausted quota, no answer) so the final error names it.
 # Without this, the user only saw a bare list of paths and had no idea whether to
-# wait, lower parallelism or add a key (measured on .novus-reindex.log:25869).
+# wait, lower parallelism or add a key (observed in the local log:25869).
 _SUMMARY_FAILURES: dict[str, str] = {}
 # One bounded retry per file when the provider reports a transient failure.  The
 # configured chain already rotates accounts inside llm.complete(); a second call
@@ -6024,7 +6024,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
 # VENDORED DEPENDENCIES INSIDE THE REPO
 #
 # A project may carry a versioned dependency in its own tree, and by content
-# it is INDISTINGUISHABLE from first-party code: a Laravel project has
+# it is INDISTINGUISHABLE from first-party code: a PHP project has
 # `nova/`, which is laravel/nova, 562 real PHP files with classes and methods.
 #
 # `mix` already excludes it from the pack by reading the manifest
@@ -6460,7 +6460,7 @@ class _Phase:
 # throws away the 58 already processed files, the summarized graph and all
 # the LLM spend. Measured: a `429 google/gemini-2.5-flash-lite is temporarily
 # rate-limited upstream` in conventions aborted an entire `novus-rag sync`
-# of a test React project with the work done. Code and graph are the core;
+# of a React project with the work done. Code and graph are the core;
 # conventions and business rules are extras, and the RAG already knows how
 # to say they are missing (`analyze_feature` warns when the `conventions`
 # chunk is absent).
@@ -6845,7 +6845,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # V11.9.77 — THE SAMPLER KNOWS THE STACK. The buckets were NestJS's
     # (`.service.`, `.repository.`, `.controller.`), so in a React project
     # EVERYTHING fell into `other`, whose quota is 0, and the greedy filler
-    # took whatever came first. Measured in a test React project (stack react,
+    # took whatever came first. Observed in a React project (stack react,
     # 54 files): the sample came entirely from the server and the generated
     # conventions said "No hay componentes de UI en los archivos proporcionados",
     # "No se observa manejo de estado", "No se observa fetching" — in a React
@@ -6877,7 +6877,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                 buckets["server"].append((p, c))
             else:
                 buckets["other"].append((p, c))
-        # A fullstack like a test React project needs BOTH sides: without `server`
+        # A fullstack like a React project needs BOTH sides: without `server`
         # the repo's and routes' conventions are lost.
         quota = {"component": 3, "hook": 1, "api": 1, "page": 1,
                  "util": 1, "type": 1, "server": 2, "other": 0}
@@ -6930,7 +6930,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     if not sample_files:
         # V11.9.77 — this used to be a SILENT `return`. Indexing ended with apparent
         # success and the project stayed without conventions forever, without a
-        # single line saying so: a test React project had 0 `conventions` chunks
+        # single line saying so: a React project had 0 `conventions` chunks
         # while other projects have 1-4, and it was only discovered by querying the
         # index by hand. A gap that is not announced never gets fixed.
         # never gets fixed.
@@ -6964,7 +6964,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 
     # V11.9.77 — BREVITY RULE. The prompt asks for "con ejemplo" in the singular
     # but does not limit how many, and with UI code the model ENUMERATES: measured
-    # on a test React project (react, 54 files) it returned 8,779 chars, all of
+    # on a React project (react, 54 files) it returned 8,779 chars, all of
     # which was `IDIOMA_VARIABLES` with ~100 identifiers, cut mid-name, and the
     # other TWELVE fields never got written. A conventions chunk with a single
     # field is useless, and it even looks valid: it has its header and format.
@@ -6986,7 +6986,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         # V11.9.90 — a bare "No se puede determinar" lumps together two different
         # things: "the project does not use this" and "it is not in the files I gave
         # you". An agent reading `RUTAS: No se puede determinar` in a project that
-        # DOES have a router (a test React project has notes.routes.ts) concludes the
+        # DOES have a router (a React project has notes.routes.ts) concludes the
         # first. The version two builds back said 'sin router — No se observa
         # configuracion de rutas', and that IS usable: it says we looked and did not
         # find it.
@@ -7049,7 +7049,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 
     async def _request(cap: int, extra: str = "") -> tuple[str, str]:
         # V11.9.94 — RETRY ON A 429 FROM THE SHARED POOL. Measured in a `novus-rag
-        # sync` of a test React project: `google/gemini-2.5-flash-lite is temporarily
+        # sync` of a React project: `google/gemini-2.5-flash-lite is temporarily
         # rate-limited upstream` blew up the ENTIRE indexing with the 58 files and
         # 9 communities already processed —and paid for— because records are inserted
         # at the end. A provider's temporary limit must not cost the whole run.
@@ -7188,7 +7188,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # ── V11.9.100 — THE LANGUAGE VERDICT, IMPOSED ────────────────────────────
     # V11.9.99 put the coherence rule in the prompt and fixed the false `mixto`,
     # but it only forbade `mixto`: nothing prevented `español`. Measured on a
-    # test project already using V11.9.99, the chunk said
+    # an index already using V11.9.99, the chunk said
     # `IDIOMA_VARIABLES: español — NewJob, JobQuery, JobStats` — all three
     # English. So the SAME failure (the field contradicts its examples) came
     # out the other side. Asking for it in the prompt had already failed once
@@ -7209,7 +7209,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
         # flash-lite are ~$0.003), but left the first attempt at 2000: in practice
         # it almost always failed (`finish=length, campos=1`), wasted a call and,
         # when the retry also fell short, left the project with 4 fields and the
-        # INCOMPLETAS notice. Measured in a test project: Pillar 5 took 33s of 69
+        # INCOMPLETAS notice. Observed: Pillar 5 took 33s of 69
         # for that double call. Start with the large cap; `_trim` leaves 3 examples
         # per field afterwards, so the index does not grow.
         # per field afterwards, so the index does not grow.
@@ -7220,7 +7220,7 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
                        if _text_c else "respuesta vacía")
             print(f"    ⚠️ [Conventions] unusable output ({_reason}) — retrying")
             # V11.9.98 — THE RETRY RAISED THE CAP BY 50% ON A 95% FAILURE. Measured
-            # against gemini-2.5-flash-lite on a test project: the BREVITY RULE is not
+            # against gemini-2.5-flash-lite on indexed code: the BREVITY RULE is not
             # obeyed — it returned 10, 35, 17 and 10 identifiers in the first four
             # fields, with reasoning_tokens=0 (it was not thinking eating the space:
             # it was pure enumeration). Asking it to "be telegraphic" had already
@@ -7984,7 +7984,7 @@ async def index_project():
         # `novus-rag sync --force` must actually re-chunk everything: it used to
         # clear a JSON hash file that is no longer the source of truth (the DB
         # `file_hash` is), so it printed "Everything in sync" and reindexed
-        # nothing (measured on flask: 10 s, zero changes).
+        # nothing (on the public flask fixture: 10 s, zero changes).
         if os.getenv("NOVUS_FORCE_REINDEX") == "1" and fs_paths:
             changed = sorted(fs_paths)
         if _STAMP_MISMATCH and fs_paths:
@@ -8344,7 +8344,7 @@ async def index_project():
     # Its job is to cover a HOLE (a file the pack brought in that was not
     # indexed for some reason), not to enlarge the corpus. Walking disk cannot
     # tell a hole from a deliberate exclusion, and what `mix` leaves out by NOT
-    # INCLUDING IT comes right back. In a Laravel project that resurrected
+    # INCLUDING IT comes right back. In a PHP project that resurrected
     # `nova/` —laravel/nova, 362 files of foreign code— in the very same sync
     # in which we had just excluded it, plus loose scripts at the root.
     # (server.php, test-hospital.php, webpack.mix.js).
@@ -8493,7 +8493,7 @@ async def index_project():
     # An indexing that ends with "ready for the agent" while having 0
     # conventions is an apparent success: the RAG answers anyway and the model
     # invents that section from the code, using the format of the real
-    # artifact. That is how a test React project was, and it was only seen by
+    # artifact. That is how a React project was, and it was only seen by
     # querying the index by hand.
     if not _n_conventions and not _FAST_PHASE:
         print(f"\n❌ {project_name} has NO indexed conventions"

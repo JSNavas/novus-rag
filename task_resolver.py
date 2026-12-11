@@ -87,7 +87,7 @@ GLOSSARY_ES_EN: dict[str, list[str]] = {
 }
 
 # General Spanish→English vocabulary of software and business (not of one project: of the
-# language). Without it, in a Laravel project "expediente", "cirugía", "estatus", "documento requerido"
+# language). Without it, in a PHP project "expediente", "cirugía", "estatus", "documento requerido"
 # were searched in Spanish in code written in English (0/7 tasks, Nov 27).
 for _k, _v in {
     "editar": ["edit", "update"], "edita": ["edit", "update"], "expediente": ["record", "file", "case"],
@@ -419,7 +419,7 @@ def load_state(table, project: str) -> dict:
     for f in filas:
         t, txt, path = f["type"], f["text"] or "", f["path"]
         # Events and queues (V11.9.125): who EMITS and who LISTENS to each event. In Laravel
-        # the controller -> event -> listeners chain is the real flow (a Laravel project: upload
+        # the controller -> event -> listeners chain is the real flow (a PHP project: upload
         # document -> RequiredDocumentUploaded -> notification + secondary status).
         for me in re.finditer(r"(?m)^(?:EVENT|QUEUE): (EMIT|DISPATCH|LISTEN|HANDLE|CONSUME) '?([\w.\\]+)'? "
                               r"(?:FROM|BY) ([\w.]+)[^\[\n]*\[([^\]]+)\]", txt):
@@ -898,7 +898,7 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                                           "capa": _layer(r["path"]),
                                           "via": f"{c['path'].rsplit('/', 1)[-1]} -> {x['verb']} {r['route']}"})
         # Navigation (Sidebar, Navbar, Menu, Breadcrumb, Layout): it enumerates ALL app
-        # sections and matches almost any task (Sidebar.tsx in a real task, Navbar.vue in a Laravel project).
+        # sections and matches almost any task (Sidebar.tsx in a real task, Navbar.vue in a PHP project).
         # It only counts if the task talks about navigation itself.
         habla_nav = bool(set(terms) & {"menu", "sidebar", "navbar", "navegacion", "barra", "enlace"})
         if not habla_nav:
@@ -915,7 +915,7 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                 c["score"] = round(c["score"] * 0.6, 2)
         # EVENT chain: a candidate that listens to (or emits) an event drags in the one that
         # emits it and the others that listen to it. The order of those listeners is exactly the bug of
-        # "the email fails and the status is not updated" (a Laravel project, a real case).
+        # "the email fails and the status is not updated" (a PHP project, a real case).
         evs = d.get("eventos") or []
         if evs:
             cands.sort(key=lambda c: -c["score"])

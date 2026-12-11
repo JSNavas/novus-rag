@@ -297,7 +297,7 @@
   (`novus_routes.py`), normalizing placeholders and `/api`, and rank the target controller first.
 - RRF weights summaries 3x (`NOVUS_RRF_SUMMARY_WEIGHT`) and adds a capped file-name boost
   (`NOVUS_PATH_BOOST=0.03`) for action/noun matches, `CommandHandler` writes and `GetAll`/`Index`
-  listings. Measured on an isolated Laravel sample core220 v2: 12/12 ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
+  listings. Measured on the public fixture: 12/12 ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
   50/50 routes, R@10/R@30 100%.
 - Installer defaults: OpenCode Go Gemini 3072d when an OpenCode key exists, free `nomic-local`
   otherwise (768d, never a provider the machine cannot use). The MCP client (Claude, Cursor,
@@ -580,7 +580,7 @@ All notable changes to this project are documented here. The format follows
 
 - `analyze_implementation_task(role=...)`: an explicit role now wins. A planner that mentions a
   ticket in the plan text (`P10-A`, `P10-B`) was answered as the executor of that ticket, so it got
-  the executor rules instead of the plan-and-wait playbook (measured on a real P10 plan).
+  the executor rules instead of the plan-and-wait playbook (observed).
 - `register_plan` remaps `depends_on` to the tickets it actually creates: the brief said "wait for
   P10-A" while the saved ticket was `P1-A`, a ticket that would never exist. It maps by the letter
   the planner wrote, by an explicit `id`/`ticket`/`key`, or by 1-based position.
@@ -649,7 +649,7 @@ All notable changes to this project are documented here. The format follows
 ## [11.9.215] — 2026-12-04
 
 - Candidate ranking: a domain method that covers every term of the leading adapter and one more
-  wins over it. Measured on flask: `createWalletCheckout` (controller, with its route and DTO)
+  wins over it. Measured on the public flask fixture: `createWalletCheckout` (controller, with its route and DTO)
   scored 62 over `purchaseItemWithFunds` (service) at 42, and the plan sent the agent to
   **buy** funds instead of **spending** them. The plan now points to the service.
 
@@ -659,7 +659,7 @@ All notable changes to this project are documented here. The format follows
   domain method's name carries at least two of the task's salient terms and its body covers at
   least three plus a transaction/call/SQL, `analyze_implementation_task(role="planner")` returns
   the symbol, the literal evidence and the question "is this what you wanted or something
-  additional?" instead of a guide. Measured on flask: `purchaseItemWithFunds` already
+  additional?" instead of a guide. Measured on the public flask fixture: `purchaseItemWithFunds` already
   deducted funds in a transaction and was being planned as new work. Executors are not blocked:
   after the user confirms, the ticket builds the guide as before.
 
@@ -796,7 +796,7 @@ First public release.
   A contradicting rule or a near-duplicate entry is refused until the user chooses (`replace`).
   Entries can be tied to files (`files=`) and show up in `review_change` and in the implementation
   guide when those files are touched.
-- Measured on a real plan with three sub-agents, and fixed:
+- Observed with three sub-agents, and fixed:
   - `update_subtask` read a cached copy of the memory and dropped the planner's thread and model;
     it now reads fresh, and `done` needs the commit or a `reason` when nothing had to change.
   - `review_change` with a ticket resolves relative paths in the sub-agent's own copy (`workdir`),

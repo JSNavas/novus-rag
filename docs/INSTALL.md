@@ -107,7 +107,7 @@ The pack also ignores, by default, generated reports, translation catalogues, te
 fixtures, datasets, notebooks, coverage output, example apps and integration fixture suites
 (`**/reports/**`, `**/locales/**`, `**/__snapshots__/**`, `**/*.snap`, `**/fixtures/**`,
 `**/datasets/**`, `**/coverage/**`, `**/sample/**`, `**/examples/**`, `**/integration/**`…). These
-patterns were measured on the indexed projects and on the pinned public repos: they added files
+patterns were measured on the pinned public repos: they added files
 and embedding cost without product logic (nestjs alone packed 706 `sample/` + 518 `integration/`
 files). If a project keeps real code there, remove the pattern in `[pack] ignore_remove`; they
 are defaults, not locks. Business docs and SQL migrations stay included because they carry rules

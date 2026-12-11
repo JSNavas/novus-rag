@@ -371,7 +371,7 @@ INTENT_ONLY_FILTERS = {"urls", "tables", "gaps"}
 # Documentation explains intent, not implementation. It stays authoritative
 # for the documentation and business pillars, but it is never evidence of what
 # the code does: a doc chunk must not displace a code chunk nor "contradict" a
-# code section. Measured on an incident report indexed under docs/: it was
+# code section. Observed: it was
 # cited as the proof that a feature exists while its real bodies never entered
 # the context.
 _CODE_EVIDENCE_TYPES = frozenset({
@@ -961,7 +961,7 @@ CHUNK 1: <score>
 Sin explicaciones."""
 
     # V11.9.61 — `max_tokens` was len(pending)*6 and ALWAYS truncated. Measured
-    # on a test React project ('trash bulk actions'): the 5 batches ended with
+    # on a React project ('trash bulk actions'): the 5 batches ended with
     # finish_reason='length' and 12 of 61 chunks (20%) never received a score.
     # A line "CHUNK 22: 4\n" costs ~7.5 tokens, not 6, and with two- or
     # three-digit indices it goes up. Unparsed chunks fell back to score=2
@@ -1276,7 +1276,7 @@ def _reconcile_negation(texto: str, query: str, contratos: list[dict],
     if not simbolos:
         return texto
     # Symbols the agent named in the query, by exact name.
-    # V11.9.116 — and they must really be a code name. Measured on a Laravel project:
+    # V11.9.116 — and they must really be a code name. Observed:
     # "store payment for an invoice" -> the summarizer rightly said there was
     # no payment `store`, and the correction answered "YES it is indexed"
     # with the `store()` from CreateComment.vue. A common lowercase word
@@ -2035,7 +2035,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
     mandatory_block = f"\n    ⚠️ MÉTODOS OBLIGATORIOS EN LA RESPUESTA (están en la query Y en el contexto — DEBEN aparecer con nombre exacto):\n    {', '.join(mandatory_methods)}\n" if mandatory_methods else ""
     # V11.9.113 — it said "YOU MUST MENTION", with ALL methods in the
     # context, and the model fabricated a table of unrelated methods to
-    # comply. Measured on a Laravel project, `surface of InvoiceModal.vue`: eight
+    # comply. Observed, `surface of InvoiceModal.vue`: eight
     # PHP methods from other files listed as "not part of InvoiceModal.vue",
     # one with a `Lanzar` for an irrelevant symbol. What this protects is
     # spelling (no paraphrasing), not presence: the mandatory part already goes
@@ -2091,7 +2091,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         # net — this only gives the LLM budget to CLOSE the
         # idea without cutting itself off.
         _MAX_TOKENS_BY_INTENT = {
-            # Measured on a real answer: the FLOW narration took
+            # Observed: the FLOW narration took
             # 11,016 chars, 29% of the total, and restated in prose what the
             # literal blocks (schema, routes, surface) already give
             # exactly. 8000 -> 4500 trims without touching communities or matrix.
@@ -2444,7 +2444,7 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         # V11.9.61 — `content` could come back None and blow up later in
         # `len(result)`; the except turned it into "⚠️ Error Summarizer: object
         # of type 'NoneType' has no len()", which traveled as if it were the
-        # section's answer. Measured on a test React project ('trash bulk actions'): the
+        # section's answer. Observed ('trash bulk actions'): the
         # `urls` subquery died like that on every run and the macro reported it as
         # "no data". It was not a lack of data: it was a disguised exception.
         #
@@ -2797,9 +2797,9 @@ def _branch_moved(rows: list, project_root: str,
     V11.9.80 — YOU CAN ONLY CHECK AGAINST THE REPO IN FRONT OF YOU.
     `project_root` is the server's cwd, so comparing the `commit_sha` of
     ANOTHER project against this repo's HEAD compares two things that have no
-    reason ever to match. Measured by the user: asking for `a test React project` from
+    reason ever to match. Measured by the user: asking for `a React project` from
     `a large monorepo` produced "the branch moved: 64160192 -> 223649cf",
-    where the first is the indexed commit of a test React project —correct, the index
+    where the first is the indexed commit of a React project —correct, the index
     was fresh— and the second the HEAD of a large monorepo. And since `analyze_feature`
     launches a `conventions` subquery, the rejection took the whole
     macro answer with it: `projects=` became unusable from anywhere else.
@@ -3281,7 +3281,7 @@ async def _schema_block(table, base_where: str, intent: str | None,
 
     V11.9.73 — but it is also GIVEN to the summarizer as context. Before, it
     was computed after launching the synthesis, so the model could not see it
-    and could deny what this block proves: measured on a test React project, the
+    and could deny what this block proves: observed, the
     TABLES section declared "GAP: no chunks for remind_at" while the block, two
     screens further down in the SAME answer, listed `remind_at TEXT
     [migracion]` and an `UPDATE notes SET ... remind_at = ?`. The agent reads the
@@ -3484,7 +3484,7 @@ _DEPS_QUERY_STOP = frozenset({
 
 # `SampleView.vue` matches the Class.method shape. Without this list the
 # exact-symbol path read the symbol as "vue" and returned the whole file instead of
-# `v6Records` (measured on flask).
+# `v6Records` (on the public flask fixture).
 _FILE_EXTENSIONS = {
     "vue", "ts", "tsx", "js", "jsx", "py", "php", "java", "rb", "go", "cs",
     "sql", "md", "svelte", "html", "css", "scss", "json", "yml", "yaml",
@@ -5671,7 +5671,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # The literal DDL, BEFORE synthesizing and inside the context. It is emitted
         # the same at the end without going through the LLM (it is a fact, not a synthesis),
         # but the model must SEE it: otherwise it denies what the block
-        # below proves. Measured on a test React project — the TABLES section declared
+        # below proves. Observed — the TABLES section declared
         # "GAP: no chunks for `remind_at`" in the same answer that listed
         # `remind_at TEXT [migración]` and an `UPDATE notes SET … remind_at = ?`.
         _esquema_block = await _schema_block(table, base_where, intent, loop,
@@ -6244,7 +6244,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
 
             _by_file, _solo_rutas = _group_contracts(_contracts)
             # The COMPLETE project surface, not only the files in play.
-            # Measured on a test React project: 26 of 38 files, and the 12 that
+            # Observed: 26 of 38 files, and the 12 that
             # were missing added up to 33 symbols = ~1.5 KB out of 32.4 KB (5%).
             # It is the cheapest section of the answer and the only one that gives
             # the whole map, so in a small repo it goes in full and the relevance
@@ -6466,7 +6466,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             summary = _strip_false_injection_gaps(summary)
 
         # LITERAL bodies from the context, without going through the LLM. The
-        # 📦 SNIPPETS section is written by the summarizer, and measured on a test React project it returned
+        # 📦 SNIPPETS section is written by the summarizer, and observed it returned
         # `bulkTrashAction` with the signature of the other bulk feature
         # (`action: 'restore' | 'delete'` instead of `TrashBulkAction`) and the
         # result of `BulkTagResult` (`changed/unchanged` instead of
@@ -6526,7 +6526,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                        "function", "method", "class", "file", "project"}
             # V11.9.117 — also snake_case. Only camelCase and
             # PascalCase were accepted, so in Python, Rust or PHP "body of token_for"
-            # never rescued the body by name: measured on a subscription proxy, four
+            # never rescued the body by name: observed with a custom endpoint, four
             # functions requested by name and none in the answer. A
             # normal word has no `_`, and rescue additionally requires the
             # name to be a declaration in the index.
@@ -7357,7 +7357,7 @@ async def _build_cross_project_section(
     """🌉 CROSS-PROJECT CALLS: every HTTP call between projects, with the
         endpoint that handles it.
 
-        V11.9.117-118. What it does and why, measured on a NestJS service group (3 NestJS) and on
+        V11.9.117-118. What it does and why, observed and on
         a microservices group (KrakenD gateway with 595 routes to ~30 microservices):
           - Pairs each call with the route serving it in the queried projects
             (`➜ atiende`), exact and otherwise by suffix (absorbs `setGlobalPrefix`).
@@ -8860,7 +8860,7 @@ def _apuntar_cuerpos_presentes(text_value: str, presentes: dict[str, dict]) -> s
     """The "[CUERPO NO INDEXADO — Lanzar: ...]" for symbols whose body IS in
         the answer become pointers to that body.
 
-        V11.9.117 — the macro did this and the single query did not. Measured on a subscription proxy, "body
+        V11.9.117 — the macro did this and the single query did not. Observed with a custom endpoint, "body
         of token_for and renew_session": both bodies at the end, rescued by
         name, and prose saying "CUERPO NO INDEXADO — Lanzar: body of
         token_for". An agent that obeys the Lanzar relaunches the same query and
@@ -9040,7 +9040,7 @@ def _fence_copied_from_context(body_value: str, contexto: str) -> bool:
 
         V11.9.113 — without literal bodies in the answer, `_marcar_cuerpos_del_llm`
         did not run, and a DRAFTED fence came out as file code. Measured on
-        a Laravel project, `surface of InvoiceModal.vue`: the template rewritten with
+        a PHP project, `surface of InvoiceModal.vue`: the template rewritten with
         comments that do not exist (`<!-- Reason: ... -->`, `<!-- bloque "Billing
         to" ... -->`, zero `<!--` in the real file). But marking every fence without
         a pointer is no good either: the model often copies the chunk as-is, and
@@ -9152,7 +9152,7 @@ def _body_to_pointer(txt: str, literals: dict[str, dict], destination: str,
     """Replaces with a POINTER the body the LLM drafted for each symbol
         whose literal body we have.
 
-        A pointer cannot be wrong; a drafted body can. Measured on a test React project:
+        A pointer cannot be wrong; a drafted body can. Observed:
         three calls, three different bodies for `bulkTrashAction`, all three
         signed with their real line (317) — one with the fields of `BulkTagResult`
         (`changed/unchanged`), another with `{success, processed, failed}` and an
@@ -9175,7 +9175,7 @@ def _body_to_pointer(txt: str, literals: dict[str, dict], destination: str,
         # leaves the map empty and the drafted template came out unmarked.
         return _marcar_cuerpos_del_llm(txt, literals, destination, contexto=contexto)
     # ONLY inside a code block. This cuts from the opening brace
-    # to its match, and in PROSE that delimits nothing: measured on a test React project, the
+    # to its match, and in PROSE that delimits nothing: observed, the
     # model wrote "`repo.create(...)` ... not in {…} Only the call is
     # known." outside a fence, and the substitution took the text in
     # between leaving "not in {…}Only the call is known". A drafted body
@@ -9505,7 +9505,7 @@ def _group_contracts(contracts: list[dict]) -> tuple[dict[str, list[str]], list[
         # V11.9.109 — THE PREFIX WAS MANDATORY AND PHP DOES NOT EMIT IT. The
         # PHP branch of `_extract_contract` returns `CONTRACT: store($input: array):
         # void [path]`, without `Method `, so NO PHP contract matched and the
-        # surface came out empty for all PHP: measured 0 of 400 in a Laravel project,
+        # surface came out empty for all PHP: measured 0 of 400 in a PHP project,
         # with 2,049 indexed contracts. It is fixed in the READER and not in the
         # emitter on purpose — so it works for already built indexes, without
         # reindexing the five Laravel ones.
@@ -9853,7 +9853,7 @@ def _parameter_name(_p: str) -> str:
         V11.9.116 — we compared what comes before `:`, and in PHP that is not the
         name: `$input: array` (as indexed) gave `$input` and `array $input`
         (the literal body) gave `array $input`. Result: "FIRMA INCOMPLETA" on
-        every typed PHP method, measured on a Laravel project, which is a false
+        every typed PHP method, observed, which is a false
         warning — and a false warning spends the credibility of the real one. In PHP
         the name is the variable; in TS/JS/Python, what is left without type, default or modifiers
         (`private readonly repo: Repo` -> `repo`).
@@ -10119,7 +10119,7 @@ _CAB_MATRIZ = "### 🧩 CUERPOS DE LOS FICHEROS DE LA MATRIZ"
 _RE_LITERAL_HEADERS = re.compile(r"\s*#{2,4}\s*.{0,4}\s*CUERPOS LITERALES")
 
 
-# RESPONSE BUDGET. Measured on a test React project V11.9.88: 54 KB, above
+# RESPONSE BUDGET. Observed in V11.9.88: 54 KB, above
 # the client's tool-result limit, which truncates from the end —
 # exactly where the CUERPOS LITERALES live. A plan written from a truncated
 # answer looks like one written without RAG: it says nothing false, but it is missing
@@ -10140,7 +10140,7 @@ _BODY_RESERVE_ANALYZE = _TOPE_ANALYZE // 2
 # cap. This margin is what prose + blocks may NOT spend, so the bodies keep
 # their whole reserve even when the answer ends up at the limit.
 _ANALYZE_EXTRA_RESERVE = 3_000
-# Caps per literal block. Measured after focus filtering on a test React project: prose
+# Caps per literal block. Measured after focus filtering on a React project: prose
 # is 17 KB, bodies 9 KB and the four blocks 22 KB — the cap was
 # exceeded by the blocks alone. The concession order is: prose is not
 # touched (it is the answer), bodies have a reserve (they are what the agent
@@ -10220,7 +10220,7 @@ def _trim_block(block_value: str, cap_value: int, pedir: str) -> str:
 # client's tool-result limit, which dumps it to a file. The
 # agent ends up grepping THAT file, exactly what the RAG exists
 # to avoid. The budget split overrides per-count caps: 48
-# files x 30 symbols are 4 KB in a test React project and 107 KB here.
+# files x 30 symbols are 4 KB in a React project and 107 KB here.
 # Which block keeps the leftover budget depends on intent: in
 # a `type_filter="contract"` query the surface is NOT an appendix, it is the
 # answer, and giving it the 4.5 KB appendix budget would make it useless.
@@ -12362,7 +12362,7 @@ def _clarify_client_routes(text_value: str, n_rutas: int) -> str:
         answer also carries server routes.
 
         Both things are true at once: the Pillar 5 catalog looks at the
-        CLIENT —and a test React project has no client router— while the literal block
+        CLIENT —and a React project has no client router— while the literal block
         lists Express endpoints. But placed two blocks apart they read as a contradiction, and the reader does not know which to believe. It is
         clarified in the line itself, not in a footnote.
 
@@ -12545,7 +12545,7 @@ _TABLE_SQL_STOP = frozenset({
 # P66 — PostgREST query parameters are not code symbols either. `on_conflict`
 # comes back backticked in `params={"on_conflict": ...}` and ended up in the
 # omission manifest as `body of on_conflict`, a query that can never return a
-# body (measured on flask's backfill feature).
+# body (on the public flask fixture's backfill feature).
 _DB_API_PARAM_NAMES = frozenset({"on_conflict"})
 _TABLE_NAME_PATTERNS = (
     re.compile(r"\btable\s+'([A-Za-z_][\w.]*)'", re.IGNORECASE),
@@ -12644,7 +12644,7 @@ async def _db_impact_table_names(project: str | None,
     """P66 — DB_IMPACT `tables=[...]`/`columns=[...]` names for `candidates`.
 
     The tables subquery can answer `NO_DATA` while the index still has
-    DB_IMPACT rows for the feature's files (measured on flask's backfill),
+    DB_IMPACT rows for the feature's files (on the public flask fixture's backfill),
     so the answer text alone is not enough to classify `football_xg` or
     `sofascore_event_id`: they arrive backticked in prose and were listed as
     omitted bodies. One bounded query against the same branch resolves them.
@@ -13777,7 +13777,7 @@ async def _kw_sin_match(project: str, feature_name: str,
         nothing on its own: if the rest of the query did match, the answer talks
         about the feature and the notice must be a note, not a contradiction.
 
-        The measured case: feature='note templates' on a test React project, where `template`
+        The measured case: feature='note templates' on a React project, where `template`
         appears neither as a file, nor a symbol, nor a table — and yet
         seven sections came out about notebooks and tags. The sections were not
         empty (there was similar material), so silent mode does
@@ -13789,7 +13789,7 @@ async def _kw_sin_match(project: str, feature_name: str,
     loop = asyncio.get_running_loop()
     table = _get_table()
     _p = project.replace("'", "''")
-    # The branch matters: the notice says "not in a test React project::main", and that is only
+    # The branch matters: the notice says "not in a React project::main", and that is only
     # true if counted on the branch that was actually queried.
     _where_base = f"project = '{_p}'"
     if branch:
@@ -15475,7 +15475,7 @@ def _definiciones_literales(project: str, task: str) -> list[tuple[int, str, str
     name_values = [n for n in dict.fromkeys(re.findall(r"\b([a-z_$][a-z0-9_$]*[A-Z][\w$]*|[a-z]+_[a-z_]+)\b", task or ""))][:6]
     import implementation_plan as _ip
     # The file the task names outranks the layer bonus: `lineOf (SampleView.vue)` must not
-    # resolve to a same-named domain service in another app (measured on flask).
+    # resolve to a same-named domain service in another app (on the public flask fixture).
     hints = _ip._task_file_hints(task)
     t = _get_table()
     out = []
@@ -18802,7 +18802,7 @@ async def analyze_feature(feature_name: str,
             # V11.9.91 — the Pillar 5 catalog says `RUTAS: No se puede
             # determinar` and two blocks further down there are 20 literal server
             # routes. Both are true —the catalog looks at the
-            # CLIENT, and a test React project has no client router— but placed one
+            # CLIENT, and a React project has no client router— but placed one
             # next to the other they read as a contradiction, and the reader
             # does not know which to believe. It is said in the line itself, where
             # the reader is.
@@ -18855,7 +18855,7 @@ async def analyze_feature(feature_name: str,
         #   a) the [CUERPO NO INDEXADO] marker — retried by name;
         #   b) the body the LLM DID draft — retried the same way, and if the
         #      literal exists, its body is replaced by a pointer.
-        # (b) is the serious case: measured on a test React project, three calls returned
+        # (b) is the serious case: observed, three calls returned
         # three different bodies for `bulkTrashAction`, all three signed with
         # their real line, one with `BulkTagResult` fields and another with a
         # `{success, processed, failed}` that does not exist in the project. The
@@ -18940,7 +18940,7 @@ async def analyze_feature(feature_name: str,
         # only ones carrying the [CUERPO NO INDEXADO] marker were rescued;
         # prose ("setReminder no aparece en el contexto",
         # "NO_DATA") does not carry it, so it was never retried. Measured on
-        # a test React project: ARCHITECTURE wrote "Sin evidencia de su existencia en el
+        # a React project: ARCHITECTURE wrote "Sin evidencia de su existencia en el
         # RAG actual" about `setReminder` and `hasReminder`, which are in 8 and 3
         # chunks of the same index and branch. They get the SAME treatment as
         # a gap: retry by name, and if found, their literal body.
@@ -19191,7 +19191,7 @@ async def analyze_feature(feature_name: str,
             # Each subquery honestly reports ITS context ("setReminder no
             # aparece en el contexto"), but the macro glues them into one
             # report: next to a section that does carry it whole, that reads
-            # as "it does not exist". Measured by the user on a test React project — ARCHITECTURE
+            # as "it does not exist". Measured by the user on a React project — ARCHITECTURE
             # said "sin evidencia de su existencia en el RAG" about `setReminder`
             # while CONVENTIONS described its signature and CUERPOS LITERALES
             # brought the whole method. It is disproved in the line itself, which is
@@ -19864,7 +19864,7 @@ def _tsconfig_para(file_path: str, project_root: str) -> str | None:
 
         You cannot assume `tsconfig.json`: client/server splitting in a
         repo with a single package.json is done with several tsconfigs and an `include`
-        per path (a test React project: tsconfig.client.json + tsconfig.server.json, no
+        per path (a React project: tsconfig.client.json + tsconfig.server.json, no
         tsconfig.json). Taking the default flags there gave a TS1343 on
         `import.meta` in a file that compiles perfectly.
 

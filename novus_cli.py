@@ -1192,7 +1192,7 @@ def query_is_route(task: str) -> bool:
     """True for questions that already carry an HTTP verb or a path.
 
     Those queries identify the target exactly; expanding them with Spanish
-    vocabulary only dilutes the route. Measured on the 50-route held-out:
+    vocabulary only dilutes the route. Observed:
     48/50 with plain routes vs 39/50 with glossary expansion.
     """
     return bool(re.search(r"\b(GET|POST|PUT|PATCH|DELETE)\b|/", task, re.IGNORECASE))
@@ -1929,7 +1929,7 @@ def _sanitize_demo_output(text: str, dest: str) -> str:
         for source, target in replacements:
             line = line.replace(source, target)
         # The configured workspace name is private: redact it as a bare token.
-        # "default" is generic and never a real private project name.
+        # "default" is generic and never a real project name.
         if workspace_name and workspace_name != "default":
             line = re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(workspace_name)}(?![A-Za-z0-9_-])",
                           "<workspace>", line)

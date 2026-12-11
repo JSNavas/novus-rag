@@ -244,7 +244,7 @@ def ensure_dimension(table, expected: int | None = None) -> None:
     """Fail loudly instead of mixing an index with vectors from another model.
 
     LanceDB silently filters mismatched vectors in ``usable_vector``; that can
-    turn a dimension mix into "no results" (the 6/12 core220 false alarm).
+    turn a dimension mix into "no results".
     """
     expected = int(expected if expected is not None else resolve().dim)
     try:

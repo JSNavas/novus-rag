@@ -239,7 +239,7 @@ def main():
         print(f"❌ Project does not exist: {project_root}")
         sys.exit(1)
 
-    print(f"Test project: {project_root}")
+    print(f"Fixture root: {project_root}")
     print("=" * 60)
     total_errors = 0
 

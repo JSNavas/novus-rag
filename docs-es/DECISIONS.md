@@ -74,7 +74,7 @@ El default es OpenCode Go `gemini-embedding-2` (3072d) porque es lo que mejor mi
 índice, prompt y boosts: **12/12 negocio ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
 50/50 rutas, R@30 100 %**. Un build limpio de nomic desde cero con el mismo prompt v2 dio
 **10/12, 9/10, 11/12, 9/10, 50/50**, perdió R@30 en dos sets y tardó más (581 s vs 291 s del
-core220 Gemini). El coste embebido es ~$0,20 por millón de tokens, unos $0,60 para an isolated Laravel sample: no
+una build anterior). El coste embebido es ~$0,20 por millón de tokens, unos $0,60 para una muestra local: no
 merece la pena perder casos.
 
 `nomic-embed-text` (768d, Ollama) sigue siendo el perfil **gratis/offline**: $0 de API, el código
@@ -143,7 +143,7 @@ mínima 4: **siempre llega al summarizer**, aunque la búsqueda vectorial no lo 
 ### ¿Por qué los cuerpos los escribe el índice y no el summarizer?
 
 Porque un cuerpo redactado es indistinguible de uno real, y va firmado con el `path:line` correcto.
-Medido en un proyecto de prueba: tres llamadas sobre `bulkTrashAction` devolvieron **tres cuerpos
+Observado: tres llamadas sobre `bulkTrashAction` devolvieron **tres cuerpos
 distintos**, todos apuntando a `notes.repo.ts:317`, uno con los campos de `BulkTagResult` y otro con un
 `{success, processed, failed}` que no existe en el proyecto. Avisar de que "puede diferir" no basta:
 hay que quitarle la pluma.
@@ -196,7 +196,7 @@ Porque son dos fallos distintos y solo uno es ruido. La sección vacía se omite
 hueco por cada intent sin datos llena la respuesta de avisos que no cambian nada. El caso contrario es
 el grave.
 
-Medido en un proyecto de prueba: `analyze_feature('note templates')` devolvió **siete secciones**
+Observado: `analyze_feature('note templates')` devolvió **siete secciones**
 —comunidades, matriz técnica, flujo, esquema, rutas, cuerpos literales— todas sobre cuadernos y
 etiquetas, porque el código de plantillas estaba **sin fusionar** y el índice era de `main`. La
 palabra `template` no aparecía ni una vez. Las otras seis secciones se leían como una respuesta cuando

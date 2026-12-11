@@ -45,7 +45,7 @@ def _recargar_config_tras_cada_test():
 @pytest.fixture
 def project_root():
     if not os.path.isdir(_PROYECTO):
-        pytest.skip(f"proyecto de prueba no existe: {_PROYECTO}")
+        pytest.skip(f"test fixture does not exist: {_PROYECTO}")
     return _PROYECTO
 
 

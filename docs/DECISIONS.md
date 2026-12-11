@@ -77,7 +77,7 @@ The default is OpenCode Go `gemini-embedding-2` (3072d) because that is what mea
 same index, prompt and boosts: **12/12 business ES, 10/10 held-out ES, 12/12 EN, 10/10 held-out EN,
 50/50 routes, R@30 100 %**. A clean from-scratch nomic build with the same v2 prompt scored
 **10/12, 9/10, 11/12, 9/10, 50/50**, lost R@30 on two sets and took longer (581 s vs 291 s for the
-core220 Gemini build). The embedded cost is ~$0.20 per million tokens, about $0.60 for an isolated Laravel sample: not
+an earlier build). The embedded cost is ~$0.20 per million tokens, about $0.60 for a local sample: not
 worth losing cases over.
 
 `nomic-embed-text` (768d, Ollama) remains the **free/offline** profile: $0 API cost, code never
@@ -144,7 +144,7 @@ retrieved it.
 ### Why does the index write the code bodies and not the summarizer?
 
 Because a written body is indistinguishable from a real one, and it is signed with the right
-`path:line`. Measured on a test project: three calls about `bulkTrashAction` returned **three
+`path:line`. Observed: three calls about `bulkTrashAction` returned **three
 different bodies**, all pointing to `notes.repo.ts:317`, one with the fields of `BulkTagResult` and
 another with a `{success, processed, failed}` that does not exist in the project. Warning that it
 "may differ" is not enough: the pen has to be taken away.
@@ -178,7 +178,7 @@ receives, not when the chunk is missing. The CODE INDEX is built by matching `_D
 a false negative **with the code right there**.
 
 That is exactly what happened: `_DEF_RE` only recognized class methods. Neither `function foo()` nor
-`export function foo()` matched. Measured over indexed chunks: in a React test project, visible
+`export function foo()` matched. Measured over indexed chunks: in indexed chunks, visible
 functions went from 35 to 119; in a NestJS project, from 300 to 306. That is why the bug was
 invisible for so long: in NestJS almost everything is a class method, in React almost nothing is.
 
@@ -196,7 +196,7 @@ Because they are two different failures and only one of them is noise. An empty 
 omitted **on purpose**: one gap per intent with no data fills the answer with warnings that change
 nothing. The opposite case is the serious one.
 
-Measured on a test project: `analyze_feature('note templates')` returned **seven sections** —
+Observed: `analyze_feature('note templates')` returned **seven sections** —
 communities, technical matrix, flow, schema, routes, literal bodies — all about notebooks and tags,
 because the templates code was **unmerged** and the index was of `main`. The word `template` did not
 appear once. The six other sections read like an answer when they were only **the closest thing

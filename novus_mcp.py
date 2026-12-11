@@ -17504,7 +17504,18 @@ async def register_plan(title: str, task: str, subtasks: list[dict], project: st
             None, _orq.register_plan, proj, title, task, subtasks)
     except (ValueError, RuntimeError, KeyError) as e:
         return f"⚠️ No se registró el plan: {e}"
-    _warm_subtask_guides(proj, [t["query"] for t in r["tickets"]])
+    # Warm BOTH the guide question of each subtask and the exact queries the
+    # planner already ran. The sub-agent gets both in its brief: if it copies
+    # them character-for-character, the answer comes from the cache.
+    _calientes = []
+    for _t in r["tickets"]:
+        _calientes.append(_t["query"])
+        for _q in _t.get("queries") or []:
+            if isinstance(_q, dict):
+                _calientes.append(str(_q.get("query") or ""))
+            else:
+                _calientes.append(str(_q))
+    _warm_subtask_guides(proj, [q for q in dict.fromkeys(_calientes) if q])
     solo = _orq.modo(task)[0] == "solo"
     partes = [f"🧭 Plan **{r['plan']}** registrado en la memoria de `{proj}`. La guía de cada subtarea "
               "se está preparando en caché. "

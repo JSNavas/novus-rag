@@ -72,7 +72,11 @@ se declara con la query exacta para pedirlo.
   añade sus reglas al final. Con `[executors]` configurado, el planificador
   usa subagentes: `register_plan` devuelve el ENCARGO de cada subtarea
   (su guía ya en caché, su ticket, el review y el estilo de commit del
-  proyecto): pásalo TAL CUAL, no lo redactes tú. Después `update_subtask` y
+  proyecto): pásalo TAL CUAL, no lo redactes tú. En `queries` de cada subtarea pon el
+  TEXTO EXACTO de las consultas al RAG que ya hiciste para esa parte; el subagente
+  debe repetirlas carácter por carácter para que salgan de caché. Una consulta
+  reescrita, traducida o con otros acentos cuesta una llamada nueva al modelo.
+  Después `update_subtask` y
   `plan_status`. Quien trae un ticket es EJECUTOR: hace su parte, hace
   commit en su rama y NUNCA lanza agentes ni mergea a la rama principal.
   Si `analyze_implementation_task(role="planner")` responde «posible implementación existente»,

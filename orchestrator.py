@@ -22,7 +22,6 @@ import re
 import time
 
 import novus_config as cfg
-
 import novus_memory as memory
 
 MAX_INTENTOS = 3
@@ -121,7 +120,7 @@ _T = {
              "código, no las dependencias (`node_modules`, `vendor`…): deja cada copia lista para compilar antes de "
              "lanzar, o el review del subagente no podrá correr el compilador."),
             ("**`register_plan(title, task, subtasks)`** con `workdir` y `branch` en cada subtarea, y en `queries` las "
-             "consultas al RAG que ya hiciste y le sirven a esa subtarea (el texto exacto): el subagente las recibe y, "
+             "consultas al RAG que ya hiciste y le sirven a esa subtarea (el texto exacto, sin reescribirlo ni traducirlo): el subagente las recibe y, "
              "si las necesita, le salen de caché en vez de hacer otras. Registra el plan "
              "y sus tickets en la memory, prepara en caché la guía de cada subtarea y te devuelve su **encargo**. "
              "Pásalo al subagente **TAL CUAL**: no lo resumas, no lo reescribas, no añadas la guía."),
@@ -202,8 +201,8 @@ _T = {
              "code, not the dependencies (`node_modules`, `vendor`…): leave each copy ready to compile before "
              "launching, or the sub-agent's review cannot run the compiler."),
             ("**`register_plan(title, task, subtasks)`** with `workdir` and `branch` on each subtask, and in "
-             "`queries` the RAG queries you already ran that serve that subtask (exact text): the sub-agent gets them "
-             "and, if it needs them, they come from the cache instead of new ones. It saves the "
+             "`queries` the RAG queries you already ran that serve that subtask (exact text, do not rewrite or translate it): the sub-agent gets them "
+             "and, if it repeats them character for character, they come from the cache; a different string costs a new model call. It saves the "
              "plan and its tickets in the memory, prepares each subtask's guide in the cache and returns its "
              "**brief**. Hand it to the sub-agent **AS IS**: do not summarize it, rewrite it or add the guide."),
             ("**Launch** up to {n} with your client's sub-agent tool, with the **first** model of the chain set "
@@ -360,6 +359,9 @@ def register_plan(project: str, titulo: str, task: str, subtasks: list[dict]) ->
                         workdir=st.get("workdir", ""), branch=st.get("branch", ""),
                         why=("depende de " + ", ".join(st["depends_on"])) if st.get("depends_on") else "")
         tickets.append({"ticket": t, "title": st["title"], "query": query_for(t, st),
+                        # The planner's own exact calls, so they can be warmed too:
+                        # a sub-agent that repeats them verbatim pays no model call.
+                        "queries": list(st.get("queries") or []),
                         "brief": brief_for(project, plan, t, st)})
     return {"plan": plan, "tickets": tickets}
 
@@ -375,13 +377,16 @@ _B = {
         "rama": " (rama `{b}`)",
         "guia": "Primero, antes de leer ningún fichero, esta llamada EXACTA (su guía es la de TU parte y ya está en "
                 "caché):\n   `analyze_implementation_task(\"{q}\", projects=[\"{proj}\"], role=\"executor\")`\n   "
-                "Trae dónde vive cada cosa, los cuerpos que vas a cambiar y las reglas del proyecto: lee del disco "
-                "solo las líneas que vas a editar, justo antes de editarlas.",
+                "Cópiala y pégala tal cual: no la reformules, traduzcas ni cambies acentos; una consulta distinta "
+                "no sale de caché y cuesta una llamada nueva al modelo. Trae dónde vive cada cosa, los cuerpos que "
+                "vas a cambiar y las reglas del proyecto: lee del disco solo las líneas que vas a editar, justo "
+                "antes de editarlas.",
         "modelo": "El planificador te lanzó con el modelo **`{m}`** (el primero de la cadena configurada). Si ese modelo falla, te relanzará con el siguiente de la cadena.",
         "parte": "Tu parte: **{titulo}**.{det}{f} Nada más.",
-        "ya": ("El planificador ya hizo estas consultas al RAG para tu parte: repetidas con el mismo texto salen "
-               "de caché, al instante. Úsalas, o cualquier otra consulta, SOLO si tu guía no trae lo que necesitas:"
-               "\n{q}"),
+        "ya": ("El planificador ya hizo estas consultas al RAG para tu parte: repítelas CON EL MISMO TEXTO, "
+               "carácter por carácter, y salen de caché al instante. No las reescribas ni traduzcas: una sola "
+               "palabra distinta rompe la caché. Úsalas, o cualquier otra consulta, SOLO si tu guía no trae lo "
+               "que necesitas:\n{q}"),
         "fich": " Ficheros: {f}.",
         "review": "Tras editar: `review_change([rutas ABSOLUTAS de tus ficheros], project=\"{proj}\", ticket=\"{t}\")`. Corre el "
                   "compilador del proyecto: no inventes otro comando. {n} intentos; al tercero sin pasar, PARA y "
@@ -399,13 +404,13 @@ _B = {
         "rama": " (branch `{b}`)",
         "guia": "First, before reading any file, this EXACT call (its guide is the one for YOUR part and is "
                 "already cached):\n   `analyze_implementation_task(\"{q}\", projects=[\"{proj}\"], role=\"executor\")`\n   "
-                "It brings where each thing lives, the bodies you will change and the project's rules: read from "
-                "disk only the lines you will edit, right before editing them.",
-        "modelo": "The planner launched you with model **`{m}`** (first in the configured chain). If that model fails, it will relaunch you with the next one in the chain.",
+                "Copy and paste it as-is: do not reword, translate or change accents; a different query misses "
+                "the cache and costs a new model call. It brings where each thing lives, the bodies you will "
+                "change and the project's rules: read from disk only the lines you will edit, right before editing them.",
         "parte": "Your part: **{titulo}**.{det}{f} Nothing else.",
-        "ya": ("The planner already ran these RAG queries for your part: repeated with the same text they come "
-               "from the cache, at once. Use them, or any other query, ONLY if your guide lacks what you need:"
-               "\n{q}"),
+        "ya": ("The planner already ran these RAG queries for your part. Repeat them with the EXACT same text, "
+               "character for character: a single different word misses the cache and costs a new model call. "
+               "Use them, or any other query, ONLY if your guide lacks what you need:\n{q}"),
         "fich": " Files: {f}.",
         "review": "After editing: `review_change([ABSOLUTE paths of your files], project=\"{proj}\", ticket=\"{t}\")`. It runs "
                   "the project's compiler: do not make up another command. {n} attempts; at the third without "

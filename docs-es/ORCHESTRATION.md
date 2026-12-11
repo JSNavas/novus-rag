@@ -19,8 +19,9 @@ Code, OpenCode…).
 4. **Aísla cada subtarea (su propia copia y rama, como lo haga su cliente), deja cada copia lista
    para compilar (una copia nueva trae el código, no `node_modules` ni `vendor`) y registra el plan.**
    `register_plan(title, task, subtasks)` recibe, por subtarea, `title`, `detail`, `files`,
-   `workdir`, `branch`, `depends_on` y `queries` (las consultas al RAG que el planificador ya hizo y
-   le sirven a esa subtarea). Los ids de `depends_on` se remapean a los tickets del propio plan, y el
+   `workdir`, `branch`, `depends_on` y `queries` (el **texto exacto** de las llamadas al RAG
+   que el planificador ya hizo y le sirven a esa subtarea: sin reescribirlas, traducirlas ni
+   cambiar acentos, o el subagente no acierta la caché).
    número de plan ignora títulos de tareas que solo parecen planes (`P10 — …`). Guarda el plan en la
    memoria del proyecto y devuelve, por
    subtarea, su ticket (`P7-A`, `P7-B`…) y su **encargo**, escrito por el RAG:
@@ -28,7 +29,8 @@ Code, OpenCode…).
    - la llamada a la guía de **esa subtarea**, que se está preparando en caché en ese momento,
      así que el subagente la recibe al instante y cubre sus propios ficheros (si la pide antes de
      que esté lista, espera a esa preparación en vez de lanzar otra);
-   - las `queries` del planificador para esa subtarea, para repetirlas desde la caché solo si a la
+   - las `queries` del planificador para esa subtarea: repítelas **carácter por carácter**,
+     no parafraseadas, o fallan la caché y cuestan una llamada nueva; úsalas solo si a la
      guía le falta algo;
    - `review_change` con su ticket, que ya corre el compilador del proyecto;
    - el estilo de commit del proyecto, medido en su historial (más tus convenciones de la memoria);

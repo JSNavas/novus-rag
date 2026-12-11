@@ -19,15 +19,17 @@ Code, OpenCode…).
 4. **It isolates each subtask (its own copy and branch, however its client does it), leaves each copy
    ready to compile (a new copy brings the code, not `node_modules` or `vendor`) and registers the plan.**
    `register_plan(title, task, subtasks)` takes, per subtask, `title`, `detail`, `files`,
-   `workdir`, `branch`, `depends_on` and `queries` (the RAG queries the planner already ran that serve
-   that subtask). `depends_on` ids are remapped to the plan's own tickets, and the plan number ignores
+   `workdir`, `branch`, `depends_on` and `queries` (the **exact text** of the RAG calls the planner
+   already ran that serve that subtask: no rewording, translation or accent changes, or the sub-agent
+   misses the cache). `depends_on` ids are remapped to the plan's own tickets, and the plan number ignores
    task titles that only look like plans (`P10 — …`). It saves the plan in the project memory and returns, per
    subtask, its ticket (`P7-A`, `P7-B`…) and its **brief**, written by the RAG:
    - where to work, and the subtask's part and files;
    - the call for the guide of **that subtask**, whose guide is being prepared in the cache right
      then, so the sub-agent gets it at once and it covers its own files (if it asks before the guide
      is ready, it waits for that build instead of starting a second one);
-   - the planner's own `queries` for that subtask, to repeat from the cache only if the guide lacks
+   - the planner's own `queries` for that subtask: repeat them **character for character**, not
+     paraphrased, or they miss the cache and cost a new model call; use them only if the guide lacks
      something;
    - `review_change` with its ticket, which already runs the project's compiler;
    - the project's commit style, measured on its history (plus your conventions in the memory);

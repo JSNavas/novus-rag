@@ -32,7 +32,10 @@ omitted for budget`), run THAT query. Do not fall back to the filesystem.
   `planner`; a concrete task to implement is `executor` (inferred if you omit it). The guide is the
   same; the role adds its rules at the end. With `[executors]` configured, the planner uses
   sub-agents: `register_plan` returns each subtask's BRIEF (its guide already cached, its ticket,
-  the review and the project's commit style): hand it AS IS, do not write your own. Then
+  the review and the project's commit style): hand it AS IS, do not write your own. In each
+  subtask's `queries`, put the EXACT TEXT of the RAG calls you already ran for that part; the
+  sub-agent must repeat them character for character to get a cache hit. A rewritten, translated
+  or re-accented query costs a new model call. Then
   `update_subtask` and `plan_status`. Whoever has a
   ticket is an EXECUTOR: does its part, commits on its branch and NEVER launches agents or merges
   into the main branch. If `analyze_implementation_task(role="planner")` answers "possible existing

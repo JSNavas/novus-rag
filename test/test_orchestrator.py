@@ -247,6 +247,11 @@ def test_the_brief_carries_the_planners_queries(engram):
     assert 'search_novus_knowledge("show me the snippet of auth.routes.ts")' in b0
     assert 'type_filter="db_impact"' in b0 and ("SOLO si" in b0 or "ONLY if" in b0)
     assert "search_novus_knowledge(" not in b1
+    assert len(r["tickets"][0]["queries"]) == 2
+    # The brief must tell the sub-agent that a different string misses the cache.
+    assert ("carácter por carácter" in b0 or "character for character" in b0)
+    _b0 = b0.casefold()
+    assert ("no las reescribas" in _b0 or "do not reword" in _b0 or "exact same text" in _b0)
 
 
 def test_brief_includes_first_model_of_chain(engram, monkeypatch):

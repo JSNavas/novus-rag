@@ -524,28 +524,6 @@ def _score(tokens: set[str], texto_ruta: str, terms: dict[str, list[str]]) -> tu
 
 
 _ALIAS_CACHE: dict[tuple[str, str], list[str]] = {}
-_IDENT_CACHE: dict[str, set] = {}
-
-
-def _project_ident_parts(d: dict) -> set:
-    """Parts of every identifier in the project (method names, classes and routes)."""
-    k = d.get("project", "")
-    if k not in _IDENT_CACHE:
-        out = set()
-        for m in d.get("metodos", []):
-            out.update(_partes(m["name"])); out.update(_partes(m.get("cls") or ""))
-        for c in d.get("codigo", []):
-            for ident in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{3,}\b", re.sub(r"(['\"`]).*?\1|//.*|#.*", " ", c["body"])):
-                # JSX text ("Sincronizando 1 transacción...") survives the
-                # string/comment stripper and was counted as an identifier.
-                # That made the resolver skip alias learning for exactly the
-                # clue the agent read from the screen. Only code-shaped names
-                # (camelCase, PascalCase, snake_case) count as identifiers.
-                if ident.islower() and "_" not in ident:
-                    continue
-                out.update(_partes(ident)); out.add(ident.lower())
-        _IDENT_CACHE[k] = out
-    return _IDENT_CACHE[k]
 
 
 def _index_alias(d: dict, base: str) -> list[str]:

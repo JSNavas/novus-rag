@@ -8,7 +8,6 @@ import novus_help
 
 
 def _subcommands() -> set[str]:
-    ap = argparse.ArgumentParser()
     captured = {}
     real = argparse.ArgumentParser.parse_args
     try:

@@ -118,8 +118,9 @@ El arnés que produjo esta ejecución vive en la carpeta privada `bench/` de los
 proyectos demo son reproducibles con `novus_demo.py`.
 
 > **Actualización 2026-12-04:** los modelos free se sirven en `/zen/v1` (no en OpenCode Go); el
-> default es ahora gratis primero, `hy4-flash-free` y después el de pago `hy4-flash`. La ejecución
-> histórica de abajo usó `beam-free` y se conserva tal cual.
+> default era gratis primero, `hy4-flash-free` y después el de pago `hy4-flash`. Desde 2026-12-12 la
+> cadena propia del RAG es solo de pago (`hy4-flash` → `deepseek-v4.1-flash`). La ejecución histórica
+> de abajo usó `beam-free` y se conserva tal cual.
 
 ## Escenario
 

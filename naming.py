@@ -564,8 +564,24 @@ def _folder(path: str) -> str:
     return path.rsplit("/", 2)[-2] if path.count("/") >= 1 else ""
 
 
+def file_family(path: str) -> str:
+    """File-name style family: components and scripts split inside TS/JS.
+
+    A project with 33 PascalCase `.tsx` components and 8 camelCase `.ts` utils
+    must not force a new util into PascalCase: one language family is too coarse
+    for file names, even when it is right for method names.
+    """
+    m = re.search(r"\.\w+$", path or "")
+    ext = m.group(0).lower() if m else ""
+    if ext in (".tsx", ".jsx", ".vue"):
+        return "TypeScript/JavaScript:component"
+    if ext in (".ts", ".js", ".mjs"):
+        return "TypeScript/JavaScript:script"
+    return familia(path)
+
+
 def files_pattern(paths: list[str]) -> dict:
-    """Per language family: the file-name style; per folder: the kind suffix (`.dto`, `.service`).
+    """Per file-name family: its case style; per folder: the kind suffix (`.dto`, `.service`).
 
     NOTE: Spanish name kept: task_resolver.py calls it.
     """
@@ -575,7 +591,7 @@ def files_pattern(paths: list[str]) -> dict:
         base = p.rsplit("/", 1)[-1]
         st = file_style(base)
         if st != "una palabra":
-            by_family.setdefault(familia(p), Counter())[st] += 1
+            by_family.setdefault(file_family(p), Counter())[st] += 1
         # By folder NAME, not full path: every `dto/` of the project votes together.
         by_dir.setdefault(_folder(p), Counter())[_suffix(base) or "-"] += 1
     styles = {f: dict(zip(("value", "share"), _majority(c)), n=sum(c.values())) for f, c in by_family.items()}
@@ -591,7 +607,7 @@ def review_file(path: str, pat: dict) -> list[str]:
     """What breaks the pattern in one NEW file name (NOTE: Spanish name kept: task_resolver/tests)."""
     base = path.rsplit("/", 1)[-1]
     failures = []
-    st = pat["styles"].get(familia(path))
+    st = pat["styles"].get(file_family(path))
     est = file_style(base)
     if st and st["n"] >= 5 and st["share"] >= _FIRM and est not in ("una palabra", st["value"]):
         failures.append(f"nombre en {est}; los ficheros del proyecto van en {st['value']}")

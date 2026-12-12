@@ -93,6 +93,17 @@ def test_files_and_routes():
     assert n.new_routes("@Get('order_items')\n") == [("order_items", 1)]
 
 
+def test_component_and_script_file_names_are_measured_apart():
+    paths = [f"src/components/NoteCard{i}.tsx" for i in range(8)]
+    paths += [f"src/utils/fetchNote{i}.ts" for i in range(8)]
+    f = n.files_pattern(paths)
+
+    assert f["styles"]["TypeScript/JavaScript:component"]["value"] == "PascalCase"
+    assert f["styles"]["TypeScript/JavaScript:script"]["value"] == "camelCase"
+    assert n.review_file("src/components/NewCard.tsx", f) == []
+    assert n.review_file("src/utils/notesEmptyState.ts", f) == []
+
+
 def test_python_only_counts_def_not_code_inside_strings():
     src = 'def make():\n    return """\n  async obtenerPorId(id) {\n  }\n"""\n'
     assert n.definidos(src, "gen.py") == [("make", 1)]

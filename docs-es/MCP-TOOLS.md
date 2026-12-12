@@ -211,7 +211,9 @@ Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llama
    - tablas y columnas: estilo, plural/singular, idioma, prefijo, claves foráneas (`user_id` /
      `userId` / `id_usuario`), fechas (`created_at` / `fecha_creacion`), booleanas (`is_active` /
      `activo`);
-   - nombres de fichero (kebab/camel/Pascal), el sufijo de cada carpeta (`dto/` → `*.dto.ts`) y
+   - nombres de fichero (kebab/camel/Pascal): componentes (`.tsx`/`.jsx`/`.vue`) y scripts/utils
+     (`.ts`/`.js`) se miden por separado, para que un util camelCase no se fuerce a PascalCase por
+     los componentes; el sufijo de cada carpeta (`dto/` → `*.dto.ts`) y
      los segmentos de las rutas (`/user-balances`).
    Cada nombre nuevo que lo rompe trae el nombre a usar. Los nombres que ya están en el índice no
    se vuelven a juzgar, y solo se juzgan las líneas que tocó el cambio (sin commitear frente a
@@ -277,6 +279,15 @@ tarea queda `blocked` y vuelve al planificador. `review_change(paths, ticket)` c
 con la revisión estática, y `update_subtask(status="done")` exige una sonda que pase o un `reason`
 explícito. Los tests en verde no bastan: tiene que desaparecer el síntoma original. No existe el
 comando CLI `novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
+
+Un check `command` corre en el `workdir` guardado de la subtarea (o en el `cwd` propio del check),
+no en el directorio del servidor MCP: una sonda creada por un subagente sigue ejecutándose en la
+copia de ese agente. Un reindex solo vuelve obsoletas las sondas `index`/`answer`; las de `command`
+leen el disco y conservan su línea base. Una sonda bloqueada no se ejecuta de nuevo ni consume más
+intentos: redefínela con `checks` para reiniciar el contador. El ejecutor es dueño de los tres
+intentos de revisión; el planificador interviene solo cuando se agotan o al integrar el resultado.
+No pongas un recuento variable en `expect` (`pass 9` deja de existir al añadir un décimo test):
+asegura el exit 0 o un marcador estable.
 
 ## `remember(...)` y `project_memory(...)` — la memoria del proyecto
 

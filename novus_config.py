@@ -101,15 +101,15 @@ DEFAULTS = {
     # do not want instead of adopting the whole flow.
     "workflow": {"mode": "full", "plans": True, "reviews": True,
                  "probes": True, "memory": True, "hooks": True},
-    # Default profile (docs/README/INSTALL): OpenCode free-first plus OpenCode Go
-    # embeddings (Gemini 3072d), the best measured quality. The free tier is ONE
-    # bucket per machine, so the chain carries a single free model and then the
-    # paid ones. No provider is hard-coded here: novus_embeddings.resolve()
-    # picks OpenCode when an OpenCode key exists and nomic-local otherwise, so a
-    # fresh install never starts with an unusable provider.
+    # Default profile (docs/README/INSTALL): OpenCode Go paid-only. The RAG's own
+    # model calls (triage, summaries, subqueries) are latency-sensitive, so the
+    # chain is exactly hy4-flash -> deepseek-v4.1-flash, with no free model.
+    # No provider is hard-coded here: novus_embeddings.resolve() picks OpenCode
+    # when an OpenCode key exists and nomic-local otherwise, so a fresh install
+    # never starts with an unusable provider.
     "embeddings": {},
-    "llm": {"provider": "opencode", "model": "opencode/hy4-flash-free",
-            "fallback_models": ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"],
+    "llm": {"provider": "opencode", "model": "opencode-go/hy4-flash",
+            "fallback_models": ["opencode-go/deepseek-v4.1-flash"],
             # Per-attempt deadline for an endpoint chain. Opt-in: None means the
             # configured model may take as long as it needs.
             "primary_timeout": None},

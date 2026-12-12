@@ -232,19 +232,19 @@ fichero:
 
 ```bash
 export NOVUS_LLM_PROVIDER="opencode"
-export NOVUS_LLM_MODEL="opencode/hy4-flash-free"                    # un solo modelo free
-export NOVUS_LLM_FALLBACK_MODELS="opencode-go/hy4-flash,opencode-go/deepseek-v4.1-flash"
+export NOVUS_LLM_MODEL="opencode-go/hy4-flash"                     # primary de pago
+export NOVUS_LLM_FALLBACK_MODELS="opencode-go/deepseek-v4.1-flash" # único fallback, de pago
 export NOVUS_LLM_PRIMARY_TIMEOUT="240"                              # por intento (guías largas)
 # Endpoints (rara vez hace falta): free en /zen/v1, Go en /zen/go/v1
 export NOVUS_OPENCODE_FREE_URL="https://opencode.ai/zen/v1/chat/completions"
 export NOVUS_OPENCODE_URL="https://opencode.ai/zen/go/v1/chat/completions"
 ```
 
-Los modelos free (`opencode/*-free`) se sirven en `/zen/v1`; los de OpenCode Go (`opencode-go/*`)
+Los modelos de bajo coste (`opencode/*-free`) se sirven en `/zen/v1`; los de OpenCode Go (`opencode-go/*`)
 en `/zen/go/v1`, con las mismas claves. `llm.py` elige la ruta por modelo.
 
 **Orden de respaldo: modelo × clave.** Con 2 cuentas:
-`hy4-flash-free#1 → #2 → hy4-flash#1 → #2 → deepseek#1…`. Cada intento tiene su plazo y la primera
+`hy4-flash#1 → #2 → #3 → #4 → deepseek-flash#1 → … → #4`. Cada intento tiene su plazo y la primera
 respuesta válida se devuelve en cuanto llega. Según el error, esa clave/modelo queda en pausa:
 
 | Error de OpenCode | Qué significa | Pausa |
@@ -265,7 +265,7 @@ los plazos opcionales y los límites concretos del proveedor y del cliente.
 
 **Hay dos cubos free distintos.** Para las claves API del RAG, la cuota free es un único cubo
 compartido por todas las claves de la máquina: rotar claves o listar varios modelos free no da más
-cuota. No montes una cadena larga de free esperando más; deja un modelo free y el respaldo de pago.
+cuota. No montes una cadena larga de free esperando más: el default actual ni usa la capa free.
 Las sesiones OAuth del cliente son otra cosa: cada cuenta tiene su propia cuota free y un cliente
 puede hacer handoff a la siguiente cuenta cuando una se agota. El RAG no ve ese cubo; solo conoce
 sus claves API.
@@ -276,9 +276,10 @@ cuenta frenaba la ráfaga con 429 de ritmo y el sync abortaba.
 
 **Coste.** `opencode/*-free` no cuesta nada (un cubo compartido); `hy4-flash`, `deepseek-v4.1-flash`,
 `glm-5.3-flash` y `gpt-6-luna` se facturan por token. `beam-free` fue deprecado por OpenCode
-(HTTP 410; usa `beam-contributor` activando el ajuste de datos de entrenamiento). El primario free es
-`hy4-flash-free` porque respondió de forma consistente en el benchmark de planificadores y es el
-modelo que el RAG usa para escribir sus guías.
+(HTTP 410; usa `beam-contributor` activando el ajuste de datos de entrenamiento). Las dos cadenas
+actuales son solo de pago: `hy4-flash` es el primario y `deepseek-v4.1-flash` el único respaldo. La
+capa free que respondió bien en el antiguo benchmark de planificadores queda solo en los resultados
+históricos.
 
 **Qué cuenta y modelo responden.** Cada salto de la cadena queda en el log (por stderr):
 

@@ -41,6 +41,14 @@ def test_behaviour_test_and_index_are_accepted(monkeypatch):
         "p", "P1-A", [{"kind": "approval", "run": "visual", "expect": ""}])) is None
 
 
+def test_tsx_test_runners_are_accepted(monkeypatch):
+    _patch(monkeypatch)
+    for run in ("npx tsx --test tests/x.test.ts", "node --import tsx --test tests/*.test.ts",
+                "tsx -e \"console.log('ok')\""):
+        assert asyncio.run(M._frontend_probe_problem(
+            "p", "P1-A", [{"kind": "command", "run": run}])) is None, run
+
+
 def test_backend_snapshot_is_not_blocked(monkeypatch):
     _patch(monkeypatch, ui="backend")
     assert asyncio.run(M._frontend_probe_problem(

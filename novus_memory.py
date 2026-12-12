@@ -346,10 +346,6 @@ def user_rules(project: str) -> dict[str, str]:
     return out
 
 
-def relations(project: str) -> list[dict]:
-    return [e for e in read(project) if e["kind"] == "relation"]
-
-
 def state(project: str, text: str | None = None) -> str:
     """Where we left it: the live state first, then tasks by status, decisions, conventions and
     relations. The done history is capped: the agent of a new session needs the present, not the

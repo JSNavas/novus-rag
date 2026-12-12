@@ -203,7 +203,9 @@ Mandatory after every edit and before declaring a task done. One call, four part
    - tables and columns: case, plural/singular, language, prefix, foreign keys (`user_id` /
      `userId` / `id_usuario`), date columns (`created_at` / `fecha_creacion`), boolean columns
      (`is_active` / `activo`);
-   - file names (kebab/camel/Pascal), the suffix of each folder (`dto/` → `*.dto.ts`) and route
+   - file names (kebab/camel/Pascal): components (`.tsx`/`.jsx`/`.vue`) and scripts/utils
+     (`.ts`/`.js`) are measured apart, so a camelCase util is not forced into PascalCase by the
+     components; the suffix of each folder (`dto/` → `*.dto.ts`) and route
      segments (`/user-balances`).
    Each new name that breaks it comes with the name to use. Names already in the index are not
    re-judged, and only the lines the change touched are judged (uncommitted against `HEAD`, or the
@@ -267,6 +269,14 @@ the planner. `review_change(paths, ticket)` runs the probe with the static revie
 `update_subtask(status="done")` requires a passing probe or an explicit `reason` waiver.
 Passing tests are not enough: the original symptom must be gone. There is no `novus-rag verify`
 CLI command — use `novus-rag task` for the guide and this tool for the probe.
+
+A `command` check runs in the ticket's saved `workdir` (or the check's own `cwd`), not in the
+MCP server's cwd: a probe created by a sub-agent keeps running in that agent's checkout. A
+reindex only makes `index`/`answer` probes stale; `command` probes read the disk and keep their
+baseline. A blocked probe is not executed again and burns no further attempt: redefine it with
+`checks` to reset the counter. The executor owns the three review attempts; the planner steps in
+only when they are exhausted or when integrating the merged result. Do not put a changing count in
+`expect` (`pass 9` stops existing when a tenth test is added): assert exit 0 or a stable marker.
 
 ## `remember(...)` and `project_memory(...)` — the project memory
 

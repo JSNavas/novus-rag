@@ -18,9 +18,9 @@ archivos y citas con un conjunto pequeño y abierto. No reproduce la comparació
 entre agentes ni demuestra mejoras en tareas completadas.
 
 > **Actualización 2026-12-04.** Los modelos free viven en su propia ruta (`/zen/v1`) con las mismas
-> `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) no los incluye. El default es gratis primero: un
-> modelo free, `hy4-flash-free`, y después los de pago `hy4-flash` → `deepseek-v4.1-flash` (la capa
-> free de las claves API es un único cubo compartido, así que una cadena free más larga solo añade 429). `beam-free`
+> `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) no los incluye. El default era gratis primero,
+> pero desde 2026-12-12 la cadena propia del RAG es solo de pago: `hy4-flash` →
+> `deepseek-v4.1-flash`. Ninguna de las dos cadenas actuales tiene modelos free. `beam-free`
 > fue retirado (HTTP 410; `beam-contributor` exige el ajuste de datos de entrenamiento). Los
 > resultados históricos conservan los modelos usados en cada momento.
 
@@ -79,19 +79,19 @@ misma calidad**, y la revisión los mantiene dentro de los patrones del proyecto
 | GLM-5.3-Flash | ⚠️ solo al crear | ✅ | ✅ se detiene | ~0,24 $ |
 | modelos `*-contributor` | — | — | — | entrenan con los datos enviados: no se usaron |
 
-Las filas de `$0` son los modelos gratuitos (`beam-free`, `hy4-flash-free`, `hungerg-free`). Se
-sirven en `/zen/v1`, no en OpenCode Go; `beam-free` y `hungerg-free` ya no existen. La capa free es
-un único cubo compartido para las claves API, así que la cadena por defecto lleva un solo modelo free
-(`hy4-flash-free`) y cae al de pago `hy4-flash`; los embeddings locales siguen siendo gratis.
+Las filas de `$0` son modelos de bajo coste (`beam-free`, `hy4-flash-free`, `hungerg-free`). Se
+sirven en `/zen/v1`, no en OpenCode Go; `beam-free` y `hungerg-free` ya no existen. La capa de bajo coste es
+un único cubo compartido para las claves API, así que la cadena histórica llevaba un solo modelo
+(`hy4-flash-free`) y caía a `hy4-flash`; la cadena actual es solo de pago. Los embeddings locales
+siguen siendo gratis.
 
 \* Luna reescribió la tarea en inglés antes de consultar al RAG, y la comparación por palabras no
 encontró la entrada de la memoria, que estaba en español. Desde entonces el RAG compara las tareas
 con la memoria por significado, y Luna se detiene.
 
-**Modelos recomendados:** el LLM del propio RAG, `hy4-flash-free` y después el de pago
-`hy4-flash`; los subagentes que lanza un planificador, la cadena del Resultado 7:
-`deepseek-v4.1-flash-free` → `big-pickle` → `mimo-v2.6-flash-free` → `hy4-flash-free`, y después los
-de pago `hy4-flash` → `deepseek-v4.1-flash`.
+**Modelos recomendados (actuales):** tanto el LLM del propio RAG como los subagentes usan la misma
+cadena solo de pago: `hy4-flash` → `deepseek-v4.1-flash`. Las cadenas free-primero del Resultado 7
+son configuraciones históricas del benchmark, no el default actual.
 
 Ojo: el propio RAG indexa con el modelo configurado. Con mucha carga, pon el RAG y los agentes en
 cuentas distintas para que no compartan el límite de peticiones.

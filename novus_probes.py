@@ -5,7 +5,8 @@ pure Python (no MCP, no index access): the caller supplies the raw output of an
 `index`/`answer` check through a runner, so every kind is testable offline.
 
 Checks:
-  command   shell command must exit 0 and, when `expect` is set, print it
+  command   shell command must exit 0 and, when `expect` is set, print it;
+            runs in the probe's saved workdir (or the check's own `cwd`)
   index     the RAG answer must contain `expect` (a text or a `path:line`)
   answer    an analyze_feature answer: no model code, no critical error,
             at most 40,000 bytes and the expected marker
@@ -63,6 +64,8 @@ def normalize_checks(checks) -> list[dict]:
         if kind != "approval" and not run:
             raise ValueError(f"check {kind!r} needs 'run'")
         check = {"kind": kind, "run": run, "expect": str(raw.get("expect") or "")}
+        if raw.get("cwd"):
+            check["cwd"] = str(raw["cwd"])
         if raw.get("timeout"):
             check["timeout"] = int(raw["timeout"])
         out.append(check)
@@ -70,14 +73,19 @@ def normalize_checks(checks) -> list[dict]:
 
 
 def new_probe(project: str, ticket: str, checks, title: str = "",
-              index_version: str = "") -> dict:
-    """The baseline probe, with the exact schema stored on disk."""
+              index_version: str = "", workdir: str = "") -> dict:
+    """The baseline probe, with the exact schema stored on disk.
+
+    `workdir` is the project/subtask checkout: `command` checks run there, not in
+    the cwd of whichever agent happened to define the probe.
+    """
     return {
         "ticket": ticket,
         "project": project,
         "title": title or ticket,
         "checks": normalize_checks(checks),
         "index_version": index_version or "",
+        "workdir": workdir or "",
         "created_at": _now(),
         "attempts": 0,
         "last_result": None,
@@ -115,6 +123,7 @@ def load_probe(project: str, ticket: str) -> dict | None:
     data.setdefault("attempts", 0)
     data.setdefault("last_result", None)
     data.setdefault("checks", [])
+    data.setdefault("workdir", "")
     return data
 
 
@@ -143,13 +152,16 @@ def _evidence(check: dict, ok: bool, reason: str) -> dict:
     return {"kind": check.get("kind", ""), "ok": bool(ok), "reason": reason}
 
 
-def _run_command(check: dict) -> dict:
+def _run_command(check: dict, cwd: str | None = None) -> dict:
     run = check["run"]
     expect = check.get("expect") or ""
     timeout = int(check.get("timeout") or DEFAULT_TIMEOUT)
+    # `run` is an explicit shell command written by the probe author, not data
+    # pasted into a command; the options live apart so the call site stays clear.
+    opciones = {"shell": True, "cwd": cwd, "capture_output": True, "text": True,
+                "timeout": timeout}
     try:
-        done = subprocess.run(run, shell=True, capture_output=True, text=True,
-                              timeout=timeout, check=False)
+        done = subprocess.run(run, check=False, **opciones)
     except subprocess.TimeoutExpired:
         return _evidence(check, False, f"timeout after {timeout}s")
     except OSError as exc:
@@ -187,18 +199,33 @@ def _run_answer(check: dict, raw: str) -> dict:
     return _evidence(check, True, f"answer {size} bytes and clean")
 
 
+def _command_cwd(check: dict, workdir: str) -> str | None:
+    """The check's own cwd wins; otherwise the probe's project checkout.
+
+    An explicit relative `cwd` is resolved against that checkout. A path that no
+    longer exists (a deleted worktree) falls back to the caller's cwd instead of
+    failing every command with a misleading OSError.
+    """
+    cwd = str(check.get("cwd") or workdir or "")
+    if cwd and not os.path.isabs(cwd) and workdir:
+        cwd = os.path.join(workdir, cwd)
+    return cwd if cwd and os.path.isdir(cwd) else None
+
+
 def run_probe(project: str, probe: dict, runner=None) -> dict:
     """Run the checks in order; stop at the first failure.
 
     `runner(check)` returns the RAW text for `index`/`answer` checks. `command`
     and `approval` are executed here, so a probe made only of them needs no
-    runner. Returns `{"passed": bool, "evidence": [{kind, ok, reason}]}`.
+    runner. Command checks run in the probe's saved workdir (or the check's own
+    `cwd`), not in the server's cwd. Returns `{"passed": bool, "evidence": ...}`.
     """
     evidence = []
+    workdir = str(probe.get("workdir") or "")
     for check in probe.get("checks") or []:
         kind = check.get("kind")
         if kind == "command":
-            item = _run_command(check)
+            item = _run_command(check, cwd=_command_cwd(check, workdir))
         elif kind == "approval":
             item = _evidence(check, False, "requires human approval")
         elif kind in ("index", "answer"):

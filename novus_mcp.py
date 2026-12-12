@@ -1512,6 +1512,8 @@ def _freshness_badge(timestamps: list[str], now=None, *, project: str | None = N
         _txt = (f"chunks indexados entre {_viejo} y {_nuevo} "
                 f"(reindexado incremental: lo que no cambio conserva su fecha)")
     return (f"\n✅ [RAG FRESCO — fuente de verdad | {_txt}]\n"
+            "⚠️ [Esto mide la antigüedad del índice, no la rama: verifica el commit antes de "
+            "fiarte del literal.]\n"
             + _index_age_note(_limpios, now=now))
 
 
@@ -4455,8 +4457,6 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             if exact is not None:
                 return exact
 
-        # multi_project stays ALWAYS False in the inner call (the wrapper splits)
-        multi_project = False
 
         # Resolve type_filter
         # P0.1: if a strict intent came in and the agent did not force an explicit
@@ -4512,7 +4512,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # Conventions fast path only in single (each project has its
         # own conventions; in multi it goes through the normal flow).
         _conv_doc = ""
-        if _is_conventions_query and not multi_project:
+        if _is_conventions_query:
             conv_table = _get_table()
             base_where_conv = f"project = '{current_project}' AND branch = '{_resolved_branch}'"
             emb_conv, embed_cache_hit_conv = await get_embedding_async(query)
@@ -4580,7 +4580,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # We return the chunks exactly as indexed (with
         # their [h1 > h2 > h3] breadcrumb).
         _is_business_query = (intent == "business") or (resolved_type == "business_rule")
-        if _is_business_query and not multi_project:
+        if _is_business_query:
             br_table = _get_table()
             base_where_br = f"project = '{current_project}' AND branch = '{_resolved_branch}'"
             emb_br, embed_cache_hit_br = await get_embedding_async(query)
@@ -4633,33 +4633,18 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         print(f"🔍 [Titan {NOVUS_RAG_VERSION}] Query='{query}' | Project='{current_project}' | Branch='{_resolved_branch}' | Type='{type_label}'")
 
         # Build where clauses.
-        # MULTI: project IN (...) with NO branch filter (each project has
-        #        its own indexed branch). EXACT scope: only these projects.
-        # SINGLE: project = X AND branch = Y (previous behaviour).
-        # NOTE: the `multi_project=True` + `project_branch` scaffolding is
-        # preserved for future multi-branch functionality (comparing
-        # main vs develop of the same project in a single query). Today the
-        # public wrapper splits multi into N internal singles → multi_project
-        # always arrives as False (line 887), but the code is still ready
-        # for when that feature is resumed.
-        if multi_project:
-            _proj_list = ",".join(f"'{p}'" for p in target_projects)
-            base_where = f"project IN ({_proj_list})"
-            # If the caller passed project_branch in multi, filter to that branch
-            # (already validated above as existing in ALL projects).
-            if project_branch:
-                base_where = f"{base_where} AND branch = '{project_branch}'"
-        else:
-            # _resolved_branch = the cwd branch (implicit single) or the indexed
-            # branch of the explicitly requested project (explicit single).
-            from rag_evidence import project_branch_filter
+        # SINGLE: project = X AND branch = Y. The public wrapper splits a
+        # multi-project query into one internal single-project call per project,
+        # then merges the blocks with their own headers and caps.
+        # _resolved_branch = the cwd branch (implicit single) or the indexed
+        # branch of the explicitly requested project (explicit single).
+        from rag_evidence import project_branch_filter
 
-            base_where = project_branch_filter(current_project, _resolved_branch)
+        base_where = project_branch_filter(current_project, _resolved_branch)
         # P11 — a direct `deps` query on a frontend must also speak props/
         # context/hooks. Unknown leaves the historical answer intact.
-        if ui_kind is None and intent == "deps" and not multi_project:
+        if ui_kind is None and intent == "deps":
             ui_kind = await _project_ui_kind(current_project, _resolved_branch)
-        type_where = f"{base_where} AND type = '{resolved_type}'" if resolved_type else base_where
         arch_where = f"{base_where} AND type = 'architecture'"
         # Always exclude architecture and conventions from vector/fts search — they come via separate channels
         if resolved_type:
@@ -5311,7 +5296,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # summarizer declared "script not indexed" for something indexed.
         _fi_pedidos = {_p.rsplit("/", 1)[-1] for _p in _RE_PATH_IN_TEXT.findall(query)}
         _fi_pedidos = {_p for _p in _fi_pedidos if re.fullmatch(r"[\w.\-]{3,80}", _p)}
-        if _fi_pedidos and not multi_project:
+        if _fi_pedidos:
             _fi_presentes = {(r.get('path'), len(r.get('text', '')))
                              for r, _ in scored_results if r.get('type') == 'code'}
 
@@ -5355,7 +5340,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # of splitpayment), while the final cross-section listed the gateway's 35 routes
         # toward ms-customer. Routes "FROM THE GATEWAY to <service>"
         # name the service: ask for them by that name.
-        if multi_block and not multi_project:
+        if multi_block:
             _otros_m = [p for p in multi_block
                         if p != current_project and re.fullmatch(r"[\w.\-]{3,80}", p)]
             if _otros_m:
@@ -5400,7 +5385,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
 
         # CONTEXT CAP: in multi-project a HARD cap (anti-hang).
         # It is NOT scaled by N projects — that was the wip bug.
-        effective_max = MULTI_MAX_CHARS if multi_project else MAX_CHARS
+        effective_max = MAX_CHARS
 
         # For boosted files with several CODE chunks: discard the smaller ones
         # now that the largest is guaranteed in scored_results.
@@ -5798,16 +5783,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             conflict_badge = f"\n🚨 [CONFLICT DETECTOR — ALERTA PREVENTIVA]\n{alerts_str}\n"
             print(f"🚨 [Conflict Detector] {len(conflict_alerts)} conflict(s) detected")
 
-        # Scope for cache key and header. In multi: sorted list of
-        # projects; in single: project:branch (as before).
-        _scope_key = ("|".join(sorted(target_projects)) if multi_project
-                      else f"{current_project}:{_resolved_branch}")
-        _scope_header = (
-            f"projects=[{', '.join(target_projects)}] | multi-project"
-            if multi_project
-            else (f"project={current_project} | branch={_resolved_branch}"
-                  if _explicit_single else f"branch={_resolved_branch}")
-        )
+        # Scope for cache key and header: project:branch.
+        _scope_key = f"{current_project}:{_resolved_branch}"
+        _scope_header = (f"project={current_project} | branch={_resolved_branch}"
+                         if _explicit_single else f"branch={_resolved_branch}")
 
         # Summarizer cache key = hash(query + raw_context + scope + cap + mode)
         # mode separates MAP (multi) from FULL (single) answers to avoid
@@ -5851,11 +5830,6 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     "dropped": max(0, len(all_results) - len(scored_results)),
                     "reason": "conventions_only",
                 }
-            if multi_project:
-                # Multi: NO stale-check (would require git on N different repos)
-                return (f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS | {_scope_header}]\n"
-                        f"{cache_badge}✅ [RAG MULTI-PROYECTO — {len(target_projects)} proyectos]\n"
-                        f"{_freshness_multi_notice(target_projects)}{conv_text}")
             project_root = os.getcwd()
             loop = asyncio.get_running_loop()
             stale_files = await loop.run_in_executor(None, _check_stale_files, [r for r, _ in scored_results], project_root)
@@ -5869,12 +5843,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # Extract the METHOD INDEX from raw_context to inject it into the summarizer prompt
         method_index_str = _method_index_section(raw_context)
 
-        # In multi we prefix the query with the scope so the summarizer
-        # enables concise mode (reduced max_tokens) and respects attribution.
-        _effective_query = (
-            f"[MULTI-PROYECTO: {', '.join(target_projects)}] {query}"
-            if multi_project else query
-        )
+        _effective_query = query
         # V11.9.117 — the block for ONE project inside a multi-project query.
         # It received the whole question ("how does the backend call cache-api") with
         # only its own project's context, and the cache-api block answered
@@ -5882,7 +5851,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # making things up". True, but noise: the backend has its own block and
         # calls between them cross at the end with their endpoint. Summarizer
         # only; search uses the query as-is.
-        if multi_block and not multi_project and len(multi_block) > 1:
+        if multi_block and len(multi_block) > 1:
             _this = (projects or [current_project])[0] if (projects or current_project) else ""
             _others = [p for p in multi_block if p != _this]
             _effective_query = (
@@ -5893,126 +5862,102 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 f"hueco ni como problema que aqui falte el codigo de otro proyecto.] {query}")
 
         _summary_usage: dict = {}
-        if multi_project:
-            # Multi: no stale-check (N repos). Summarizer only.
-            summary = (_extractive_all_summary(raw_context, scored_results)
-                       if (_is_extractive_mixed_query(
-                           intent, type_filter, resolved_type)
-                           and not map_only)
-                       else await summarize_with_api_async(
-                           _effective_query, raw_context,
-                           summarizer_cache_key,
-                           method_index=method_index_str, map_only=map_only,
-                           intent=intent, type_filter=type_filter,
-                           usage=_summary_usage, ui_kind=ui_kind,
-                       ))
-            timestamps = [r.get('indexed_at', '') for r, _ in scored_results if r.get('indexed_at')]
-            oldest = min(timestamps) if timestamps else "desconocido"
-            stale_badge = (f"\n✅ [RAG MULTI-PROYECTO — {len(target_projects)} "
-                           f"proyectos indexados | desde: {oldest}]\n")
-        else:
-            # Single: summarizer + stale-check + (P3.2) business auto-inject
-            # rules in parallel. When intent is architecture or the agent
-            # asked for a "flow", we fetch in parallel the top-3 most
-            # relevant business_rule chunks and append them at the end of the MAP.
-            # Reason: if the user asks "flow of X", the COMPLETE flow
-            # includes business rules + code, not just architecture.
-            # Without this, the agent got only architecture and needed a
-            # second manual query to fetch business — which did not always
-            # trigger because "flow" does not contain the business keyword.
-            project_root = os.getcwd()
-            loop = asyncio.get_running_loop()
-            # Freshness BEFORE synthesizing, not in parallel. In CodeGraph
-            # validation costs CPU; here synthesis costs money, so validating
-            # first saves the entire model call on the stale path. The normal
-            # case is a few stat calls (level 1 of _validate_answer_files),
-            # not a read.
-            (_stale_files, _unchecked_files, _otra_rama, _modificados,
-             _motivo_commit) = await loop.run_in_executor(
-                None, _validate_answer_files,
-                [r for r, _ in scored_results], project_root, cwd_project,
-                cwd_branch)
-            if _stale_files or _unchecked_files:
-                return _refuse_stale_answer(_stale_files, _unchecked_files, query,
-                                            _motivo_commit)
-            _extractive_mixed = (_is_extractive_mixed_query(
-                intent, type_filter, resolved_type) and not map_only)
-            summary_task = (None if _extractive_mixed else
-                            summarize_with_api_async(
-                                _effective_query, raw_context,
-                                summarizer_cache_key,
-                                method_index=method_index_str,
-                                map_only=map_only,
-                                intent=intent, type_filter=type_filter,
-                                usage=_summary_usage, ui_kind=ui_kind,
-                            ))
+        # Single: summarizer + stale-check + (P3.2) business auto-inject
+        # rules in parallel. When intent is architecture or the agent
+        # asked for a "flow", we fetch in parallel the top-3 most
+        # relevant business_rule chunks and append them at the end of the MAP.
+        # Reason: if the user asks "flow of X", the COMPLETE flow
+        # includes business rules + code, not just architecture.
+        # Without this, the agent got only architecture and needed a
+        # second manual query to fetch business — which did not always
+        # trigger because "flow" does not contain the business keyword.
+        project_root = os.getcwd()
+        loop = asyncio.get_running_loop()
+        # Freshness BEFORE synthesizing, not in parallel. In CodeGraph
+        # validation costs CPU; here synthesis costs money, so validating
+        # first saves the entire model call on the stale path. The normal
+        # case is a few stat calls (level 1 of _validate_answer_files),
+        # not a read.
+        (_stale_files, _unchecked_files, _otra_rama, _modificados,
+         _motivo_commit) = await loop.run_in_executor(
+            None, _validate_answer_files,
+            [r for r, _ in scored_results], project_root, cwd_project,
+            cwd_branch)
+        if _stale_files or _unchecked_files:
+            return _refuse_stale_answer(_stale_files, _unchecked_files, query,
+                                        _motivo_commit)
+        _extractive_mixed = (_is_extractive_mixed_query(
+            intent, type_filter, resolved_type) and not map_only)
+        summary_task = (None if _extractive_mixed else
+                        summarize_with_api_async(
+                            _effective_query, raw_context,
+                            summarizer_cache_key,
+                            method_index=method_index_str,
+                            map_only=map_only,
+                            intent=intent, type_filter=type_filter,
+                            usage=_summary_usage, ui_kind=ui_kind,
+                        ))
 
-            # P3.2 — business auto-inject: in single, for intents that
-            # explore flow/architecture/system data. If there are no
-            # indexed business rules, it returns [] and is silently omitted.
-            # We exclude:
-            #   - `business` (already on the fast path or the doc was requested)
-            #   - `snippets` (the agent wants CODE, not docs; noise)
-            #   - `conventions` (fast path)
-            #   - `urls` (paths only, no context)
-            _BUSINESS_AUTO_INJECT_INTENTS = {
-                "architecture", "tables", "deps", "gaps", None,  # None = legacy
-            }
-            _auto_inject_business = (
-                not multi_project
-                # V11.9.63 — `not multi_project` was NOT enough: the multi
-                # wrapper launches one _run_single per project and those
-                # subqueries do not know they are part of a multi, so the guard
-                # never fired and each block got its auto-inject (2,673 measured
-                # chars). `map_only` is propagated to them. And the criterion is
-                # the same as for surfaces and bodies: the auto-inject is an EXTRA
-                # on top of the requested section, and in an N-project map you
-                # asked for the map, not each project's business prose — that
-                # comes from a single query to the project of interest.
-                and not map_only
-                and intent in _BUSINESS_AUTO_INJECT_INTENTS
-                and resolved_type != "business_rule"
-                # V11.9.42: analyze_feature passes True here because it already
-                # brings the 🧠 BUSINESS RULES section in its own subquery.
-                # Auto-injecting here would duplicate ~3-5k summarizer tokens
-                # for nothing.
-                and not suppress_auto_inject_business
+        # P3.2 — business auto-inject: in single, for intents that
+        # explore flow/architecture/system data. If there are no
+        # indexed business rules, it returns [] and is silently omitted.
+        # We exclude:
+        #   - `business` (already on the fast path or the doc was requested)
+        #   - `snippets` (the agent wants CODE, not docs; noise)
+        #   - `conventions` (fast path)
+        #   - `urls` (paths only, no context)
+        _BUSINESS_AUTO_INJECT_INTENTS = {
+            "architecture", "tables", "deps", "gaps", None,  # None = legacy
+        }
+        _auto_inject_business = (
+            # `map_only` is propagated to the single-project blocks of a
+            # multi query: without this guard each block got its
+            # auto-inject (2,673 measured chars). The criterion is
+            # the same as for surfaces and bodies: the map asks for
+            # sections, not each project's business prose.
+            not map_only
+            and intent in _BUSINESS_AUTO_INJECT_INTENTS
+            and resolved_type != "business_rule"
+            # V11.9.42: analyze_feature passes True here because it already
+            # brings the 🧠 BUSINESS RULES section in its own subquery.
+            # Auto-injecting here would duplicate ~3-5k summarizer tokens
+            # for nothing.
+            and not suppress_auto_inject_business
+        )
+        if _auto_inject_business:
+            br_table = _get_table()
+            br_where = f"project = '{current_project}' AND branch = '{_resolved_branch}' AND type = 'business_rule'"
+            # P3.4 — two parallel searches with complementary queries.
+            # Bug found in production: the original query ("architecture
+            # of items flow ItemsService purchaseItem...")
+            # has a technical/English semantic profile. A business doc
+            # speaks business Spanish ("consumibles, créditos, precios,
+            # presupuesto"). A single search left out critical sections
+            # such as §7.1.2 Tools (catalog).
+            # Solution: in parallel we generate a query variant with
+            # Gemini Flash Lite focused on business language, search with
+            # both, and deduplicate by path+breadcrumb.
+            business_task = _search_business_dual_query(
+                br_table, emb, query, br_where,
+                cache_key=f"{current_project}:{_resolved_branch}:business_inject",
             )
-            if _auto_inject_business:
-                br_table = _get_table()
-                br_where = f"project = '{current_project}' AND branch = '{_resolved_branch}' AND type = 'business_rule'"
-                # P3.4 — two parallel searches with complementary queries.
-                # Bug found in production: the original query ("architecture
-                # of items flow ItemsService purchaseItem...")
-                # has a technical/English semantic profile. A business doc
-                # speaks business Spanish ("consumibles, créditos, precios,
-                # presupuesto"). A single search left out critical sections
-                # such as §7.1.2 Tools (catalog).
-                # Solution: in parallel we generate a query variant with
-                # Gemini Flash Lite focused on business language, search with
-                # both, and deduplicate by path+breadcrumb.
-                business_task = _search_business_dual_query(
-                    br_table, emb, query, br_where,
-                    cache_key=f"{current_project}:{_resolved_branch}:business_inject",
-                )
-            else:
-                async def _empty():
-                    return []
-                business_task = _empty()
+        else:
+            async def _empty():
+                return []
+            business_task = _empty()
 
-            if _extractive_mixed:
-                # P41 — a mixed multi-type answer is rendered from the rows,
-                # not synthesized. The model capped at 12k tokens and could
-                # still open a section with NO_DATA above its own rows.
-                summary = _extractive_all_summary(raw_context, scored_results)
-                business_chunks = []
-            else:
-                summary, business_chunks = await asyncio.gather(
-                    summary_task, business_task,
-                )
-            stale_files = []  # already validated and rejected above if anything was stale
+        if _extractive_mixed:
+            # P41 — a mixed multi-type answer is rendered from the rows,
+            # not synthesized. The model capped at 12k tokens and could
+            # still open a section with NO_DATA above its own rows.
+            summary = _extractive_all_summary(raw_context, scored_results)
+            business_chunks = []
+        else:
+            summary, business_chunks = await asyncio.gather(
+                summary_task, business_task,
+            )
+        stale_files = []  # already validated and rejected above if anything was stale
 
-        # D6 — the summarizer usage is the last request that actually ran.
         if trace is not None:
             trace["finish_reason"] = _summary_usage.get("finish_reason") or "-"
             trace["tokens"] = (
@@ -6752,8 +6697,6 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 _tri_candidates, _tri_limit, _tri_used, _tri_reason,
                 widen=_requested_in_dropped(query, _dropped_results)) + "\n"
 
-        if multi_project:
-            return f"🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | type={type_label} | {_scope_header}]{stale_badge}{conflict_badge}\n{cache_badge}{summary}"
         # The conventions catalog goes literal, without going through the LLM: it is
         # an artifact of the index, like the DDL. The block above AMPLIFIES it with
         # feature-specific details; this guarantees the general rules are not
@@ -6767,8 +6710,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # deterministically. The summarizer used to be the only writer of this
         # section and left it empty despite 38–650 indexed communities.
         _graph_block = ""
-        if (intent == "architecture" or resolved_type == "architecture") \
-                and not multi_project:
+        if (intent == "architecture" or resolved_type == "architecture"):
             from rag_evidence import render_graph_communities
             _graph_block = render_graph_communities(
                 await _graph_rows_for(current_project, _resolved_branch),
@@ -7995,7 +7937,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             _cached_tip = (
                 f"💡 Modo intent={_sub_intent}: cada bloque trae SOLO esa sección por proyecto."
                 if _sub_intent else
-                f"💡 Si necesitas snippets de código, haz una query SINGLE al proyecto correspondiente."
+                "💡 Si necesitas snippets de código, haz una query SINGLE al proyecto correspondiente."
             )
             _cached_answer = (
                 f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | CACHED ENGRAM | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_cached_mode}]\n"
@@ -8042,8 +7984,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                 )
             else:
                 _mode_line = (
-                    f"⚙️ Modo: MAPA arquitectónico (sin snippets). Para ver código de un\n"
-                    f"   método específico, haz una query single al proyecto correspondiente.\n"
+                    "⚙️ Modo: MAPA arquitectónico (sin snippets). Para ver código de un\n"
+                    "   método específico, haz una query single al proyecto correspondiente.\n"
                 )
             combined = (
                 f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | FRESH PARCIAL | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_mode_label}]\n"
@@ -17669,11 +17611,46 @@ def _probe_index_version(project: str, branch: str | None = None) -> str:
     return f"{project}:{branch or ''}:{stamp}"
 
 
+def _probe_workdir(project: str, ticket: str) -> str:
+    """Checkout a probe's `command` checks must run in.
+
+    A sub-agent's ticket carries its `workdir` in the plan memory; without it a
+    command runs in the MCP server's cwd (a different repo) and fails with a
+    misleading MODULE_NOT_FOUND even though the code is correct.
+    """
+    try:
+        import orchestrator as _orq
+        entrada = _orq._input(project, ticket) or {}
+        ruta = str(entrada.get("workdir") or "")
+        if ruta and os.path.isdir(ruta):
+            return ruta
+    except Exception:  # noqa: BLE001, S110 - best effort: an absent workdir is not an error
+        pass
+    try:
+        raiz = _git_out(["rev-parse", "--show-toplevel"], os.getcwd())
+        if raiz and os.path.basename(raiz) == project and os.path.isdir(raiz):
+            return raiz
+    except Exception:  # noqa: BLE001, S110 - fall back to the caller's cwd
+        pass
+    return ""
+
+
+def _probe_index_dependent(probe: dict) -> bool:
+    """Only `index`/`answer` checks read the index; commands read the disk."""
+    return any((c.get("kind") in ("index", "answer"))
+               for c in (probe.get("checks") or []))
+
+
 def _probe_is_stale(probe: dict, project: str) -> tuple[bool, str]:
-    """Whether the index moved since the probe was baselined, plus its current version."""
+    """Whether an index-backed probe moved with the index, plus its current version."""
     saved = str(probe.get("index_version") or "")
     current = _probe_index_version(project)
-    return (bool(saved) and saved != current), current
+    # Reindexing after a merge must not invalidate a probe that only greps files
+    # on disk: that false stale forced the planner to redefine (and reset) a
+    # working probe, stealing the executor's retry loop.
+    if not saved or not _probe_index_dependent(probe):
+        return False, current
+    return (saved != current), current
 
 
 def _probe_check_runner(project: str, loop):
@@ -17761,7 +17738,8 @@ _FRONTEND_SNAPSHOT_RX = re.compile(
     r"jest-image-snapshot|cypress-image-snapshot|pixelmatch|looks-same|resemble|percy", re.I)
 _FRONTEND_BEHAVIOUR_RX = re.compile(
     r"\b(?:vitest|jest|playwright|cypress|testing-library|node\s+--test|"
-    r"npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+test|tsx\s+-e|ts-node\s+-e)\b", re.I)
+    r"npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+test|tsx\s+(?:--test|-e)|"
+    r"ts-node\s+-e|node\s+--import\s+tsx|--import\s+tsx)\b", re.I)
 
 
 async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict]) -> str | None:
@@ -17823,7 +17801,9 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
     First call with `checks` stores the baseline and says the first run must
     FAIL (a probe is not evidence by itself). Later calls run it and record the
     result. After `orchestrator.MAX_INTENTOS` failed runs the ticket is BLOCKED
-    and must return to the planner. A reindex marks the probe stale.
+    and must return to the planner; a blocked probe does not burn more attempts
+    until it is redefined. Command checks run in the ticket's saved workdir.
+    Only `index`/`answer` probes go stale on a reindex.
     """
     if not novus_config.workflow_enabled("probes"):
         return _WORKFLOW_DISABLED["probes"]
@@ -17834,7 +17814,9 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
     title = str(checks.get("title") or "") if isinstance(checks, dict) else ""
     probe = _p.load_probe(proj, ticket)
 
-    if probe is None or (checks and _probe_is_stale(probe, proj)[0]):
+    # Passing `checks` always (re)defines the baseline: a corrected probe must
+    # reset its attempts instead of silently reusing the broken one.
+    if probe is None or checks:
         if not checks:
             if probe is None:
                 return (f"⚠️ El ticket `{ticket}` no tiene sonda. Define una con "
@@ -17850,7 +17832,8 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
             if _frontend_problem:
                 return _frontend_problem
             failed = _p.new_probe(proj, ticket, checks, title=title,
-                                  index_version=_probe_index_version(proj))
+                                  index_version=_probe_index_version(proj),
+                                  workdir=_probe_workdir(proj, ticket))
         except ValueError as exc:
             return f"⚠️ Sonda no creada para `{ticket}`: {exc}"
         _p.save_probe(proj, failed)
@@ -17866,15 +17849,13 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
 
     stale, current = _probe_is_stale(probe, proj)
     if stale:
-        _p.record_result(proj, ticket, {
-            "passed": False, "blocked": True, "stale": True,
-            "evidence": [{"kind": "index", "ok": False,
-                          "reason": f"index changed: {probe.get('index_version')} -> {current}"}],
-        })
-        _record_probe_telemetry("probe_block", proj, ticket, False)
         return (f"⛔ BLOCKED — SONDA OBSOLETA para `{ticket}`: el índice cambió "
                 f"(`{probe.get('index_version')}` → `{current}`). Vuelve a definirla con "
                 "`checks`; no se ejecuta contra un índice distinto al que la basó.")
+    if (probe.get("last_result") or {}).get("blocked"):
+        return (f"⛔ BLOCKED — `{ticket}` ya agotó sus intentos. No se ejecuta de nuevo ni "
+                "cuenta otro intento: corrige con `verify_task(\"" + ticket +
+                "\", checks=[...])` (reinicia la sonda) o devuelve la subtarea al planificador.")
 
     result = await _run_probe_bridge(proj, probe)
     n = int(probe.get("attempts") or 0) + 1
@@ -18010,7 +17991,13 @@ async def review_change(paths: list[str] | str, project: str | None = None,
     sonda_fallo = False
     if _ticket:
         _probe = _probes.load_probe(proj, _ticket)
-        if _probe and _probe.get("checks"):
+        if _probe and _probe.get("checks") and ((_probe.get("last_result") or {}).get("blocked")
+                                                or _probe_is_stale(_probe, proj)[0]):
+            text_value += ("\n## Sonda de la tarea\n\n⛔ SONDA BLOQUEADA u obsoleta: no se vuelve a "
+                           "ejecutar ni cuenta otro intento. Redefínela con `verify_task(ticket, "
+                           "checks=[...])` o devuelve la subtarea al planificador.\n")
+            sonda_fallo = True
+        elif _probe and _probe.get("checks"):
             try:
                 _res = await _run_probe_bridge(proj, _probe)
             except Exception as _e:  # noqa: BLE001 - a probe that cannot run is a failed probe

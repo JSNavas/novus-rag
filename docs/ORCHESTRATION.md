@@ -104,9 +104,8 @@ on each subtask, the executor role.
 mode = "multi"          # or "solo"
 chain = "custom"        # "custom" | "planner"
 max_parallel = 3
-primary  = ["opencode/deepseek-v4.1-flash-free"]
-fallback = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free", "opencode/hy4-flash-free",
-            "opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash"]
+primary  = ["opencode-go/hy4-flash"]
+fallback = ["opencode-go/deepseek-v4.1-flash"]
 ```
 
 `chain` decides what the planner receives. With **`custom`**, the guide carries the chain above and
@@ -116,17 +115,13 @@ neither: the sub-agents use the same model as the planner. The names are generic
 client has, and with several accounts of one provider it spreads the sub-agents across them.
 Without `[executors]`, the planner works alone.
 
-The chain in the example is the one measured in Result 7 of [BENCHMARK.md](BENCHMARK.md): the
-fastest free executor first, the other free ones next, and the paid models only at the end. The
-quota rule is fixed, not configuration: a free model that reports the account's free quota
-exhausted means that account's whole free bucket is gone — do not try the remaining free models
-there; jump to the next account and start again from the first model. Any other failure moves to
-the next model on the same account. When no account has free quota, use the paid models at the end.
-These sub-agents run through the client, so they consume its OAuth free bucket, not the RAG's API
-keys. For the planner itself a small model is enough too:
+The chain in the example is the current paid-only profile: `hy4-flash` then `deepseek-v4.1-flash`,
+spread across your accounts. The free-first chain measured in Result 7 of
+[BENCHMARK.md](BENCHMARK.md) is historical. These sub-agents run through the client, so they are
+billed to its plan, not to the RAG's API keys. For the planner itself a small model is enough too:
 glm-5.3-flash planned as well as glm-5.3 for about 40 times less (Result 5 there). The wizard asks
-how many run at once; raise it with `novus-rag config set executors.max_parallel N` — on free
-accounts, beyond 3-4 at once the rate limits answer with 429s and waits: scale accounts, not just
+how many run at once; raise it with `novus-rag config set executors.max_parallel N` — paid accounts
+also throttle, so beyond 3-4 at once the rate limits answer with 429s and waits: scale accounts, not just
 the number. The server serves `max_parallel` + 1 queries at once (at least 4), so it follows.
 
 **Mixing providers.** A planner on one provider (say your Claude subscription) with sub-agents on

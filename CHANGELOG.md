@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+## [11.9.243] — 2026-12-12
+
+- Corrected the INSTALL and OPERATIONS guides (EN/ES): they still described a free-first executor
+  example above the paid-only TOML and advised keeping a free model. Both chains are now stated as
+  paid-only, with the free-first numbers kept as historical benchmark results.
+- `verify_task` command checks now run in the ticket's saved workdir (or the check's own `cwd`)
+  instead of the MCP server's cwd, so a sub-agent's relative imports no longer fail with a
+  misleading `MODULE_NOT_FOUND`. Command-only probes stay valid across a reindex; only
+  `index`/`answer` checks go stale. Blocked probes no longer burn extra attempts, and the
+  executor keeps its three review retries: the planner only steps in when they are exhausted.
+- Passing `checks` to `verify_task` now really redefines an existing probe and resets its attempts
+  (before, a broken baseline was silently reused until the file was removed by hand).
+- File-name conventions are measured separately for components (`.tsx`/`.jsx`/`.vue`) and
+  scripts/utils (`.ts`/`.js`), so a camelCase util is no longer forced into PascalCase by the
+  component count.
+- Frontend probe validation accepts `tsx --test` and `node --import tsx --test` as behavioural
+  tests instead of rejecting them as build/lint-only. The `RAG FRESCO` badge now states explicitly
+  that it measures index age, not branch freshness, and probe docs warn against `expect` values
+  that depend on a changing test count.
+- The RAG's internal chain is now paid-only in the defaults and in the wizard: `opencode-go/hy4-flash`
+  then `opencode-go/deepseek-v4.1-flash`, no free fallback. The sub-agent chain is now the same two
+  paid models, in the user config and in the install wizard: no free model anywhere in either chain.
+- Removed the dead single-call multi-project scaffolding from `search_novus_knowledge`:
+  `multi_project = False`, its unreachable branches, `project_branch` and `MULTI_MAX_CHARS`.
+  The public wrapper still splits multi queries per project and merges the blocks; no behavioural change.
+- Removed remaining unused imports, local variables and redundant `f` prefixes found by Pyflakes;
+  `ruff check --select F` is clean across the repository.
+- Removed genuinely unused production helpers: `_project_ident_parts` + `_IDENT_CACHE`,
+  `novus_memory.relations` and the `format_summary`/`get_summary`/`stats` wrappers around `summary`.
+  `print_i18n` stays: it is imported as `print` by the CLI and the packer.
+
 ## [11.9.242] — 2026-12-11
 
 - `register_plan` now warms both the subtask's own guide and the **exact RAG queries the planner

@@ -230,19 +230,19 @@ an environment variable with the same name wins over the `.env`.
 
 ```bash
 export NOVUS_LLM_PROVIDER="opencode"
-export NOVUS_LLM_MODEL="opencode/hy4-flash-free"                    # one free model
-export NOVUS_LLM_FALLBACK_MODELS="opencode-go/hy4-flash,opencode-go/deepseek-v4.1-flash"
+export NOVUS_LLM_MODEL="opencode-go/hy4-flash"                     # paid primary
+export NOVUS_LLM_FALLBACK_MODELS="opencode-go/deepseek-v4.1-flash" # paid fallback, no free
 export NOVUS_LLM_PRIMARY_TIMEOUT="240"                              # per attempt (long guides)
 # Endpoints (rarely needed): free models on /zen/v1, Go models on /zen/go/v1
 export NOVUS_OPENCODE_FREE_URL="https://opencode.ai/zen/v1/chat/completions"
 export NOVUS_OPENCODE_URL="https://opencode.ai/zen/go/v1/chat/completions"
 ```
 
-Free models (`opencode/*-free`) are served on `/zen/v1`; OpenCode Go (`opencode-go/*`) on
+Low-cost tier models (`opencode/*-free`) are served on `/zen/v1`; OpenCode Go (`opencode-go/*`) on
 `/zen/go/v1`, with the same keys. `llm.py` picks the path per model.
 
 **Fallback order: model × key.** With 2 accounts:
-`hy4-flash-free#1 → #2 → hy4-flash#1 → #2 → deepseek#1…`. Each attempt has its own deadline and the
+`hy4-flash#1 → #2 → #3 → #4 → deepseek-flash#1 → … → #4`. Each attempt has its own deadline and the
 first valid answer is returned as soon as it arrives. Depending on the error, that key/model is
 paused:
 
@@ -264,7 +264,7 @@ the precise provider/client limits.
 
 **Two different free buckets.** For the RAG's API keys, the free quota is one bucket shared by
 every key on the machine: rotating keys or listing several free models does not add quota. Do not
-build a long free chain expecting more; keep one free model plus the paid fallback. Client OAuth
+build a long free chain expecting more — the current default skips the free tier entirely. Client OAuth
 sessions are separate: each account has its own free quota, and a client can hand off to the next
 account when one is exhausted. The RAG cannot see the OAuth bucket; it only knows its API keys.
 
@@ -274,9 +274,9 @@ account throttled the burst with rate-limit 429s and the sync aborted.
 
 **Cost.** `opencode/*-free` costs nothing (one shared bucket); `hy4-flash`, `deepseek-v4.1-flash`,
 `glm-5.3-flash` and `gpt-6-luna` are billed per token. `beam-free` was deprecated by OpenCode
-(HTTP 410; use `beam-contributor` with the data-training setting enabled). The free primary is
-`hy4-flash-free` because it answered consistently in the planner benchmark and it is the model the
-RAG uses to write its guides.
+(HTTP 410; use `beam-contributor` with the data-training setting enabled). Both current chains are
+paid-only: `hy4-flash` is the primary and `deepseek-v4.1-flash` the single fallback. The free tier
+that answered consistently in the old planner benchmark is kept only in the historical results.
 
 **Which account and model are answering.** Every hop of the chain is logged (to stderr):
 

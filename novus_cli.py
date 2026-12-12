@@ -862,9 +862,8 @@ fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
 
 [executors]                         # sub-agents a planner may run (generic provider/model names)
 max_parallel = 3
-primary  = ["opencode/iceman-free"]
-fallback = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/seaglass-alpha-free",
-            "opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash", "opencode-go/gpt-6-luna"]
+primary  = ["opencode-go/hy4-flash"]
+fallback = ["opencode-go/deepseek-v4.1-flash"]
 
 [mcp]
 transport = "stdio"

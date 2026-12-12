@@ -1,6 +1,6 @@
 # 🧠 Novus Rag
 
-[![PyPI v11.9.242](https://img.shields.io/pypi/v/novus-rag?color=blue)](https://pypi.org/project/novus-rag/)
+[![PyPI v11.9.243](https://img.shields.io/pypi/v/novus-rag?color=blue)](https://pypi.org/project/novus-rag/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
 [![CI tests](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/tests.yml)

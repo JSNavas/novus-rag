@@ -83,6 +83,31 @@ def test_command_check_exit_and_expect():
     assert "'marker-xyz'" in missing["evidence"][0]["reason"]
 
 
+def test_command_check_runs_in_the_probe_workdir(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "marker.txt").write_text("AQUI", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)  # the MCP server's cwd is NOT the project
+
+    probe = P.new_probe("proj", "P11-A", [_check("command", "cat marker.txt", "AQUI")],
+                        workdir=str(checkout))
+    ok = P.run_probe("proj", probe)
+    assert ok["passed"] is True
+
+    # A check may override the probe's workdir, relative to it.
+    (checkout / "other").mkdir()
+    (checkout / "other" / "marker.txt").write_text("OTRO", encoding="utf-8")
+    override = P.new_probe("proj", "P11-A",
+                           [_check("command", "cat marker.txt", "OTRO", cwd="other")],
+                           workdir=str(checkout))
+    assert P.run_probe("proj", override)["passed"] is True
+
+    # A deleted worktree falls back to the caller's cwd instead of erroring.
+    gone = P.new_probe("proj", "P11-A", [_check("command", "cat marker.txt", "AQUI")],
+                       workdir=str(checkout / "deleted"))
+    assert P.run_probe("proj", gone)["passed"] is False
+
+
 def test_index_check_uses_the_raw_answer_from_the_runner():
     seen = []
 
@@ -173,6 +198,25 @@ def test_verify_task_creates_the_baseline_without_failing(mcp):
     assert probe["index_version"] == "proj:main:2026-12-03"
 
 
+def test_verify_task_redefining_checks_resets_a_broken_probe(mcp, monkeypatch):
+    import orchestrator as O
+
+    monkeypatch.setattr(O, "MAX_INTENTOS", 1)
+    asyncio.run(mcp.verify_task(
+        "P11-R", checks=[_check("command", "exit 1")], project="proj"))
+    asyncio.run(mcp.verify_task("P11-R", project="proj"))
+    assert P.load_probe("proj", "P11-R")["last_result"]["blocked"] is True
+
+    out = asyncio.run(mcp.verify_task(
+        "P11-R", checks=[_check("command", "true")], project="proj"))
+
+    assert "Sonda creada" in out
+    probe = P.load_probe("proj", "P11-R")
+    assert probe["attempts"] == 0
+    assert probe["checks"][0]["run"] == "true"
+    assert "PASS" in asyncio.run(mcp.verify_task("P11-R", project="proj"))
+
+
 def test_verify_task_runs_the_probe_and_counts_attempts(mcp, monkeypatch):
     asyncio.run(mcp.verify_task(
         "P11-A", checks=[_check("index", "where is X", "expected-marker")], project="proj"))
@@ -200,16 +244,53 @@ def test_verify_task_blocks_over_the_attempt_limit(mcp, monkeypatch):
     assert P.load_probe("proj", "P11-A")["last_result"]["blocked"] is True
 
 
-def test_verify_task_marks_a_reindexed_probe_stale(mcp, monkeypatch):
+def test_verify_task_marks_an_index_probe_stale(mcp, monkeypatch):
     asyncio.run(mcp.verify_task(
-        "P11-A", checks=[_check("command", "true")], project="proj"))
+        "P11-A", checks=[_check("index", "where is X", "X.cs:1")], project="proj"))
     monkeypatch.setattr(mcp, "_probe_index_version", lambda *a, **k: "proj:main:2027-01-01")
 
     out = asyncio.run(mcp.verify_task("P11-A", project="proj"))
 
     assert "OBSOLETA" in out
     assert "BLOCKED" in out
-    assert P.attempts("proj", "P11-A") == 1
+    assert P.attempts("proj", "P11-A") == 0  # a stale probe is not run, not another failure
+
+
+def test_command_probe_survives_a_reindex(mcp, monkeypatch):
+    asyncio.run(mcp.verify_task(
+        "P11-B", checks=[_check("command", "true")], project="proj"))
+    monkeypatch.setattr(mcp, "_probe_index_version", lambda *a, **k: "proj:main:2027-01-01")
+
+    out = asyncio.run(mcp.verify_task("P11-B", project="proj"))
+
+    assert "PASS" in out
+    assert "OBSOLETA" not in out
+    assert P.attempts("proj", "P11-B") == 1
+
+
+def test_verify_task_saves_the_subtask_workdir(mcp, tmp_path, monkeypatch):
+    import orchestrator as O
+
+    monkeypatch.setattr(O, "_input", lambda *a, **k: {"workdir": str(tmp_path)})
+    asyncio.run(mcp.verify_task(
+        "P11-C", checks=[_check("command", "true")], project="proj"))
+
+    assert P.load_probe("proj", "P11-C")["workdir"] == str(tmp_path)
+
+
+def test_blocked_probe_does_not_spend_another_attempt(mcp, monkeypatch):
+    import orchestrator as O
+
+    monkeypatch.setattr(O, "MAX_INTENTOS", 1)
+    asyncio.run(mcp.verify_task(
+        "P11-D", checks=[_check("command", "exit 1")], project="proj"))
+    asyncio.run(mcp.verify_task("P11-D", project="proj"))
+
+    out = asyncio.run(mcp.verify_task("P11-D", project="proj"))
+
+    assert "BLOCKED" in out
+    assert "otro intento" in out
+    assert P.attempts("proj", "P11-D") == 1
 
 
 def test_verify_task_without_probe_explains_how_to_create_one(mcp):
@@ -355,6 +436,7 @@ def review_env(tmp_path, monkeypatch):
 def test_review_change_appends_and_blocks_a_failing_probe(review_env, monkeypatch):
     import orchestrator as O
     monkeypatch.setattr(O, "MAX_INTENTOS", 1)
+    monkeypatch.setattr(review_env, "_probe_index_version", lambda *a, **k: "proj:main:x")
     P.save_probe("proj", P.new_probe(
         "proj", "P11-A", [_check("index", "q", "expected-marker")],
         index_version="proj:main:x"))

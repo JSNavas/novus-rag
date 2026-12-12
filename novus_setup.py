@@ -208,11 +208,8 @@ def save_secrets(new: dict[str, str]) -> None:
 # resolves them to whatever accounts the user has when it launches the sub-agents.
 _EXECUTORS = {
     "1": {"max_parallel": 3,
-          "primary": ["opencode/iceman-free"],
-          "fallback": ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free",
-                       "opencode/seaglass-alpha-free", "opencode-go/hy4-flash",
-                       "opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash",
-                       "opencode-go/gpt-6-luna"]},
+          "primary": ["opencode-go/hy4-flash"],
+          "fallback": ["opencode-go/deepseek-v4.1-flash"]},
     "3": {"max_parallel": 3, "primary": ["claude/sonnet", "claude/haiku"], "fallback": []},
     "4": {"max_parallel": 3, "primary": ["openai/gpt-6-luna"], "fallback": []},
 }
@@ -332,9 +329,8 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     if llm == "1":                                    # OpenCode (default)
         data["llm"] = {**{k: v for k, v in p_llm.items() if k not in ("base_url", "api")}, "provider": "opencode"}
         if profile != "1":
-            data["llm"]["model"] = "opencode/hy4-flash-free"
-            data["llm"]["fallback_models"] = ["opencode-go/hy4-flash",
-                                              "opencode-go/deepseek-v4.1-flash"]
+            data["llm"]["model"] = "opencode-go/hy4-flash"
+            data["llm"]["fallback_models"] = ["opencode-go/deepseek-v4.1-flash"]
         have = len([k for k in existing if k.startswith("OPENCODE_API_KEY")])
         n = int(preguntar(t["oc_keys"], str(have or 1)) or 1)
         for i in range(1, max(1, n) + 1):

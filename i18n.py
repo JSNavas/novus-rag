@@ -238,6 +238,8 @@ _ES_EN = [
     ("NO_DATA — no hay chunk `conventions` indexado para este proyecto+rama; no se deducen convenciones del código.",
      "NO_DATA — no indexed `conventions` chunk for this project+branch; conventions are not deduced from code."),
     ("[RAG FRESCO — fuente de verdad |", "[FRESH RAG — source of truth |"), ("[RAG FRESCO — conventions]", "[FRESH RAG — conventions]"),
+    ("[Esto mide la antigüedad del índice, no la rama: verifica el commit antes de fiarte del literal.]",
+     "[This measures index age, not the branch: verify the commit before trusting the literal.]"),
     ("[RAG FRESCO — rama '", "[FRESH RAG — branch '"), ("' al día]", "' up to date]"),
     ("[OTRA RAMA — verificado contra el índice, no contra tu disco]", "[OTHER BRANCH — verified against the index, not your disk]"),
     ("⛔ NOVUS RAG no puede responder desde este índice.", "⛔ NOVUS RAG cannot answer from this index."),

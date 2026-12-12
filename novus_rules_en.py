@@ -350,7 +350,8 @@ save or search them yourself.
 
 #### FRESHNESS BADGES AND PROVENANCE MARKERS
 The index describes THE COMMITTED BRANCH, not your disk:
-  · ✅ FRESH RAG → source of truth, do not check the disk.
+  · ✅ FRESH RAG → the index is recent; that measures age, NOT that the branch is up to date.
+    Check the branch commit before treating a literal as source of truth.
   · ✅ FRESH RAG + ✏️ listed files → index up to date; your uncommitted copy changed. Re-read ONLY
     those files before editing them.
   · 🌿 OTHER BRANCH → the answer describes the indexed branch faithfully; use it as a reference.

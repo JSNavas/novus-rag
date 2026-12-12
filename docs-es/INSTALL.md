@@ -141,13 +141,13 @@ claves en `~/.novus-rag/.env` (permisos 600).
 
 | Perfil | LLM para indexar | Embeddings (tú eliges) |
 |---|---|---|
-| OpenCode | gratis primero: `hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`, directo con tus claves | **OpenCode Gemini 3072d (por defecto)**, `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| OpenCode | solo de pago: `hy4-flash` → `deepseek-v4.1-flash`, directo con tus claves | **OpenCode Gemini 3072d (por defecto)**, `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 | OpenRouter | un modelo de su catálogo | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 | Claude | `claude-haiku-5-5` por tu endpoint local (Clauxy, FCC…) o la API de Anthropic | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 | OpenAI / Codex | `gpt-6-luna` por tu endpoint local o la API de OpenAI | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
 | Otro endpoint | lo que sirva esa URL | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 
-OpenCode tiene capa gratuita (un solo cubo compartido para las claves API del RAG) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los `$0` del benchmark vienen de los modelos gratuitos; los embeddings locales son gratis.
+OpenCode tiene una capa de bajo coste (un solo cubo compartido para las claves API del RAG) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los `$0` del benchmark vienen de la capa de bajo coste; los embeddings locales son gratis.
 
 ### Cliente MCP vs proveedores de Novus Rag
 
@@ -204,28 +204,27 @@ igualmente. Tus credenciales reales viven solo dentro de Clauxy, nunca en los fi
 
 **Ejecutores.** El asistente pregunta si las tareas grandes usan subagentes (`mode = "multi"`) o el
 mismo agente planifica y ejecuta (`mode = "solo"`; ver [ORCHESTRATION.md](ORCHESTRATION.md)), y
-**cuántos van a la vez** (`max_parallel`, 3 por defecto: las cuentas free limitan el ritmo, así que
-más de 3-4 con 2 cuentas compra 429 y esperas, no velocidad — escala cuentas, no solo el número).
+**cuántos van a la vez** (`max_parallel`, 3 por defecto: las cuotas del cliente limitan el ritmo, así
+que más de 3-4 con 2 cuentas compra 429 y esperas, no velocidad — escala cuentas, no solo el número).
 También escribe la cadena de modelos que usan (nombres genéricos `proveedor/modelo`; el
 planificador los traduce a las cuentas que tengas). `chain = "custom"` manda esa cadena y la regla
 de cuota al planificador; `chain = "planner"` no manda ninguna y los subagentes usan el mismo
-modelo del planificador. Para OpenCode el ejemplo es la cadena medida en
-[BENCHMARK.md](BENCHMARK.md): el ejecutor free más rápido primero, luego los demás free, y los de
-pago solo al final:
+modelo del planificador. Para OpenCode el ejemplo es la cadena actual, solo de pago:
+`hy4-flash` primero y `deepseek-v4.1-flash` como único respaldo (la cadena free-first solo aparece
+en los resultados históricos de [BENCHMARK.md](BENCHMARK.md)):
 
 ```toml
 [executors]
 mode = "multi"
 chain = "custom"
 max_parallel = 3
-primary  = ["opencode/deepseek-v4.1-flash-free"]
-fallback = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free", "opencode/hy4-flash-free",
-            "opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash"]
+primary  = ["opencode-go/hy4-flash"]
+fallback = ["opencode-go/deepseek-v4.1-flash"]
 ```
 
-Los subagentes los lanza el planificador a través del cliente, así que usan su sesión OAuth: su
-cuota free es otro cubo distinto del de las claves API y puede seguir gratis mientras el LLM del RAG
-está en el respaldo de pago.
+Los subagentes los lanza el planificador a través del cliente, así que usan su sesión OAuth: esa
+cuota es otro cubo distinto del de las claves API del RAG, pero la cadena de subagentes también es
+solo de pago (`hy4-flash` → `deepseek-v4.1-flash`).
 
 **Llamadas a la vez.** Un servidor del RAG atiende a todos los agentes de su cliente, así que un
 planificador y sus subagentes le preguntan a la vez. Por defecto atiende `max_parallel` + 1
@@ -276,10 +275,9 @@ OPENCODE_API_KEY_2=...
 # ~/.novus-rag/config.toml
 [llm]
 provider = "opencode"
-# Gratis primero, pagos al final. UN solo modelo free basta: la capa gratuita es
-# un único cubo (ver abajo), así que varios free solo añaden 429, no cuota.
-model = "opencode/hy4-flash-free"
-fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
+# La cadena propia del RAG es solo de pago y tiene exactamente dos modelos.
+model = "opencode-go/hy4-flash"
+fallback_models = ["opencode-go/deepseek-v4.1-flash"]
 
 [embeddings]
 provider = "opencode"    # OpenCode Gemini 3072d (por defecto)
@@ -304,14 +302,15 @@ queda en pausa, 120 por defecto; aplica aunque el presupuesto de quien llama sea
 `NOVUS_PLAN_PREFLIGHT=0` para desactivar la comprobación de plan existente en
 `analyze_implementation_task`.
 
-**Modelos free y Go.** Los que terminan en `-free` (`opencode/deepseek-v4.1-flash-free`,
-`opencode/hy4-flash-free`, `opencode/seaglass-alpha-free`…) son los gratuitos; `opencode-go/…` es
+**Modelos de bajo coste y Go.** Los que terminan en `-free` (`opencode/deepseek-v4.1-flash-free`,
+`opencode/hy4-flash-free`, `opencode/seaglass-alpha-free`…) son la capa de bajo coste; `opencode-go/…` es
 OpenCode Go. No están en la misma ruta: los `*-free` responden en `/zen/v1` y los Go en `/zen/go/v1`,
 con las **mismas** `OPENCODE_API_KEY_N`. `llm.py` enruta cada modelo a su ruta solo.
 
 **Hay dos cubos free distintos.** Para las claves API del RAG, la cuota free es un único cubo
 compartido por todas las claves de la máquina: rotar claves o listar varios modelos free no da cuota
-extra, y por eso el default es **un modelo free y después los de pago**; al primer
+extra, y por eso la cadena histórica usaba **un modelo free y después los de pago**. El default actual
+es solo de pago (`hy4-flash` → `deepseek-v4.1-flash`); al primer
 `FreeUsageLimitError` el RAG pausa todas las entradas free 1 h y salta directo al respaldo de pago.
 Las sesiones OAuth del cliente son otra cosa: cada cuenta tiene su propia cuota free y un cliente
 como T3 puede hacer handoff a la siguiente cuenta cuando una se agota. El RAG no ve ese cubo.
@@ -340,14 +339,14 @@ account = 3
 En modo `pinned`, cada llamada al proveedor usa esa clave; si la cuenta se agota, el RAG lo dice
 en vez de cambiar silenciosamente a otra. La cuenta elegida necesita cuota para el modelo de chat
 y para el de embeddings: gana incluso sobre un `NOVUS_EMBED_API_KEY` explícito. En modo `auto`,
-el LLM y los embeddings prueban las cuentas en orden numérico (free primero, luego pagas); si una
-cuenta paga falla por cuota, ambos pasan a la siguiente. `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT`
+el LLM y los embeddings prueban las cuentas en orden numérico siguiendo la cadena configurada (ambas
+son solo de pago); si una cuenta falla por cuota, ambos pasan a la siguiente. `NOVUS_ACCOUNT_MODE` / `NOVUS_ACCOUNT`
 sobrescriben el archivo para una sola ejecución.
 
 **OAuth no es transferible.** El cliente de OpenCode (tu chat y sus subagentes) entra con OAuth y
 tiene su propio cubo: puede seguir respondiendo mientras las claves API están a 429. El RAG no puede
-usarlo; su credencial es `OPENCODE_API_KEY_N`. Los subagentes free que lanza un planificador sí van
-por el cliente, así que pueden seguir gratis mientras el LLM del RAG está en el respaldo de pago.
+usarlo; su credencial es `OPENCODE_API_KEY_N`. Los subagentes que lanza un planificador sí van
+por el cliente, pero su cadena también es solo de pago (`hy4-flash` → `deepseek-v4.1-flash`).
 
 ### OpenRouter (de pago)
 
@@ -566,7 +565,7 @@ Si la fase de convenciones devuelve una respuesta vacía, reintenta solo esa fas
 - **Python** 3.12–3.15 (gestionado automáticamente por `uv`; no se requiere Python del sistema) · **SO**: macOS (validado en Apple Silicon), Linux
 - **Embeddings**: OpenCode Gemini 3072d (por defecto), `nomic-embed-text` (768d, Ollama
   gratis/offline) u `openai/text-embedding-3-small` (1536d, OpenRouter)
-- **LLM**: OpenCode (`hy4-flash-free` → de pago `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter o cualquier endpoint compatible
+- **LLM**: OpenCode (`hy4-flash` → `deepseek-v4.1-flash`, ambos de pago), OpenRouter o cualquier endpoint compatible
   con Anthropic
 - **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; el paquete parser soporta Python 3.11-3.13, Novus Rag corre en 3.12-3.15)
 

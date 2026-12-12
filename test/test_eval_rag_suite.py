@@ -355,8 +355,6 @@ def _write_state(home: Path, project: str, *, phase: str = "done", pct: float = 
 
 
 def test_semantic_coverage_honours_novus_home(monkeypatch, tmp_path: Path) -> None:
-    import novus_config
-
     monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "novus-home"))
     _write_state(tmp_path / "novus-home", "probe-project", pct=100)
     # A state in the OS HOME must be ignored: the eval must read the configured

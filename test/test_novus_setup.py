@@ -102,6 +102,16 @@ def test_reconfiguring_with_enter_keeps_everything(monkeypatch, tmp_path):
     assert not any("OTRA base" in s for s in outputs)
 
 
+def test_opencode_executor_profile_is_paid_only():
+    import novus_setup as setup
+
+    assert setup._EXECUTORS["1"] == {
+        "max_parallel": 3,
+        "primary": ["opencode-go/hy4-flash"],
+        "fallback": ["opencode-go/deepseek-v4.1-flash"],
+    }
+
+
 def test_warns_when_embeddings_change(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     os.makedirs(cfg.USER_DIR, exist_ok=True)

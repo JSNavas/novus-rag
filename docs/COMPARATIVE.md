@@ -119,8 +119,9 @@ The harness that produced this run lives in the maintainers' private `bench/` fo
 projects are reproducible with `novus_demo.py`.
 
 > **2026-12-04 update:** the free models are served on `/zen/v1` (not by OpenCode Go); the default
-> is now free-first, `hy4-flash-free` and then the paid `hy4-flash`. The historical run below used
-> `beam-free` and is kept as-is.
+> was free-first, `hy4-flash-free` and then the paid `hy4-flash`. Since 2026-12-12 the RAG's own
+> chain is paid-only (`hy4-flash` → `deepseek-v4.1-flash`). The historical run below used `beam-free`
+> and is kept as-is.
 
 ## Scenario
 

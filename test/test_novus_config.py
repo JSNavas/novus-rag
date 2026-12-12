@@ -26,6 +26,8 @@ def test_defaults_without_files(monkeypatch, tmp_path):
     assert c.embed_model() == "nomic-embed-text"                      # the docs' free default
     assert c.db_path() == os.path.join(c.account_home(), ".novus_rag_db_nomic-embed-text")
     assert c.workspace() == "default" and c.mcp_transport() == "stdio" and c.output_language() == "en"
+    assert c.DEFAULTS["llm"]["model"] == "opencode-go/hy4-flash"
+    assert c.DEFAULTS["llm"]["fallback_models"] == ["opencode-go/deepseek-v4.1-flash"]
     assert c.autorizar(None, "cualquier-proyecto") is True
 
 

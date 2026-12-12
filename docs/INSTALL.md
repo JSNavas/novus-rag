@@ -139,13 +139,13 @@ What do you use for models?
 
 | Profile | LLM for indexing | Embeddings (you choose) |
 |---|---|---|
-| OpenCode | free first: `hy4-flash-free` → paid `hy4-flash` → `deepseek-v4.1-flash`, direct with your keys | **OpenCode Gemini 3072d (default)**, local `nomic-embed-text`, or `text-embedding-3-small` via OpenRouter |
+| OpenCode | paid only: `hy4-flash` → `deepseek-v4.1-flash`, direct with your keys | **OpenCode Gemini 3072d (default)**, local `nomic-embed-text`, or `text-embedding-3-small` via OpenRouter |
 | OpenRouter | a model of its catalog | OpenCode Gemini 3072d (with an OpenCode key), local `nomic-embed-text`, or `text-embedding-3-small` via OpenRouter |
 | Claude | `claude-haiku-5-5` through your local endpoint (Clauxy, FCC…) or the Anthropic API | OpenCode Gemini 3072d (with an OpenCode key), local `nomic-embed-text`, or `text-embedding-3-small` via OpenRouter |
 | OpenAI / Codex | `gpt-6-luna` through your local endpoint or the OpenAI API | OpenCode Gemini 3072d (with an OpenCode key), local `nomic-embed-text`, or `text-embedding-3-small` from OpenAI with the same key |
 | Another endpoint | whatever that URL serves | OpenCode Gemini 3072d (with an OpenCode key), local `nomic-embed-text`, or `text-embedding-3-small` via OpenRouter |
 
-OpenCode has a free tier (one shared bucket for the RAG's API keys) and paid Go models; OpenRouter, Claude and
+OpenCode has a low-cost tier (one shared bucket for the RAG's API keys) and paid Go models; OpenRouter, Claude and
 OpenAI are billed by token or plan quota. The `$0` figures in the benchmark come from the free
 models; local embeddings are free.
 
@@ -203,27 +203,26 @@ credentials live only inside Clauxy, never in the RAG's files.
 
 **Executors.** The wizard asks whether big tasks use sub-agents (`mode = "multi"`) or the same agent
 plans and executes (`mode = "solo"`; see [ORCHESTRATION.md](ORCHESTRATION.md)), and **how many run at
-once** (`max_parallel`, 3 by default: free accounts throttle the rate, so more than 3-4 with 2
+once** (`max_parallel`, 3 by default: client quotas throttle the rate, so more than 3-4 with 2
 accounts buys 429s and waits, not speed — scale accounts, not just the number). It also writes
 the model chain they use (generic `provider/model` names; the planner maps them to the accounts
 you have). `chain = "custom"` sends that chain and the quota rule to the planner;
 `chain = "planner"` sends neither and the sub-agents use the planner's own model. For OpenCode the
-example is the chain measured in [BENCHMARK.md](BENCHMARK.md): the fastest free executor first, then
-the other free ones, and the paid models only at the end:
+example is the current paid-only chain: `hy4-flash` first, then `deepseek-v4.1-flash` as the single
+fallback (the free-first chain appears only in the historical [BENCHMARK.md](BENCHMARK.md) results):
 
 ```toml
 [executors]
 mode = "multi"
 chain = "custom"
 max_parallel = 3
-primary  = ["opencode/deepseek-v4.1-flash-free"]
-fallback = ["opencode/big-pickle", "opencode/mimo-v2.6-flash-free", "opencode/hy4-flash-free",
-            "opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash"]
+primary  = ["opencode-go/hy4-flash"]
+fallback = ["opencode-go/deepseek-v4.1-flash"]
 ```
 
-The sub-agents are launched by the planner through the client, so they use its OAuth session: their
-free quota is a different bucket from the API keys and can stay free while the RAG's own LLM is on
-the paid fallback.
+The sub-agents are launched by the planner through the client, so they use its OAuth session: that
+quota is a different bucket from the RAG's API keys, but the sub-agent chain is paid-only too
+(`hy4-flash` → `deepseek-v4.1-flash`).
 
 **Calls at once.** One RAG server serves every agent of its client, so a planner and its
 sub-agents ask it at the same time. By default it answers `max_parallel` + 1 calls at once (at
@@ -274,10 +273,9 @@ OPENCODE_API_KEY_2=...
 # ~/.novus-rag/config.toml
 [llm]
 provider = "opencode"
-# Free first, paid last. ONE free model is enough: the free tier is a single
-# bucket (see below), so listing several free models adds 429s, not quota.
-model = "opencode/hy4-flash-free"
-fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
+# The RAG's own chain is paid-only and has exactly two models.
+model = "opencode-go/hy4-flash"
+fallback_models = ["opencode-go/deepseek-v4.1-flash"]
 
 [embeddings]
 provider = "opencode"    # OpenCode Gemini 3072d (default)
@@ -301,14 +299,15 @@ Two fail-fast knobs: `NOVUS_LLM_TIMEOUT_COOLDOWN` (seconds a timed-out model sta
 default; it applies even when the caller's budget is shorter) and `NOVUS_PLAN_PREFLIGHT=0` to
 disable the existing-plan check in `analyze_implementation_task`.
 
-**Free vs Go models.** Names ending in `-free` (`opencode/deepseek-v4.1-flash-free`,
-`opencode/hy4-flash-free`, `opencode/seaglass-alpha-free`…) are the free ones; `opencode-go/…` are
+**Low-cost vs Go models.** Names ending in `-free` (`opencode/deepseek-v4.1-flash-free`,
+`opencode/hy4-flash-free`, `opencode/seaglass-alpha-free`…) are the low-cost tier; `opencode-go/…` are
 OpenCode Go. They are not on the same path: `*-free` answers on `/zen/v1` and Go on `/zen/go/v1`,
 with the **same** `OPENCODE_API_KEY_N`. `llm.py` routes each model to its path automatically.
 
 **Two different free buckets.** For the RAG's API keys, the free quota is one bucket shared by
 every key on the machine: rotating keys or listing several free models does not add quota, which is
-why the default is **one free model and then paid ones**; on the first `FreeUsageLimitError` the RAG
+why the historical chain used **one free model and then paid ones**. The current default is paid-only
+(`hy4-flash` → `deepseek-v4.1-flash`); on the first `FreeUsageLimitError` the RAG
 pauses every free entry for 1 h and goes straight to the paid fallback. Client OAuth sessions are
 separate: each account has its own free quota, and a client like T3 can hand off to the next account
 when one is exhausted. The RAG cannot see that bucket.
@@ -338,14 +337,14 @@ account = 3
 In pinned mode every provider call uses that key; when that account is out of quota the RAG says
 so instead of silently falling back to another account. The chosen account needs quota for both
 the chat model and the embedding model: it wins even over an explicit `NOVUS_EMBED_API_KEY`.
-In `auto` mode the LLM and the embeddings both try accounts in numeric order (free first, then
-paid); a paid account that fails on quota moves both to the next account. `NOVUS_ACCOUNT_MODE` /
+In `auto` mode the LLM and the embeddings both try accounts in numeric order following the configured
+(both paid-only) chain; an account that fails on quota moves both to the next account. `NOVUS_ACCOUNT_MODE` /
 `NOVUS_ACCOUNT` override the file for a single run.
 
 **OAuth is not transferable.** The OpenCode client (your chat and its subagents) signs in with OAuth
 and has its own bucket: it can keep answering while the API keys are at 429. The RAG cannot use it;
-its credential is the `OPENCODE_API_KEY_N` pair. The free subagents a planner launches do go through
-the client, so they can stay free while the RAG's own LLM is on the paid fallback.
+its credential is the `OPENCODE_API_KEY_N` pair. Subagents a planner launches do go through the
+client, but their chain is paid-only too (`hy4-flash` → `deepseek-v4.1-flash`).
 
 ### OpenRouter (paid)
 
@@ -563,7 +562,7 @@ If the conventions phase reports an empty response, retry only that phase with a
 - **Python** 3.12–3.15 (managed automatically by `uv`; system Python is not required) · **OS**: macOS (Apple Silicon validated), Linux
 - **Embeddings**: OpenCode Gemini 3072d (default), `nomic-embed-text` (768d, free/offline
   Ollama) or `openai/text-embedding-3-small` (1536d, OpenRouter)
-- **LLM**: OpenCode (`hy4-flash-free` → paid `hy4-flash` → `deepseek-v4.1-flash`), OpenRouter or any Anthropic-compatible
+- **LLM**: OpenCode (`hy4-flash` → `deepseek-v4.1-flash`, both paid), OpenRouter or any Anthropic-compatible
   endpoint
 - **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; the parser package supports Python 3.11-3.13, Novus Rag runs on 3.12-3.15)
 

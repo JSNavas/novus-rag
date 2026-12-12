@@ -466,18 +466,6 @@ def summary(project=None, project_dir=None, as_text=True):
     return "\n".join(lines)
 
 
-def format_summary(*a, **kw):
-    return summary(*a, **kw)
-
-
-def get_summary(*a, **kw):
-    return summary(*a, **kw)
-
-
 # Read alias used by tests/agents.
 def read():
     return load()
-
-
-def stats(*a, **kw):
-    return summary(*a, **kw)

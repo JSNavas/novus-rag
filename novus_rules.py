@@ -407,7 +407,8 @@ los busques tú.
 
 #### SELLOS DE FRESCURA Y MARCAS DE ORIGEN
 El índice describe LA RAMA COMMITEADA, no tu disco:
-  · ✅ RAG FRESCO → fuente de verdad, no mires el disco.
+  · ✅ RAG FRESCO → el índice es reciente; mide antigüedad, NO que la rama esté al día. Comprueba el
+    commit de la rama antes de tratar un literal como fuente de verdad.
   · ✅ RAG FRESCO + ✏️ ficheros listados → índice al día; tu copia sin commitear cambió. Vuelve a
     leer SOLO esos ficheros antes de editarlos.
   · 🌿 OTRA RAMA → la respuesta describe fielmente la rama indexada; úsala como referencia.

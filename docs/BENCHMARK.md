@@ -17,9 +17,9 @@ and citations, use [the public evaluation protocol](EVALUATION.md). It is not a 
 of the historical agent comparison and does not establish task-completion gains.
 
 > **2026-12-04 update.** The free models live on their own path (`/zen/v1`) with the same
-> `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) does not include them. The default is free-first:
-> one free model, `hy4-flash-free`, and then the paid `hy4-flash` → `deepseek-v4.1-flash` (the free
-> tier for the API keys is one shared bucket, so a longer free chain only adds 429s). `beam-free` was retired
+> `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) does not include them. The default was free-first,
+> but since 2026-12-12 the RAG's own chain is paid-only: `hy4-flash` → `deepseek-v4.1-flash`.
+> Neither current chain has free models. `beam-free` was retired
 > (HTTP 410; `beam-contributor` needs the data-training setting). Historical results below keep the
 > models that were used at the time.
 
@@ -76,14 +76,14 @@ the review keeps them inside the project's patterns.
 | GLM-5.3-Flash | ⚠️ create only | ✅ | ✅ stops | ~$0.24 |
 | `*-contributor` models | — | — | — | they train on request data: not used |
 
-The `$0` rows are the free models (`beam-free`, `hy4-flash-free`, `hungerg-free`). They are served on `/zen/v1`, not by OpenCode Go; `beam-free` and `hungerg-free` are gone. The free tier for the API keys is one shared bucket per machine, so the default chain carries a single free model (`hy4-flash-free`) and falls back to the paid `hy4-flash`; local embeddings remain free.
+The `$0` rows are low-cost tier models (`beam-free`, `hy4-flash-free`, `hungerg-free`). They are served on `/zen/v1`, not by OpenCode Go; `beam-free` and `hungerg-free` are gone. The low-cost tier for the API keys is one shared bucket per machine, so the historical default chain carried a single low-cost model (`hy4-flash-free`) and fell back to `hy4-flash`; the current chain is paid-only. Local embeddings remain free.
 
 \* Luna rewrote the task in English before asking the RAG, and word matching missed the Spanish
 memory entry. Since then the RAG matches tasks to the memory by meaning, and Luna stops.
 
-**Recommended models:** the RAG's own LLM, `hy4-flash-free` and then the paid `hy4-flash`; the
-sub-agents a planner launches, the chain in Result 7: `deepseek-v4.1-flash-free` → `big-pickle` →
-`mimo-v2.6-flash-free` → `hy4-flash-free`, then the paid `hy4-flash` → `deepseek-v4.1-flash`.
+**Recommended models (current):** both the RAG's own LLM and the sub-agents use the same paid-only
+chain: `hy4-flash` → `deepseek-v4.1-flash`. The free-first chains in Result 7 below are historical
+benchmark configurations, not the current default.
 
 Note: the RAG itself indexes with the configured LLM. Under heavy load, put the RAG and the agents on
 different accounts so they do not share a rate limit.

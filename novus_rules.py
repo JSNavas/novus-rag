@@ -253,9 +253,13 @@ funciona X de punta a punta?", "refactoriza el servicio X".
   analyze_feature("InventoryService", mode="full")        # caro, opt-in
   analyze_feature("inventario", mode="fast", sections=["snippets", "tables"])  # rápido
 
-SIEMPRE remata el bundle con `search_novus_knowledge` acotada o `literal=True`
-sobre las rutas que te dio. Nadie espera cinco minutos: el bundle barato va
-primero; la síntesis se pide después solo si hace falta.
+DESPUÉS de un bundle `map`, NO llames a `search_novus_knowledge` con resumidor
+sobre una pregunta amplia: cada una cuesta ~2 min y encadenarlas es el antipatrón.
+Toma una ruta del bundle y usa `literal=True` (sin modelo, ~1 s), o pide otra
+sección con `mode="fast", sections=[...]`. El resumidor (`mode="full"` o una
+`search_novus_knowledge` normal) solo cuando el usuario pide explícitamente
+narrativa cross-file o es el primer reconocimiento de un repo desconocido.
+Nadie espera cinco minutos: el bundle barato va primero y el detalle, literal.
 
 Frente a 5 search_novus_knowledge en serie: 1 llamada en vez de 5 y las reglas de negocio una
 sola vez. En `map` (barato), además, cero resúmenes: la evidencia es literal y verificable.

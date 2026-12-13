@@ -10,6 +10,7 @@ from . import (
     angular,
     django,
     generic,
+    go,
     laravel,
     nestjs,
     nextjs,
@@ -18,8 +19,6 @@ from . import (
     react,
     react_router,
     remix,
-    go,
-
 )
 from .base import Extractor, Stack, StackExtractor
 

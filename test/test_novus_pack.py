@@ -163,7 +163,7 @@ def test_go_template_includes_project_files(tmp_path):
         "internal/server.go": "package internal\n",
     })
 
-    inc, label = pk._template(r, "go", "Go")
+    inc, _label = pk._template(r, "go", "Go")
 
     assert "*.go" in inc
     assert "go.mod" in inc

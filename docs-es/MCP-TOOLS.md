@@ -144,8 +144,11 @@ antes de implementar.
 No confundas los nombres: **barato = `map`** (todas las secciones, sin modelo),
 **rápido = `fast`** (subconjunto de secciones), **caro = `full`** (con modelo).
 `mode="map"` no es el flag interno `map_only` de la búsqueda multi-proyecto: son mecanismos
-distintos. Remata siempre el bundle con `search_novus_knowledge` acotada o `literal=True` sobre
-las rutas que te dio. Nadie espera cinco minutos.
+distintos. Después de un bundle `map`, NO llames a `search_novus_knowledge` con resumidor sobre una
+pregunta amplia: cada una cuesta ~2 min y encadenarlas es el antipatrón. Toma una ruta del bundle y usa
+`literal=True` (sin modelo, ~1 s), o pide otra sección con `mode="fast"`. El resumidor (`full` o una
+búsqueda normal) solo para narrativa cross-file explícita o el primer reconocimiento de un repo
+desconocido. Nadie espera cinco minutos.
 
 | Parámetro | Valores válidos | Descripción |
 |---|---|---|

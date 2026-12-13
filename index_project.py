@@ -7805,8 +7805,8 @@ def detect_stack() -> str:
 
         except OSError as exc:
             print(f"⚠️ [stack] go.mod unreadable: {exc}", file=sys.stderr)
-    
-    
+
+
 
     if os.path.exists("artisan") or os.path.exists("composer.json"):
         return "laravel"

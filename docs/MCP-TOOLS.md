@@ -135,8 +135,11 @@ The default tool for a feature task. It returns the sections an agent needs befo
 
 Do not mix the names: **cheap = `map`** (all sections, no model), **quick = `fast`** (subset of
 sections), **expensive = `full`** (with model). `mode="map"` is NOT the internal `map_only` flag of
-the multi-project search: they are different mechanisms. Always finish a `map`/`fast` bundle with a
-bounded `search_novus_knowledge` or `literal=True` on the paths it gave you. Nobody waits five minutes.
+the multi-project search: they are different mechanisms. After a `map` bundle, do NOT run a
+summarized `search_novus_knowledge` on a broad question: each costs ~2 min and chaining them is the
+anti-pattern. Take a path from the bundle and use `literal=True` (no model, ~1 s), or ask for another
+section with `mode="fast"`. Use the summarizer (`full` or a normal search) only for explicit cross-file
+narrative or the first recognition of an unknown repo. Nobody waits five minutes.
 
 | Parameter | Valid values | Description |
 |---|---|---|

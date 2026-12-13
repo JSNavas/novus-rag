@@ -197,9 +197,13 @@ end?", "refactor the X service".
   analyze_feature("InventoryService", mode="full")                    # expensive, opt-in
   analyze_feature("inventory", mode="fast", sections=["snippets"])    # quick
 
-ALWAYS finish the bundle with a bounded `search_novus_knowledge` or `literal=True`
-on the paths it gave you. Nobody waits five minutes: get the cheap bundle first;
-ask for synthesis only if needed.
+AFTER a `map` bundle, do NOT call a summarized `search_novus_knowledge` on a
+broad question: each one costs ~2 min and chaining them is the anti-pattern.
+Take a path from the bundle and use `literal=True` (no model, ~1 s), or ask for
+another section with `mode="fast", sections=[...]`. The summarizer (`mode="full"`
+or a normal `search_novus_knowledge`) only when the user explicitly asks for
+cross-file narrative or on the first recognition of an unknown repo.
+Nobody waits five minutes: the cheap bundle comes first, the detail is literal.
 
 Versus 5 search_novus_knowledge calls in series: 1 tool call instead of 5 and business rules
 fetched once. In `map` (cheap) mode there are no summaries at all: the evidence is literal.

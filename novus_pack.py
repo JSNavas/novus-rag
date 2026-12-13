@@ -221,7 +221,7 @@ def detect_stack(root: str = ".") -> tuple[str, str]:
     """(stack, label). Most specific markers first (Next also brings react)."""
     if _is_gin_project(root):
         return "go", "Go (Gin) project detected"
-    
+
     d = _deps(root)
     if not d:
         return "", ""

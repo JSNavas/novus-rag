@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [11.9.246] — 2026-12-13
+
+- The RAG contract and the EN/ES tool docs now state exactly when to use a summarizer: after a `map` bundle, take a path and use `literal=True` or ask for another section with `mode="fast"`; a summarized `search_novus_knowledge` costs ~2 min and must not be chained. The model (`mode="full"`) is only for explicit cross-file narrative or first recognition of an unknown repo.
+
+
 ## [11.9.245] — 2026-12-13
 
 - `novus-rag eval` no longer requires `test/eval_implementation_guide.py`, a file removed from the tree. It now runs the full test suite and the local-cases script, and reports honestly when there are no local cases; the EN/ES command docs describe the same flow.

@@ -36,7 +36,8 @@ been measured against a battery of real tickets yet.
 | Express / Fastify | `express` / `fastify` |
 | Generic Node.js | any `package.json` |
 | Monorepos (pnpm, Turborepo, Nx, Lerna) | `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`, or `apps/` + `packages/` |
-| Python (Django, FastAPI, scripts) | `.py` files |
+| Django | `.py` files with `from django.db import models` / `models.Model`. ORM writes (`create`, `get_or_create`, `update_or_create`, `bulk_create`, `update`, `save`) are exposed in `DB_IMPACT` chunks: the operation plus the written columns, read from call kwargs, `defaults={...}` and `save(update_fields=[...])`. Scope: a table is only shown when the file's own entity table is known; a positional `bulk_create(objs)` or `Model(x)` and an assignment followed by `save()` have no column names to read, so no columns are invented |
+| Python (FastAPI, scripts) | `.py` files |
 | Rust | `.rs` files |
 
 ## 🔤 Languages parsed with an AST

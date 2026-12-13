@@ -1,4 +1,6 @@
-import os as _os, sys as _sys
+import os as _os
+import sys as _sys
+
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
     _os.path.abspath(__file__))))  # repo root: the tests live in test/
 """ORM writes, read as code (V11.9.123).
@@ -20,10 +22,9 @@ Everything came from ONE multi-project answer from admin (gateway + ms-customer)
   5. The prompt's method index took words from the prose ("arranque (main)")
      and the query turned them into "required methods".
 """
-# novus_mcp FIRST: it loads the keys from .zshrc when imported.
-import novus_mcp as m
+# Both read their configuration at import time; this block stays sorted.
 import index_project as ip
-
+import novus_mcp as m
 
 # ============================================================
 # 1. Columns
@@ -305,9 +306,10 @@ def test_django_update_after_filter():
     assert ip._written_columns(src) == ["status", "total"]
 
 
-def test_django_get_or_create_skips_defaults():
+def test_django_get_or_create_includes_defaults():
+    # `defaults` holds fields written on create, so its keys are columns too.
     src = "Tag.objects.get_or_create(name=n, defaults={'color': c})"
-    assert ip._written_columns(src) == ["name"]
+    assert ip._written_columns(src) == ["name", "color"]
 
 
 def test_django_bulk_create_reads_first_instance():
@@ -317,3 +319,133 @@ def test_django_bulk_create_reads_first_instance():
 
 def test_django_comparison_is_not_a_column():
     assert ip._written_columns("User.objects.update(active=a == b)") == ["active"]
+
+
+
+# ============================================================
+# 6. Django ORM writes (PR #8 — Venkatnvs)
+# ============================================================
+
+def test_django_manager_writes_expose_columns():
+    # The five verbs that reach db_impact, with their field names.
+    assert ip._written_columns("User.objects.create(name=x, active=True)") == ["name", "active"]
+    assert ip._written_columns("User.objects.update(name=x)") == ["name"]
+    assert ip._written_columns("User.objects.get_or_create(name=x)") == ["name"]
+    assert ip._written_columns(
+        'User.objects.update_or_create(name=x, defaults={"email": e})') == ["name", "email"]
+    assert ip._written_columns(
+        "User.objects.bulk_create([User(name=x, email=e) for x in xs])") == ["name", "email"]
+    # `.save()` writes the fields named in update_fields.
+    assert ip._written_columns('u.save(update_fields=["name", "email"])') == ["name", "email"]
+
+
+def test_django_ops_filter_is_per_call_not_per_column_list():
+    _src = "User.objects.create(name=a); User.objects.update(status=b)"
+    # A `create` filter must not let the neighbouring `.update()` column in.
+    assert ip._written_columns(_src, ops=("create",)) == ["name"]
+    assert ip._written_columns(_src, ops=("update",)) == ["status"]
+    # The raw Django verb keeps its own columns (the PR's review found this
+    # was the case that silently disappeared).
+    assert ip._written_columns("User.objects.get_or_create(name=g)",
+                               ops=("get_or_create",)) == ["name"]
+    assert ip._written_columns("User.objects.get_or_create(name=g)", ops=("create",)) == []
+    # The two families the generic callers already use keep working.
+    assert ip._written_columns(_src, ops=("insert",)) == ["name"]
+    assert ip._written_columns(_src, ops=("update",)) == ["status"]
+    assert ip._written_columns(_src) == ["name", "status"]
+
+
+def test_django_defaults_keys_are_columns():
+    # `defaults` is WHERE update_or_create puts the fields it really changes.
+    # The PR pinned this case to `['name']`; the correct semantics include
+    # every key of defaults, quoted or shorthand.
+    assert ip._written_columns(
+        'User.objects.update_or_create(name=x, defaults={"email": e, age: 3})'
+    ) == ["name", "email", "age"]
+    assert ip._written_columns(
+        'User.objects.get_or_create(name=x, defaults={"email": e})'
+    ) == ["name", "email"]
+    # Query knobs are not fields.
+    assert ip._written_columns(
+        "User.objects.bulk_create(objs, batch_size=10, ignore_conflicts=True)"
+    ) == []
+
+
+def test_django_comments_and_strings_are_not_writes():
+    assert ip._written_columns("# User.objects.create(secret=s)") == []
+    assert ip._written_columns('msg = "User.objects.create(fake=f)"') == []
+    # The same line with a real call next to it keeps only the real one.
+    assert ip._written_columns(
+        '# User.objects.create(secret=s)\nUser.objects.create(name=x)'
+    ) == ["name"]
+
+
+def test_django_managers_and_nested_calls():
+    # Custom managers and relation chains are still manager calls.
+    assert ip._written_columns("User.active_objects.create(name=x)") == ["name"]
+    assert ip._written_columns("u.orders.filter(id=1).create(name=x)") == ["name"]
+    # Two levels of nesting inside an argument must not split it.
+    assert ip._written_columns("User.objects.filter(a=g(f(x))).update(name=x)") == ["name"]
+
+
+def test_django_limits_are_explicit():
+    # A variable or a constructor with only positional args has NO field
+    # names to read: better no columns than invented ones.
+    assert ip._written_columns("User.objects.bulk_create(objs, batch_size=10)") == []
+    assert ip._written_columns("User.objects.bulk_create([User(x) for x in xs])") == []
+    # `u.name = x; u.save()` is an assignment, not a call argument.
+    assert ip._written_columns("u.name = x; u.save()") == []
+
+
+_DJANGO_SERVICE = '''from django.db import models
+
+class User(models.Model):
+    name = models.CharField(max_length=50)
+
+class Repo:
+    def create_user(self, s):
+        return User.objects.create(name=s)
+
+    def update_user(self, s):
+        return User.objects.filter(id=1).update(name=s)
+
+    def get_or_create_user(self, s):
+        return User.objects.get_or_create(name=s)
+
+    def update_or_create_user(self, s):
+        return User.objects.update_or_create(name=s, defaults={"email": s})
+
+    def bulk_users(self, xs):
+        return User.objects.bulk_create([User(name=x) for x in xs])
+
+    def bulk_users_anonymous(self, xs):
+        return User.objects.bulk_create([User(x) for x in xs])
+
+    def write_user(self, u):
+        return u.save(update_fields=["name"])
+
+    def write_after_assign(self, u, s):
+        u.name = s
+        return u.save()
+'''
+
+
+def _django_db():
+    _r = ip.extract_all_chunks("app/repo.py", _DJANGO_SERVICE, "python")
+    return {l.split()[1]: l for l in _r["db_impact"] if l.startswith("DB_IMPACT")}
+
+
+def test_django_db_impact_end_to_end():
+    # Not the helper: the real chunk emitted by extract_all_chunks.
+    db = _django_db()
+    assert "ops=[create]" in db["create_user"] and "columns=[name]" in db["create_user"]
+    assert "ops=[update]" in db["update_user"] and "columns=[name]" in db["update_user"]
+    assert "ops=[get_or_create]" in db["get_or_create_user"]
+    assert "columns=[name]" in db["get_or_create_user"]
+    assert "ops=[update_or_create]" in db["update_or_create_user"]
+    assert "columns=[name, email]" in db["update_or_create_user"]
+    assert "ops=[bulk_create]" in db["bulk_users"] and "columns=[name]" in db["bulk_users"]
+    assert "ops=[save]" in db["write_user"] and "columns=[name]" in db["write_user"]
+    # Documented limits, also at the chunk level.
+    assert "bulk_users_anonymous" in db and "columns=" not in db["bulk_users_anonymous"]
+    assert "write_after_assign" in db and "columns=" not in db["write_after_assign"]

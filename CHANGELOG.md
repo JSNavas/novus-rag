@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Django ORM writes (`create`, `get_or_create`, `update_or_create`, `bulk_create`, `update`, `save`) now appear in `DB_IMPACT` chunks with the operation and the written columns, read from call kwargs, `defaults={...}` and `save(update_fields=[...])`. Scope: a table is shown only when the file's own entity table is known; a positional `bulk_create(objs)` or `Model(x)` and an assignment followed by `save()` expose no column names. EN/ES stack docs and behavioural tests updated. Thanks to @Venkatnvs for the original Django ORM write-column contribution (PR #8).
+
 ## [11.9.243] — 2026-12-12
 
 - Corrected the INSTALL and OPERATIONS guides (EN/ES): they still described a free-first executor

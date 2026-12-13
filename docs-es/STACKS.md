@@ -36,7 +36,8 @@ con una batería de tickets reales.
 | Express / Fastify | `express` / `fastify` |
 | Node.js genérico | cualquier `package.json` |
 | Monorepos (pnpm, Turborepo, Nx, Lerna) | `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`, o `apps/` + `packages/` |
-| Python (Django, FastAPI, scripts) | ficheros `.py` |
+| Django | ficheros `.py` con `from django.db import models` / `models.Model`. Las escrituras ORM (`create`, `get_or_create`, `update_or_create`, `bulk_create`, `update`, `save`) se exponen en chunks `DB_IMPACT`: la operación y las columnas escritas, leídas de los kwargs de la llamada, `defaults={...}` y `save(update_fields=[...])`. Alcance real: la tabla solo aparece cuando se conoce la tabla de la entidad del fichero; un `bulk_create(objs)` posicional o `Model(x)` y una asignación seguida de `save()` no tienen nombres de columna que leer, así que no se inventan columnas |
+| Python (FastAPI, scripts) | ficheros `.py` |
 | Rust | ficheros `.rs` |
 
 ## 🔤 Lenguajes con parser AST

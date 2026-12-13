@@ -2652,7 +2652,10 @@ def _ts_receiver_entity(with_this: str | None, var: str,
 
 
 _OPS_ORM_RE = re.compile(
-    r"\.(update|save|insert|upsert|bulkCreate|create|"
+    # Django managers use snake_case verbs. They are listed BEFORE the short
+    # TypeORM ones so the engine cannot stop at `update` inside
+    # `update_or_create` (and leave a write out of the `if not writes` gate).
+    r"\.(get_or_create|update_or_create|bulk_create|update|save|insert|upsert|bulkCreate|create|"
     r"findOneAndUpdate|findByIdAndUpdate|findOneAndReplace|findOneAndDelete|"
     r"updateOne|updateMany|insertOne|insertMany|deleteOne|deleteMany|"
     r"replaceOne|bulkWrite|remove|destroy|delete|softDelete|softRemove|restore|"
@@ -3059,39 +3062,139 @@ _VALUES_IN_SECOND = {"findOneAndUpdate", "findByIdAndUpdate", "findOneAndReplace
                        "updateOne", "updateMany", "replaceOne"}
 
 
-# Django ORM writes: `User.objects.create(username=u)`,
-# `Order.objects.filter(pk=1).update(status="x")`, `get_or_create`, `bulk_create`.
-# The columns are keyword arguments, not an object literal.
+# ── DJANGO ORM (PR #8, Venkatnvs) ────────────────────────────────────────────
+# `User.objects.create(name=x)`, `get_or_create`, `update_or_create`,
+# `bulk_create`, `update` and `save`. Longest verbs first: `update` must not
+# swallow the `update` inside `update_or_create`.
 _DJANGO_WRITE_RE = re.compile(
-    r"\.objects\s*\.\s*(?:\w+\s*\((?:[^()]|\([^()]*\))*\)\s*\.\s*)*"
-    r"(create|update|update_or_create|get_or_create|bulk_create)\s*\(")
-_DJANGO_KWARG_RE = re.compile(r"(\w+)\s*=(?!=)")
-# `get_or_create(name=n, defaults={...})`: `defaults` is a dict, not a column.
-_DJANGO_NOT_COLUMN = {"defaults", "batch_size", "ignore_conflicts", "update_conflicts",
-                      "update_fields", "unique_fields"}
+    r"\.\s*(get_or_create|update_or_create|bulk_create|create|update|save)\s*\(")
+# Callers of _written_columns filter by the two families they already know
+# (`insert`, `update`) — e.g. the Supabase path — but a caller may also name
+# the raw Django verb (`ops=("get_or_create",)`). Both are accepted, and the
+# comparison happens PER CALL, never on the merged list of columns.
+_DJANGO_OPS = {
+    "create": "insert",
+    "get_or_create": "insert",
+    "bulk_create": "insert",
+    "update": "update",
+    "update_or_create": "update",
+    "save": "update",
+}
+# These are knobs of the query/insert, not fields written on the row.
+_DJANGO_CONTROL_KWARGS = frozenset({
+    "batch_size", "ignore_conflicts", "update_conflicts", "update_fields", "unique_fields",
+})
+_DJANGO_KWARG_RE = re.compile(r"^([\w]+)\s*=(?!=)\s*(.*)$", re.DOTALL)
+# `bulk_create([User(name=x, email=e) for x in xs])`: a model constructor's
+# kwargs are the fields of the row being inserted.
+_DJANGO_MODEL_CTOR_RE = re.compile(r"\b([A-Z]\w*)\s*\(")
 
 
-def _django_written_columns(text: str) -> list[str]:
-    """Columns written by Django ORM calls (keyword arguments), in order."""
-    _cols: list[str] = []
+def _django_scan(text: str) -> str:
+    """Blank `#` comments and single-line string CONTENT before matching ORM
+    calls, keeping every offset (and every quoted dict key) intact.
 
-    def _add(_args: list[str]) -> None:
-        for _a in _args:
-            _k = _DJANGO_KWARG_RE.match(_a.strip())
-            if _k and _k.group(1) not in _DJANGO_NOT_COLUMN and _k.group(1) not in _cols:
-                _cols.append(_k.group(1))
+    A `# User.objects.create(secret=s)` and a
+    `msg = "User.objects.create(fake=f)"` are text, not writes: without this
+    the columns came from the documentation itself. Match offsets are used on
+    the ORIGINAL text, where the keys (including quoted ones) still live.
+    """
+    _out, _n, _i = list(text), len(text), 0
 
-    for _m in _DJANGO_WRITE_RE.finditer(text):
-        _args, _ = _args_equilibrados(text, _m.end())
-        if _m.group(1) == "bulk_create":
-            # `bulk_create([User(name=a), User(name=b)])`: the first instance's kwargs.
-            if _args:
-                _inst = re.search(r"\b[A-Z]\w*\s*\(", _args[0])
-                if _inst:
-                    _add(_args_equilibrados(_args[0], _inst.end())[0])
+    def _blank(a: int, b: int) -> None:
+        for _k in range(a, min(b, _n)):
+            if _out[_k] != "\n":
+                _out[_k] = " "
+
+    while _i < _n:
+        _c = text[_i]
+        if _c == "#":
+            _end = text.find("\n", _i)
+            _blank(_i, _n if _end == -1 else _end)
+            _i = _n if _end == -1 else _end
             continue
-        _add(_args)
-    return _cols
+        if _c in "'\"":
+            _q = text[_i:_i + 3]
+            if _q in ('"""', "'''"):
+                _end = text.find(_q, _i + 3)
+                _end = _n if _end == -1 else _end + 3
+                _blank(_i, _end)
+                _i = _end
+                continue
+            _j = _i + 1
+            while _j < _n and text[_j] != "\n":
+                if text[_j] == "\\":
+                    _j += 2
+                    continue
+                if text[_j] == _c:
+                    break
+                _j += 1
+            if _j < _n and text[_j] == _c:
+                # `defaults={"name": x}` — the quoted key IS a field name.
+                if (re.match(r"\s*:", text[_j + 1:])
+                        and re.fullmatch(r"[A-Za-z_]\w*", text[_i + 1:_j])):
+                    _i = _j + 1
+                    continue
+                _blank(_i + 1, _j)
+                _i = _j + 1
+                continue
+        _i += 1
+    return "".join(_out)
+
+
+def _django_kwarg(arg: str) -> tuple[str | None, str]:
+    """`name=x` -> ('name', 'x'); a positional argument -> (None, arg)."""
+    _m = _DJANGO_KWARG_RE.match(arg.strip())
+    return (_m.group(1), _m.group(2).strip()) if _m else (None, arg.strip())
+
+
+def _django_written_columns(text: str, comentarios: bool = False,
+                            ops: tuple[str, ...] | None = None) -> list[tuple[str, str]]:
+    """(Django operation, column) pairs written by the text's manager calls.
+
+    Every `kwargs` key is a column, INCLUDING the keys of `defaults={...}`
+    (where `update_or_create` puts the fields it really changes). Only query
+    knobs are excluded. A positional variable (`bulk_create(objs)`) or a
+    constructor with positional fields only (`bulk_create([User(x) ...])`)
+    has no field name to read — that limit is fixed by a test. A constructor
+    with kwargs (`bulk_create([User(name=x) ...])`) does: those are fields.
+    `save(update_fields=[...])` is the one place where the excluded knob's
+    VALUE is the list of columns.
+    """
+    _scan = _django_scan(text)
+    _pairs: list[tuple[str, str]] = []
+    for _m in _DJANGO_WRITE_RE.finditer(_scan):
+        _op = _m.group(1)
+        _family = _DJANGO_OPS[_op]
+        if ops and _op not in ops and _family not in ops:
+            continue
+        _args, _ = _args_equilibrados(text, _m.end(), comentarios)
+        _cols: list[str] = []
+        for _arg in _args:
+            _k, _v = _django_kwarg(_arg)
+            if _k == "update_fields" and _op == "save":
+                _cols.extend(re.findall(r"['\"]([\w]+)['\"]", _v))
+            elif _k == "defaults":
+                _cols.extend(_object_keys(_v, comentarios))
+            elif _k is None:
+                # Django writes are keyword calls (`create(name=x)`).
+                # A positional object belongs to the TypeORM/Sequelize
+                # reader above (`update(criteria, values)`): reading it here
+                # would publish the criteria's keys as written columns.
+                if _op == "bulk_create":
+                    _cols.extend(_object_keys(_v, comentarios))
+                    for _ctor in _DJANGO_MODEL_CTOR_RE.finditer(_v):
+                        _cargs, _ = _args_equilibrados(_v, _ctor.end(), comentarios)
+                        for _carg in _cargs:
+                            _ck, _ = _django_kwarg(_carg)
+                            if _ck and _ck not in _DJANGO_CONTROL_KWARGS:
+                                _cols.append(_ck)
+            elif _k not in _DJANGO_CONTROL_KWARGS:
+                _cols.append(_k)
+        for _c in _cols:
+            if _c:
+                _pairs.append((_op, _c))
+    return _pairs
 
 
 def _written_columns(text: str, comentarios: bool = False,
@@ -3124,11 +3227,12 @@ def _written_columns(text: str, comentarios: bool = False,
         for _k in _object_keys(_val, comentarios):
             if _k not in _cols:
                 _cols.append(_k)
-    if ".objects" in text:
-        for _k in _django_written_columns(text):
-            if _k not in _cols and (not ops or any(
-                    _o in ops for _o in ("create", "update", "bulk_create"))):
-                _cols.append(_k)
+    # Django writes are read as (operation, column) pairs so `ops` is applied
+    # to EACH call: `ops=("create",)` cannot borrow a nearby `.update()`'s
+    # column, while `ops=("get_or_create",)` keeps exactly its own columns.
+    for _django_op, _k in _django_written_columns(text, comentarios, ops):
+        if _k not in _cols:
+            _cols.append(_k)
     return _cols
 
 
@@ -3732,6 +3836,14 @@ def _file_uses_db(content: str) -> tuple[bool, str | None]:
                        or _PHP_SCHEMA_RE.search(content)
                        or _PHP_RELATION_WRITE_RE.search(content)
                        or _PHP_MODEL_READ_RE.search(content))
+    if not uses_db:
+        # Django has no driver import to see: `from django.db import models`
+        # is not in _DB_IMPORT_RE, and `class X(models.Model)` does not match
+        # the PHP-style `extends Model` check above. A manager write is the
+        # same kind of fact as Eloquent's `Model::create()` in a Laravel
+        # Action; without this every Python write pillar stayed empty.
+        uses_db = bool(re.search(r"\b(?:from\s+django\b|import\s+django\b|models\.Model\b)",
+                                 header) or _DJANGO_WRITE_RE.search(content))
     if not uses_db:
         # No ORM: SQL driver in the header, or raw SQL in the body. The
         # latter is essential because a repository usually imports its own
@@ -4655,7 +4767,8 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 result["db_impact"].append(" ".join(_p) + f" [{path}]")
             return
         writes = re.findall(
-            r'\.(update|save|insert|createQueryBuilder|upsert|bulkCreate|create|'
+            r'\.(get_or_create|update_or_create|bulk_create|update|save|insert|'
+            r'createQueryBuilder|upsert|bulkCreate|create|'
             r'findOneAndUpdate|findByIdAndUpdate|findOneAndReplace|findOneAndDelete|'
             r'updateOne|updateMany|insertOne|insertMany|deleteOne|deleteMany|'
             r'replaceOne|bulkWrite|remove|destroy)\s*\(',

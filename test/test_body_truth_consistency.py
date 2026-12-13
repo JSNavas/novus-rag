@@ -75,7 +75,7 @@ def test_omitted_body_manifest_has_path_line_and_exact_query():
 def test_analyze_header_matches_delivered_plus_omitted(monkeypatch):
     monkeypatch.setattr(novus_config, "output_language", lambda: "es")
     _synth._instalar_mocks(monkeypatch)
-    out = asyncio.run(M.analyze_feature("propagación de pistas nuevas"))
+    out = asyncio.run(M.analyze_feature("propagación de pistas nuevas", mode="full"))
 
     _m = re.search(
         r"\(\+(\d+) cuerpos: (\d+) (?:literal|literales), (\d+) omitidos", out)

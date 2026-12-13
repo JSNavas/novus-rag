@@ -19,8 +19,7 @@ def test_eval_without_pytest_emits_diagnostic(monkeypatch, tmp_path, capsys):
 
     repo = tmp_path / "checkout"
     (repo / "test").mkdir(parents=True)
-    for name in ("eval_implementation_guide.py", "eval_local_cases.py"):
-        (repo / "test" / name).write_text("")
+    (repo / "test" / "eval_local_cases.py").write_text("")
     monkeypatch.setattr(novus_cli, "REPO", str(repo))
     monkeypatch.setattr(novus_cli.subprocess, "run",
                         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", ""))
@@ -66,8 +65,7 @@ def test_eval_pytest_diagnostic_respects_output_language(monkeypatch, tmp_path, 
 
     repo = tmp_path / "checkout"
     (repo / "test").mkdir(parents=True)
-    for name in ("eval_implementation_guide.py", "eval_local_cases.py"):
-        (repo / "test" / name).write_text("")
+    (repo / "test" / "eval_local_cases.py").write_text("")
     monkeypatch.setattr(novus_cli, "REPO", str(repo))
     monkeypatch.setattr(novus_cli.subprocess, "run",
                         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", ""))
@@ -89,3 +87,26 @@ def test_eval_pytest_diagnostic_respects_output_language(monkeypatch, tmp_path, 
     assert "necesita pytest" not in en
     assert "uv sync --extra dev" in en
     assert "Traceback" not in en
+
+
+def test_eval_runs_pytest_and_local_cases_without_guide(monkeypatch, tmp_path, capsys):
+    """A source checkout with only eval_local_cases.py still runs the suite."""
+    import novus_cli
+
+    repo = tmp_path / "checkout"
+    (repo / "test").mkdir(parents=True)
+    (repo / "test" / "eval_local_cases.py").write_text("")
+    monkeypatch.setattr(novus_cli, "REPO", str(repo))
+    monkeypatch.setattr(novus_cli.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
+    calls = []
+    monkeypatch.setattr(novus_cli.subprocess, "call",
+                        lambda cmd, **kw: calls.append(cmd) or 0)
+
+    assert novus_cli.cmd_eval(None) == 0
+    assert not any("eval_implementation_guide" in part for cmd in calls for part in cmd)
+    assert any("pytest" in cmd and "-q" in cmd for cmd in calls)
+    assert any("eval_local_cases.py" in part for cmd in calls for part in cmd)
+    out = capsys.readouterr().out
+    assert "checkout" not in out
+    assert "Traceback" not in out

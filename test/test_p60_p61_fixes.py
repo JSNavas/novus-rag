@@ -167,7 +167,7 @@ def _as_awaitable(value):
 def test_feature_without_symbols_still_fences_the_concept_body(monkeypatch):
     _install(monkeypatch, "Sin identificadores de código en la feature.\n")
 
-    out = asyncio.run(M.analyze_feature("backfill de rationales degradados de MLB"))
+    out = asyncio.run(M.analyze_feature("backfill de rationales degradados de MLB", mode="full"))
 
     assert "### 📎 CUERPOS LITERALES" in out
     assert "```" in out
@@ -180,7 +180,7 @@ def test_no_matching_body_keeps_the_honest_line(monkeypatch):
     _install(monkeypatch, "Sin identificadores de código en la feature.\n")
     monkeypatch.setattr(M, "_get_table", lambda: _FakeTable([]))
 
-    out = asyncio.run(M.analyze_feature("backfill de rationales degradados de MLB"))
+    out = asyncio.run(M.analyze_feature("backfill de rationales degradados de MLB", mode="full"))
 
     assert "### 📎 CUERPOS LITERALES" in out
     assert "sin cuerpos literales recuperables" in out

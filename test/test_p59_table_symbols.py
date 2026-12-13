@@ -146,7 +146,7 @@ def test_feature_with_only_table_names_does_not_promise_their_bodies(monkeypatch
 
     _install(monkeypatch, _DDL_ANSWER, _rescue)
 
-    out = asyncio.run(M.analyze_feature("backfill de rationales de MLB"))
+    out = asyncio.run(M.analyze_feature("backfill de rationales de MLB", mode="full"))
 
     assert "### 📎 CUERPOS LITERALES" in out
     assert "body of tg_picks" not in out
@@ -167,7 +167,7 @@ def test_feature_naming_a_real_symbol_gets_its_fence(monkeypatch):
              + "\n`backfillRationales` recibe `RationaleBackfillRequest`.\n",
              _rescue)
 
-    out = asyncio.run(M.analyze_feature("backfill de rationales de MLB"))
+    out = asyncio.run(M.analyze_feature("backfill de rationales de MLB", mode="full"))
 
     assert "### 📎 CUERPOS LITERALES" in out
     assert "```" in out

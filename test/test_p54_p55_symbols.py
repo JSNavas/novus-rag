@@ -122,7 +122,7 @@ def test_feature_in_spanish_lists_no_prose_caller(monkeypatch):
     _install(monkeypatch,
              "El `filtro` por `state` usa `cliente` y `notas`.", _rescue)
 
-    out = asyncio.run(M.analyze_feature("filtro por state en clientes"))
+    out = asyncio.run(M.analyze_feature("filtro por state en clientes", mode="full"))
 
     assert "sin símbolos de edición en esta feature" in out
     assert "para `filtro`" not in out
@@ -140,7 +140,7 @@ def test_feature_naming_add_notes_gets_its_literal_body(monkeypatch):
     _install(monkeypatch, "El modal `AddNotes` del cliente.", _rescue)
 
     out = asyncio.run(
-        M.analyze_feature("modal para gestionar notas del cliente"))
+        M.analyze_feature("modal para gestionar notas del cliente", mode="full"))
 
     assert "### 📎 CUERPOS LITERALES" in out
     assert "```" in out

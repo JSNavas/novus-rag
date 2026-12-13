@@ -130,7 +130,7 @@ def test_feature_report_carries_business_fallback_when_fast_path_is_empty(monkey
 
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", _inner)
 
-    out = asyncio.run(M.analyze_feature("saldo de créditos", projects=["probe"]))
+    out = asyncio.run(M.analyze_feature("saldo de créditos", projects=["probe"], mode="full"))
 
     assert "Regla de negocio indexada: el saldo se descuenta." in out
     assert "Secciones sin datos (omitidas): ['business'" not in out

@@ -121,15 +121,29 @@ If the task names two indexed projects and asks for a comparison ("how was this 
 per-project comparison: candidates, endpoints, tables and literal bodies on each side, and the
 concepts with **no trace** in one of them. It does not include an implementation plan.
 
-## `analyze_feature(feature_name, projects=None)` — parallel macro
+## `analyze_feature(feature_name, projects=None, mode="map", sections=None)` — parallel macro
 
-The default tool for a full feature task. It runs 7 subqueries in parallel and returns one report
-with the sections an agent usually needs before implementing.
+The default tool for a feature task. It returns the sections an agent needs before implementing.
+
+**Decision table — choose by cost, not by habit:**
+
+| mode | cost | what it gives |
+|---|---|---|
+| `map` (cheap) — **DEFAULT** | seconds | The SAME map as `full` but WITHOUT the models: same sections, literal index rows with `path:line`, **zero `llm.complete` calls**. It delivers evidence and does NOT invent cross-file relations. Cross-file synthesis is optional and costs a `full` call. |
+| `full` (expensive) | minutes | The current model-summarized report (narrative cross-file). Only when you explicitly ask for narrative/map, or for the first recognition of an unknown repo. |
+| `fast` (quick) | quick | EXCLUDES sections: only those in `sections=[...]` (or `NOVUS_ANALYZE_SUBQUERIES`). It DOES summarize those sections. |
+
+Do not mix the names: **cheap = `map`** (all sections, no model), **quick = `fast`** (subset of
+sections), **expensive = `full`** (with model). `mode="map"` is NOT the internal `map_only` flag of
+the multi-project search: they are different mechanisms. Always finish a `map`/`fast` bundle with a
+bounded `search_novus_knowledge` or `literal=True` on the paths it gave you. Nobody waits five minutes.
 
 | Parameter | Valid values | Description |
 |---|---|---|
 | `feature_name` | string | Domain name, main class or flow. E.g. `"inventory"`, `"InventoryService"`, `"credit purchase flow"`, `"password reset"`. |
 | `projects` | `None` · `["proj"]` | Omitted → current directory. One name → that project. |
+| `mode` | `"map"` · `"full"` · `"fast"` | `map` (cheap, default: all sections, literal rows, no model), `full` (expensive, opt-in), `fast` (quick, only `sections`). |
+| `sections` | `None` · list of names | `business`, `conventions`, `architecture`, `deps`, `snippets`, `tables`, `urls`. Narrows `fast` (and `map`); with no list, `NOVUS_ANALYZE_SUBQUERIES` decides. |
 
 **Returns 7 sections in order:**
 
@@ -144,7 +158,9 @@ with the sections an agent usually needs before implementing.
 | 🔍 `FILES AND ROUTES` | subquery `intent=urls` | Where each piece lives and the HTTP endpoints involved |
 
 Sections that return `NO_DATA` are omitted. Each subquery keeps its strict intent and its
-anti-hallucination rules; sections are never mixed into one super-prompt.
+anti-hallucination rules; sections are never mixed into one super-prompt. In `map` (cheap) mode
+the same headers hold **raw index rows** (`path:line` + fenced literal text) instead of model prose;
+`full` (expensive) and `fast` (quick) keep the summarized format shown below.
 
 **Silence is for an empty section, not for one that answers something else.** The header carries
 the **branch and date of the index** that was queried, and states once at the top when a keyword of
@@ -179,7 +195,7 @@ move is another query again. It costs one embedding, not an LLM call.
 
 | Case | Right tool | Why |
 |---|---|---|
-| "Implement a new rule in the X flow" | `analyze_feature("X")` | Touches ≥2 sections; 1 call instead of 5 |
+| "Implement a new rule in the X flow" | `analyze_feature("X")` (map/cheap) | Touches ≥2 sections; 1 call instead of 5, no model |
 | "Show me the snippet of method Y" | `search_novus_knowledge("snippet of Y")` | A single section |
 | "Which tables does Z write" | `search_novus_knowledge("tables of Z")` | A single section |
 | "Audit the payments module" | `analyze_feature("payments")` | Needs business + architecture + deps |

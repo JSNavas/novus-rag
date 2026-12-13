@@ -149,7 +149,7 @@ def _install_feature_mocks(monkeypatch, *, deps_hits: bool):
 def test_feature_with_zero_deps_hits_always_states_its_callers(monkeypatch):
     _install_feature_mocks(monkeypatch, deps_hits=False)
 
-    out = asyncio.run(M.analyze_feature("filtro por state en clientes"))
+    out = asyncio.run(M.analyze_feature("filtro por state en clientes", mode="full"))
 
     assert "sin llamadores indexados para" in out or "sin símbolos de edición" in out
     assert len(out) <= M._TOPE_ANALYZE
@@ -158,7 +158,7 @@ def test_feature_with_zero_deps_hits_always_states_its_callers(monkeypatch):
 def test_feature_near_the_cap_always_carries_a_literal_block(monkeypatch):
     _install_feature_mocks(monkeypatch, deps_hits=True)
 
-    out = asyncio.run(M.analyze_feature("propagación de pistas nuevas"))
+    out = asyncio.run(M.analyze_feature("propagación de pistas nuevas", mode="full"))
 
     assert "### 📎 CUERPOS LITERALES" in out
     assert len(M._emitted_literal_bodies(out)) >= 1

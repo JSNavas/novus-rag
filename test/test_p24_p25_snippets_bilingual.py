@@ -94,7 +94,7 @@ def test_analyze_feature_output_never_carries_a_model_fence(monkeypatch):
                      "}\n```\n")})
 
     out = asyncio.run(M.analyze_feature(
-        "recordatorios de notas", projects=["notas-backend"]))
+        "recordatorios de notas", projects=["notas-backend"], mode="full"))
 
     assert "CÓDIGO DEL MODELO" not in out
     assert "if (input.remindAt" not in out

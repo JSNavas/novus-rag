@@ -160,7 +160,7 @@ def test_analyze_trace_respects_the_budget(monkeypatch):
     payload = "## SECCIÓN\n\n" + ("prosa de relleno " * 700)
     _install_analyze_mocks(monkeypatch, payload)
 
-    out = asyncio.run(M.analyze_feature("inventory", projects=["example-app"]))
+    out = asyncio.run(M.analyze_feature("inventory", projects=["example-app"], mode="full"))
 
     assert len(out) <= M._TOPE_ANALYZE, len(out)
     assert "## 🔎 TRAZA" in out
@@ -177,7 +177,7 @@ def test_trace_is_never_a_zero_on_fast_paths(monkeypatch):
                            touch_trace=False)
 
     out = asyncio.run(M.analyze_feature("inventory fast path probe",
-                                        projects=["example-app"]))
+                                        projects=["example-app"], mode="full"))
 
     assert "finish=fast_path" in out
     assert "finish=- " not in out

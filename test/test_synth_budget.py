@@ -207,7 +207,7 @@ def test_analyze_feature_respects_the_cap_and_does_not_split_bodies(monkeypatch)
     # headers this test checks are the index ones (Spanish).
     monkeypatch.setattr(novus_config, "output_language", lambda: "es")
     _instalar_mocks(monkeypatch)
-    out = asyncio.run(M.analyze_feature("propagación de pistas nuevas"))
+    out = asyncio.run(M.analyze_feature("propagación de pistas nuevas", mode="full"))
 
     assert len(out) <= M._TOPE_ANALYZE, (len(out), M._TOPE_ANALYZE)
     _bloques = _bloques_de_cuerpos(out)

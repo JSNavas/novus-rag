@@ -89,9 +89,10 @@ se declara con la query exacta para pedirlo.
   verbo al principio o al final, el verbo que usa para cada acción), reglas
   por mayoría (`any`, logger, capas, DTOs), llamadores y tests sin tocar.
   Itera Edit + review_change hasta que no quede ❌ ni VERIFY_FAILED.
-- `analyze_feature("<feature>")` — DEFAULT. Una llamada, 5 secciones en
-  paralelo (business + conventions + architecture + deps + snippets).
-  Úsala antes de tocar nada en cualquier tarea de feature.
+- `analyze_feature("<feature>")` — DEFAULT en modo `map` (barato): las MISMAS
+  secciones que `full`, como filas literales del índice con `path:line`, sin
+  ninguna llamada al modelo. `full` (caro) es opt-in; `fast` (rápido) solo las
+  secciones pedidas. Úsala antes de tocar nada en cualquier tarea de feature.
 - `search_novus_knowledge(query, type_filter, projects)` — UNA sección suelta.
 - `list_indexed_projects()` — nombres y ramas exactos antes de un multi.
 - `project_memory(project, query?)` — la MEMORIA del proyecto (Engram): tareas
@@ -222,7 +223,21 @@ que hay que cambiar y las reglas del proyecto por mayoría. Empieza aquí con cu
 Después, `review_change` antes de subir nada.
 
 #### 🎯 analyze_feature(feature_name) — POR DEFECTO para trabajo de feature
-Una llamada que devuelve secciones en PARALELO:
+
+TRES MODOS — elige por coste, no por costumbre:
+
+| modo | coste | qué da |
+|------|-------|--------|
+| `map` (barato) — **DEFAULT** | segundos | el MISMO mapa que `full` pero SIN los modelos: mismas secciones, filas literales del índice con `path:line`, **cero llamadas a `llm.complete`**. Entrega evidencia: NO inventa relaciones entre ficheros. La síntesis cross-file es opcional y tiene coste. |
+| `full` (caro) | minutos | el informe actual con resumen por modelo (narrativa cross-file). Solo si pides explícitamente narrativa/map, o para el primer reconocimiento de un repo desconocido. |
+| `fast` (rápido) | rápido | EXCLUYE secciones: solo las de `sections=[...]` (o `NOVUS_ANALYZE_SUBQUERIES`). Sí resume esas secciones. |
+
+NO confundas los nombres: **barato = `map`** (todas las secciones, sin modelo),
+**rápido = `fast`** (subconjunto de secciones), **caro = `full`** (con modelo).
+`mode="map"` no es el flag interno `map_only` de la búsqueda multi-proyecto:
+son mecanismos distintos.
+
+Secciones del mapa (todas salvo `fast` con `sections`):
   🧠 REGLAS DE NEGOCIO (docs/ — texto exacto)
   📐 CONVENCIONES (patrones del proyecto)
   🕸️ ARQUITECTURA (comunidades, matriz técnica, flujo)
@@ -234,12 +249,16 @@ Una llamada que devuelve secciones en PARALELO:
 feature Y en el módulo Z", "audita el módulo de pagos contra las reglas de negocio", "¿cómo
 funciona X de punta a punta?", "refactoriza el servicio X".
 
-  analyze_feature("inventario")
-  analyze_feature("InventoryService")
-  analyze_feature("flujo de compra a crédito")
+  analyze_feature("inventario")                            # map (barato, default)
+  analyze_feature("InventoryService", mode="full")        # caro, opt-in
+  analyze_feature("inventario", mode="fast", sections=["snippets", "tables"])  # rápido
 
-Frente a 5 search_novus_knowledge en serie: ~1/3 menos de tiempo, 1 llamada en vez de 5, las
-reglas de negocio una sola vez y la misma calidad (cada subconsulta mantiene su intent estricto).
+SIEMPRE remata el bundle con `search_novus_knowledge` acotada o `literal=True`
+sobre las rutas que te dio. Nadie espera cinco minutos: el bundle barato va
+primero; la síntesis se pide después solo si hace falta.
+
+Frente a 5 search_novus_knowledge en serie: 1 llamada en vez de 5 y las reglas de negocio una
+sola vez. En `map` (barato), además, cero resúmenes: la evidencia es literal y verificable.
 
 #### 🔎 search_novus_knowledge(query, type_filter) — preguntas sueltas
 Úsala SOLO cuando necesitas UNA sección concreta: "show me the snippet of X" (snippets), "¿qué

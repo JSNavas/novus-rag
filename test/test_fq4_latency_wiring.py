@@ -124,7 +124,7 @@ def test_analyze_feature_cache_hit_is_measured_without_a_provider(tmp_path, monk
 
     monkeypatch.setattr(mcp, "_latest_branch", _no_branch)
 
-    out = asyncio.run(mcp.analyze_feature("feature", projects=["demo"]))
+    out = asyncio.run(mcp.analyze_feature("feature", projects=["demo"], mode="full"))
 
     assert "cached report" in out
     info = tel.latency_summary(name="analyze_feature")

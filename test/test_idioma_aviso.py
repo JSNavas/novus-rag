@@ -88,7 +88,7 @@ def test_spanish_code_english_feature_without_matches_replies_briefly(monkeypatc
         monkeypatch, "es",
         faltantes=["propagation", "affinity"], encontradas=[])
 
-    out = asyncio.run(M.analyze_feature(FEATURE_EN, projects=["sonar"]))
+    out = asyncio.run(M.analyze_feature(FEATURE_EN, projects=["sonar"], mode="full"))
 
     assert "está en español" in out
     assert "Repetí la consulta en español" in out
@@ -101,7 +101,7 @@ def test_spanish_code_spanish_feature_has_no_language_notice(monkeypatch):
         monkeypatch, "es",
         faltantes=["afinidad"], encontradas=["pista", "listas"])
 
-    out = asyncio.run(M.analyze_feature(FEATURE_ES, projects=["sonar"]))
+    out = asyncio.run(M.analyze_feature(FEATURE_ES, projects=["sonar"], mode="full"))
 
     assert "está en español" not in out
     assert "Repetí la consulta en español" not in out
@@ -114,7 +114,7 @@ def test_unknown_language_does_not_warn(monkeypatch):
         monkeypatch, None,
         faltantes=["propagation"], encontradas=[])
 
-    out = asyncio.run(M.analyze_feature(FEATURE_EN, projects=["sonar"]))
+    out = asyncio.run(M.analyze_feature(FEATURE_EN, projects=["sonar"], mode="full"))
 
     assert "Repetí la consulta en" not in out
     assert lanzadas
@@ -132,7 +132,7 @@ def test_mixed_code_english_feature_with_some_matches_warns_without_cutting(monk
         faltantes=["propagation"], encontradas=["principal", "track"],
         inner_text="### Business\n\nPropagación de la pista principal.")
 
-    out = asyncio.run(M.analyze_feature(FEATURE_EN, projects=["sonar"]))
+    out = asyncio.run(M.analyze_feature(FEATURE_EN, projects=["sonar"], mode="full"))
 
     assert "mezcla español e inglés" in out
     assert "Repetí la consulta en español" in out

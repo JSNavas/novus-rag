@@ -47,8 +47,10 @@ omitted for budget`), run THAT query. Do not fall back to the filesystem.
   pattern (language, verb first or last, the verb it uses for each action), majority rules (`any`,
   logger, layers, DTOs), callers and untouched tests. Loop Edit + review_change until no ❌ and no
   VERIFY_FAILED remain.
-- `analyze_feature("<feature>")` — DEFAULT for feature work. One call, sections in parallel
-  (business + conventions + architecture + deps + snippets).
+- `analyze_feature("<feature>")` — DEFAULT in `map` (cheap) mode: the SAME sections as
+  `full`, as literal index rows with `path:line`, with ZERO model calls. `full` (expensive)
+  is opt-in; `fast` (quick) only the sections you ask for. Call it before touching anything
+  in any feature task.
 - `search_novus_knowledge(query, type_filter, projects)` — ONE single section.
 - `list_indexed_projects()` — exact names and branches before a multi-project query.
 - `project_memory(project, query?)` — the project's MEMORY (Engram): tasks by state, decisions,
@@ -165,7 +167,21 @@ policies), current schema, code vs config vs infra, literal bodies to change and
 rules by majority. Start here for any real task. Then `review_change` before pushing.
 
 #### 🎯 analyze_feature(feature_name) — DEFAULT for feature work
-One call returning sections in PARALLEL:
+
+THREE MODES — choose by cost, not by habit:
+
+| mode | cost | what it gives |
+|------|------|---------------|
+| `map` (cheap) — **DEFAULT** | seconds | the SAME map as `full` but WITHOUT the models: same sections, literal index rows with `path:line`, **zero `llm.complete` calls**. It delivers evidence: it does NOT invent relations between files. Cross-file synthesis is optional and costs a `full` call. |
+| `full` (expensive) | minutes | the current model-summarized report (narrative cross-file). Opt-in: ask explicitly, or use it for the first recognition of an unknown repo. |
+| `fast` (quick) | quick | EXCLUDES sections: only those in `sections=[...]` (or `NOVUS_ANALYZE_SUBQUERIES`). It DOES summarize the selected sections. |
+
+Do NOT mix the names: **cheap = `map`** (all sections, no model),
+**quick = `fast`** (a subset of sections), **expensive = `full`** (with model).
+`mode="map"` is NOT the internal `map_only` flag of the multi-project search:
+they are different mechanisms.
+
+Sections of the map (all unless `fast` narrows with `sections`):
   🧠 BUSINESS RULES (docs/ — exact text)
   📐 CONVENTIONS (project patterns)
   🕸️ ARCHITECTURE (communities, technical matrix, flow)
@@ -177,12 +193,16 @@ USE IT when the task touches ≥2 of those sections: "add a rule to flow X", "im
 in module Z", "audit the payments module against the business rules", "how does X work end to
 end?", "refactor the X service".
 
-  analyze_feature("inventory")
-  analyze_feature("InventoryService")
-  analyze_feature("credit purchase flow")
+  analyze_feature("inventory")                                        # map (cheap, default)
+  analyze_feature("InventoryService", mode="full")                    # expensive, opt-in
+  analyze_feature("inventory", mode="fast", sections=["snippets"])    # quick
 
-Versus 5 search_novus_knowledge calls in series: ~1/3 less wall-clock, 1 tool call instead of 5,
-business rules fetched once, same quality (each internal subquery keeps its strict intent).
+ALWAYS finish the bundle with a bounded `search_novus_knowledge` or `literal=True`
+on the paths it gave you. Nobody waits five minutes: get the cheap bundle first;
+ask for synthesis only if needed.
+
+Versus 5 search_novus_knowledge calls in series: 1 tool call instead of 5 and business rules
+fetched once. In `map` (cheap) mode there are no summaries at all: the evidence is literal.
 
 #### 🔎 search_novus_knowledge(query, type_filter) — single questions
 Use it ONLY when you need ONE specific section: "show me the snippet of X" (snippets), "which

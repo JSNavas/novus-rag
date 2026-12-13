@@ -82,7 +82,7 @@ def test_react_feature_replaces_injection_with_props_context_hooks(monkeypatch):
     })
 
     out = asyncio.run(M.analyze_feature(
-        "client status filter", projects=["sample-frontend"]))
+        "client status filter", projects=["sample-frontend"], mode="full"))
 
     assert "INYECCIÓN NO CONFIRMADA" not in out
     assert "props/context/hooks/store" in out
@@ -101,7 +101,7 @@ def test_nestjs_feature_keeps_the_injection_section(monkeypatch):
     })
 
     out = asyncio.run(M.analyze_feature(
-        "credit balance", projects=["sample-sports-api"]))
+        "credit balance", projects=["sample-sports-api"], mode="full"))
 
     assert "INYECCIÓN NO CONFIRMADA — falta chunk DEPS de WalletService" in out
     assert "## 🔗 DEPENDENCIES" in out
@@ -135,7 +135,7 @@ def test_analyze_feature_seeds_business_rule_paths(monkeypatch):
                         lambda *a, **k: _as_awaitable(seeds))
 
     asyncio.run(M.analyze_feature(
-        "desglose de votos del consenso", projects=["flask"]))
+        "desglose de votos del consenso", projects=["flask"], mode="full"))
 
     by_intent = {i: q for i, q, _ in launched}
     for intent in ("architecture", "urls", "snippets"):
@@ -245,7 +245,7 @@ def test_analyze_feature_appends_the_cross_section_for_two_projects(monkeypatch)
                             "### 🔗 CROSS-PROJECT CALLS\n\n- mapped"))
 
     out = asyncio.run(M.analyze_feature(
-        "client list", projects=["sample-frontend", "sample-api-gateway"]))
+        "client list", projects=["sample-frontend", "sample-api-gateway"], mode="full"))
 
     assert "### 🔗 CROSS-PROJECT CALLS" in out
 
@@ -260,12 +260,12 @@ def test_single_project_never_calls_the_cross_builder(monkeypatch):
     monkeypatch.setattr(M, "_analyze_cross_project_calls", _must_not_run)
 
     out = asyncio.run(M.analyze_feature(
-        "client list", projects=["sample-frontend"]))
+        "client list", projects=["sample-frontend"], mode="full"))
 
     assert "CROSS-PROJECT CALLS" not in out
 
 
 def test_more_than_two_projects_are_rejected_with_the_limit():
-    out = asyncio.run(M.analyze_feature("x", projects=["a", "b", "c"]))
+    out = asyncio.run(M.analyze_feature("x", projects=["a", "b", "c"], mode="full"))
 
     assert "máximo 2 proyectos" in out

@@ -138,7 +138,7 @@ def test_feature_response_refills_a_block_that_survived_empty(monkeypatch):
     _install(monkeypatch, _DB_ROWS + "## 📦 SNIPPETS\n\n`RationaleBackfill` "
              "se rellena con `backfillRationales`.\n" + _EMPTY_BLOCK, _rescue)
 
-    out = asyncio.run(M.analyze_feature("backfill de rationales de MLB"))
+    out = asyncio.run(M.analyze_feature("backfill de rationales de MLB", mode="full"))
 
     assert "### 📎 CUERPOS LITERALES" in out
     assert _BODY in out

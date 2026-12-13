@@ -53,7 +53,7 @@ def test_spanish_feature_retrieves_both_spellings_and_selects_withdrawals(monkey
     monkeypatch.setattr(M, "_analyze_cross_project_calls", _cross)
 
     out = asyncio.run(M.analyze_feature(
-        SPANISH_FEATURE, projects=["sample-frontend", "sample-api-gateway"]))
+        SPANISH_FEATURE, projects=["sample-frontend", "sample-api-gateway"], mode="full"))
 
     for intent, query, _ in launched:
         assert "retiros" in query
@@ -72,7 +72,7 @@ def test_english_feature_without_domain_terms_keeps_the_original_queries(monkeyp
     M._ANALYZE_FEATURE_CACHE.clear()
     launched = _f2b._install_analyze_mocks(monkeypatch)
 
-    asyncio.run(M.analyze_feature("add pagination", projects=["sample-frontend"]))
+    asyncio.run(M.analyze_feature("add pagination", projects=["sample-frontend"], mode="full"))
 
     for (intent, query, _), (expected_intent, template) in zip(
             launched, M._ANALYZE_FEATURE_SUBQUERIES):
@@ -85,7 +85,7 @@ def test_english_terms_do_not_leak_into_the_report(monkeypatch):
     _f2b._install_analyze_mocks(monkeypatch)
 
     out = asyncio.run(M.analyze_feature(
-        SPANISH_FEATURE, projects=["sample-frontend"]))
+        SPANISH_FEATURE, projects=["sample-frontend"], mode="full"))
 
     assert "retiros" in out
     assert "withdrawal" not in out

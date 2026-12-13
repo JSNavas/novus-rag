@@ -119,7 +119,7 @@ def test_analyze_feature_wires_the_tests_block(monkeypatch):
         "## 🕸️ ARCHITECTURE\n\n| `src/wallet/wallet.service.ts` | saldo |\n"))
     M._ANALYZE_FEATURE_CACHE.clear()
 
-    out = asyncio.run(M.analyze_feature("saldo de créditos"))
+    out = asyncio.run(M.analyze_feature("saldo de créditos", mode="full"))
 
     assert "### 🧪 Tests a actualizar" in out
     assert "src/wallet/wallet.service.ts" in out

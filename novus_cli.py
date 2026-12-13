@@ -809,9 +809,8 @@ def cmd_eval(_a) -> int:
     install_hint = ("Ejecútalo desde un checkout con las fuentes: uv sync --extra dev && uv run novus-rag eval "
                     "(o: pip install -e '.[dev]' && novus-rag eval)")
     test_dir = os.path.join(REPO, "test")
-    if not os.path.isdir(test_dir) or not all(
-            os.path.isfile(os.path.join(test_dir, name))
-            for name in ("eval_implementation_guide.py", "eval_local_cases.py")):
+    local_cases = os.path.join(test_dir, "eval_local_cases.py")
+    if not os.path.isdir(test_dir) or not os.path.isfile(local_cases):
         print("❌ novus-rag eval necesita un checkout con las fuentes: el wheel no incluye test/.")
         print(f"   {install_hint}")
         return 2
@@ -821,9 +820,8 @@ def cmd_eval(_a) -> int:
         print(f"   {install_hint}")
         return 2
     rc = 0
-    for args in (["-m", "pytest", "-q", os.path.join(REPO, "test")],
-                 [os.path.join(REPO, "test", "eval_implementation_guide.py")],
-                 [os.path.join(REPO, "test", "eval_local_cases.py")]):
+    for args in (["-m", "pytest", "-q", test_dir],
+                 [local_cases]):
         print("\n▶", " ".join(os.path.basename(x) for x in args))
         rc |= subprocess.call([cfg.python_exe(), *args], cwd=REPO)
     print("\n✅ Sin regresiones." if rc == 0 else "\n❌ Hay fallos: no des el cambio por bueno.")

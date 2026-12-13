@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [11.9.245] — 2026-12-13
+
+- `novus-rag eval` no longer requires `test/eval_implementation_guide.py`, a file removed from the tree. It now runs the full test suite and the local-cases script, and reports honestly when there are no local cases; the EN/ES command docs describe the same flow.
+- The public exporter skips the tests that import `bench/` helpers (which never leave the private tree) and rejects internal wording in public commit subjects, so a source sync cannot break CI or leak internal terminology into the public history.
+- The three real-update tests that need an embedding provider now skip with an explicit reason when no OpenCode key, config or local Ollama is available, instead of failing in a clean CI runner.
+- `analyze_feature` now has three explicit modes. `map` (default, cheap) returns the same sections as `full` as literal indexed rows with `path:line` and no model call; `full` (opt-in) keeps model synthesis for cross-file narratives; `fast` returns only the sections requested with `sections=[...]`. The tool docstring, the RAG contract and the EN/ES MCP docs carry the decision table so agents take the cheap path by default.
+- When `analyze_feature` omits bodies for its byte budget, the notice now lists the omitted paths/symbols so the agent can fetch them with one targeted `literal` query instead of guessing.
+- `literal=True` also resolves a cited document path indexed as a `business_rule` chunk (for example `docs/facturacion.md`), instead of replying that no explicit path was found.
+
 ## [11.9.244] — 2026-12-13
 
 - The generic English word `rule` no longer auto-selects the `business_rule` type. A code question such as "OrdersService cancelOrder shipped order cannot be cancelled rule" used to take the business-docs fast path and answer NO_DATA although the enforcing body was indexed; it is now a free search and recovers the code. The precise `business rule`, the Spanish terms, an explicit `business rule` intent and `type_filter="business_rule"` still select the docs section. Hermetic type-detection and routing tests cover the regression.

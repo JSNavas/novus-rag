@@ -128,15 +128,31 @@ Si la tarea nombra dos proyectos indexados y pide comparar ("cómo se hacía ant
 comparación por proyecto: candidatos, endpoints, tablas y cuerpos literales de cada lado, y los
 conceptos **sin rastro** en uno de ellos. No incluye plan de implementación.
 
-## `analyze_feature(feature_name, projects=None)` — macro en paralelo
+## `analyze_feature(feature_name, projects=None, mode="map", sections=None)` — macro en paralelo
 
-La tool por defecto para una tarea de feature completa. Lanza 7 subconsultas en paralelo y devuelve
-un informe con las secciones que un agente suele necesitar antes de implementar.
+La tool por defecto para una tarea de feature. Devuelve las secciones que un agente suele necesitar
+antes de implementar.
+
+**Tabla de decisión — elige por coste, no por costumbre:**
+
+| modo | coste | qué da |
+|---|---|---|
+| `map` (barato) — **DEFAULT** | segundos | el MISMO mapa que `full` pero SIN los modelos: mismas secciones, filas literales del índice con `path:line`, **cero llamadas a `llm.complete`**. Entrega evidencia: NO inventa relaciones entre ficheros. La síntesis cross-file es opcional y tiene coste. |
+| `full` (caro) | minutos | el informe actual con resumen por modelo (narrativa cross-file). Solo si pides explícitamente narrativa/map, o para el primer reconocimiento de un repo desconocido. |
+| `fast` (rápido) | rápido | EXCLUYE secciones: solo las de `sections=[...]` (o `NOVUS_ANALYZE_SUBQUERIES`). Sí resume esas secciones. |
+
+No confundas los nombres: **barato = `map`** (todas las secciones, sin modelo),
+**rápido = `fast`** (subconjunto de secciones), **caro = `full`** (con modelo).
+`mode="map"` no es el flag interno `map_only` de la búsqueda multi-proyecto: son mecanismos
+distintos. Remata siempre el bundle con `search_novus_knowledge` acotada o `literal=True` sobre
+las rutas que te dio. Nadie espera cinco minutos.
 
 | Parámetro | Valores válidos | Descripción |
 |---|---|---|
 | `feature_name` | string | Nombre del dominio, clase principal o flujo. P. ej. `"inventario"`, `"InventoryService"`, `"credit purchase flow"`, `"password reset"`. |
 | `projects` | `None` · `["proj"]` | Omitido → directorio actual. Un nombre → ese proyecto. |
+| `mode` | `"map"` · `"full"` · `"fast"` | `map` (barato, default: todas las secciones, filas literales, sin modelo), `full` (caro, opt-in), `fast` (rápido, solo `sections`). |
+| `sections` | `None` · lista de nombres | `business`, `conventions`, `architecture`, `deps`, `snippets`, `tables`, `urls`. Acota `fast` (y `map`); sin lista manda `NOVUS_ANALYZE_SUBQUERIES`. |
 
 **Devuelve 7 secciones en orden:**
 
@@ -151,7 +167,10 @@ un informe con las secciones que un agente suele necesitar antes de implementar.
 | 🔍 `ARCHIVOS Y RUTAS` | subconsulta `intent=urls` | Dónde vive cada pieza y los endpoints HTTP implicados |
 
 Las secciones que devuelven `NO_DATA` se omiten. Cada subconsulta mantiene su intent estricto y sus
-reglas contra alucinaciones; las secciones nunca se mezclan en un único prompt.
+reglas contra alucinaciones; las secciones nunca se mezclan en un único prompt. En modo `map`
+(barato) los mismos encabezados contienen **filas crudas del índice** (`path:line` + texto literal
+entre cercos) en vez de prosa del modelo; `full` (caro) y `fast` (rápido) mantienen el formato
+resumido que se muestra abajo.
 
 **El silencio es para la sección vacía, no para la que contesta otra cosa.** La cabecera lleva la
 **rama y la fecha del índice** consultado, y declara arriba —una vez— si una palabra clave de la propia
@@ -186,7 +205,7 @@ consulta. Cuesta un embedding, no una llamada al LLM.
 
 | Caso | Tool correcta | Por qué |
 |---|---|---|
-| "Implementa una regla nueva en el flujo de X" | `analyze_feature("X")` | Toca ≥2 secciones; 1 llamada en vez de 5 |
+| "Implementa una regla nueva en el flujo de X" | `analyze_feature("X")` (map/barato) | Toca ≥2 secciones; 1 llamada en vez de 5, sin modelo |
 | "Muéstrame el snippet del método Y" | `search_novus_knowledge("snippet of Y")` | Una sola sección |
 | "Qué tablas escribe Z" | `search_novus_knowledge("tables of Z")` | Una sola sección |
 | "Audita el módulo de pagos" | `analyze_feature("payments")` | Necesita business + arquitectura + deps |

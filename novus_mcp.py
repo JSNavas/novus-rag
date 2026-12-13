@@ -7824,6 +7824,12 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 
 
 _LITERAL_MAX_BODIES_PER_PATH = 40
+# Literal mode selects code/contract rows. A cited path can also be indexed as
+# a documentation chunk (`docs/facturacion.md` arrives as `business_rule`, not
+# as a code body). When the exact path has NO code/contract row, fall back to
+# these doc-shaped types so `literal=True` resolves it too. Code selection,
+# project and branch resolution above are untouched.
+_LITERAL_DOC_FALLBACK_TYPES = ("business_rule", "documentation", "conventions")
 
 _LITERAL_PATH_RE = re.compile(
     r"\b[\w./-]+\.(?:py|ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|php|go|sql|md|json|jsonc|ya?ml|toml)\b")
@@ -8005,6 +8011,28 @@ def _select_literal_rows(matching: list[dict], named_symbol: str | None,
     signatures = [r for r in contracts
                   if _row_declares_symbol(r, named_symbol, name)]
     return declarations[:_LITERAL_MAX_BODIES_PER_PATH] + signatures
+
+
+def _select_literal_doc_rows(matching: list[dict],
+                             named_symbol: str | None) -> list[dict]:
+    """Doc-shaped rows of one cited path, ordered by line and capped.
+
+    Used ONLY as the fallback for a path with no code/contract row. Docs have
+    no declarations, so a named symbol is matched against the indexed text
+    instead of being treated as a missing declaration.
+    """
+    rows = [r for r in matching
+            if r.get("type") in _LITERAL_DOC_FALLBACK_TYPES]
+
+    def _start(row):
+        match = re.search(r"\(Line\s+(\d+)\)", str(row.get("text") or ""))
+        return int(match.group(1)) if match else 0
+
+    rows.sort(key=lambda r: (_start(r), str(r.get("path") or "")))
+    if named_symbol:
+        rows = [r for r in rows
+                if named_symbol in str(r.get("text") or "")]
+    return rows[:_LITERAL_MAX_BODIES_PER_PATH]
 
 
 _LITERAL_UNVERIFIED_MARK = "⚠️ [FRESCURA NO VERIFICABLE — literal del índice]"
@@ -8323,6 +8351,47 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
                 groups.append((project, name,
                                _select_literal_rows(matching, named_symbol,
                                                     name)))
+    # A cited path can be a doc indexed as `business_rule` (or
+    # `documentation`/`conventions`) instead of a code body. Re-query ONLY the
+    # cited paths that produced no group, and ONLY those doc-shaped types, so
+    # code paths, project ownership and branch selection stay as above.
+    grouped = {(project, name) for project, name, _ in groups}
+    for name in wanted:
+        owners = owner_by_path.get(name, {None})
+        for project in targets:
+            if (project, name) in grouped:
+                continue
+            if None not in owners and project not in owners:
+                continue
+            branch = branch_by_project.get(project)
+            if not branch:
+                continue
+            exact = name in exact_paths or project in exact_projects.get(name, ())
+            safe_name = name.replace("'", "''")
+            path_pred = (f"path = '{safe_name}'" if exact
+                         else f"(path = '{safe_name}' OR path LIKE '%/{safe_name}')")
+            where = (f"project = '{project.replace(chr(39), chr(39)*2)}' AND "
+                     f"branch = '{branch.replace(chr(39), chr(39)*2)}' AND "
+                     "type IN ('business_rule', 'documentation', 'conventions') "
+                     f"AND {path_pred}")
+            try:
+                doc_rows = await loop.run_in_executor(
+                    None,
+                    lambda w=where: table.search().where(w)
+                    .select(_cols("path", "text", "type", "project", "branch",
+                                  "commit_sha"))
+                    .limit(None).to_list())
+            except Exception as exc:  # noqa: BLE001 — optional doc lookup
+                # The doc fallback is optional: a failed lookup must not turn
+                # a working answer into an index failure. Log the cause so the
+                # skip is not silent.
+                _mcp_log(f"LITERAL_DOC_FALLBACK_SKIP "
+                         f"{_safe_failure_signature(exc)}")
+                continue
+            matching = _literal_rows_for_path(doc_rows, name, exact)
+            selected = _select_literal_doc_rows(matching, named_symbol)
+            if selected:
+                groups.append((project, name, selected))
     blocks: list[str] = []
     used = 0
     # The RAG's advantage is delivering the complete evidence in one answer.
@@ -8338,12 +8407,20 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
             if rid in emitted:
                 continue
             text = str(row.get("text") or "")
+            cite = name
+            if row.get("type") in _LITERAL_DOC_FALLBACK_TYPES:
+                # Doc chunks carry their real line in the indexed text when the
+                # index stores one. Never invent a line for a chunk that has
+                # none (business_rule sections are stored without one).
+                _line_match = re.search(r"\(Line\s+(\d+)\)", text)
+                if _line_match:
+                    cite = f"{name}:{_line_match.group(1)}"
             # The rows were selected by `branch = ...`: name that branch on the
             # block itself. Without it a query issued from main silently shows
             # code from the most recently indexed feature branch. It is the
             # indexed selection, not a claim about the repo in front of us —
             # the freshness notice below keeps provenance unverified.
-            block = (f"### {project}/{name} ({row.get('type', '')}) "
+            block = (f"### {project}/{cite} ({row.get('type', '')}) "
                      f"🌿 rama indexada: {branch_by_project[project]}\n{text}")
             size = len(block.encode("utf-8"))
             if max_bytes is not None and used + size > max_bytes:
@@ -10981,16 +11058,51 @@ _MANDATORY_SECTION_HEADS = (
 )
 # Margin for the limit notice, which is prepended and also counts.
 _NOTICE_MARGIN_ANALYZE = 700
+# The omission manifest sits at the tail and can be cut by the final byte cap.
+# Reserve room for the paths in the HEADER, which always survives that cut: a
+# count alone tells the agent something was omitted but not what to request.
+_OMIT_PATHS_RESERVE = 700
+_OMIT_PATHS_MAX_ENTRIES = 12
 # Filled after the final budget pass: the number of literal bodies the answer
 # actually emits, not the number an earlier stage intended to emit.
 _LITERAL_COUNT_PLACEHOLDER = " (+0 cuerpos literales)"
 
 
-def _format_literal_count(n_emitted: int, n_omitted: int = 0) -> str:
+def _omitted_paths_hint(entries: list[tuple[str, str, str]], used: int) -> str:
+    """Bounded suffix naming the omitted bodies so they can be requested once.
+
+    `entries` already carry (symbol, path, line) in the omission manifest; no
+    new index lookup is needed. The suffix is capped by `_OMIT_PATHS_RESERVE`,
+    reserved from the answer's byte budget, so adding it cannot break the cap.
+    """
+    if not entries:
+        return ""
+    head = " — omitidos: "
+    tail = " (pedir con literal=True)"
+    used += len(head) + len(tail)
+    labels: list[str] = []
+    for symbol, path, line in entries[:_OMIT_PATHS_MAX_ENTRIES]:
+        where = f"{path}:{line}" if line else str(path)
+        label = f"`{symbol}` @ `{where}`" if symbol else f"`{where}`"
+        size = len(label.encode("utf-8")) + 2
+        if used + size > _OMIT_PATHS_RESERVE:
+            break
+        labels.append(label)
+        used += size
+    if not labels:
+        return ""
+    return head + ", ".join(labels) + tail
+
+
+def _format_literal_count(n_emitted: int, n_omitted: int = 0,
+                          omitted_entries: list[tuple[str, str, str]] | None = None
+                          ) -> str:
     """Header summary of the bodies this answer accounts for.
 
     The total is emitted + omitted; the emitted number is explicit, so the
-    header never announces a literal block that is not in the answer.
+    header never announces a literal block that is not in the answer. The
+    omitted paths travel in this header: the tail manifest can be dropped by
+    the byte cap, and a bare count leaves the agent nothing to ask for.
     """
     total = n_emitted + n_omitted
     if total <= 0:
@@ -10998,9 +11110,10 @@ def _format_literal_count(n_emitted: int, n_omitted: int = 0) -> str:
     if n_omitted <= 0:
         return f" (+{total} cuerpo{'s' if total != 1 else ''} " \
                f"literal{'es' if total != 1 else ''})"
-    return (f" (+{total} cuerpos: {n_emitted} "
+    base = (f" (+{total} cuerpos: {n_emitted} "
             f"{'literal' if n_emitted == 1 else 'literales'}, {n_omitted} "
             f"omitido{'s' if n_omitted != 1 else ''} por presupuesto)")
+    return base + _omitted_paths_hint(omitted_entries or [], len(base))
 
 
 def _split_literal_bodies(text_value: str):
@@ -18982,24 +19095,117 @@ def _analyze_cache_put(key: str, text: str) -> None:
         _ANALYZE_FEATURE_CACHE.pop(next(iter(_ANALYZE_FEATURE_CACHE)))
 
 
+# `map` (barato, the default) — the SAME sections as `full`, but the answer is
+# the index's own rows. No summarizer, no inferred cross-file relations: evidence
+# only. These are chunk types, not a ranking: the existing retrieval is untouched.
+# Do not confuse this with `fast` (rápido), which EXCLUDES sections, nor with the
+# internal `map_only` flag of the multi-project search (a different mechanism).
+_ANALYZE_LITERAL_TYPES = {
+    "business":     ("business_rule", "documentation"),
+    "conventions":  ("conventions",),
+    "architecture": ("architecture", "flow", "summary"),
+    "deps":         ("dependencies", "cross_call"),
+    "snippets":     ("code", "contract"),
+    "urls":         ("code", "cross_call"),
+    "tables":       ("db_impact",),
+}
+_ANALYZE_LITERAL_MAX_ROWS = 10
+
+
+async def _analyze_literal_bundle(feature_name: str, project: str,
+                                  branch: str | None,
+                                  subqueries: list[tuple[str, str]],
+                                  max_bytes: int) -> tuple[str, int]:
+    """All requested sections as indexed literal rows, with NO model call.
+
+    `path:line` comes from the indexed chunk header; doc chunks keep their path
+    when the index has no line. Rows are ordered by the project's existing
+    query-relevance key and bounded per section and by `max_bytes`, so the
+    bundle stays inside a tool result without inventing any narrative.
+    """
+    table = _get_table()
+    types = sorted({t for name, _ in subqueries
+                    for t in _ANALYZE_LITERAL_TYPES.get(name, ())})
+    if not types:
+        return "", 0
+    _safe_project = project.replace("'", "''")
+    _safe_branch = (branch or "").replace("'", "''")
+    where = (f"project = '{_safe_project}' AND branch = '{_safe_branch}' "
+             f"AND type IN ({', '.join(repr(t) for t in types)})")
+    try:
+        rows = await asyncio.get_running_loop().run_in_executor(
+            None,
+            lambda: table.search().where(where)
+            .select(_cols("path", "text", "type", "project", "branch",
+                          "commit_sha"))
+            .limit(None).to_list())
+    except Exception as exc:  # noqa: BLE001 — an unreadable index is declared
+        _msg = (f"⚠️ [ANALYZE_FEATURE modo=map] No se pudo leer el índice "
+                f"({type(exc).__name__}). No se inventa evidencia.")
+        return (_msg, 0)
+    by_type: dict[str, list[dict]] = {}
+    for row in rows or []:
+        by_type.setdefault(str(row.get("type") or ""), []).append(row)
+    relevance = _get_query_relevance(feature_name)
+    rendered: list[str] = []
+    n_rows = 0
+    used = 0
+    for name, _ in subqueries:
+        candidates: list[dict] = []
+        for kind in _ANALYZE_LITERAL_TYPES.get(name, ()):
+            candidates.extend(by_type.get(kind, ()))
+        candidates.sort(key=lambda r: (
+            *relevance(f"{r.get('path') or ''} {r.get('text') or ''}"),
+            str(r.get("path") or "")))
+        lines: list[str] = []
+        for row in candidates[:_ANALYZE_LITERAL_MAX_ROWS]:
+            path = str(row.get("path") or "")
+            line, body = _split_chunk(str(row.get("text") or ""))
+            cite = f"{path}:{line}" if line != "?" else path
+            kind = str(row.get("type") or "")
+            unit = (f"- `{cite}` ({kind})" if name == "urls"
+                    else f"- `{cite}` ({kind})\n```\n{body}\n```")
+            size = len(unit.encode("utf-8")) + 1
+            if used + size > max_bytes:
+                break
+            lines.append(unit)
+            used += size
+            n_rows += 1
+        if not lines:
+            continue
+        header = _ANALYZE_FEATURE_HEADERS.get(name, f"## {name.upper()}")
+        section = header + "\n" + "\n".join(lines)
+        rendered.append(section)
+    return "\n\n---\n\n".join(rendered), n_rows
+
+
 @mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
 @_doc_language
 async def analyze_feature(feature_name: str,
-                          projects: list[str] | str | None = None) -> str:
+                          projects: list[str] | str | None = None,
+                          mode: str = "map",
+                          sections: list[str] | None = None) -> str:
     """
     Analyzes a whole feature in ONE call: business rules + conventions +
     architecture + dependencies + snippets + tables + files and routes.
 
-    DEFAULT for any feature task: call it BEFORE reading a single file.
-    Internally runs the subqueries in parallel and returns one report.
+    THREE MODES — pick by cost, never by habit:
 
-    When to use it:
-    - You will implement/modify a feature and need the full context
-      (business + architecture + code) in one move.
+    | mode | cost | what it gives |
+    |------|------|---------------|
+    | `map` (barato) — **DEFAULT** | seconds | the SAME map as `full` but WITHOUT the models: every section as literal index rows with `path:line`, ZERO `llm.complete` calls. It delivers evidence; it never invents cross-file relations. Cross-file synthesis is optional and costs a `full` call. |
+    | `full` (caro) | minutes | the current model-summarized report (narrative cross-file). Opt-in only: ask explicitly, or use it for the first recognition of an unknown repo. |
+    | `fast` (rápido) | fast | EXCLUDES sections: only those in `sections=[...]` (or `NOVUS_ANALYZE_SUBQUERIES`). It DOES summarize the selected sections. |
 
-    When NOT to use it:
+    Do not confuse `mode="map"` (barato, all sections, no model) with `mode="fast"`
+    (rápido, subset of sections) or with the internal `map_only` flag used by the
+    multi-project search: they are different mechanisms. Always finish a `map`/`fast`
+    bundle with a bounded `search_novus_knowledge` or `literal=True` on the paths it
+    gave you. Do NOT call `full` by default: nobody waits five minutes.
+
+    When NOT to use this tool:
     - You need ONE section only (e.g. one method's snippet): use
       search_novus_knowledge, faster and cheaper.
     - A trivial task with no architectural component (typo, rename).
@@ -19012,12 +19218,20 @@ async def analyze_feature(feature_name: str,
             2 names (max) → the first builds the report and a compact
             `CROSS-PROJECT CALLS` section maps its HTTP calls to the second
             project's gateway routes.
+        mode: `map` (barato, default: all sections, literal rows, no model),
+            `full` (caro, opt-in: model summaries) or `fast` (rápido: only the
+            sections in `sections`). Default is `map` for every feature.
+        sections: optional list of section names for `fast` (and to narrow
+            `map`): business, conventions, architecture, deps, snippets,
+            tables, urls. With no list, `NOVUS_ANALYZE_SUBQUERIES` decides.
 
     Returns:
-        A markdown report with one section per angle. Sections with NO_DATA are
-        omitted. If a keyword of the feature has zero matches in the index, the
-        header says so once: what follows is the closest context, not the
-        feature. The header also carries the branch and date of the index.
+        A markdown report with one section per angle. In `map` (barato) mode these
+        are literal rows; in `full` (caro) and `fast` (rápido) they are model
+        sections. Sections with no rows are omitted. If a keyword has zero
+        matches in the index, the header says so once: what follows is the
+        closest context, not the feature. The header also carries the branch
+        and date of the index.
     """
     # Same coercion as in search_novus_knowledge: a bare string is an
     # expected client error, not a toolset failure.
@@ -19025,6 +19239,25 @@ async def analyze_feature(feature_name: str,
         projects = [p.strip() for p in projects.split(",")] if projects else None
     _q_short = feature_name[:60].replace("\n", " ")
     _t0 = time.perf_counter()
+
+    _mode = str(mode or "map").strip().lower()
+    if _mode not in ("map", "full", "fast"):
+        return ("⚠️ analyze_feature: mode debe ser `map` (barato, el default: "
+                "todas las secciones, filas literales, sin modelo), `full` "
+                "(caro, con resumidor) o `fast` (rápido: solo las secciones "
+                f"pedidas). Recibiste mode={mode!r}.")
+    _requested = ({str(s).strip().lower() for s in sections if str(s).strip()}
+                  if sections is not None else None)
+    if _requested is not None:
+        _invalid_sections = _requested - {q[0] for q in _ANALYZE_FEATURE_SUBQUERIES}
+        if _invalid_sections:
+            return ("⚠️ analyze_feature: secciones desconocidas "
+                    f"{sorted(_invalid_sections)}. Válidas: "
+                    f"{[q[0] for q in _ANALYZE_FEATURE_SUBQUERIES]}.")
+    _subqueries = [q for q in _ANALYZE_FEATURE_SUBQUERIES
+                   if _requested is None or q[0] in _requested]
+    if not _subqueries:
+        return "⚠️ analyze_feature: no hay secciones que buscar en esta query."
 
     _valid = [p for p in (projects or []) if p and p.strip()]
     _record_telemetry("analyze_feature", _valid[0] if _valid else os.path.basename(os.getcwd()))
@@ -19055,7 +19288,8 @@ async def analyze_feature(feature_name: str,
     _cache_version = _analyze_cache_dataset_version(_project_hint)
     _cache_key = _analyze_cache_key(
         feature_name, _project_hint, _scope_branch, _cache_version,
-        extra=",".join(_cross_projects))
+        extra=",".join([_mode, ",".join(sorted(_requested or ()))]
+                       + _cross_projects))
     # A cache hit is real work too: without a span here a repeated feature
     # reported total_ms=0 and disappeared from `novus_latency_summary`.
     with _latency_span("cache"):
@@ -19066,6 +19300,40 @@ async def analyze_feature(feature_name: str,
             f"project={_project_hint} dt={time.perf_counter() - _t0:.2f}s"
         )
         return _cached
+
+    if _mode == "map":
+        # `map` (barato, default): the SAME sections as `full`, delivered as the
+        # index's own rows. No summarizer, no seeds, no inferred relations. It
+        # stops here so no `llm.complete` can be reached on this path. This is
+        # NOT the internal `map_only` flag of the multi-project search.
+        _bundle, _n_rows = await _analyze_literal_bundle(
+            feature_name, _project_hint, _scope_branch, _subqueries,
+            max_bytes=max(1, _TOPE_ANALYZE - _utf8_len(TOOL_DIRECTIVE)))
+        _dt_map = time.perf_counter() - _t0
+        _stamp = f" | rama={_scope_branch}" if _scope_branch else ""
+        _n_secs = len(_bundle.split("\n\n---\n\n")) if _bundle else 0
+        _cab_map = (
+            f"🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}{_stamp} | "
+            f"feature='{_q_short}' | mode=map (barato) | "
+            f"sections={_n_secs}/{len(_subqueries)} | "
+            f"+{_n_rows} filas literales | dt={_dt_map:.1f}s]\n"
+            "🧾 **Sin resumidores**: cero llamadas a `llm.complete`; son filas "
+            "literales del índice con `path:line`. El modo barato entrega "
+            "evidencia, NO inventa relaciones entre ficheros. La síntesis "
+            "cross-file es opcional y tiene coste: pídela con `mode=\"full\"`. "
+            "Remata con `search_novus_knowledge` acotada o `literal=True` "
+            "sobre estas rutas. `mode=\"fast\"` es otro modo: excluye secciones."
+        )
+        _map_answer = _cab_map + (
+            "\n\n---\n\n" + _bundle if _bundle else
+            "\n\n⚠️ Sin filas indexadas para esas secciones; no se inventa contenido.")
+        _mcp_log(
+            f"DONE  analyze_feature feature='{_q_short}' mode=map "
+            f"dt={_dt_map:.2f}s rows={_n_rows} sections={_n_secs}"
+        )
+        _analyze_cache_put(_cache_key, _map_answer)
+        return _map_answer
+
     if _scope_branch:
         from rag_evidence import resolve_feature_scope
         _scope_where = (f"project = '{_project_hint.replace(chr(39), chr(39)*2)}' "
@@ -19129,7 +19397,7 @@ async def analyze_feature(feature_name: str,
     async with _RAG_GLOBAL_SEM:
         _mcp_log(
             f"RECV  analyze_feature feature='{_q_short}' project={_project_hint} "
-            f"subqueries={len(_ANALYZE_FEATURE_SUBQUERIES)}"
+            f"mode={_mode} subqueries={len(_subqueries)}"
         )
 
         # Launch the 7 subqueries in parallel. Each goes through the normal
@@ -19216,7 +19484,7 @@ async def analyze_feature(feature_name: str,
 
         results = await asyncio.gather(*[
             _one(intent_name, query_template)
-            for intent_name, query_template in _ANALYZE_FEATURE_SUBQUERIES
+            for intent_name, query_template in _subqueries
         ])
         _merge_subquery_latency(_sub_trackers)
 
@@ -20306,8 +20574,8 @@ async def analyze_feature(feature_name: str,
                    if _s0.get("branch") else "")
             return (
                 f"⚠️ [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}{_r0}]\n"
-                f"Ninguna de las {len(_ANALYZE_FEATURE_SUBQUERIES)} subqueries devolvió datos para feature='{feature_name}'.\n"
-                f"Subqueries lanzadas: {[s[0] for s in _ANALYZE_FEATURE_SUBQUERIES]}\n"
+                f"Ninguna de las {len(_subqueries)} subqueries devolvió datos para feature='{feature_name}'.\n"
+                f"Subqueries lanzadas: {[s[0] for s in _subqueries]}\n"
                 f"Posibles causas: (1) feature_name no matchea nada indexado, "
                 f"(2) proyecto sin indexar, (3) índice escaso. "
                 f"Probá list_indexed_projects() o una query single específica."
@@ -20325,12 +20593,12 @@ async def analyze_feature(feature_name: str,
         # with it.
         if sections_fallidas:
             _n_f = len(sections_fallidas)
-            _todas = _n_f == len(_ANALYZE_FEATURE_SUBQUERIES)
+            _todas = _n_f == len(_subqueries)
             skipped_note = (
                 "\n⛔ **"
                 + (f"NINGUNA de las {_n_f} subqueries respondió"
                    if _todas else
-                   f"{_n_f} de {len(_ANALYZE_FEATURE_SUBQUERIES)} subqueries "
+                   f"{_n_f} de {len(_subqueries)} subqueries "
                    "NO respondieron")
                 + "** — "
                 + "; ".join(f"`{_i}`: {_c}" for _i, _c in sections_fallidas)
@@ -20412,10 +20680,12 @@ async def analyze_feature(feature_name: str,
         _respuesta_final = (
             f"🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}"
             f"{_cab_idx} | "
-            f"feature='{feature_name}' | sections={_n_secciones}/{len(results)}"
+            f"feature='{feature_name}' | "
+            f"mode={_mode} ({'caro' if _mode == 'full' else 'rápido'}) | "
+            f"sections={_n_secciones}/{len(results)}"
             f"{_LITERAL_COUNT_PLACEHOLDER} | "
             f"dt={_dt:.1f}s]{_notice}\n"
-            f"⚙️ {len(_ANALYZE_FEATURE_SUBQUERIES)} subqueries en paralelo (business + conventions + architecture + deps + snippets + tables + urls).{skipped_note}\n"
+            f"⚙️ {len(_subqueries)} subqueries en paralelo (business + conventions + architecture + deps + snippets + tables + urls).{skipped_note}\n"
             # Engram's memory only when called directly: inside analyze_implementation_task the
             # guide already puts it at the top.
             + (f"\n{_mem_af}" if _mem_af else "")
@@ -20428,7 +20698,8 @@ async def analyze_feature(feature_name: str,
         # cap is for the RESPONSE, not only the sections. Besides, the
         # tool wrapper adds TOOL_DIRECTIVE afterwards; its space is reserved here
         # so the text delivered to the client really fits.
-        _final_cap = _TOPE_ANALYZE - _utf8_len(TOOL_DIRECTIVE)
+        _final_cap = (_TOPE_ANALYZE - _utf8_len(TOOL_DIRECTIVE)
+                      - _OMIT_PATHS_RESERVE)
         # P58 — the guard below must see the text as the client receives it,
         # after the BYTE cap (accents and emojis made a 39.5 KB char answer
         # cross 40 KB on the wire). This is the same cap the wrapper applies.
@@ -20485,10 +20756,11 @@ async def analyze_feature(feature_name: str,
             _final = _ensure_feature_routes_note(
                 _final, _guard_cap,
                 mandatory_heads=_mandatory_feature_heads)
+        _omit_entries = _omitted_manifest_entries(_final)
         _final = _final.replace(
             _LITERAL_COUNT_PLACEHOLDER,
             _format_literal_count(_literal_body_count(_final),
-                                  len(_omitted_manifest_entries(_final))), 1)
+                                  len(_omit_entries), _omit_entries), 1)
         # P42 — the header says what the budget delivered, not what it intended:
         # a dropped section cannot keep `sections=7/7`.
         _n_entregadas = _count_delivered_sections(_final, _headers, _por_intent)

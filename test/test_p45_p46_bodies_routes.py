@@ -84,7 +84,7 @@ def test_five_bodies_keeps_the_two_main_ones_whole_within_the_cap(monkeypatch):
                         lambda *a, **k: _as_awaitable(
                             _rescue(_SYMS, 11_000)(*a, **k)))
 
-    out = asyncio.run(M.analyze_feature("consumibles del carrito"))
+    out = asyncio.run(M.analyze_feature("consumibles del carrito", mode="full"))
 
     assert len(out) <= M._TOPE_ANALYZE
     emitted = M._emitted_literal_bodies(out)
@@ -117,7 +117,7 @@ def test_bodies_reserve_does_not_let_prose_push_them_out(monkeypatch):
 
     # Inject the symbols through the query itself: no markers needed.
     out = asyncio.run(M.analyze_feature(
-        "useItem getItemPrice computeTotal"))
+        "useItem getItemPrice computeTotal", mode="full"))
 
     assert len(out) <= M._TOPE_ANALYZE
     emitted = M._emitted_literal_bodies(out)
@@ -154,7 +154,7 @@ def test_routes_from_code_when_urls_subquery_brings_no_rows(monkeypatch):
 
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", _inner)
 
-    out = asyncio.run(M.analyze_feature("top de picks"))
+    out = asyncio.run(M.analyze_feature("top de picks", mode="full"))
 
     assert M._CAB_RUTAS in out
     assert "GET /picks/top" in out

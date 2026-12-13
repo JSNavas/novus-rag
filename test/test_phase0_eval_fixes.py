@@ -196,7 +196,7 @@ def test_analyze_feature_does_not_deny_a_catalogue_the_fast_path_served(monkeypa
         "🚀 [NOVUS RAG v | CONVENTIONS FAST | project=probe | branch=main]\n"
         "✅ [Sin summarizer]\n\nNAMING_CLASES: PascalCase — `FooService`")
 
-    out = asyncio.run(M.analyze_feature("inventory", projects=["probe"]))
+    out = asyncio.run(M.analyze_feature("inventory", projects=["probe"], mode="full"))
 
     assert "NAMING_CLASES: PascalCase" in out
     assert "NO tiene documento de conventions" not in out
@@ -209,7 +209,7 @@ def test_analyze_feature_labels_a_deduced_section_as_deduced(monkeypatch):
         "🚀 [NOVUS RAG v | TITAN TURBO]\n### 📐 CONVENCIONES\n"
         "El modelo deduce el patrón del código.")
 
-    out = asyncio.run(M.analyze_feature("another feature", projects=["probe"]))
+    out = asyncio.run(M.analyze_feature("another feature", projects=["probe"], mode="full"))
 
     assert "NO tiene documento de conventions" in out
     assert "lo ha deducido el modelo" in out

@@ -150,7 +150,7 @@ def test_service_feature_emits_routes_from_a_controller_in_another_section(
 
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", _inner)
 
-    out = asyncio.run(M.analyze_feature("balance de créditos"))
+    out = asyncio.run(M.analyze_feature("balance de créditos", mode="full"))
 
     assert M._CAB_RUTAS in out
     assert "GET /wallet/balance" in out
@@ -235,7 +235,7 @@ def test_feature_bodies_prioritize_items_over_unrelated_league(
 
     monkeypatch.setattr(M, "_rescue_bodies", _rescue)
 
-    out = asyncio.run(M.analyze_feature("consumibles por torneo"))
+    out = asyncio.run(M.analyze_feature("consumibles por torneo", mode="full"))
 
     emitted = M._emitted_literal_bodies(out)
     assert "purchaseItemWithFunds" in emitted

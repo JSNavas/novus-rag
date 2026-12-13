@@ -18,10 +18,12 @@ from . import (
     react,
     react_router,
     remix,
+    go,
+
 )
 from .base import Extractor, Stack, StackExtractor
 
-_MODULES = [angular, django, generic, laravel, nestjs, nextjs, node, python, react, react_router, remix]
+_MODULES = [angular, django, generic, go, laravel, nestjs, nextjs, node, python, react, react_router, remix]
 STACKS = {m.EXTRACTOR.name: m.EXTRACTOR for m in _MODULES}
 
 

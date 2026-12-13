@@ -28,6 +28,7 @@ been measured against a battery of real tickets yet.
 | Stack | Detected by |
 |---|---|
 | Next.js | `next` in `package.json` |
+| Go (Gin) | `go.mod` containing `github.com/gin-gonic/gin` |
 | React Router 7 | `@react-router/{dev,node,serve}` |
 | React (Vite/CRA) | `react` / `react-dom` |
 | Angular | `@angular/core` |

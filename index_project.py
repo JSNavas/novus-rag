@@ -163,6 +163,8 @@ LANG_MAP = {
     '.py': 'python', '.php': 'php',
     '.rs': 'rust',
     '.vue': 'vue',
+    '.go': 'go',
+
 }
 CODE_EXTS = frozenset(LANG_MAP)
 
@@ -7792,6 +7794,20 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
 # --- STACK DETECTION ---
 def detect_stack() -> str:
     """Detects the project's technology stack in the cwd."""
+    # Go / Gin detection
+    if os.path.exists("go.mod"):
+        try:
+            with open("go.mod", encoding="utf-8") as f:
+                go_mod = f.read()
+
+            if "github.com/gin-gonic/gin" in go_mod:
+                return "go"
+
+        except OSError as exc:
+            print(f"⚠️ [stack] go.mod unreadable: {exc}", file=sys.stderr)
+    
+    
+
     if os.path.exists("artisan") or os.path.exists("composer.json"):
         return "laravel"
     if os.path.exists("nest-cli.json") or os.path.exists("nestjs.json"):

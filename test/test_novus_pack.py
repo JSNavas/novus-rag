@@ -142,3 +142,31 @@ def test_indexer_excludes_python_build_copies_even_with_build_sources(tmp_path, 
     monkeypatch.setattr(index_project, "_MASTER_IGNORE", tuple(pk.ignore_list(str(tmp_path))))
     assert index_project.should_ignore("build/lib/module.py")
     assert not index_project.should_ignore("build/src/tool.py")
+def test_go_gin_detection(tmp_path):
+    r = _mk(tmp_path, {
+        "go.mod": (
+            "module example.com/myapp\n\n"
+            "go 1.23\n\n"
+            "require github.com/gin-gonic/gin v1.10.0\n"
+        )
+    })
+
+    assert pk.detect_stack(r)[0] == "go"
+
+
+def test_go_template_includes_project_files(tmp_path):
+    r = _mk(tmp_path, {
+        "go.mod": "module example.com/myapp\n",
+        "go.sum": "",
+        "main.go": "package main\n",
+        "cmd/main.go": "package main\n",
+        "internal/server.go": "package internal\n",
+    })
+
+    inc, label = pk._template(r, "go", "Go")
+
+    assert "*.go" in inc
+    assert "go.mod" in inc
+    assert "go.sum" in inc
+    assert "cmd/**/*" in inc
+    assert "internal/**/*" in inc

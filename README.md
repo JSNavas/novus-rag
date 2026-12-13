@@ -14,8 +14,6 @@
 </div>
 
 
-> **See what a code change affects—routes, callers, tables, and rules—before your AI agent edits.**
-
 Novus Rag is an MCP server and CLI that builds a local structural map of your repositories for **OpenCode, Codex, Claude Code, Cursor, Antigravity, Pi, Gemini, and Claude Desktop**. Instead of burning turns grepping blind across repos, your agent gets real dependencies, cross-repo route chains, DB writes, documented business rules, and measured project conventions—anchored with `path:line` evidence.
 
 With optional [Engram](https://github.com/Gentleman-Programming/engram) memory, it also recovers postponed tasks and architectural decisions from earlier sessions. Spanish README: [README.es.md](https://github.com/JSNavas/novus-rag/blob/main/README.es.md). Jump to [Quickstart](#quickstart).

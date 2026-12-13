@@ -1,6 +1,6 @@
 # <img src="https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/novus-rag-icon.png" alt="Novus Rag" width="40" height="47" align="absmiddle"> Novus Rag
 
-[![PyPI version](https://img.shields.io/pypi/v/novus-rag?color=blue)](https://pypi.org/project/novus-rag/)
+[![PyPI v11.9.245](https://img.shields.io/badge/pypi-v11.9.245-blue)](https://pypi.org/project/novus-rag/11.9.245/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
 [![CI publish — tests + release](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)

@@ -10,7 +10,7 @@
 - `analyze_feature` now has three explicit modes. `map` (default, cheap) returns the same sections as `full` as literal indexed rows with `path:line` and no model call; `full` (opt-in) keeps model synthesis for cross-file narratives; `fast` returns only the sections requested with `sections=[...]`. The tool docstring, the RAG contract and the EN/ES MCP docs carry the decision table so agents take the cheap path by default.
 - When `analyze_feature` omits bodies for its byte budget, the notice now lists the omitted paths/symbols so the agent can fetch them with one targeted `literal` query instead of guessing.
 - `literal=True` also resolves a cited document path indexed as a `business_rule` chunk (for example `docs/facturacion.md`), instead of replying that no explicit path was found.
-- The README headings now use the Novus Rag brand icon instead of the brain emoji, in both languages.
+- The README headers now show the full Novus Rag brand artwork centered, with the badge row centered underneath, in both languages.
 
 ## [11.9.244] — 2026-12-13
 

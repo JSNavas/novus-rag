@@ -4,7 +4,7 @@
 
 **See what a code change affects — routes, callers, tables, and rules — before your AI agent edits.**
 
-[![PyPI v11.9.247](https://img.shields.io/badge/pypi-v11.9.247-blue)](https://pypi.org/project/novus-rag/11.9.247/)
+[![PyPI v11.9.248](https://img.shields.io/badge/pypi-v11.9.248-blue)](https://pypi.org/project/novus-rag/11.9.248/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![CI publish — tests + release](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
@@ -140,7 +140,7 @@ After editing, `review_change` runs the project's compiler/linter and checks nam
 
 Measured on the repository's own demo tasks (3 runs per side on the shipment task with `opencode-go/deepseek-v4.1-flash`, plus small-model executor runs):
 
-![Before and after comparison: without RAG vs with Novus Rag](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/before-after.gif)
+![Novus Rag benchmark: measured results with the current model chain](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/benchmark.svg)
 
 | Metric (shipment task, median of 3 runs) | With Novus Rag | Without RAG |
 |---|---:|---:|

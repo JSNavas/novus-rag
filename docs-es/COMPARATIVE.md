@@ -270,26 +270,15 @@ El script genera los proyectos demo, los indexa, ejecuta ambos agentes y escribe
 `transcript_rag.txt` / `transcript_norag.txt` junto al directorio de trabajo.
 Re-ejecutar con `--skip-index` reutiliza un directorio de trabajo ya indexado.
 
-### GIF (antes / después)
+### Benchmark en el README
 
-Generado e incrustado en el README: [`docs/img/before-after.gif`](../docs/img/before-after.gif)
-(repetición de las transcripciones reales de arriba, grabada con `vhs`). Para grabar una ejecución en vivo:
+El README incrusta [`docs/img/benchmark.svg`](../docs/img/benchmark.svg), un render estático de los
+resultados medidos en la tabla de abajo con la cadena de modelos actual (`opencode-go/hy4-flash`,
+con `opencode-go/deepseek-v4.1-flash` como respaldo). La grabación anterior `before-after.gif` se
+eliminó: mostraba un modelo `beam-free` retirado y ya no aportaba nada.
 
-```bash
-vhs - <<'EOF'
-Output /tmp/compare-demo/before-after.gif
-Set Shell "zsh"
-Set Width 1200
-Set Height 800
-Type "cd /tmp/compare-demo && python3 /path/to/novus-rag/bench/compare_demo.py --skip-index"
-Enter
-Sleep 900s
-EOF
-```
-
-Si `vhs` / `asciinema` no están disponibles, el comando de arriba es el exacto
-a ejecutar cuando se instalen; las transcripciones en `transcript_rag.txt` y
-`transcript_norag.txt` son la fuente de verdad de todos modos.
+Las transcripciones en `transcript_rag.txt` y `transcript_norag.txt` siguen siendo la fuente de
+verdad de una ejecución en vivo de `compare_demo.py`.
 
 ## Advertencias
 

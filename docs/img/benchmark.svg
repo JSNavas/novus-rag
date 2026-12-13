@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-label="Novus Rag benchmark table">
+  <rect width="1200" height="420" fill="#0d1117"/>
+  <text x="48" y="64" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="28" font-weight="700">Novus Rag — benchmark</text>
+  <text x="48" y="100" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">Repository demo tasks · 3 runs per side · opencode-go/hy4-flash with opencode-go/deepseek-v4.1-flash fallback</text>
+  <line x1="48" y1="124" x2="1152" y2="124" stroke="#30363d" stroke-width="2"/>
+  <text x="48" y="164" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">Metric (shipment task, median of 3 runs)</text>
+  <text x="700" y="164" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">With Novus Rag</text>
+  <text x="960" y="164" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">Without RAG</text>
+  <g fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20">
+    <text x="48" y="208">Wall clock</text><text x="700" y="208" fill="#3fb950">10 s (8–14)</text><text x="960" y="208">22 s (21–30)</text>
+    <text x="48" y="248">Tool calls</text><text x="700" y="248" fill="#3fb950">1 (MCP)</text><text x="960" y="248">11 (shell, 8–23)</text>
+    <text x="48" y="288">Output tokens</text><text x="700" y="288" fill="#3fb950">382</text><text x="960" y="288">1,257</text>
+    <text x="48" y="328">Total context tokens</text><text x="700" y="328" fill="#3fb950">29k</text><text x="960" y="328">57k</text>
+    <text x="48" y="368">Quality score (5 checks)</text><text x="700" y="368" fill="#3fb950">5 / 5 (3/3 runs)</text><text x="960" y="368">5 / 5 (3/3 runs)</text>
+  </g>
+  <line x1="48" y1="390" x2="1152" y2="390" stroke="#30363d" stroke-width="2"/>
+  <text x="48" y="412" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">Measured on the repository's demo projects; requires a prebuilt index and warm cache.</text>
+</svg>

@@ -4,6 +4,8 @@
 
 ## [11.9.246] — 2026-12-13
 
+- Added Go/Gin stack support: `.go` files are parsed with a registered `go` extractor, `go.mod` with `github.com/gin-gonic/gin` is detected in both stack detectors, pack templates include `*.go`, `go.mod`, `go.sum` and the usual Go directories, with EN/ES docs and tests. Thanks to @mayank-gulshan for the contribution.
+
 - The RAG contract and the EN/ES tool docs now state exactly when to use a summarizer: after a `map` bundle, take a path and use `literal=True` or ask for another section with `mode="fast"`; a summarized `search_novus_knowledge` costs ~2 min and must not be chained. The model (`mode="full"`) is only for explicit cross-file narrative or first recognition of an unknown repo.
 
 

@@ -23,6 +23,31 @@ import pytest
 SOURCE = Path(__file__).resolve().parents[1]
 
 
+def _provider_available() -> bool:
+    """The three real-update cases need a working embedder, not a stub.
+
+    CI has no OpenCode key and no local Ollama, so the isolated subprocess
+    cannot embed and `novus-rag update` aborts before the deletion diff.
+    These cases still run in a developer checkout with either credential.
+    """
+    if any(os.getenv(name) for name in ("OPENCODE_API_KEY", "NOVUS_EMBED_API_KEY")):
+        return True
+    if (Path.home() / ".novus-rag" / ".env").is_file():
+        return True
+    try:
+        import urllib.request
+        urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=1).close()
+        return True
+    except OSError:
+        return False
+
+
+_REAL_UPDATE = pytest.mark.skipif(
+    not _provider_available(),
+    reason="needs an embedding provider (OpenCode key, ~/.novus-rag/.env or local Ollama)",
+)
+
+
 def _env(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
@@ -305,6 +330,7 @@ def _seed_repo(tmp_path, name, seed):
     return repo, env
 
 
+@_REAL_UPDATE
 def test_deleted_real_files_are_purged_without_losing_synthetic_metadata(tmp_path):
     repo, env = _seed_repo(tmp_path, "project", _SEED)
 
@@ -328,6 +354,7 @@ def test_deleted_real_files_are_purged_without_losing_synthetic_metadata(tmp_pat
     assert _inspect(env, repo) == state
 
 
+@_REAL_UPDATE
 def test_mixed_synthetic_path_aborts_without_mutating_index(tmp_path):
     repo, env = _seed_repo(tmp_path, "project", _MIXED_SEED)
 
@@ -369,6 +396,7 @@ def test_mixed_synthetic_path_aborts_without_mutating_index(tmp_path):
     assert _inspect(env, repo) == after
 
 
+@_REAL_UPDATE
 def test_lancedb_classification_error_aborts_without_mutating_index(tmp_path):
     repo, env = _seed_repo(tmp_path, "project", _SEED)
 

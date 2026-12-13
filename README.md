@@ -4,7 +4,7 @@
 
 **See what a code change affects — routes, callers, tables, and rules — before your AI agent edits.**
 
-[![PyPI v11.9.246](https://img.shields.io/badge/pypi-v11.9.246-blue)](https://pypi.org/project/novus-rag/11.9.246/)
+[![PyPI v11.9.247](https://img.shields.io/badge/pypi-v11.9.247-blue)](https://pypi.org/project/novus-rag/11.9.247/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![CI publish — tests + release](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)

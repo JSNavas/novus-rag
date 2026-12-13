@@ -19201,9 +19201,12 @@ async def analyze_feature(feature_name: str,
 
     Do not confuse `mode="map"` (barato, all sections, no model) with `mode="fast"`
     (rápido, subset of sections) or with the internal `map_only` flag used by the
-    multi-project search: they are different mechanisms. Always finish a `map`/`fast`
-    bundle with a bounded `search_novus_knowledge` or `literal=True` on the paths it
-    gave you. Do NOT call `full` by default: nobody waits five minutes.
+    multi-project search: they are different mechanisms. After a `map` bundle, do NOT
+    run a summarized `search_novus_knowledge` on a broad question: each costs ~2 min
+    and chaining them is the anti-pattern. Take a path from the bundle and use
+    `literal=True` (no model, ~1 s), or ask for another section with `mode="fast"`.
+    Use `full` or a normal search only for explicit cross-file narrative or the first
+    recognition of an unknown repo. Nobody waits five minutes.
 
     When NOT to use this tool:
     - You need ONE section only (e.g. one method's snippet): use
@@ -19321,8 +19324,9 @@ async def analyze_feature(feature_name: str,
             "literales del índice con `path:line`. El modo barato entrega "
             "evidencia, NO inventa relaciones entre ficheros. La síntesis "
             "cross-file es opcional y tiene coste: pídela con `mode=\"full\"`. "
-            "Remata con `search_novus_knowledge` acotada o `literal=True` "
-            "sobre estas rutas. `mode=\"fast\"` es otro modo: excluye secciones."
+            "Remata con `literal=True` sobre estas rutas, o pide otra sección "
+            "con `mode=\"fast\"`. No encadenes `search_novus_knowledge` con "
+            "resumidor: cada una cuesta ~2 min. `fast` excluye secciones."
         )
         _map_answer = _cab_map + (
             "\n\n---\n\n" + _bundle if _bundle else

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [11.9.247] — 2026-12-13
+
+- The `analyze_feature` tool docstring, its `map` banner and the Spanish tool docs now carry the same summarizer rule as the RAG contract: after a `map` bundle, take a path and use `literal=True` or ask for another section with `mode="fast"`; never chain summarized `search_novus_knowledge` calls (~2 min each).
+
 ## [11.9.246] — 2026-12-13
 
 - Added Go/Gin stack support: `.go` files are parsed with a registered `go` extractor, `go.mod` with `github.com/gin-gonic/gin` is detected in both stack detectors, pack templates include `*.go`, `go.mod`, `go.sum` and the usual Go directories, with EN/ES docs and tests. Thanks to @mayank-gulshan for the contribution.

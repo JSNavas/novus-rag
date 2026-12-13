@@ -26,9 +26,28 @@ def seed_weight(path: str) -> int:
     return 0
 
 
+def _group_by_basename(paths: list[str]) -> dict[str, list[str]]:
+    """Keep every homonym instead of letting a set iteration pick one."""
+    grouped: dict[str, list[str]] = collections.defaultdict(list)
+    for path in sorted(paths):
+        grouped[os.path.splitext(os.path.basename(path))[0]].append(path)
+    return dict(grouped)
+
+
+def _resolve_target(candidates: list[str]) -> str | None:
+    """Resolve a unique basename only; never infer a target from path prefixes."""
+    if len(candidates) == 1:
+        return candidates[0]
+    # A shared directory or first path segment is not import/namespace evidence:
+    # two homonymous classes can live there while the real dependency lives in
+    # another root, and the DEPS chunk carries only the short class name. Keep
+    # the ambiguity instead of inventing an edge to an arbitrary homonym.
+    return None
+
+
 def select_core(rows: list[dict], top: int = 250) -> list[str]:
-    paths = {row.get("path") for row in rows if row.get("path")}
-    by_base = {os.path.splitext(os.path.basename(path))[0]: path for path in paths}
+    paths = sorted({row.get("path") for row in rows if row.get("path")})
+    by_base = _group_by_basename(paths)
     indeg: collections.Counter[str] = collections.Counter()
     outdeg: collections.Counter[str] = collections.Counter()
     for row in rows:
@@ -37,10 +56,17 @@ def select_core(rows: list[dict], top: int = 250) -> list[str]:
         match = DEPS.search(row.get("text") or "")
         if not match:
             continue
-        source = row.get("path")
+        source = row.get("path") or ""
         for symbol in (part.strip() for part in match.group(2).split(",")):
-            target = by_base.get(symbol) or by_base.get(symbol.rstrip("s"))
-            if target and target != source:
+            candidates = by_base.get(symbol) or by_base.get(symbol.rstrip("s"), [])
+            if not candidates:
+                continue
+            target = _resolve_target(candidates)
+            if target is None:
+                # Real dependency, unidentified file: keep the source's signal
+                # without inventing an edge to an arbitrary homonym.
+                outdeg[source] += 1
+            elif target != source:
                 outdeg[source] += 1
                 indeg[target] += 1
     score = {path: seed_weight(path) + indeg[path] + outdeg[path] * 0.5 for path in paths}

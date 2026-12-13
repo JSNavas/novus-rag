@@ -27,7 +27,7 @@ Los mensajes de la CLI siguen `[output] language` (o `NOVUS_OUTPUT_LANGUAGE`): i
 | `novus-rag watch` | Incremental en bucle mientras editas. |
 | `novus-rag pack [--dry-run]` | Genera el pack (o muestra qué entraría y qué exclusiones aplican). |
 | `novus-rag status` | Configuración efectiva y proyectos indexados, con el hito READY/COMPLETE y la cobertura semántica por proyecto. Mientras se indexa muestra también un ETA estimado a partir del mismo avance que la barra; si aún no hay muestras suficientes lo indica en vez de inventar un plazo. |
-| `novus-rag eval` | Tests + evaluación del repo + tus tareas reales locales: el control de regresiones. |
+| `novus-rag eval` | Tests + evaluación del repo + tus tareas reales locales: el control de regresiones. Requiere un checkout con el extra dev (`uv sync --extra dev`); desde un wheel imprime un diagnóstico. |
 | `novus-rag mcp-config <cliente>` | Registro del MCP para `claude`, `codex`, `opencode`, `cursor`, `antigravity`, `gemini`, `claude-desktop` o `pi`; `--home <dir>` para una segunda cuenta del cliente. |
 | `novus-rag init` | **Asistente interactivo**: idioma, proveedor de LLM, claves (ocultas; se guardan en `~/.novus-rag/.env`, permisos 600), embeddings y workspace. Sin terminal interactiva (o con `--defaults`) escribe la plantilla comentada. |
 | `novus-rag config [show]` / `get s.clave` / `set s.clave valor` / `--exclude <ruta>` / `--remove <ruta>` | Ver o cambiar un valor suelto, p. ej. `novus-rag config set output.language es` o `novus-rag config set accounts.mode pinned` + `accounts.account 3` para fijar una cuenta para embeddings y LLM; los flags de exclusión escriben `[index] exclude` en el `.novus-rag.toml` del proyecto. |

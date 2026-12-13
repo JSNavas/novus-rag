@@ -122,6 +122,9 @@ From then on the hook recognizes the project.
 novus-rag eval
 ```
 
+Run it from a source checkout with the dev extras (`uv sync --extra dev`): pytest and `test/` are not
+in the wheel, which gets a clear diagnostic instead of a traceback.
+
 It runs the test suite and `test/eval_local_cases.py`, which reads **your own real tasks** from a
 local file that is never versioned (`~/.novus-rag/casos_reales.json`). Every case you fix goes there,
 so no later change can break it without you noticing.

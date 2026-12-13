@@ -198,8 +198,8 @@ def test_status_does_not_claim_eta_when_the_background_job_is_dead(capsys):
 
 def test_old_state_uses_the_process_start_not_the_moving_state_write(capsys, monkeypatch):
     """A state without phase_started_at must not restart the ETA on every write."""
-    # `ps lstart` is local time; build the fixture in local time too.
-    ago = datetime.now().astimezone() - timedelta(seconds=100)
+    # `ps lstart` is pinned to C/UTC, so build the fixture in UTC too.
+    ago = datetime.now(UTC) - timedelta(seconds=100)
     estado = _state_with_progress(None)
     estado["pid"] = 4242
     estado["updated_at"] = datetime.now(UTC).isoformat()  # "just written"
@@ -208,6 +208,9 @@ def test_old_state_uses_the_process_start_not_the_moving_state_write(capsys, mon
     class _Done:
         stdout = process_start + "\n"
 
+    # The ETA is presented only for a verified live continuation; the mocked
+    # pid is not a real process, so pin that verdict and test the clock alone.
+    monkeypatch.setattr(ip, "state_process_alive", lambda *_: True)
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: _Done())
     cli._print_index_state(estado, alive=True)
     out = capsys.readouterr().out

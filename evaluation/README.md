@@ -1,6 +1,6 @@
 # Reproducible evaluation fixtures
 
-Both datasets describe the **same generated filesystem**: `novus_demo.py` writes
+All datasets describe the **same generated filesystem**: `novus_demo.py` writes
 `bench-api/` (NestJS) and `bench-web/` (Vue), and every file is pinned by SHA256.
 `evaluate_answers.py` is offline (standard library only): no model, no network,
 no index and no credentials. It scores saved citations, not prose.
@@ -9,6 +9,7 @@ no index and no credentials. It scores saved citations, not prose.
 |---|---|---|
 | `demo-impact.json` | 3 | Published suite. Ground truth for the saved run in `results/2026-12-05/`. Kept unchanged. |
 | `demo-impact-extended.json` | 5 | Coverage extension. Identical pins plus two cases; does not replace or re-score the published suite. |
+| `demo-impact-p11d.json` | 50 | Internal ES/EN retrieval evaluation with identical pins; not an independent or blind sample. |
 
 The two added cases exercise behaviour the published suite did not cover:
 
@@ -28,6 +29,7 @@ gain or cost advantage.
 Run:
 
 ```bash
+python3 novus_demo.py bench-projects
 python -m pytest -q test/test_demo_evaluation.py
 ```
 

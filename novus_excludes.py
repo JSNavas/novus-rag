@@ -148,8 +148,12 @@ def format_recommendation(candidates: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _to_pattern(path: str) -> str:
-    """Turn a user-supplied path into the ignore pattern stored in the config."""
+def _to_pattern(path: str, root: str = ".") -> str:
+    """Turn a user-supplied path into the ignore pattern stored in the config.
+
+    Directory detection is relative to `root`, not to the process CWD: the
+    config lives in `root` and callers pass it explicitly.
+    """
     raw = path.strip().replace("\\", "/")
     is_dir = raw.endswith("/")
     value = raw.strip("/")
@@ -159,7 +163,7 @@ def _to_pattern(path: str) -> str:
         return value
     if is_dir:
         return value + "/**"
-    if os.path.isdir(os.path.join(".", *value.split("/"))):
+    if os.path.isdir(os.path.join(root, *value.split("/"))):
         return value + "/**"
     return value
 
@@ -222,7 +226,7 @@ def _edit(root: str, path: str, *, add: bool) -> dict:
     Only the `exclude` line(s) and, if needed, a new `[index]` section are
     touched: other keys, comments and section order survive unchanged.
     """
-    pattern = _to_pattern(path)
+    pattern = _to_pattern(path, root)
     config_path = os.path.join(root, CONFIG_NAME)
     lines = _read_lines(config_path)
     start, end = _section_bounds(lines)

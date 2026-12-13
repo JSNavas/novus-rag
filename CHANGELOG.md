@@ -2,6 +2,83 @@
 
 ## [Unreleased]
 
+## [11.9.244] — 2026-12-13
+
+- The generic English word `rule` no longer auto-selects the `business_rule` type. A code question such as "OrdersService cancelOrder shipped order cannot be cancelled rule" used to take the business-docs fast path and answer NO_DATA although the enforcing body was indexed; it is now a free search and recovers the code. The precise `business rule`, the Spanish terms, an explicit `business rule` intent and `type_filter="business_rule"` still select the docs section. Hermetic type-detection and routing tests cover the regression.
+- The synthesis gate also recognizes the usual Spanish `porque` and the clitic `explicame` /
+  `explícame`. Typed questions without accents or spaces ("porque falla onModuleDestroy",
+  "explicame porque falla onModuleDestroy") now reach the summarizer instead of returning raw
+  literal rows, while a path such as `porque.ts` stays literal. Regression tests cover the gate.
+- `_should_literal` applies the synthesis gate to every literal trigger, not just explicit file
+  paths: accented ES "¿por qué/cómo...?" and EN "why/how/explain" questions that name a route or
+  camelCase symbol now reach the summarizer instead of returning raw indexed rows. Route and file
+  segments such as `plan/business/strategy` are identifiers, not synthesis words, and an explicit
+  `literal=True` still forces literal rows. Hermetic ES/EN behavioural tests cover the routing.
+- Added `bench/verify_mcp_contract_stub.py`: with no local chat model (Ollama exposes only the
+  `nomic-embed-text` embedding model) it injects a DETERMINISTIC stub into `llm.complete` to check
+  the MCP contract, path extraction and citation round-trip on a temporary copy of the pinned bench
+  corpus. It requires no credential and uses no production DB; it does not scrub the inherited
+  environment, so it makes no claim that host credentials are absent. Citation checks prove only
+  that each extracted `path:line` resolves inside the pinned source (integrity), not that the line
+  is relevant or the answer correct: no recall/MRR or semantic quality number is published.
+- A command probe with a saved workdir but no record that the plan accredited it now fails closed
+  instead of running in a workdir inferred by an older version: legacy/inferred provenance is never
+  treated as plan-accredited, so a command cannot pass in a foreign checkout. `index`, `answer` and
+  `approval` checks are unaffected; redefine with `checks` so the current plan accredits the
+  workdir. EN/ES docs and behavioural tests updated.
+- The MCP semantic-coverage badge no longer repeats a stale partial reading after the vectors have
+  landed: when state says <100%, the badge is cross-checked against the index and the fresher value
+  is used. `embed_pending_rows` also refreshes the persisted pillar when it fills vectors. A fully
+  vectorized AST-only index no longer falsely warns "cobertura semántica: 0%".
+- The path boost removes only the literal `file:line` citation instruction before tokenizing, so a
+  "Cite file:line" request no longer gives `order-lines` files a spurious name match over an
+  `orders.service.ts` row found at the top by both retrievers. Genuine `file`/`line` domain, alias
+  and path terms still contribute; hermetic behavioural tests cover the ranking and those controls.
+  EN/ES docs aligned.
+- The MCP semantic-coverage badge reads the persisted pillar without scanning the index on every
+  query. `embed_pending_rows` refreshes that pillar when vectors land and keeps the existing pid and
+  commit, so a fully vectorized fast phase no longer warns "cobertura semántica: 0%".
+- Added `bench/eval_local_retrieval.py`: an isolated retrieval evaluation that copies the public
+  benchmark corpus, pins it against `evaluation/demo-impact.json`, indexes it into a temporary DB
+  with a local Ollama `nomic-embed-text` provider (no LLM, no production DB), and scores CLI and FTS
+  retrieval by deduplicated, unambiguously attributed paths and literal anchors inside a top-10
+  window. Without an LLM the MCP channel is marked `not_comparable` instead of publishing zeros;
+  invalid pins, missing corpus/Ollama prerequisites and channel errors fail the run.
+- `novus-rag init --defaults` now writes a paid-only `[llm]` block: `opencode-go/hy4-flash` as
+  primary and `opencode-go/deepseek-v4.1-flash` as the only fallback, matching the recorded decision
+  and the docs. An existing `config.toml` is still left untouched.
+- `novus-rag eval` preflights the source checkout and pytest before running: a wheel install now
+  gets a clear diagnostic with the checkout/dev-extra commands instead of a `No module named pytest`
+  traceback and missing-file errors. EN/ES docs aligned; no release dependency added.
+- The Python support matrix in the EN/ES INSTALL guides matches the metadata again
+  (`requires-python >=3.12,<3.16`, classifiers 3.12–3.15): 3.12 is supported, not "metadata widens
+  in the next release".
+- The first-PASS warning no longer claims the check never failed before (that history was never
+  observed): it now says "no consta línea base fallida" from recorded failure history, including
+  a later PASS with no FAIL at all. It states explicitly that the done gate still permits closing,
+  skips genuine human approval on approval-only probes, and reports a legacy probe's history as
+  uninferable instead of guessing it. `n` counts every execution, passing or failing; EN/ES docs
+  and behavioural tests updated.
+- A probe no longer claims a per-check or per-kind "demonstrated baseline": the only record is
+  `failures` (every failed execution). The PASS warning says plainly that a recorded FAIL does not
+  prove the check detected the symptom — a broken test or a missing dependency fails a run too —
+  so no PASS is certainty or individually attributed. A passing `approval` is human evidence only
+  on an approval-only probe, never an automatic substitute for the test; a legacy probe without the
+  field is still reported as unknown. The done gate is unchanged; EN/ES docs and behavioural tests
+  updated.
+- A probe that PASSES without a failing run on record is now reported as a warning instead of plain
+  evidence: the baseline was not demonstrated, so the PASS does not prove the change worked. The
+  done gate is unchanged (no old probe breaks); a hard baseline requirement is a product decision,
+  not enforced here. Documented in EN/ES.
+- Literal mode now selects the named symbol instead of dumping the whole file when a query carries
+  both a symbol and a path (`show me the snippet of file.py.symbol in path`); without a symbol it
+  keeps returning every indexed body of the path. A project-qualified path is normalized before the
+  citation header, so citations and their truncated-content recovery queries no longer repeat the
+  project prefix. Documented in the EN/ES agent contracts.
+- Provider failures no longer leak upstream bodies in `ask` or model-unavailable warnings. Both paths report only the exception class instead of the exception text, so quota JSON, account URLs and prompt fragments cannot reach the answer or stderr. The notice about an unavailable LLM stays cause-neutral. Regression tests cover both paths.
+- A project-specific glossary is applied only when the query's filter names exactly one project. Mixed searches no longer borrow the first project's glossary; their expansion no longer depends on the order of the projects, while a single-project query keeps its glossary.
+- Added the audited 50-question P11-D dataset with isolated recall evidence (`evaluation/demo-impact-p11d.json` and the 2026-12-13 report). The retrieval benchmark's scope and reproduction steps were clarified so only verifiable path/anchor evidence is claimed; no LLM judge or external validation is implied.
+- The PyPI badge is labelled without a fixed version, so the README no longer goes stale when the package version changes.
 - Django ORM writes (`create`, `get_or_create`, `update_or_create`, `bulk_create`, `update`, `save`) now appear in `DB_IMPACT` chunks with the operation and the written columns, read from call kwargs, `defaults={...}` and `save(update_fields=[...])`. Scope: a table is shown only when the file's own entity table is known; a positional `bulk_create(objs)` or `Model(x)` and an assignment followed by `save()` expose no column names. EN/ES stack docs and behavioural tests updated. Thanks to @Venkatnvs for the original Django ORM write-column contribution (PR #8).
 
 ## [11.9.243] — 2026-12-12

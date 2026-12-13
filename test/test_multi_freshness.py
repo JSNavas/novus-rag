@@ -1,30 +1,422 @@
-"""A multi-project answer must not claim full freshness it cannot verify."""
+"""A multi map keeps real freshness alerts visible and never caches them.
+
+The fixtures feed REAL `_run_single` output — with the badge `_freshness_badge`
+actually emits — through the real multi path. Only the I/O boundaries (inner
+RAG call, engram read/write, logs, cross-project section) are replaced.
+"""
+import asyncio
 import os
 
+import pytest
+
+import novus_config
 import novus_mcp as M
 
 
-def test_single_project_has_no_multi_notice(monkeypatch, tmp_path):
+# These assertions target the Spanish multi-project notices; the host's
+# NOVUS_HOME/config default (EN) must not decide whether they pass. No test here
+# needs an EN answer, so pinning ES per test keeps the module deterministic.
+@pytest.fixture(autouse=True)
+def _spanish_multi_notices(monkeypatch):
+    monkeypatch.setattr(novus_config, "output_language", lambda: "es")
+
+
+# Long, content-like and free of every failure marker: a healthy block.
+_LONG_BLOCK = "📂 Bloque arquitectónico de ejemplo con texto suficiente para ser útil. " * 8
+
+_FRESHNESS_MARKERS = (
+    "RAG FRESCO", "OTRA RAMA", "STALE", "ANTIGÜEDAD NO JUZGABLE",
+    "Esto mide la antigüedad", "índice de hace",
+)
+
+_STALE_BADGE = (
+    "\n🔴 [STALE — COTEJO LOCAL OBLIGATORIO] Archivos modificados:\n"
+    "  ⚠️  uno.py\n"
+    "  ⚠️  dos.py\n"
+    "  Relee uno.py y dos.py antes de editar.\n"
+)
+_OTHER_BRANCH_BADGE = (
+    "\n🌿 [OTRA RAMA — verificado contra el índice, no contra tu disco]\n"
+    "  Estás en 'feature'; esto describe 'main'.\n"
+    "  Si ya mergeaste, corré `novus-rag sync` antes de confiar en esto.\n"
+)
+
+
+def _badged_inner(project="alpha"):
+    """A realistic single answer: header + the badge `_freshness_badge` emits."""
+    return (
+        "🚀 [NOVUS RAG - TITAN TURBO | type=architecture | branch=main]"
+        + M._freshness_badge(["2026-12-12"], project=project, branch="main")
+        + "\n" + _LONG_BLOCK
+    )
+
+
+def _run_multi(monkeypatch, tmp_path, *, cached=None, inners=None,
+               projects=("alpha", "beta"), save_result=True, cap=None):
+    """Drive the real multi path with real `_run_single` and only I/O mocked."""
+    calls = {"save": [], "single": []}
+    inners = inners if inners is not None else [_badged_inner(p) for p in projects]
+
+    monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_search_timeout", lambda: None)
+    monkeypatch.setattr(M, "_resolve_intent", lambda q, tf: (None, ""))
+    monkeypatch.setattr(M, "_index_stamp", lambda p: "stamp")
+    monkeypatch.setattr(M, "_CACHE_HIT_THROTTLE_MS", 0)
+    monkeypatch.setattr(M, "_await_model", lambda coro, timeout=None: coro)
+    monkeypatch.setattr(M, "_semantic_partial_note", lambda project, branch=None: "")
+    if cap is not None:
+        monkeypatch.setattr(M, "_TOPE_ANALYZE", cap)
+
+    async def fake_inner(query, type_filter, projects, **kwargs):
+        idx = len(calls["single"])
+        calls["single"].append(projects[0])
+        return inners[idx]
+
+    async def get_cached(loop, tag, ttl):
+        return cached
+
+    async def capture_cache_write(loop, tag, content, project_hint):
+        calls["save"].append((tag, content, project_hint))
+        return save_result
+
+    async def cross(valid):
+        return ""
+
+    monkeypatch.setattr(M, "_search_novus_knowledge_inner", fake_inner)
+    monkeypatch.setattr(M, "_engram_get_cached_map", get_cached)
+    monkeypatch.setattr(M, "_engram_save_map", capture_cache_write)
+    monkeypatch.setattr(M, "_build_cross_project_section", cross)
     monkeypatch.chdir(tmp_path)
+    out = asyncio.run(M._search_novus_knowledge_public_impl(
+        "architecture of payments", "auto", list(projects)))
+    return out, calls
+
+
+# --- freshness notice: presentation, never a cwd-based guarantee ---
+
+def test_single_project_has_no_multi_notice():
     assert M._freshness_multi_notice(["a"]) == ""
 
 
-def test_current_project_is_the_only_verifiable_one(monkeypatch, tmp_path):
+def test_notice_never_claims_a_cwd_verification(monkeypatch, tmp_path):
     here = tmp_path / os.path.basename(os.getcwd())
     here.mkdir()
     monkeypatch.chdir(here)
     out = M._freshness_multi_notice([os.path.basename(os.getcwd()), "other"])
-    assert "verificada solo para" in out
-    assert "other" not in out.split("worktree")[0] or "los demás" in out
-
-
-def test_no_project_in_the_worktree_is_unverifiable(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    out = M._freshness_multi_notice(["a", "b"])
     assert "no verificable" in out
+    assert "verificada solo para" not in out
+
+
+def test_multi_notice_says_freshness_is_not_verifiable():
+    assert "no verificable" in M._freshness_multi_notice(["a", "b"])
 
 
 def test_guide_for_another_repo_says_it_cannot_verify(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    out = M._guide_freshness("not-here")
+    assert "no verificable" in M._guide_freshness("not-here")
+
+
+# --- the single guard is untouched; the multi guard reads the original payload ---
+
+def test_single_guard_keeps_previous_head_only_semantics():
+    clean = "texto sano " * 60
+    # A late failure beyond byte 300 is still cached by the single guard, as
+    # before these commits. The multi guard rejects the very same text.
+    late = clean + "\n⚠️ [TIMEOUT 5s]"
+    assert M._is_cacheable_response(late) is True
+    assert M._is_cacheable_multi_payload(late) is False
+    # Empty answers and head failures are rejected by both.
+    assert M._is_cacheable_response("") is False
+    assert M._is_cacheable_response("⚠️ [TIMEOUT 5s] " + "x" * 300) is False
+
+
+def test_multi_guard_rejects_every_real_freshness_badge():
+    clean = "texto sano " * 60
+    for late in ("⚠️ [TIMEOUT 5s]", "NO_DATA: sin chunks",
+                 "⚠️ cobertura semántica: 60%", "⚠️ [Frescura no verificable]",
+                 "omitido por presupuesto", "🔴 [STALE — COTEJO LOCAL]",
+                 "🌿 [OTRA RAMA — verificado contra el índice]",
+                 M._freshness_badge(["2026-12-12"])):
+        assert M._is_cacheable_multi_payload(clean + "\n" + late) is False, late
+    # Real badges always carry a freshness claim/caution, so no multi map with
+    # a badge can be cached: the fallback keeps caching off instead of taking
+    # the risk. A claim-free payload is still accepted.
+    assert M._is_cacheable_multi_payload(clean + "\ntexto sano final") is True
+
+
+# --- the strip belongs to the cache copy only ---
+
+def test_strip_removes_claims_from_a_cache_copy():
+    badges = (
+        M._freshness_badge(["2026-12-12"], project="alpha", branch="main"),
+        _OTHER_BRANCH_BADGE,
+        _STALE_BADGE,
+        "\n⚠️ [ANTIGÜEDAD NO JUZGABLE — no hay chunks con `indexed_at` legible.]\n",
+    )
+    for badge in badges:
+        cleaned = M._strip_freshness_claims(_LONG_BLOCK + "\n" + badge + "\n" + _LONG_BLOCK)
+        assert not any(m in cleaned for m in _FRESHNESS_MARKERS)
+        assert "texto suficiente" in cleaned
+        assert M._is_cacheable_multi_payload(cleaned) is True
+
+
+def test_strip_keeps_genuine_failure_markers():
+    cleaned = M._strip_freshness_claims(
+        _badged_inner("alpha") + "\n⚠️ [TIMEOUT 5s] subquery a 'alpha'")
+    assert "⚠️ [TIMEOUT 5s]" in cleaned
+    assert M._is_cacheable_multi_payload(cleaned) is False
+
+
+def test_run_single_keeps_badges_for_multi_callers(monkeypatch):
+    """The boundary that used to strip: a real STALE alert must pass through."""
+    monkeypatch.setattr(M, "_await_model", lambda coro, timeout=None: coro)
+    monkeypatch.setattr(M, "_semantic_partial_note", lambda project, branch=None: "")
+
+    async def fake_inner(query, type_filter, projects, **kwargs):
+        return _badged_inner(projects[0]) + _STALE_BADGE
+
+    monkeypatch.setattr(M, "_search_novus_knowledge_inner", fake_inner)
+    _proj, out = asyncio.run(M._run_single(
+        "q", "auto", "alpha", None, todos=["alpha", "beta"]))
+    assert "STALE" in out
+    assert "uno.py" in out
+    assert M._is_cacheable_multi_payload(out) is False
+
+
+# --- a truly healthy multi, with real badges, is cached and retrieved ---
+
+def test_real_badges_block_the_save_and_keep_the_alerts_visible(monkeypatch, tmp_path):
+    """Fallback: a real badge cannot be proven safe on a later hit, so no map
+    is written; the previous behaviour (no cache) is preserved and reported."""
+    out, calls = _run_multi(monkeypatch, tmp_path)
+    assert calls["single"] == ["alpha", "beta"]
+    assert calls["save"] == []
+    assert "No cacheado" in out
+    assert "save falló" not in out
+    assert "RAG FRESCO" in out
+
+
+def test_delivered_multi_answer_keeps_badges_details_and_the_notice(monkeypatch, tmp_path):
+    out, _calls = _run_multi(monkeypatch, tmp_path)
+    assert "Frescura multi-proyecto" in out
     assert "no verificable" in out
+    assert "RAG FRESCO" in out
+    assert "texto suficiente" in out
+    assert "No cacheado" in out
+
+
+def test_attempted_save_failure_is_reported(monkeypatch, tmp_path):
+    """A claim-free payload still exercises the real save path, so a failed
+    write is distinguished from a guard rejection."""
+    out, calls = _run_multi(monkeypatch, tmp_path,
+                            inners=[_LONG_BLOCK, _LONG_BLOCK * 2], save_result=False)
+    assert len(calls["save"]) == 1
+    assert "save falló" in out
+
+
+def test_claim_free_payload_is_saved_without_claims(monkeypatch, tmp_path):
+    out, calls = _run_multi(monkeypatch, tmp_path,
+                            inners=[_LONG_BLOCK, _LONG_BLOCK * 2])
+    assert len(calls["save"]) == 1
+    assert "Cacheado en engram" in out
+    _tag, content, _hint = calls["save"][0]
+    assert "PROYECTO: alpha" in content
+    assert "PROYECTO: beta" in content
+    for marker in _FRESHNESS_MARKERS + ("Frescura multi-proyecto", "💾"):
+        assert marker not in content
+    assert M._is_cacheable_multi_payload(content) is True
+
+
+# --- real STALE / OTRA RAMA alerts: visible, with details, and never cached ---
+
+def test_stale_and_other_branch_alerts_stay_visible_and_block_the_save(monkeypatch, tmp_path):
+    inners = [_badged_inner("alpha") + _STALE_BADGE,
+              _badged_inner("beta") + _OTHER_BRANCH_BADGE]
+    out, calls = _run_multi(monkeypatch, tmp_path, inners=inners)
+    assert calls["save"] == []
+    assert "No cacheado" in out
+    assert "save falló" not in out
+    for marker in ("🔴 [STALE", "uno.py", "dos.py", "🌿 [OTRA RAMA",
+                   "Estás en 'feature'", "novus-rag sync"):
+        assert marker in out, marker
+    assert "Frescura multi-proyecto" in out
+
+
+def test_baseline_strip_lost_the_alert_but_the_fixed_flow_keeps_it(monkeypatch, tmp_path):
+    """Baseline comparison: the pre-fix strip at the single boundary deleted
+    the real alert from what the caller saw; the fixed flow keeps it."""
+    raw = _badged_inner("alpha") + _STALE_BADGE
+    baseline = M._strip_freshness_claims(raw)
+    assert "STALE" not in baseline
+    assert "uno.py" not in baseline
+    out, calls = _run_multi(monkeypatch, tmp_path,
+                            inners=[raw, _badged_inner("beta")])
+    assert "STALE" in out
+    assert "uno.py" in out
+    assert calls["save"] == []
+
+
+# --- failures, partial coverage and cap are never cached ---
+
+def test_late_timeout_in_a_second_block_blocks_the_save(monkeypatch, tmp_path):
+    inners = [_badged_inner("alpha"), _badged_inner("beta") + "\n⚠️ [TIMEOUT 5s] subquery a 'beta'"]
+    out, calls = _run_multi(monkeypatch, tmp_path, inners=inners)
+    assert calls["save"] == []
+    assert "No cacheado" in out
+    assert "⚠️ [TIMEOUT 5s]" in out
+    assert "save falló" not in out
+
+
+def test_late_no_data_in_a_second_block_blocks_the_save(monkeypatch, tmp_path):
+    inners = [_badged_inner("alpha"), _badged_inner("beta") + "\nNO_DATA: sin chunks suficientes"]
+    out, calls = _run_multi(monkeypatch, tmp_path, inners=inners)
+    assert calls["save"] == []
+    assert "No cacheado" in out
+    assert "NO_DATA" in out
+
+
+def test_partial_coverage_in_one_block_blocks_the_save(monkeypatch, tmp_path):
+    inners = [_badged_inner("alpha") + "\n⚠️ cobertura semántica: 60% (3/5 chunks)",
+              _badged_inner("beta")]
+    out, calls = _run_multi(monkeypatch, tmp_path, inners=inners)
+    assert calls["save"] == []
+    assert "No cacheado" in out
+    assert "cobertura semántica" in out
+
+
+def test_capped_skeleton_is_not_cached(monkeypatch, tmp_path):
+    out, calls = _run_multi(monkeypatch, tmp_path,
+                            inners=[_LONG_BLOCK * 12] * 2, cap=3000)
+    assert calls["save"] == []
+    assert "No cacheado" in out
+    assert "save falló" not in out
+
+
+def test_guard_rejection_reports_no_save_attempt(monkeypatch, tmp_path):
+    monkeypatch.setattr(M, "_is_cacheable_multi_payload", lambda result: False)
+    out, calls = _run_multi(monkeypatch, tmp_path)
+    assert calls["save"] == []
+    assert "save falló" not in out
+    assert "No cacheado" in out
+
+
+# --- previous hits ---
+
+def test_cache_hit_skips_subqueries_resave_and_regenerates_notice(monkeypatch, tmp_path):
+    out, calls = _run_multi(monkeypatch, tmp_path, cached=_LONG_BLOCK)
+    assert calls["single"] == []
+    assert calls["save"] == []
+    assert "CACHED ENGRAM" in out
+    assert "Frescura multi-proyecto" in out
+    assert "no verificable" in out
+
+
+def test_cache_hit_keeps_legacy_alerts(monkeypatch, tmp_path):
+    """Old entries saved with per-project badges carry real alerts: a hit
+    delivers them verbatim instead of deleting a warning."""
+    legacy = _badged_inner("alpha") + _STALE_BADGE + _OTHER_BRANCH_BADGE
+    out, calls = _run_multi(monkeypatch, tmp_path, cached=legacy)
+    assert calls["single"] == []
+    assert calls["save"] == []
+    assert "CACHED ENGRAM" in out
+    for marker in ("STALE", "uno.py", "OTRA RAMA", "Estás en 'feature'"):
+        assert marker in out, marker
+    assert "Frescura multi-proyecto" in out
+
+
+def test_cached_notice_does_not_depend_on_the_retrieval_worktree(monkeypatch, tmp_path):
+    out, _calls = _run_multi(monkeypatch, tmp_path, cached=_LONG_BLOCK)
+    assert "no verificable" in out
+    assert "verificada solo para" not in out
+
+    here = tmp_path / "alpha"
+    here.mkdir()
+    out, _calls = _run_multi(monkeypatch, here, cached=_LONG_BLOCK)
+    assert "no verificable" in out
+    assert "verificada solo para" not in out
+
+
+def test_multi_cache_tag_changes_with_the_index(monkeypatch):
+    monkeypatch.setattr(M, "_index_stamp", lambda projects: "first")
+    first = M._engram_cache_tag(["alpha", "beta"], "auto", query="mapa de pagos")
+    monkeypatch.setattr(M, "_index_stamp", lambda projects: "second")
+    second = M._engram_cache_tag(["alpha", "beta"], "auto", query="mapa de pagos")
+    assert first != second
+    assert "-idx-first" in first and "-idx-second" in second
+
+
+# --- a legacy baked claim is dropped on read, never delivered twice ---
+
+_LEGACY_CLAIM_NOTICE_ES = (
+    "⚠️ [Frescura multi-proyecto: verificada solo para `alpha` desde este worktree; "
+    "los demás proyectos no se pueden verificar aquí. Relee `path:line` antes de editar.]\n\n"
+)
+_LEGACY_CLAIM_NOTICE_EN = (
+    "⚠️ [Multi-project freshness: verified only for `alpha` desde este worktree; "
+    "the other projects cannot be verified here. Re-read `path:line` before editing.]\n\n"
+)
+
+
+def _legacy_cached_map(notice):
+    """A cached map written before the notice was split out of the payload."""
+    return (
+        "🌐 [NOVUS RAG MULTI-PROYECTO 11.9.243 | CACHED ENGRAM | proyectos: alpha, beta]\n"
+        + notice
+        + "⚙️ Mapa recuperado de engram (tag=viejo). Sin llamar al RAG.\n"
+        + "📂 Proyectos: ['alpha', 'beta']\n\n"
+        + _LONG_BLOCK
+        + "\n" + _STALE_BADGE + "\n" + _OTHER_BRANCH_BADGE
+    )
+
+
+def test_legacy_hit_drops_the_old_claim_and_regenerates_the_notice(monkeypatch, tmp_path):
+    out, calls = _run_multi(monkeypatch, tmp_path,
+                            cached=_legacy_cached_map(_LEGACY_CLAIM_NOTICE_ES))
+    assert calls["single"] == []
+    assert calls["save"] == []
+    assert "CACHED ENGRAM" in out
+    assert "Frescura multi-proyecto no verificable desde el servidor" in out
+    assert "verificada solo para" not in out
+    assert out.count("Frescura multi-proyecto") == 1
+    assert "texto suficiente" in out
+
+
+def test_legacy_hit_keeps_stale_and_other_branch_alerts_with_details(monkeypatch, tmp_path):
+    out, _calls = _run_multi(monkeypatch, tmp_path,
+                             cached=_legacy_cached_map(_LEGACY_CLAIM_NOTICE_ES))
+    for marker in ("🔴 [STALE", "uno.py", "dos.py", "Relee uno.py y dos.py",
+                   "🌿 [OTRA RAMA", "Estás en 'feature'", "novus-rag sync"):
+        assert marker in out, marker
+    assert "verificada solo para" not in out
+    assert out.count("Frescura multi-proyecto") == 1
+    assert "texto suficiente" in out
+
+
+def test_legacy_english_claim_is_dropped_on_hit(monkeypatch, tmp_path):
+    out, _calls = _run_multi(monkeypatch, tmp_path,
+                             cached=_legacy_cached_map(_LEGACY_CLAIM_NOTICE_EN))
+    assert "verified only for" not in out
+    assert "Multi-project freshness" not in out
+    assert "Frescura multi-proyecto no verificable desde el servidor" in out
+    assert "texto suficiente" in out
+
+
+def test_unidentifiable_legacy_marker_turns_the_hit_into_a_miss(monkeypatch, tmp_path):
+    truncated = ("⚠️ [Frescura multi-proyecto: verificada solo para `alpha` "
+                 "desde este worktree; ...]\n\n")
+    out, calls = _run_multi(monkeypatch, tmp_path,
+                            cached=_legacy_cached_map(truncated))
+    assert calls["single"] == ["alpha", "beta"]
+    assert "CACHED ENGRAM" not in out
+    assert "Frescura multi-proyecto" in out
+
+
+def test_capped_legacy_hit_keeps_the_new_notice_and_loses_the_old_claim(monkeypatch, tmp_path):
+    cached = _legacy_cached_map(_LEGACY_CLAIM_NOTICE_ES).replace(
+        _LONG_BLOCK, _LONG_BLOCK * 2)
+    out, _calls = _run_multi(monkeypatch, tmp_path, cached=cached, cap=2000)
+    assert "CACHED ENGRAM" in out
+    assert "verificada solo para" not in out
+    assert out.count("Frescura multi-proyecto") == 1
+    assert any(note in out for note in ("acotado", "acotada", "omitido"))
+    assert len(out.encode("utf-8")) <= 2000

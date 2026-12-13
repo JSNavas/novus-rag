@@ -88,8 +88,11 @@ Write it in English with the exact class/method names (PascalCase).
 SPEED (V11.9.242): if you already know the file or symbol, pass `literal=True`:
 it returns indexed text with NO model call (~1 s instead of ~2 min for a
 summarized query). Round 2 queries (`body of X`, `show me the snippet of X`)
-with a known path should use literal. Reword as little as possible: the cache is
-normalized for accents, case and punctuation, not for synonyms.
+with a known path should use literal. When the query also names a symbol
+(`show me the snippet of file.py.symbol in path`), only the body declaring it is
+returned; without a symbol, every body of the path is returned. Citations carry
+the project prefix once. Reword as little as possible: the cache is normalized
+for accents, case and punctuation, not for synonyms.
 An EXPLICIT `type_filter` already states the intent: `code|contract|error_path`→snippets,
 `architecture|summary|flow|cross_call`→architecture, `db_impact`→tables, `dependencies`→deps,
 `conventions`→conventions, `business_rule`→business, `health`→gaps. If both disagree, the
@@ -116,6 +119,13 @@ minutes and adds nothing while the branch has not changed.
 A task is done only when its probe passes: `verify_task(ticket)` returns PASS.
 Define the probe when the task OPENS: query/command + expected marker, stored with
 `verify_task(ticket, checks=[...])`; the first run must FAIL (baseline).
+Every PASS is warned about except a genuine human verdict on an approval-only probe. With no
+failure on record the warning says "no consta línea base fallida"; with one, it states that a
+recorded FAIL does not prove the check detected the symptom (it may be a broken test or a missing
+dependency). No PASS is presented as certainty or as individual/per-kind coverage: there is no
+"demonstrated" baseline per check. The `done` gate still allows closing. On a mixed
+`approval` + `command` probe the approval never substitutes or hides the behavioural check. A
+legacy probe with no failure record is reported as unknown history, never invented.
 `review_change(paths, ticket)` runs the static review AND the probe; if it fails, fix and rerun
 the SAME probe. `update_subtask(status="done")` is refused without a passing probe (or an
 explicit `reason` waiver: nothing had to change).

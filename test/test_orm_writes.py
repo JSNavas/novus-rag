@@ -294,35 +294,6 @@ def test_method_index_does_not_drag_what_follows():
 
 
 # ============================================================
-# Django ORM writes
-# ============================================================
-
-def test_django_create_columns():
-    assert ip._written_columns("User.objects.create(username=u, email=e)") == ["username", "email"]
-
-
-def test_django_update_after_filter():
-    src = 'Order.objects.filter(pk=1, active=True).update(status="paid", total=t)'
-    assert ip._written_columns(src) == ["status", "total"]
-
-
-def test_django_get_or_create_includes_defaults():
-    # `defaults` holds fields written on create, so its keys are columns too.
-    src = "Tag.objects.get_or_create(name=n, defaults={'color': c})"
-    assert ip._written_columns(src) == ["name", "color"]
-
-
-def test_django_bulk_create_reads_first_instance():
-    src = "User.objects.bulk_create([User(name=a, age=1), User(name=b, age=2)], batch_size=10)"
-    assert ip._written_columns(src) == ["name", "age"]
-
-
-def test_django_comparison_is_not_a_column():
-    assert ip._written_columns("User.objects.update(active=a == b)") == ["active"]
-
-
-
-# ============================================================
 # 6. Django ORM writes (PR #8 — Venkatnvs)
 # ============================================================
 

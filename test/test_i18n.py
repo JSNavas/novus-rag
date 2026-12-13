@@ -284,3 +284,78 @@ def test_mcp_list_error_is_translated_by_traducir():
         "⚠️ Error listing projects: boom"
     assert i18n.traducir("⚠️ Error listando proyectos: boom", "es") == \
         "⚠️ Error listando proyectos: boom"
+
+
+# _refuse_stale_answer: faithful inputs of the real MCP helper. The SHA
+# prefixes, stale/unchecked path lists and truncation counts are exactly what
+# _validate_answer_files hands over, so ES/EN is reproduced without a real
+# LanceDB index, a reindex, or touching the account home.
+def _refusal_samples():
+    import novus_mcp
+    shas = ("abcdef1234567890", "1234abcd5678ef90")
+    return {
+        "branch": (
+            novus_mcp._refuse_stale_answer([], ["src/unchecked.py"], "q", shas),
+            ("⛔", "❔", "abcdef12 → 1234abcd", "src/unchecked.py"),
+        ),
+        "files": (
+            novus_mcp._refuse_stale_answer(
+                [f"src/stale{i}.py" for i in range(45)],
+                [f"docs/unchecked{i}.md" for i in range(25)], "q"),
+            ("⛔", "🔴", "❔", "src/stale0.py", "src/stale39.py",
+             "docs/unchecked0.md", "docs/unchecked19.md"),
+        ),
+    }
+
+
+def test_refuse_stale_answer_en_has_no_spanish_left():
+    """The header alone used to be translated; explanation and steps stayed ES."""
+    leaks = (
+        "La rama se movió", "Un merge, un pull", "Estos ficheros cambiaron",
+        "No se pudo verificar", "Qué hacer", "Si solo cambiaron",
+        "Solo si hubo", "O acotar", "NO es permiso", "fichero(s)", "más",
+    )
+    for label, (spanish, _kept) in _refusal_samples().items():
+        out = i18n.traducir(spanish, "en")
+        assert "⛔ NOVUS RAG cannot answer from this index." in out, (label, out)
+        assert "What to do, in this order:" in out, (label, out)
+        assert "`novus-rag update`" in out and "`novus-rag sync`" in out
+        for leak in leaks:
+            assert leak not in out, (label, leak, out)
+
+
+def test_refuse_stale_answer_es_and_en_preserve_markers_shas_and_paths():
+    """Markers, 8-char SHAs and file paths are data, never translation targets."""
+    for label, (spanish, kept) in _refusal_samples().items():
+        assert i18n.traducir(spanish, "es") == spanish, label
+        for lang in ("es", "en"):
+            out = i18n.traducir(spanish, lang)
+            for token in kept:
+                assert token in out, (label, lang, token, out)
+
+
+def test_refuse_stale_answer_truncation_counts_keep_the_number():
+    spanish = _refusal_samples()["files"][0]
+    assert "… y 5 más" in spanish
+    out = i18n.traducir(spanish, "en")
+    assert "… and 5 more" in out
+    assert "… and 5 more (narrow the query)" in out
+
+
+def test_refuse_stale_answer_through_in_language(monkeypatch):
+    """The real localization decorator applies the same table to the rejection."""
+    import asyncio
+
+    import novus_mcp
+
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
+
+    @i18n.in_language
+    async def answer():
+        return novus_mcp._refuse_stale_answer(
+            [], ["src/x.py"], "q", ("aaaabbbbcccc", "ddddeeeeffff"))
+
+    out = asyncio.run(answer())
+    assert "cannot answer from this index" in out
+    assert "What to do, in this order:" in out
+    assert "Qué hacer" not in out

@@ -209,10 +209,10 @@ def test_guide_cache_keeps_memory_fresh_and_changes_with_the_index(monkeypatch, 
     monkeypatch.setattr(novus_mcp, "_index_stamp", lambda ps: "idx-1")
     k1 = novus_mcp._guide_cache_key("Añadir X", ["notas"])
     assert k1 == novus_mcp._guide_cache_key("Añadir X", ["notas"])
-    novus_mcp._save_guide_cache(k1, {"cuerpo": "A\n<<NOVUS_MEMORIA>>B **Preparación:** <<NOVUS_ESTADO>>.", "state": "LISTO"})
+    novus_mcp._save_guide_cache(k1, {"cuerpo": "A\n<<NOVUS_MEMORIA>>B **Preparación:** <<NOVUS_ESTADO>>.", "estado": "LISTO", "rutas": []})
     hit = novus_mcp._read_guide_cache(k1)
-    assert novus_mcp._build_guide(hit["cuerpo"], hit["state"], "") == "A\nB **Preparación:** LISTO."
-    postponed = novus_mcp._build_guide(hit["cuerpo"], hit["state"], "- ⛔ aplazada\n", "⚡ caché\n\n")
+    assert novus_mcp._build_guide(hit["cuerpo"], hit["estado"], "") == "A\nB **Preparación:** LISTO."
+    postponed = novus_mcp._build_guide(hit["cuerpo"], hit["estado"], "- ⛔ aplazada\n", "⚡ caché\n\n")
     assert postponed.startswith("⚡ caché") and "⛔ CONFIRMAR CON EL USUARIO" in postponed and "- ⛔ aplazada" in postponed
     monkeypatch.setattr(novus_mcp, "_index_stamp", lambda ps: "idx-2")      # a merge re-indexed
     assert novus_mcp._guide_cache_key("Añadir X", ["notas"]) != k1

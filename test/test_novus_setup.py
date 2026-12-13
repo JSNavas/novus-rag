@@ -66,6 +66,22 @@ def test_cmd_init_defaults_without_key_writes_nomic(monkeypatch, tmp_path):
     assert cfg._load_toml(cfg.USER_CONFIG)["embeddings"]["provider"] == "nomic-local"
 
 
+def test_cmd_init_defaults_writes_paid_only_llm(monkeypatch, tmp_path):
+    """`init --defaults` follows the paid-only chain: hy4-flash -> deepseek-v4.1-flash."""
+    import argparse
+
+    import novus_cli
+
+    _setup, cfg = _environment(monkeypatch, tmp_path)
+    monkeypatch.setattr(novus_cli, "cfg", cfg)
+
+    assert novus_cli.cmd_init(argparse.Namespace(defaults=True)) == 0
+    llm = cfg._load_toml(cfg.USER_CONFIG)["llm"]
+    assert llm["model"] == "opencode-go/hy4-flash"
+    assert llm["fallback_models"] == ["opencode-go/deepseek-v4.1-flash"]
+    assert not any("free" in m for m in [llm["model"], *llm["fallback_models"]])
+
+
 def test_config_set_and_get(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     setup.config_set("output.language", "en")

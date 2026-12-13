@@ -26,7 +26,7 @@ T = {
                  "(OpenCode, Claude, Cursor, Antigravity…) solo lo llama. OpenCode es la opción "
                  "recomendada porque cubre los dos con una cuenta."),
         "existe": "Ya existe {f}. ¿Reconfigurar? Se guarda una copia .bak (s/N)",
-        "llm": "¿Qué usas para los modelos?\n  1) OpenCode (gratis primero)\n  2) OpenRouter (clave API)\n  3) Claude (suscripción vía Clauxy/FCC, o clave API)\n  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)\n  5) Otro endpoint (URL)\nElige",
+        "llm": "¿Qué usas para los modelos?\n  1) OpenCode (cadena de pago por defecto)\n  2) OpenRouter (clave API)\n  3) Claude (suscripción vía Clauxy/FCC, o clave API)\n  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)\n  5) Otro endpoint (URL)\nElige",
         "via": "¿Cómo te conectas?\n  1) Suscripción a través de un endpoint local (Clauxy, FCC…)\n  2) Clave API\nElige",
         "url": "URL del endpoint",
         "url_api": "¿Qué formato habla ese endpoint?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nElige",
@@ -42,7 +42,7 @@ T = {
         "proxy_model": "Modelo del proxy",
         "emb": "Embeddings:\n  1) OpenCode Gemini 3072d (recomendado; usa tu cuenta de OpenCode)\n  2) Local con Ollama (nomic-embed-text, gratis; requiere Ollama)\n  3) En la nube: text-embedding-3-small{via}\nElige",
         "mode": "Tareas grandes:\n  1) Con subagentes: el agente principal planifica y reparte el trabajo entre modelos más baratos\n  2) Sin subagentes: el mismo agente planifica y ejecuta\nElige",
-        "max_parallel": "Subagentes a la vez (los modelos free limitan el ritmo: más de 3-4 con 2 cuentas provoca 429 y esperas)",
+        "max_parallel": "Subagentes a la vez (más de 3-4 con 2 cuentas provoca 429 y esperas)",
         "max_parallel_invalid": "Número entre 1 y 20; dejo",
         "review": ("Revisión de cada cambio: todas las comprobaciones van activas ({n}; la lista, con "
                    "`novus-rag review-checks`).\nQuitar alguna: escribe sus nombres separados por comas, o Enter para "
@@ -85,7 +85,7 @@ T = {
                  "(OpenCode, Claude, Cursor, Antigravity…) only calls it. OpenCode is the "
                  "recommended option because it covers both with one account."),
         "existe": "{f} already exists. Reconfigure? A .bak copy is kept (y/N)",
-        "llm": "What do you use for models?\n  1) OpenCode (free first)\n  2) OpenRouter (API key)\n  3) Claude (subscription via Clauxy/FCC, or API key)\n  4) OpenAI / Codex (subscription via Clauxy/FCC, or API key)\n  5) Another endpoint (URL)\nChoose",
+        "llm": "What do you use for models?\n  1) OpenCode (paid-only default chain)\n  2) OpenRouter (API key)\n  3) Claude (subscription via Clauxy/FCC, or API key)\n  4) OpenAI / Codex (subscription via Clauxy/FCC, or API key)\n  5) Another endpoint (URL)\nChoose",
         "via": "How do you connect?\n  1) Subscription through a local endpoint (Clauxy, FCC…)\n  2) API key\nChoose",
         "url": "Endpoint URL",
         "url_api": "Which format does that endpoint speak?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nChoose",
@@ -101,7 +101,7 @@ T = {
         "proxy_model": "Proxy model",
         "emb": "Embeddings:\n  1) OpenCode Gemini 3072d (recommended; uses your OpenCode account)\n  2) Local with Ollama (nomic-embed-text, free; requires Ollama)\n  3) Cloud: text-embedding-3-small{via}\nChoose",
         "mode": "Big tasks:\n  1) With sub-agents: the main agent plans and spreads the work across cheaper models\n  2) Without sub-agents: the same agent plans and executes\nChoose",
-        "max_parallel": "Sub-agents at once (free models throttle the rate: beyond 3-4 with 2 accounts you get 429s and waits)",
+        "max_parallel": "Sub-agents at once (beyond 3-4 with 2 accounts you get 429s and waits)",
         "max_parallel_invalid": "Number between 1 and 20; keeping",
         "review": ("Review of every change: every check is on ({n}; the list, with `novus-rag review-checks`)."
                    "\nTurn some off: type their names separated by commas, or Enter to keep them all"),

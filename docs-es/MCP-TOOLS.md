@@ -266,28 +266,56 @@ bien antes de escribir.
 
 Define y ejecuta la sonda ejecutable de la tarea. Se define al ABRIR la tarea con
 `checks=[{kind, run, expect}]` (comando/consulta + marcador esperado); la primera ejecución debe
-FALLAR. Las siguientes repiten la misma sonda y devuelven PASS / FAIL / BLOCKED. Tipos: `command`
-(salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta de feature sin
+FALLAR. Las siguientes repiten la misma sonda (`n` cuenta todas las ejecuciones, pasen o fallen) y
+devuelven PASS / FAIL / BLOCKED. Todo PASS recibe un aviso salvo la aprobación humana genuina de una
+sonda exclusivamente `approval`: «no consta línea base fallida» si no hay fallo registrado, o el
+recordatorio de que un FAIL registrado solo dice que una ejecución falló — un test roto o una
+dependencia ausente también fallan — y no prueba que la comprobación detectó el síntoma. Ningún PASS
+es certeza ni cobertura individual o por tipo. La puerta de `done` no cambia: el aviso sigue
+permitiendo `update_subtask(status="done")`. Un check `approval` que pasa es evidencia humana
+genuina solo en una sonda exclusivamente `approval`; en una sonda mixta `approval` + `command` no
+sustituye ni oculta la comprobación conductual. Configurar `approval` nunca sustituye
+automáticamente el test. Una sonda legacy sin registro de fallos informa su historial como no
+inferible en vez de inventarlo. Define la sonda antes de trabajar y confirma que falla, o usa una
+sonda solo de `approval` para un veredicto humano. Tipos:
+`command` (salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta de feature sin
 código del modelo ni error crítico), `approval` (solo una persona: nunca un PASS falso). En frontend
 verifica comportamiento (test, loader, action, state), no píxeles: `verify_task` **rechaza** una
 sonda de frontend que use snapshot/pixel (`toMatchSnapshot`, `toHaveScreenshot`,
 `--update-snapshots`, librerías image-snapshot) o que solo tenga build/lint; acepta un test de
 componente/route/action, un fetch mockeado, una aserción `index` o un `approval` para cambios
-puramente visuales. Un snapshot sigue siendo evidencia opcional, nunca el criterio PASS. Tras
-`MAX_INTENTOS` fallos la
-tarea queda `blocked` y vuelve al planificador. `review_change(paths, ticket)` corre la sonda junto
+puramente visuales. Un snapshot sigue siendo evidencia opcional, nunca el criterio PASS. Un fallo
+en la ejecución `MAX_INTENTOS` o posterior deja la tarea `blocked` y la devuelve al planificador. `review_change(paths, ticket)` corre la sonda junto
 con la revisión estática, y `update_subtask(status="done")` exige una sonda que pase o un `reason`
 explícito. Los tests en verde no bastan: tiene que desaparecer el síntoma original. No existe el
 comando CLI `novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
 
-Un check `command` corre en el `workdir` guardado de la subtarea (o en el `cwd` propio del check),
-no en el directorio del servidor MCP: una sonda creada por un subagente sigue ejecutándose en la
-copia de ese agente. Un reindex solo vuelve obsoletas las sondas `index`/`answer`; las de `command`
-leen el disco y conservan su línea base. Una sonda bloqueada no se ejecuta de nuevo ni consume más
-intentos: redefínela con `checks` para reiniciar el contador. El ejecutor es dueño de los tres
-intentos de revisión; el planificador interviene solo cuando se agotan o al integrar el resultado.
-No pongas un recuento variable en `expect` (`pass 9` deja de existir al añadir un décimo test):
-asegura el exit 0 o un marcador estable.
+Un check `command` corre en el `workdir` guardado de la subtarea, o en el `cwd` propio del check
+resuelto dentro de él, nunca en el directorio del servidor MCP: un `cwd` absoluto se usa tal cual
+y uno relativo se resuelve contra ese workdir. Solo se confía en un workdir registrado como
+acreditado por el plan al definir la sonda; un workdir guardado sin esa procedencia bloquea el
+comando. Los checks `index`, `answer` y `approval` nunca consultan el workdir. Una sonda creada por
+un subagente sigue ejecutándose en la copia de ese agente. Si la sonda no tiene un `workdir` que
+exista, o el `cwd` resuelto del check no existe o no es un directorio, el comando se bloquea antes
+de ejecutarse con un motivo que nombra la ruta; no se ejecuta nada y no hay fallback al directorio
+del servidor. Un reindex solo
+vuelve obsoletas las sondas `index`/`answer`; las de `command` leen el disco y conservan su línea
+base. Una sonda bloqueada no se ejecuta de nuevo ni consume más intentos: redefínela con `checks`
+para reiniciar el contador. El ejecutor es dueño de los tres intentos de revisión; el planificador
+interviene solo cuando se agotan o al integrar el resultado. No pongas un recuento variable en
+`expect` (`pass 9` deja de existir al añadir un décimo test): asegura el exit 0 o un marcador
+estable.
+
+**Recuperación cuando falta el `workdir`.** Una sonda `command` bloqueada significa que la tarea no
+tiene un checkout acreditado. Dale a la subtarea un `workdir` explícito que apunte a un checkout
+existente en el plan (`register_plan` / `update_subtask`), para que `verify_task` lo guarde, y
+redefine la sonda con `checks` (lo que también reinicia el contador de intentos). Si el check define
+`cwd`, haz que sea un directorio absoluto existente o una ruta que resuelva dentro de ese workdir.
+Una sonda legacy guardada antes de que existiera el campo `workdir` —o una que arrastra un workdir
+inferido por una versión anterior, sin constancia de que el plan lo acreditara— se bloquea, no se
+valida: una raíz git o un cwd inferido del servidor MCP no prueban la identidad del proyecto y nunca
+se presentan como workdir acreditado. Redefine la sonda con `checks` para que el plan actual
+acredite su workdir. Su historial de fallos sigue siendo desconocido, nunca inventado.
 
 ## `remember(...)` y `project_memory(...)` — la memoria del proyecto
 

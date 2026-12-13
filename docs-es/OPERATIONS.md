@@ -124,6 +124,9 @@ A partir de ahí el hook reconoce el proyecto.
 novus-rag eval
 ```
 
+Ejecútalo desde un checkout con los extras dev (`uv sync --extra dev`): pytest y `test/` no están en
+el wheel, que muestra un diagnóstico claro en lugar de un traceback.
+
 Corre los tests y `test/eval_local_cases.py`, que lee **tus propias tareas reales** de un fichero
 local que nunca se versiona (`~/.novus-rag/casos_reales.json`). Cada caso que arreglas se añade ahí, así
 ningún cambio posterior puede romperlo sin que lo notes.

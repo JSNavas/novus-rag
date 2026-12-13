@@ -1,4 +1,6 @@
-import os as _os, sys as _sys
+import os as _os
+import sys as _sys
+
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
     _os.path.abspath(__file__))))  # repo root: the tests live in test/
 """
@@ -28,13 +30,22 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 _MCP_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "novus_mcp.py")
 _PY = sys.executable
 _LOG_PATH = os.path.expanduser("~/.novus_mcp.log")
 _DEFAULT_PROJECT = os.environ.get("NOVUS_TEST_PROJECT", "")
 
 
-def test_handshake_and_stdout(project_root: str) -> list[str]:
+@pytest.fixture
+def project_root(tmp_path):
+    """Throwaway checkout for the probes; never the real index or a credential."""
+    configured = os.environ.get("NOVUS_TEST_PROJECT", "")
+    return configured if configured and os.path.isdir(configured) else str(tmp_path)
+
+
+def _check_handshake_and_stdout(project_root: str) -> list[str]:
     """Starts the MCP as a subprocess, sends initialize, verifies:
     - the first stdout line is valid JSON-RPC with serverInfo
     - NO stdout line is non-JSON (clean channel)"""
@@ -55,6 +66,7 @@ def test_handshake_and_stdout(project_root: str) -> list[str]:
         text=True,
         cwd=project_root,
         timeout=30,
+        check=False,
     )
     stdout = proc.stdout.strip()
     if not stdout:
@@ -87,9 +99,11 @@ def test_handshake_and_stdout(project_root: str) -> list[str]:
     return errors
 
 
-async def test_query_logger_and_concurrency(project_root: str) -> list[str]:
+async def _check_query_logger_and_concurrency(project_root: str) -> list[str]:
     """Imports the module and tests a real query + logger + concurrency.
     It runs inside the project (cwd) so it detects branch/project."""
+    if "PYTEST_CURRENT_TEST" in os.environ and os.environ.get("NOVUS_TEST_LIVE_MCP") != "1":
+        pytest.skip("live RAG query needs a configured index/LLM; opt in with NOVUS_TEST_LIVE_MCP=1")
     errors: list[str] = []
     os.chdir(project_root)
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(
@@ -99,7 +113,7 @@ async def test_query_logger_and_concurrency(project_root: str) -> list[str]:
     for m in list(sys.modules):
         if m == "novus_mcp":
             del sys.modules[m]
-    import novus_mcp  # noqa: E402
+    import novus_mcp
 
     # --- start mark in the log to bound what we verify ---
     log_size_before = (
@@ -114,7 +128,7 @@ async def test_query_logger_and_concurrency(project_root: str) -> list[str]:
             novus_mcp._search_novus_knowledge_inner(q, "code"),
             timeout=90,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         errors.append("real query: TIMEOUT 90s")
         return errors
     dt_single = time.perf_counter() - t0
@@ -143,9 +157,11 @@ async def test_query_logger_and_concurrency(project_root: str) -> list[str]:
     await novus_mcp.search_novus_knowledge(
         "architecture of AppModule bootstrap config", "auto")
     if os.path.exists(_LOG_PATH):
-        with open(_LOG_PATH) as f:
-            f.seek(log_size_before)
-            new_log = f.read()
+        def read_new_log():
+            with open(_LOG_PATH) as f:
+                f.seek(log_size_before)
+                return f.read()
+        new_log = await asyncio.to_thread(read_new_log)
         if "RECV " not in new_log:
             errors.append("logger: no RECV line was written")
         if "DONE " not in new_log and "TIMEOUT" not in new_log \
@@ -198,7 +214,7 @@ async def test_query_logger_and_concurrency(project_root: str) -> list[str]:
     return errors
 
 
-def test_no_duplicate_top_level_defs() -> list[str]:
+def _check_no_duplicate_top_level_defs() -> list[str]:
     """No top-level function name may be defined twice.
 
     V11.9.62 — `_index_stamp` was defined twice in novus_mcp.py: one
@@ -216,7 +232,7 @@ def test_no_duplicate_top_level_defs() -> list[str]:
     import ast
     errors: list[str] = []
     for filename in ("novus_mcp.py", "index_project.py", "novus_rules.py"):
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), filename)
         if not os.path.exists(path):
             continue
         with open(path) as f:
@@ -233,6 +249,20 @@ def test_no_duplicate_top_level_defs() -> list[str]:
     return errors
 
 
+def test_handshake_and_stdout(project_root):
+    assert not (errors := _check_handshake_and_stdout(project_root)), errors
+
+
+def test_no_duplicate_top_level_defs():
+    assert not (errors := _check_no_duplicate_top_level_defs()), errors
+
+
+@pytest.mark.skipif(os.environ.get("NOVUS_TEST_LIVE_MCP") != "1",
+                    reason="live RAG query needs a configured index and LLM")
+def test_query_logger_and_concurrency(project_root):
+    assert not (errors := asyncio.run(_check_query_logger_and_concurrency(project_root))), errors
+
+
 def main():
     project_root = sys.argv[1] if len(sys.argv) > 1 else _DEFAULT_PROJECT
     if not os.path.isdir(project_root):
@@ -244,7 +274,7 @@ def main():
     total_errors = 0
 
     print("\n[1] JSON-RPC handshake + clean stdout")
-    e1 = test_handshake_and_stdout(project_root)
+    e1 = _check_handshake_and_stdout(project_root)
     if e1:
         total_errors += len(e1)
         for e in e1:
@@ -253,7 +283,7 @@ def main():
         print("  ✅ Valid handshake, stdout is JSON-RPC only")
 
     print("\n[2] Real query + logger + no concurrent blocking")
-    e2 = asyncio.run(test_query_logger_and_concurrency(project_root))
+    e2 = asyncio.run(_check_query_logger_and_concurrency(project_root))
     if e2:
         total_errors += len(e2)
         for e in e2:
@@ -262,7 +292,7 @@ def main():
         print("  ✅ Query OK, logger writes RECV/DONE, no blocking")
 
     print("\n[3] No duplicated top-level functions")
-    e3 = test_no_duplicate_top_level_defs()
+    e3 = _check_no_duplicate_top_level_defs()
     if e3:
         total_errors += len(e3)
         for e in e3:

@@ -135,8 +135,11 @@ Escribila en inglés y con los nombres de clase/método exactos (PascalCase).
 VELOCIDAD (V11.9.242): si ya conocés el fichero o el símbolo, pasá `literal=True`:
 devuelve el texto indexado SIN llamar al modelo (~1 s frente a ~2 min de una query
 con resumidor). Las queries de Ronda 2 (`body of X`, `show me the snippet of X`)
-con ruta conocida deben usar literal. Reformulá lo menos posible: la caché se
-normaliza por acentos, mayúsculas y puntuación, pero no por sinónimos.
+con ruta conocida deben usar literal. Si además nombra un símbolo
+(`show me the snippet of archivo.py.simbolo in ruta`), devuelve solo el cuerpo que
+declara ese símbolo; sin símbolo devuelve todos los cuerpos de la ruta. Las citas
+llevan una sola vez el prefijo del proyecto. Reformulá lo menos posible: la caché
+se normaliza por acentos, mayúsculas y puntuación, pero no por sinónimos.
 
 ATAJO (V11.9.107): un `type_filter` EXPLÍCITO ya dice la intención, así que
 no necesitás keyword si lo pasás. `code|contract|error_path`→snippets,
@@ -172,6 +175,13 @@ bloquea minutos y no aporta nada mientras la rama no cambie.
 Una tarea está terminada solo cuando su sonda pasa: `verify_task(ticket)` devuelve PASS.
 La sonda se define al ABRIR la tarea: query/command + marcador esperado, guardados con
 `verify_task(ticket, checks=[...])`; la primera ejecución debe FALLAR (línea base).
+Todo PASS recibe un aviso salvo la aprobación humana genuina de una sonda exclusivamente `approval`.
+Sin fallo registrado el aviso dice «no consta línea base fallida»; con fallo registrado aclara que un
+FAIL previo no prueba que la comprobación detectó el síntoma (puede ser un test roto o una
+dependencia ausente). Ningún PASS se presenta como certeza ni afirma cobertura por comprobación o por
+tipo: no hay línea base «demostrada» por check. El gate de `done` sigue permitiendo cerrar. En una
+sonda mixta `approval` + `command` la aprobación no sustituye ni oculta la comprobación conductual.
+Una sonda legacy sin registro de fallos se informa como historial no inferible, nunca inventado.
 `review_change(paths, ticket)` corre la revisión estática Y la sonda; si falla, arregla y
 repite LA MISMA sonda. `update_subtask(status="done")` se rechaza sin sonda que pase
 (salvo un `reason` explícito: no había nada que cambiar).

@@ -28,7 +28,7 @@ post-install verification with troubleshooting.
 | Python | Status | Evidence |
 |---|---|---|
 | 3.11 | Unsupported | `uv pip install -r requirements.txt` fails: `numpy==2.5.5` requires Python ≥3.12 |
-| 3.12 | Supported by source; metadata widens in the next release | Full suite on 3.12.10: 1243 passed, 3 skipped; CLI `--help` and imports OK. PyPI 11.9.240 still declares ≥3.13 |
+| 3.12 | Supported | Full suite on 3.12.10: 1243 passed, 3 skipped; CLI `--help` and imports OK. Metadata: `requires-python = ">=3.12,<3.16"`, classifiers 3.12–3.15. |
 | 3.13 / 3.14 / 3.15 | Supported | CI matrix and local 3.15 run |
 
 The no-key route is also verified: `init --defaults` selects `nomic-local`, `doctor` reports
@@ -502,7 +502,7 @@ Engram's own MCP only if you also want its generic memory tools.
 # 1. Effective configuration, tools and where the keys are
 novus-rag status
 
-# 2. Test suite (needs no keys and no index)
+# 2. Test suite (no keys/index needed; from a source checkout with the dev extras)
 novus-rag eval
 
 # 3. Are review_change's checkers there? (their absence is SILENT)
@@ -513,6 +513,10 @@ which tsc  || echo "ℹ️ no global tsc: the project's local one is used (node_
 cd /your-project && novus-rag sync
 # It should end with: 💎 CONSOLIDATED STRUCTURE: ...
 ```
+
+`eval` runs from a source checkout with the dev extras (`uv sync --extra dev` or
+`pip install -e '.[dev]'`): pytest and `test/` are not shipped in the wheel. A wheel install prints
+that diagnostic and exits instead of showing a traceback.
 
 ### Troubleshooting
 
@@ -618,15 +622,23 @@ placeholders (`{id}` and `:id` -> `*`) and the optional `/api` prefix, and does
 nothing if the route is not in the map. Set `NOVUS_ROUTE_RESOLVE=0` to disable
 it. No LLM, no quota.
 
-Summary records carry a 3x weight in the RRF fusion
-(`NOVUS_RRF_SUMMARY_WEIGHT`, default 3; 1 restores equal weight), because they
-are the only layer that explains what a file does in business language. A small
-additive identifier boost (`NOVUS_PATH_BOOST`, default 0.03) rewards files whose
+Summary records carry a 2x weight in the RRF fusion
+(`NOVUS_RRF_SUMMARY_WEIGHT`, default 2; 1 restores equal weight). Each retrieval
+contribution adds `1/(60 + rank)`: with `rephrase=False` one query fuses
+full-text + vector, so a row can collect at most `2/61`; with `rephrase=True`
+a rephrased query adds up to two more contributions (`4/61`). At 2x, a summary
+found by a single contribution cannot outrank code/contract evidence found by
+both retrievers of one query. A larger prior did invert that agreement in the
+hermetic retrieval benchmark (no paths, `rephrase=False`). Summaries still
+explain what a file does in business language. A small additive identifier boost
+(`NOVUS_PATH_BOOST`, default 0.03) rewards files whose
 own name repeats the action/noun of the question (`StoreComment`,
 `DownloadPaymentFile`, `RecordBalance`) and maps write actions to
 `CommandHandler` and "list" questions to `GetAll`/`List`/`Index`. It is not a
-reranker: it only nudges the RRF order and is capped. Set
-`NOVUS_PATH_BOOST=0` to disable it.
+reranker: it only nudges the RRF order and is capped. A literal `file:line`
+citation instruction is removed before tokenizing, so it cannot hand an extra
+name match to `order-lines`-style files; genuine `file`/`line` domain, alias and
+path terms still count. Set `NOVUS_PATH_BOOST=0` to disable it.
 
 A project can add its own glossary at `~/.novus-rag/glossary/<project>.json`
 with `{"spanish": "english code terms"}`. It is merged over the built-in

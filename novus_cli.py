@@ -31,7 +31,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
@@ -653,14 +653,14 @@ def _phase_epoch(estado: dict) -> float:
     if pid:
         try:
             out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)],
-                                 capture_output=True, text=True, timeout=3, check=False)
+                                 capture_output=True, text=True, timeout=3, check=False,
+                                 env={**os.environ, "LC_ALL": "C", "LANG": "C", "TZ": "UTC"})
             line = (out.stdout or "").strip()
             if line:
-                # `ps lstart` is local time. A naive timestamp resolves the
-                # offset in force at that date, including DST; attaching the
-                # current offset instead would shift a historical start.
-                return datetime.strptime(  # noqa: DTZ007 - local time on purpose
-                    line, "%a %b %d %H:%M:%S %Y").timestamp()
+                # Same C/UTC pin as the state's identity token: locale, TZ and
+                # DST must not change the ETA between the CLI and the MCP server.
+                return datetime.strptime(line, "%a %b %d %H:%M:%S %Y").replace(
+                    tzinfo=UTC).timestamp()
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             logging.getLogger(__name__).debug("Could not read the indexing process start: %s", exc)
     return 0.0
@@ -736,14 +736,17 @@ def _print_index_state(estado: dict, *, alive: bool, live: dict | None = None) -
         print(f"  📝 Summaries: {res.get('status', 'unknown')}")
     print(f"  🕸️  Graph: {pillar.get('graph', {}).get('status', 'unknown')}")
     print(f"  📐 Conventions: {pillar.get('conventions', {}).get('status', 'unknown')}")
-    pid = estado.get("pid")
-    vivo = alive
-    if pid and not vivo:
+    if estado.get("pid") is not None:
+        # The recorded pid+token is authoritative: a global `pgrep` match (the
+        # `alive` argument) may belong to a continuation of another project and
+        # must never turn this state's STOPPED process into a "RUNNING" claim.
         try:
-            os.kill(int(pid), 0)
-            vivo = True
-        except (OSError, ValueError):
+            import index_project as _ip
+            vivo = _ip.state_process_alive(estado)
+        except (ImportError, OSError):
             vivo = False
+    else:
+        vivo = alive                      # legacy state: process list is the only signal
     if vivo:
         print("  ⏳ Background indexing: RUNNING — the index completes on its own.")
         eta = _index_eta(estado, live)
@@ -759,9 +762,25 @@ def _print_index_state(estado: dict, *, alive: bool, live: dict | None = None) -
         print("  ✅ Index complete — everything queryable.")
 
 
-def _continuation_viva(proyecto: str, rama: str) -> bool:
-    """P7 — is a continuation (LLM phase) running for this project?
-    Look at processes, not just the state's pid: the spawn may have changed."""
+def _continuation_viva(proyecto: str, rama: str, estado: dict | None = None) -> bool:
+    """P7 — is THIS project's continuation (LLM phase) still running?
+
+    A global `pgrep` can match another project's continuation, so when the state
+    recorded a pid its identity (pid + token) decides. The process list stays as
+    the fallback for legacy states that never persisted a pid.
+    """
+    if estado is None:
+        try:
+            import index_project as _ip
+            estado = _ip.read_index_state(proyecto, rama)
+        except (ImportError, OSError):
+            estado = {}
+    if estado and estado.get("pid") is not None:
+        try:
+            import index_project as _ip
+            return _ip.state_process_alive(estado)
+        except (ImportError, OSError):
+            return False
     try:
         out = subprocess.run(["pgrep", "-f", "index_project.py --llm-continuation"],
                              capture_output=True, text=True, timeout=5, check=False)
@@ -786,6 +805,21 @@ def cmd_telemetry(a) -> int:
     return 0
 
 def cmd_eval(_a) -> int:
+    """Regression suite: needs a source checkout, pytest is not a release dependency."""
+    install_hint = ("Ejecútalo desde un checkout con las fuentes: uv sync --extra dev && uv run novus-rag eval "
+                    "(o: pip install -e '.[dev]' && novus-rag eval)")
+    test_dir = os.path.join(REPO, "test")
+    if not os.path.isdir(test_dir) or not all(
+            os.path.isfile(os.path.join(test_dir, name))
+            for name in ("eval_implementation_guide.py", "eval_local_cases.py")):
+        print("❌ novus-rag eval necesita un checkout con las fuentes: el wheel no incluye test/.")
+        print(f"   {install_hint}")
+        return 2
+    if subprocess.run([cfg.python_exe(), "-m", "pytest", "--version"],
+                      capture_output=True, text=True, check=False).returncode != 0:
+        print("❌ novus-rag eval necesita pytest (extra dev), que no es dependencia de release.")
+        print(f"   {install_hint}")
+        return 2
     rc = 0
     for args in (["-m", "pytest", "-q", os.path.join(REPO, "test")],
                  [os.path.join(REPO, "test", "eval_implementation_guide.py")],
@@ -851,13 +885,13 @@ provider = "opencode"                     # provider: opencode | nomic-local | o
 
 [llm]
 provider = "opencode"                     # OpenCode (keys OPENCODE_API_KEY_N in ~/.novus-rag/.env)
-model = "opencode/hy4-flash-free"         # free first; the free tier is ONE bucket per machine
-fallback_models = ["opencode-go/hy4-flash", "opencode-go/deepseek-v4.1-flash"]
+model = "opencode-go/hy4-flash"           # paid-only default: primary
+fallback_models = ["opencode-go/deepseek-v4.1-flash"]   # paid-only fallback
 # primary_timeout = 240                  # OPT-IN per-attempt deadline; absent = no deadline
 # provider = ""  base_url = "http://127.0.0.1:4000"   # or one URL: FCC, LiteLLM, Ollama, OpenAI...
 # api = "anthropic"                                   # what that URL speaks: "anthropic" | "openai"
 # Without provider: defaults to "opencode". "openrouter" or "endpoint" (base_url) for paid.
-# *-free models answer on /zen/v1 and Go ones on /zen/go/v1, with the same keys.
+# Paid-only chain: hy4-flash -> deepseek-v4.1-flash. No free model in defaults.
 # KEYS never go in this file: environment or ~/.novus-rag/.env.
 
 [executors]                         # sub-agents a planner may run (generic provider/model names)
@@ -1024,8 +1058,8 @@ def cmd_config(a) -> int:
 
 
 def _warn_no_model(exc) -> int:
-    print(f"🚫 No model available right now: {exc}\n"
-          "   Retry when the quota renews, or add another OPENCODE_API_KEY_N to ~/.novus-rag/.env.",
+    print(f"🚫 No model available right now: {type(exc).__name__}\n"
+          "   Check the provider status and configuration, then retry.",
           file=sys.stderr)
     return 1
 
@@ -1121,6 +1155,11 @@ _PATH_STOP = {
     "php", "test", "tests", "vue", "js", "ts",
 }
 
+# "Cite file:line" asks for evidence; it is not a file identifier. Strip only
+# that literal instruction before tokenizing, so genuine file/line domain,
+# alias and path terms still take part in the boost.
+_CITATION_INSTRUCTION = re.compile(r"\bfile\s*:\s*line\b", re.IGNORECASE)
+
 _PATH_ACTION_SYNONYMS = {
     "store": {"store"}, "stored": {"store"}, "stores": {"store"},
     "save": {"store", "save"}, "saved": {"store", "save"},
@@ -1162,7 +1201,7 @@ def _path_bonus(task: str, rows: dict, scores: dict, alpha: float) -> None:
     """
     if alpha <= 0:
         return
-    raw = _identifier_tokens(task)
+    raw = _identifier_tokens(_CITATION_INSTRUCTION.sub(" ", task or ""))
     query = set(raw)
     for word in list(query):
         query |= _PATH_ACTION_SYNONYMS.get(word, set())
@@ -1235,18 +1274,25 @@ async def _ask_candidates(table, task: str, where: str, *, rephrase: bool = True
     if (os.getenv("NOVUS_QUERY_GLOSSARY", "").lower() in ("1", "true", "yes")
             and not query_is_route(task)):
         import novus_glossary
-        _project_match = re.search(r"project\s*=\s*'([^']+)'", where)
-        _project = _project_match.group(1) if _project_match else None
+        _projects = set(re.findall(r"project\s*=\s*'([^']+)'", where))
+        # A project-specific glossary is valid only for a single owner.
+        _project = next(iter(_projects)) if len(_projects) == 1 else None
         search_task = novus_glossary.query_expand(task, project=_project)
     variant = await _rephrase(task) if rephrase else None
+    # The glossary is a lexical bridge: appending English code terms to a
+    # Spanish question changes its embedding and drifts the vector leg. FTS and
+    # the path boost use the expanded text; the embedder keeps the original.
+    queries = [(search_task, task)]
+    if variant and variant != search_task:
+        queries.append((variant, variant))
     scores: dict[tuple, float] = {}
     rows: dict[tuple, dict] = {}
-    for query in dict.fromkeys(q for q in (search_task, variant) if q):
-        fts = await novus_mcp._fts_lancedb(table, query, where, 40)
+    for fts_query, vector_query in queries:
+        fts = await novus_mcp._fts_lancedb(table, fts_query, where, 40)
         vectors = []
         if os.getenv("NOVUS_RETRIEVAL_VECTOR_LAYER") != "none":
             try:
-                embedding, _ = await novus_mcp.get_embedding_async(query)
+                embedding, _ = await novus_mcp.get_embedding_async(vector_query)
                 vectors = await novus_mcp._search_lancedb(table, embedding, where, 40)
             except novus_embeddings.EmbeddingDimensionError:
                 raise
@@ -1263,7 +1309,15 @@ async def _ask_candidates(table, task: str, where: str, *, rephrase: bool = True
         for _key in scores:
             if rows[_key].get("type") in ("code", "contract"):
                 scores[_key] *= _weight
-    _summary_weight = float(os.getenv("NOVUS_RRF_SUMMARY_WEIGHT", "3.0") or 1)
+    # Each retrieval contribution adds 1/(60+rank). rephrase=False fuses 2
+    # contributions (FTS + vector from one query), so a row can reach 2/61;
+    # rephrase=True adds a rephrased query and can reach 4/61. At 2x a summary
+    # found by a single contribution (1/61 * 2) cannot outrank a code/contract
+    # row backed by the two contributions of one query (2/61). Measured with
+    # rephrase=False on bench/real_retrieval_bench.py: 3x dropped R@1 from
+    # 10/10 to 8/10 by promoting a broad INTENT chunk over the exact ROUTES
+    # contract. The default stays 2.0; the knob remains available.
+    _summary_weight = float(os.getenv("NOVUS_RRF_SUMMARY_WEIGHT", "2.0") or 1)
     if _summary_weight != 1.0:
         for _key in scores:
             if rows[_key].get("type") == "summary":
@@ -1340,12 +1394,12 @@ async def _answer_question(task: str, proyectos: list[str]) -> str:
                                openrouter_model=novus_mcp.SUMMARIZER_MODEL)
     except llm.LLMUnavailableError as exc:
         paths = list(vistos)
-        lines = ["⚠️ El LLM no está disponible ahora (cuota, timeout o respuesta vacía).",
+        lines = ["⚠️ El LLM no está disponible ahora.",
                  "", "Esto es lo que el índice encontró:", ""]
         lines += [f"- `{path}`" for path in paths[:12]]
         if not paths:
             lines.append("(sin coincidencias en el índice)")
-        lines += ["", f"Detalle: {exc}"]
+        lines += ["", f"Detalle: {type(exc).__name__}"]
         return "\n".join(lines)
     if not (r.text or "").strip():
         paths = list(vistos)

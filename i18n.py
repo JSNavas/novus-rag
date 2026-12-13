@@ -199,9 +199,18 @@ _ES_EN = [
     ("INYECCIÓN NO CONFIRMADA", "INJECTION NOT CONFIRMED"),
     ("[CUERPO LITERAL →", "[LITERAL BODY →"), (", código en 📎", ", code in 📎"), ("[CUERPO NO INDEXADO]", "[BODY NOT INDEXED]"),
     ("sin resumidor", "no summarizer"),
+    ("🌿 rama indexada: ", "🌿 indexed branch: "),
     ("⚠️ [NOVUS RAG LITERAL] Sin ruta explícita en la query.", "⚠️ [NOVUS RAG LITERAL] No explicit path in the query."),
     ("⚠️ [NOVUS RAG LITERAL] No hay filas indexadas para esas rutas en los proyectos indicados; no se inventa contenido.",
      "⚠️ [NOVUS RAG LITERAL] No indexed rows for those paths in the given projects; nothing is invented."),
+    ("El cuerpo que declara ", "The body declaring "),
+    (" existe pero no cabe en el límite de respuesta; pide menos rutas.",
+     " exists but does not fit the response limit; ask for fewer paths."),
+    ("Ningún cuerpo indexado declara ", "No indexed body declares "),
+    (" en las rutas indicadas; no se inventa contenido. "
+     + "Pide la ruta sin el símbolo para ver el archivo completo.",
+     " in the given paths; nothing is invented. "
+     + "Ask for the path without the symbol to see the whole file."),
     ("CUERPO NO RECUPERADO", "BODY NOT RECOVERED"), ("CUERPO NO DISPONIBLE — solo se indexó la firma.", "BODY NOT AVAILABLE — only the signature was indexed."),
     ("traído por nombre exacto", "recovered by exact name"), ("recuperado por nombre exacto", "recovered by exact name"),
     ("⚠️ Los planes de Novus están desactivados ([workflow] plans). Usa tu planificador o activa `novus-rag config set workflow.plans true`.",
@@ -243,6 +252,30 @@ _ES_EN = [
     ("[RAG FRESCO — rama '", "[FRESH RAG — branch '"), ("' al día]", "' up to date]"),
     ("[OTRA RAMA — verificado contra el índice, no contra tu disco]", "[OTHER BRANCH — verified against the index, not your disk]"),
     ("⛔ NOVUS RAG no puede responder desde este índice.", "⛔ NOVUS RAG cannot answer from this index."),
+    # _refuse_stale_answer (novus_mcp.py): the header alone used to be translated,
+    # leaving the explanation and the recovery steps in Spanish. Every literal of
+    # the rejection needs a pair; markers (⛔/🔴/❔), SHA prefixes and file paths
+    # are data interpolated by f-strings and are never matched by this table.
+    # These pairs go before the generic " comunidades" rule below so the whole
+    # step is translated instead of only one word inside it.
+    ("La rama se movió desde el indexado: ", "The branch moved from the indexed commit: "),
+    ("Un merge, un pull o un commit cambiaron la realidad commiteada, así que el índice ya no describe esta rama.",
+     "A merge, a pull or a commit changed the committed reality, so the index no longer describes this branch."),
+    ("Estos ficheros cambiaron en disco después de indexarse (verificado por hash, no por fecha):",
+     "These files changed on disk after being indexed (verified by hash, not by date):"),
+    ("No se pudo verificar la frescura de ", "Could not verify the freshness of "),
+    (" fichero(s) dentro del presupuesto:", " file(s) within the budget:"),
+    ("  … y ", "  … and "), ("(acotá la query)", "(narrow the query)"),
+    (" más", " more"),
+    ("Qué hacer, en este orden:", "What to do, in this order:"),
+    ("  1. Si solo cambiaron ficheros (lo habitual): `novus-rag update`. Y repetir la query.",
+     "  1. If only files changed (the usual case): `novus-rag update`. Then repeat the query."),
+    ("  2. Solo si hubo un merge o cambio la estructura (el grafo y las comunidades tambien cambian): `novus-rag sync`.",
+     "  2. Only if there was a merge or the structure changed (the graph and communities change too): `novus-rag sync`."),
+    ("  3. O acotar la query a una zona que no toque esos ficheros.",
+     "  3. Or narrow the query to an area that does not touch those files."),
+    ("Esto NO es permiso para ir al filesystem a explorar: una respuesta construida sobre un índice que no describe el disco es peor que no tener respuesta, porque el agente actúa sobre ella.",
+     "This is NOT permission to go to the filesystem to explore: an answer built on an index that does not describe the disk is worse than having no answer, because the agent acts on it."),
     ("Sin coincidencias para ", "No matches for "), ("en el índice", "in the index"),
     ("LO MÁS CERCANO QUE SÍ ESTÁ INDEXADO (por similitud, no es una respuesta)", "THE CLOSEST THINGS THAT ARE INDEXED (by similarity, not an answer)"),
     ("Reformulá con uno de esos nombres en vez de abrir ficheros.", "Rephrase with one of those names instead of opening files."),
@@ -395,6 +428,51 @@ _ES_EN = [
      " lines of this block, omitted for size budget (the whole answer does not fit in a tool result). They are in the index."),
     ("sección «", "section «"), ("» — search_novus_knowledge", "» — search_novus_knowledge"),
     ("Rol: Este módulo NestJS", "Role: This NestJS module"),
+    # Literal-mode provenance notice (novus_mcp.py): the mark and every prose
+    # fragment need an English pair; project names are data and stay untouched.
+    ("FRESCURA NO VERIFICABLE", "FRESHNESS NOT VERIFIABLE"),
+    ("— literal del índice]", "— literal from the index]"),
+    ("Procedencia no verificable:", "Provenance not verifiable:"),
+    ("el índice no identifica el repositorio físico de estas filas.",
+     "the index does not identify the physical repository these rows came from."),
+    ("No afirmo que estén al día ni que estén desfasados; relee `path:line` antes de editar.",
+     "I do not claim they are current or stale; re-read `path:line` before editing."),
+    ("La rama de ", "The branch of "),
+    (" se eligió comparando el nombre del proyecto con la rama del cwd; eso no identifica el repositorio físico: dos repos con el mismo nombre no se distinguen.",
+     " was selected by comparing the project name with the cwd branch; that does not identify the physical repository: two repos with the same name are indistinguishable."),
+    (" es la última indexada, sin usar la rama del cwd; el nombre del proyecto no identifica el repositorio físico.",
+     " is the latest indexed one, without using the cwd branch; the project name does not identify the physical repository."),
+    ("Estas filas no son evidencia del HEAD actual.",
+     "These rows are not evidence of the current HEAD."),
+    ("Proyectos: ", "Projects: "),
+    # Incomplete literal selection (novus_mcp.py): name every skipped project
+    # and the reason. Project names are data; the prose needs an English pair.
+    ("SELECCIÓN LITERAL INCOMPLETA — rama no resoluble",
+     "INCOMPLETE LITERAL SELECTION — unresolvable branch"),
+    ("Proyectos omitidos: ", "Omitted projects: "),
+    # " Motivo: " is already mapped to " Reason: " above; this pair starts
+    # after that prefix so the reason text still translates under EN.
+    ("no se pudo resolver su rama; no se seleccionaron filas de ellos para no mezclar ramas. No afirmo que no tengan filas indexadas.",
+     "their branch could not be resolved; no rows were selected from "
+     + "them, to avoid mixing branches. I do not claim they have no indexed rows."),
+    # Ambiguous bare stem (novus_mcp.py): a kebab token is declared as a
+    # possible file, never selected. Candidate paths are data and stay as-is.
+    ("STEM AMBIGUO, NO INCLUIDO", "AMBIGUOUS STEM, NOT INCLUDED"),
+    ("  La query nombra ", "  The query names "),
+    ((" sin extensión. No los he tratado como rutas: son prosa o símbolos "
+      "ambiguos y no han aportado ningún cuerpo.\n"
+      "  El índice contiene estas rutas con ese stem exacto (proyecto/ruta):"),
+     (" without an extension. I did not treat them as paths: they are prose or "
+      "ambiguous symbols and contributed no body.\n"
+      "  The index has these paths with that exact stem (project/path):")),
+    ("  Omitidas por el límite: ", "  Omitted by the cap: "),
+    (" ruta(s) más con el mismo stem; no afirmo que falten en el índice.",
+     (" more path(s) with the same stem; I do not claim they are missing "
+      "from the index.")),
+    (("  No afirmo que el token se refiera a alguna de ellas: cita la que quieras "
+      "con extensión para traer su cuerpo literal."),
+     ("  I do not claim the token refers to any of them: cite the one you want "
+      "with an extension to bring its literal body.")),
 ]
 
 
@@ -598,6 +676,15 @@ CLI_ES_EN = [
     (" (Enter = conservar)", " (Enter = keep)"),
     ("Clave OPENCODE_API_KEY_{n} — se crea en OpenCode: Settings → Account → Personal API keys (no se muestra)",
      "OPENCODE_API_KEY_{n} key — create it in OpenCode: Settings → Account → Personal API keys (hidden)"),
+    # cmd_eval preflight: full phrases so the install commands (paths, flags and
+    # model ids) are never partially rewritten. Written in Spanish, translated
+    # by print_i18n() like every other CLI message.
+    ("❌ novus-rag eval necesita un checkout con las fuentes: el wheel no incluye test/.",
+     "❌ novus-rag eval needs a source checkout: the wheel does not include test/."),
+    ("❌ novus-rag eval necesita pytest (extra dev), que no es dependencia de release.",
+     "❌ novus-rag eval needs pytest (dev extra), which is not a release dependency."),
+    ("Ejecútalo desde un checkout con las fuentes: uv sync --extra dev && uv run novus-rag eval (o: pip install -e '.[dev]' && novus-rag eval)",
+     "Run it from a source checkout: uv sync --extra dev && uv run novus-rag eval (or: pip install -e '.[dev]' && novus-rag eval)"),
     # Deliberately NOT in this table: bare "archivos", "patrones",
     # "no instalado" and "pendiente". They used to be global replacements, so a
     # user path, branch or model id containing those words was rewritten in

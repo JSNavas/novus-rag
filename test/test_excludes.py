@@ -139,3 +139,63 @@ def test_sync_hint_can_be_silenced(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("NOVUS_NO_EXCLUDE_HINTS")
     assert novus_cli.cmd_sync(_sync_args(no_hints=True)) == 0
     assert "Preflight" not in capsys.readouterr().out
+
+
+def test_remove_exclude_dir_without_slash_uses_root_not_cwd(tmp_path, monkeypatch):
+    cwd = tmp_path / "elsewhere"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    root = tmp_path / "project"
+    (root / "noise").mkdir(parents=True)
+    cfg = root / ".novus-rag.toml"
+    cfg.write_text('[index]\nexclude = ["noise/**", "keep/**"]\n', encoding="utf-8")
+
+    res = ne.remove_exclude("noise", root=str(root))
+
+    assert res["pattern"] == "noise/**"
+    assert res["changed"] is True
+    assert cfg.read_text(encoding="utf-8") == '[index]\nexclude = ["keep/**"]\n'
+
+
+def test_to_pattern_detects_dir_under_root_even_when_cwd_has_a_file(tmp_path, monkeypatch):
+    cwd = tmp_path / "elsewhere"
+    cwd.mkdir()
+    (cwd / "data").write_text("not a directory\n", encoding="utf-8")
+    monkeypatch.chdir(cwd)
+    root = tmp_path / "project"
+    (root / "data").mkdir(parents=True)
+
+    assert ne._to_pattern("data", str(root)) == "data/**"
+    assert ne._to_pattern("data/", str(root)) == "data/**"
+    assert ne._to_pattern("data\\", str(root)) == "data/**"
+    assert ne._to_pattern("*.tmp", str(root)) == "*.tmp"
+
+
+def test_apply_remove_roundtrip_with_root_distinct_from_cwd(tmp_path, monkeypatch):
+    cwd = tmp_path / "elsewhere"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    root = tmp_path / "project"
+    (root / "noise").mkdir(parents=True)
+    (root / "big.csv").write_bytes(b"x")
+    cfg = root / ".novus-rag.toml"
+    cfg.write_text('[index]\nexclude = ["preexist/**"]\n', encoding="utf-8")
+
+    added = ne.apply_exclude("noise", root=str(root))
+    assert added["pattern"] == "noise/**"
+    assert 'exclude = ["preexist/**", "noise/**"]' in cfg.read_text(encoding="utf-8")
+
+    added_file = ne.apply_exclude("big.csv", root=str(root))
+    assert added_file["pattern"] == "big.csv"
+    assert 'exclude = ["preexist/**", "noise/**", "big.csv"]' in cfg.read_text(encoding="utf-8")
+
+    removed_dir = ne.remove_exclude("noise/", root=str(root))
+    assert removed_dir["changed"] is True
+    text = cfg.read_text(encoding="utf-8")
+    assert "noise/**" not in text and "preexist/**" in text and "big.csv" in text
+
+    removed_file = ne.remove_exclude("big.csv", root=str(root))
+    assert removed_file["pattern"] == "big.csv"
+    assert 'exclude = ["preexist/**"]' in cfg.read_text(encoding="utf-8")
+
+    assert ne.remove_exclude("noise", root=str(root))["changed"] is False

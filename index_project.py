@@ -8,7 +8,7 @@ import os
 import sys
 import warnings
 from contextlib import aclosing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
@@ -32,6 +32,7 @@ import itertools
 import re
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import time
 
@@ -563,9 +564,25 @@ def write_index_state(project: str, branch: str, *, phase: str,
         state["phase_started_at"] = phase_started_at
     elif previous_phase != phase or not state.get("phase_started_at"):
         state["phase_started_at"] = datetime.now(UTC).isoformat()
-    if pid is not None or phase in {"ready", "done", "degraded"}:
+    if pid is not None:
         state["pid"] = pid
-    if commit_sha:
+        token = process_start_token(pid)
+        if token:
+            state["pid_start_token"] = token
+            state["pid_start_token_v"] = _TOKEN_VERSION
+        else:
+            state.pop("pid_start_token", None)
+            state.pop("pid_start_token_v", None)
+    elif phase in {"ready", "done", "degraded", "background"}:
+        # `background` is written before the continuation spawns: it must not
+        # inherit the previous run's pid. `llm-continuation` progress writes
+        # (pid=None) keep their own pid and token across the phase.
+        state["pid"] = None
+        state.pop("pid_start_token", None)
+        state.pop("pid_start_token_v", None)
+    if commit_sha is not None:
+        # None leaves the recorded SHA alone; "" clears a claim the DB could
+        # not verify (a failed seal must never keep saying the current commit).
         state["commit_sha"] = commit_sha
     store = state.setdefault("pillars", {})
     for name, data in (pillars or {}).items():
@@ -636,6 +653,132 @@ def record_phase_pillar(project: str, branch: str, kind: str, rows, *,
     return pillar
 
 
+# `ps lstart` is rendered in the observer's locale and timezone. A CLI writing
+# the state and an MCP server reading it can see different strings for the same
+# live process, which used to look like a recycled PID. Pinning LC_ALL and TZ
+# makes the token a property of the process, not of the observer.
+_PS_ENV = {**os.environ, "LC_ALL": "C", "LANG": "C", "TZ": "UTC"}
+_LSTART_FMT = "%a %b %d %H:%M:%S %Y"
+_TOKEN_VERSION = 2
+# A pre-v2 token was written in the writer's own TZ, which the state does not
+# record. Every current IANA zone sits on the quarter-hour grid between UTC-12
+# and UTC+14: +05:30 (Kolkata), +05:45 (Kathmandu) and -03:30 (St. John's) are
+# real zones that a whole-hour-only sweep misread as a recycled PID, declaring
+# a live continuation STOPPED. _PLAUSIBLE_OFFSETS covers the whole grid.
+_PLAUSIBLE_OFFSETS = tuple(
+    timezone(timedelta(minutes=m)) for m in range(-12 * 60, 14 * 60 + 1, 15))
+_TOKEN_SLACK_S = 2
+
+
+def _ps_start_line(pid: int, *, stable: bool = True) -> str | None:
+    """Raw `ps -o lstart=` line; `stable=True` pins C/UTC for identity tokens."""
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)],
+                             capture_output=True, text=True, timeout=3, check=False,
+                             env=_PS_ENV if stable else None)
+        return (out.stdout or "").strip() or None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def process_start_token(pid: int) -> str | None:
+    """OS start line of `pid` in C/UTC: a stable identity token for a live process.
+
+    `ps -o lstart=` is available on both BSD/macOS and GNU/Linux. The raw line
+    stays verbatim — parsing it would add locale/DST failure modes without
+    making the identity any stronger, because the same host writes and checks
+    it. Signal 0 and `ps` are both read-only: nothing is sent to the process.
+    """
+    return _ps_start_line(pid)
+
+
+def _start_epoch(line: str, tz) -> float | None:
+    """Interpret a C-locale `lstart` line under `tz`, or None if unparseable."""
+    try:
+        return datetime.strptime(line, _LSTART_FMT).replace(tzinfo=tz).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _pid_exists(pid: int) -> bool:
+    """Signal 0; EPERM still proves the PID exists (another user owns it)."""
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def _legacy_start_matches(current: str, expected: str) -> bool:
+    """Compare a pre-v2 start token with the pinned one without knowing its TZ.
+
+    A match on any plausible quarter-hour offset verifies the same process.
+    A wall clock inside the offset window but off the grid cannot be verified
+    (obsolete sub-hour offset, clock skew): keep the existence-only verdict —
+    an unprovable identity must never declare a live process STOPPED. A clock
+    farther away than the whole window cannot be any UTC offset and still
+    identifies a recycled PID. Documented limit: because the legacy token
+    carries no offset, a recycled PID whose replacement started a
+    non-quarter-hour step after the old one is read as alive; only a clearly
+    different date is rejected for legacy states.
+    """
+    started = _start_epoch(current, UTC)
+    if started is None:
+        return True
+    try:
+        legacy = datetime.strptime(expected, _LSTART_FMT).replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return True                       # unknown locale: keep existence-only
+    if any(abs(legacy.replace(tzinfo=tz).timestamp() - started) <= _TOKEN_SLACK_S
+           for tz in _PLAUSIBLE_OFFSETS):
+        return True
+    delta = legacy.timestamp() - started
+    return -12 * 3600 <= delta <= 14 * 3600
+
+
+def state_process_alive(state: dict) -> bool:
+    """True when the state's pid is alive and, when recorded, still the same process.
+
+    `os.kill(pid, 0)` alone only proves that *some* process owns the pid: a
+    recycled pid looks like a live continuation. Comparing the recorded OS
+    start token rules that out. Unmarked (pre-v2) tokens were written in the
+    writer's own locale/TZ: they are interpreted under every plausible UTC
+    offset, including the quarter-hour ones. When a token cannot be interpreted
+    or verified, the existence-only verdict is kept rather than claiming a live
+    process has stopped (see `_legacy_start_matches` for the limits).
+    """
+    if state.get("phase") not in ("ready", "background", "llm-continuation"):
+        return False
+    pid = state.get("pid")
+    if pid is None:
+        return False
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not _pid_exists(pid):
+        return False
+    expected = state.get("pid_start_token")
+    if not expected:                      # legacy state: no identity recorded
+        return True
+    current = process_start_token(pid)
+    if current is None:                   # no `ps` (or timeout): existence only
+        return True
+    if state.get("pid_start_token_v") == _TOKEN_VERSION:
+        return current == expected        # both pinned: a mismatch is definitive
+    # Legacy token: an exact ambient match covers a still-compatible format.
+    # Otherwise compare wall clocks under every plausible offset — no offset
+    # can explain a different date, so a recycled PID is still rejected.
+    if expected == current:
+        return True
+    ambient = _ps_start_line(pid, stable=False)
+    if ambient and expected == ambient:
+        return True
+    return _legacy_start_matches(current, expected)
+
+
 # The detached continuation writes `llm-continuation` with its own pid before
 # touching the DB, so a running enrichment always has a live pid to check. The
 # fast phase's `ready` state has pid=None: it is a milestone (structural index
@@ -644,20 +787,10 @@ def _state_is_running(state: dict) -> bool:
     """True when the state belongs to an enrichment process that is still alive.
 
     `--smart-all` must never overwrite a running continuation's milestone: its
-    final write is the authoritative one. A pid that no longer exists (a
-    crashed/killed sync) is stale, not running, and may be replaced after the
-    DB has been verified.
+    final write is the authoritative one. A recycled pid or a crashed/killed
+    sync is stale, not running, and may be replaced after the DB was verified.
     """
-    if state.get("phase") not in ("ready", "background", "llm-continuation"):
-        return False
-    pid = state.get("pid")
-    if pid is None:
-        return False
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, ValueError, TypeError):
-        return False
+    return state_process_alive(state)
 
 
 def _finalize_incremental_state(table, project_name: str, branch: str) -> None:
@@ -668,8 +801,9 @@ def _finalize_incremental_state(table, project_name: str, branch: str) -> None:
     old phase/commit behind and `status` kept suggesting another update. Here
     the state is derived from the DB, not from the previous file: complete only
     when no file still waits for a summary, embeddings cover every non-test
-    chunk, the graph is current and conventions exist. Anything less is
-    `degraded`, never `done`; a live continuation is left alone.
+    chunk, the graph is current and conventions exist, and the branch is sealed
+    at the commit the state records. Anything less is `degraded`, never `done`;
+    a live continuation is left alone.
     """
     state = read_index_state(project_name, branch)
     if _state_is_running(state):
@@ -684,7 +818,8 @@ def _finalize_incremental_state(table, project_name: str, branch: str) -> None:
     graph_rows = count_table_rows(table, "architecture", project_name, branch)
     conventions = phase_pillar(
         "conventions", count_table_rows(table, "conventions", project_name, branch))
-    complete = (not pending and semantic.get("status") == "done"
+    sealed = check_branch_seal(table, project_name, branch, _COMMIT_SHA)
+    complete = (sealed and not pending and semantic.get("status") == "done"
                 and not graph_due and conventions["status"] in ("done", "skipped"))
     graph = ({"status": "pending"} if graph_due
              else {"status": "done" if graph_rows else "empty"})
@@ -697,7 +832,7 @@ def _finalize_incremental_state(table, project_name: str, branch: str) -> None:
                                "status": "done" if not pending else "partial"},
                  "graph": graph,
                  "conventions": conventions},
-        pid=None, commit_sha=_COMMIT_SHA)
+        pid=None, commit_sha=_COMMIT_SHA if sealed else "")
 
 
 def list_index_states() -> list[dict]:
@@ -934,7 +1069,48 @@ def _open_or_create_table(db):
     return table
 
 
-def get_indexed_hashes(table, project_name, branch):
+# Rows are streamed in bounded batches: the old `limit(1_000_000)` window
+# dropped every chunk beyond it — silently for hashes, and as a fatal abort for
+# synthetic classification. Neither behavior can decide a deletion diff.
+_CHUNK_READ_BATCH_SIZE = 50_000
+
+
+class IndexReadError(RuntimeError):
+    """A full (project, branch) read from LanceDB could not be verified."""
+
+
+class IndexedHashesError(IndexReadError):
+    """Indexed hashes cannot be read completely from LanceDB."""
+
+
+class SyntheticClassificationError(IndexReadError):
+    """Synthetic paths cannot be classified reliably from the LanceDB index."""
+
+
+def _index_rows(table, where: str, columns: list[str]):
+    """Stream every row of one filter, then prove the read was complete.
+
+    `to_batches()` keeps memory at O(batch) instead of materializing the whole
+    result, so there is no row ceiling to truncate on. `count_rows()` is an
+    independent count under the same filter: a stream that stops short of it is
+    a failed read, never a partial snapshot that could look like a deletion.
+    """
+    expected = table.count_rows(filter=where)
+    seen = 0
+    reader = (table.search().where(where).select(columns)
+              .to_batches(batch_size=_CHUNK_READ_BATCH_SIZE))
+    for batch in reader:
+        values = {name: batch.column(name).to_pylist() for name in columns}
+        for i in range(len(next(iter(values.values())))):
+            seen += 1
+            yield {name: column[i] for name, column in values.items()}
+    if seen != expected:
+        raise IndexReadError(
+            f"Incomplete LanceDB read: {seen} of {expected} rows matched {where}"
+        )
+
+
+def get_indexed_hashes(table, project_name, branch, *, strict: bool = False):
     """Reads from LanceDB the file_hash of every indexed path for (project, branch).
 
     Source of truth for incremental re-indexing: instead of trusting the JSON
@@ -945,27 +1121,99 @@ def get_indexed_hashes(table, project_name, branch):
     Returns: dict {path: file_hash}. Paths with an empty file_hash (old
     pre-migration chunks, or arch/conventions) are included as '' — the diff
     logic will treat them as 'changed' and force a re-index.
+
+    With `strict=True` an unreadable, pre-migration or incomplete index raises
+    `IndexedHashesError` instead of returning {}: the deletion/reseal caller
+    must abort before it can mistake missing rows for deleted files.
     """
-    # If the file_hash column is missing from the schema (pre-migration
-    # index), warn: the project needs a full `novus-rag sync` to populate it.
     if "file_hash" not in [f.name for f in table.schema]:
+        if strict:
+            raise IndexedHashesError(
+                "This project's index predates incremental re-indexing; a full "
+                "`novus-rag sync` is required before an incremental update"
+            )
         print("⚠️ This project's index predates incremental re-indexing.")
         print("   Run `novus-rag sync` (full) ONCE to fill the hashes in LanceDB.")
         print("   After that, `novus-rag update` is truly incremental.")
         return {}
+    indexed: dict[str, str] = {}
     try:
-        rows = table.search().where(
-            f"project = '{project_name}' AND branch = '{branch}'"
-        ).limit(1_000_000).select(["path", "file_hash"]).to_list()
-    except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as e:
-        print(f"⚠️ Could not read hashes from LanceDB: {e}")
+        for row in _index_rows(
+                table, project_branch_filter(project_name, branch),
+                ["path", "file_hash"]):
+            p = row.get("path")
+            if p and p not in indexed:
+                indexed[p] = row.get("file_hash", "")
+    except IndexReadError as exc:
+        if strict:
+            raise IndexedHashesError(str(exc)) from exc
+        print(f"⚠️ Could not read hashes from LanceDB: {exc}")
         return {}
-    indexed = {}
-    for r in rows:
-        p = r.get("path")
-        if p and p not in indexed:
-            indexed[p] = r.get("file_hash", "")
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as exc:
+        if strict:
+            raise IndexedHashesError(
+                f"Could not read hashes from LanceDB: {exc}") from exc
+        print(f"⚠️ Could not read hashes from LanceDB: {exc}")
+        return {}
     return indexed
+
+
+# P11-C — synthetic documents are stored at a pseudo-path with CodeIndex's
+# default empty file_hash. Classify them by EVIDENCE in the index, not by a
+# path-name contract: only the graph writer emits `architecture` chunks (at
+# `graph.json`) and only the conventions writer emits `conventions` chunks
+# (at `project-conventions`). Neither is a real file of the project, so the
+# incremental diff must never purge them as "deleted" — there is no file on
+# disk to compare them against.
+# `B-LOGIC.md` is deliberately NOT synthetic: its `business_rule` chunks come
+# from a real file discovered by `business_logic_files()` and indexed under
+# its real path. A deleted real B-LOGIC.md must be purged like any other file,
+# even when its chunks carry an empty or mixed file_hash.
+# This is NOT novus_mcp._FRESHNESS_SKIP — that tuple only skips freshness
+# validation of answer files and must never decide which paths survive a
+# deletion diff.
+_SYNTHETIC_METADATA_TYPES = frozenset({"architecture", "conventions"})
+
+
+def get_synthetic_index_paths(table, project_name: str, branch: str) -> set[str]:
+    """Paths whose chunks are exclusively indexer-written metadata.
+
+    The type actually stored in LanceDB is the evidence: those two chunk types
+    are produced only by the graph and conventions writers, at pseudo-paths no
+    file walk ever yields. A path with any other chunk type is a real project
+    file — including `B-LOGIC.md` — and stays subject to the deletion diff.
+
+    Raises SyntheticClassificationError instead of guessing when the read
+    fails or is incomplete, or when a path holds both synthetic and real
+    chunks. The deletion diff is path-granular, so neither keeping nor deleting
+    such a path would be safe: the caller must abort before any mutation.
+    """
+    types_by_path: dict[str, set[str]] = {}
+    try:
+        for row in _index_rows(
+                table, project_branch_filter(project_name, branch),
+                ["path", "type"]):
+            path = row.get("path")
+            if path:
+                types_by_path.setdefault(path, set()).add(row.get("type", ""))
+    except IndexReadError as exc:
+        raise SyntheticClassificationError(str(exc)) from exc
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as exc:
+        raise SyntheticClassificationError(
+            f"Could not read chunk types from LanceDB: {exc}"
+        ) from exc
+    synthetic: set[str] = set()
+    for path, types in types_by_path.items():
+        has_synthetic = bool(types & _SYNTHETIC_METADATA_TYPES)
+        has_real = bool(types - _SYNTHETIC_METADATA_TYPES)
+        if has_synthetic and has_real:
+            raise SyntheticClassificationError(
+                f"Path '{path}' holds both synthetic metadata and real file "
+                "chunks; the deletion diff cannot preserve both"
+            )
+        if has_synthetic:
+            synthetic.add(path)
+    return synthetic
 
 
 # ── READY / COMPLETE milestones ─────────────────────────────────────────────
@@ -1088,6 +1336,24 @@ async def embed_pending_rows(table, project: str, branch: str,
             table.merge_insert(keys).when_matched_update_all().execute(
                 [row.model_dump() for row in updates])
             replaced += len(updates)
+    if replaced:
+        # The MCP reads the persisted semantic pillar to print its coverage
+        # badge. Without this refresh, a fast phase whose vectors were filled
+        # by this function keeps claiming 0% forever, even though the index is
+        # fully vectorized. State is a badge: never fail an embedding update
+        # because it could not be written.
+        try:
+            current = read_index_state(project, branch)
+            if current:
+                write_index_state(
+                    project, branch,
+                    phase=current.get("phase") or "ready",
+                    pid=current.get("pid"),
+                    commit_sha=current.get("commit_sha"),
+                    pillars={"semantic": semantic_coverage(table, project, branch)},
+                )
+        except (OSError, TypeError, ValueError, AttributeError, RuntimeError) as exc:
+            print(f"    ⚠️ Could not refresh semantic coverage state: {exc}")
     return replaced
 
 # SHA of the commit indexed in this run. main() sets it once and the
@@ -1174,6 +1440,75 @@ def reseat_branch(table, project_name: str, branch: str, sha: str) -> int:
     print(f"🔖 [Seal] Branch '{branch}' sealed at {sha[:8]}"
           + (f" ({n} chunks)" if n is not None else ""))
     return n or 0
+
+
+def _stale_seal_filter(project_name: str, branch: str, sha: str) -> str:
+    where = project_branch_filter(project_name, branch)
+    escaped_sha = sha.replace("'", "''")
+    return f"{where} AND (commit_sha IS NULL OR commit_sha != '{escaped_sha}')"
+
+
+def check_branch_seal(table, project_name: str, branch: str, sha: str) -> bool:
+    """True when every row of this branch carries `sha`, so the state may say done.
+
+    `reseat_branch` returns 0 both when there was nothing to seal and when the
+    update failed. A `done` state written after a failed re-seal claims a commit
+    the rows do not carry; the MCP then rejects queries for "branch moved" again.
+    Ask the DB instead of the return value.
+
+    A missing (or non-callable) `count_rows` cannot disprove the seal, so that
+    adapter keeps the previous behavior. When the method EXISTS, any error it
+    raises is real — including an `AttributeError` thrown from inside it — and
+    a `done` verdict would be a lie: fail closed and say why.
+    """
+    if not sha:
+        return True  # a repo without git has no SHA to seal against
+    count_rows = getattr(table, "count_rows", None)
+    if not callable(count_rows):
+        return True
+    try:
+        return count_rows(_stale_seal_filter(project_name, branch, sha)) == 0
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
+        print(f"⚠️  [Seal] Could not verify '{branch}' at {sha[:8]}: {exc!r}. "
+              "Keeping the state degraded; retry the index instead of claiming done.")
+        return False
+
+
+def _has_stale_seal_rows(table, project_name: str, branch: str, sha: str) -> bool:
+    """True only when the DB proves rows are still sealed at another commit.
+
+    A missing or broken `count_rows` proves nothing: return False so a
+    persistent probe problem cannot spend a continuation on every sync.
+    """
+    if not sha:
+        return False
+    count_rows = getattr(table, "count_rows", None)
+    if not callable(count_rows):
+        return False
+    try:
+        return count_rows(_stale_seal_filter(project_name, branch, sha)) > 0
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError, OSError):
+        return False
+
+
+def _incremental_needs_continuation(state: dict, table, project_name: str,
+                                    branch: str) -> bool:
+    """Should a no-change incremental run spawn the background continuation?
+
+    Keep the original rule: a state still pointing at an older commit means the
+    branch tip moved, so graph and conventions need a refresh. The recovery
+    added for states whose SHA already matched the tip is limited to a seal
+    failure the DB actually demonstrates — rows left at another commit. A
+    `degraded` phase caused by a quota or pillar failure has a valid seal:
+    retrying it on every sync would only spend LLM calls without fixing it.
+    A live continuation is never duplicated.
+    """
+    if _state_is_running(state):
+        return False
+    sha_before = state.get("commit_sha") or ""
+    if sha_before and sha_before != _COMMIT_SHA:
+        return True
+    return _has_stale_seal_rows(table, project_name, branch, _COMMIT_SHA)
 
 
 def branch_hash_key(project_name: str, branch: str) -> str:
@@ -7843,6 +8178,7 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     save_hashes(all_hashes)
     _refresh_fts_index(table)
     reseat_branch(table, project_name, branch, _COMMIT_SHA)
+    sealed = check_branch_seal(table, project_name, branch, _COMMIT_SHA)
     # Local purge: these artifacts are no longer needed (the progressive sync
     # kept them precisely for this phase).
     for f in ("graph.json", "repomix-output.xml", ".graphify_analysis.json"):
@@ -7858,7 +8194,7 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
     else:
         remaining = sum(not h and os.path.isfile(p) for p, h in final_hashes.items())
         deferred = 0
-    complete = (not remaining and sem_pillar["status"] == "done"
+    complete = (sealed and not remaining and sem_pillar["status"] == "done"
                 and conv_pillar["status"] in ("done", "skipped"))
     write_index_state(project_name, branch, phase="done" if complete else "degraded",
                       pillars={"summaries": {"done": max(total - remaining, 0),
@@ -7868,7 +8204,7 @@ async def _run_llm_continuation(project_name: str, branch: str, table,
                                "semantic": sem_pillar,
                                "graph": {"status": "done" if arch_records else "empty"},
                                "conventions": conv_pillar},
-                      pid=None, commit_sha=_COMMIT_SHA)
+                      pid=None, commit_sha=_COMMIT_SHA if sealed else "")
     milestone = "Index complete" if complete else "Index partially enriched"
     print(_cli(f"\n[Continuation] {milestone}: summaries {max(total - remaining, 0)}/{total}"
                + (f" (+{deferred} deferred)" if deferred else "") + ", "
@@ -8058,7 +8394,20 @@ async def index_project():
         # paying for their successful embeddings again. Never purge on update:
         # untouched files are not visited by this incremental run.
 
-        indexed = get_indexed_hashes(table, project_name, branch)
+        # Evidence from the stored chunk types, never from names or hashes:
+        # graph.json / project-conventions are synthetic; B-LOGIC.md is a real
+        # file and must take the same deletion path as every other real file.
+        # Both reads must be complete before the deletion diff and the re-seal:
+        # strict raises instead of returning {} when the DB cannot be trusted,
+        # so a short read can never masquerade as a deleted file. Nothing below
+        # this point has mutated the index yet.
+        try:
+            indexed = get_indexed_hashes(table, project_name, branch, strict=True)
+            synthetic_paths = get_synthetic_index_paths(table, project_name, branch)
+        except (IndexedHashesError, SyntheticClassificationError) as exc:
+            print(f"❌ Incremental update aborted: {exc}. The index is preserved "
+                  "unchanged: nothing was deleted or re-sealed.")
+            sys.exit(2)
         if not indexed:
             print("⚠️ Project not indexed in LanceDB. Run `novus-rag sync` first (full).")
             return
@@ -8102,7 +8451,12 @@ async def index_project():
         # deleted: novus-rag update removed them from the index while on disk.
         # They are re-hashed so a change to them also enters `changed`.
         for p in indexed:
-            if p in fs_paths or indexed.get(p, "") == "":
+            # An empty hash is NOT a reason to skip the rescue: a real file
+            # outside the walk (package.json, index.html, a fast-phase chunk)
+            # legitimately carries '' and used to never refresh. Only the
+            # synthetic pseudo-paths are exempt; exclusions stay enforced by
+            # `should_ignore` and by `os.path.isfile` below.
+            if p in fs_paths or p in synthetic_paths:
                 continue
             if not os.path.isfile(p) or should_ignore(p):
                 continue
@@ -8154,22 +8508,28 @@ async def index_project():
         # A path that is now excluded (`[index] exclude`, research, dist...) must
         # leave the index even though the file still exists on disk: otherwise the
         # old chunks keep feeding retrieval after the exclusion is configured.
+        # Hash is irrelevant to deletion: a real file may legitimately carry an
+        # empty hash (fast phase, no LLM, pre-migration) or a mixed one across
+        # its chunks. Deciding from `get_indexed_hashes` alone left deleted files
+        # in the index, where reseat_branch sealed them as current. Only the
+        # synthetic pseudo-paths (proved by their chunk types) are exempt.
         deleted = [p for p in indexed
                    if p not in fs_paths
                    and (not os.path.exists(p) or should_ignore(p))
-                   and indexed.get(p, "") != ""]  # only real file paths (arch/conv have hash='')
+                   and p not in synthetic_paths]
 
         if not changed and not deleted:
             reseat_branch(table, project_name, branch, _COMMIT_SHA)
             print(f"✨ Everything in sync in LanceDB. No changes on branch '{branch}'.")
             if _PROGRESSIVE_SMART:
-                # P7 — nothing to re-index: but if the branch tip moved since the last full
-                # index, the graph DID change (new graph.json) and the communities are stale.
-                # Compare against the state's SHA, BEFORE the re-seal below.
-
-                _sha_before = (read_index_state(project_name, branch).get("commit_sha") or "")
-                if _sha_before and _sha_before != _COMMIT_SHA:
-                    print("🌿 Branch tip moved — refreshing graph and conventions in the background...")
+                # P7 — nothing to re-index: the graph/conventions can still be
+                # pending. Decide from the state AND the DB, not from the SHA
+                # alone: a `degraded` state can carry the current SHA, and a
+                # failed seal can leave the rows at an older commit.
+                state = read_index_state(project_name, branch)
+                if _incremental_needs_continuation(state, table, project_name, branch):
+                    print("🌿 Branch tip moved or state incomplete — "
+                          "refreshing graph and conventions in the background...")
                     write_index_state(project_name, branch, phase="background",
                                       pillars={"summaries": {"done": 0, "total": 0,
                                                              "status": "done"},

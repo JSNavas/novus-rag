@@ -28,7 +28,7 @@ y verificación posterior con los problemas más comunes.
 | Python | Estado | Evidencia |
 |---|---|---|
 | 3.11 | No soportado | `uv pip install -r requirements.txt` falla: `numpy==2.5.5` exige Python ≥3.12 |
-| 3.12 | Soportado por el código; los metadatos se amplían en la próxima versión | Suite completa en 3.12.10: 1243 pasadas, 3 omitidas; CLI `--help` e imports OK. PyPI 11.9.240 sigue declarando ≥3.13 |
+| 3.12 | Soportado | Suite completa en 3.12.10: 1243 pasadas, 3 omitidas; CLI `--help` e imports OK. Metadatos: `requires-python = ">=3.12,<3.16"`, classifiers 3.12–3.15. |
 | 3.13 / 3.14 / 3.15 | Soportado | Matriz de CI y ejecución local en 3.15 |
 
 La ruta sin clave también está verificada: `init --defaults` elige `nomic-local`, `doctor` indica
@@ -505,7 +505,7 @@ Registra el MCP propio de Engram solo si además quieres sus herramientas de mem
 # 1. Configuración efectiva, herramientas y dónde están las claves
 novus-rag status
 
-# 2. Tests (no necesitan claves ni índice)
+# 2. Tests (no necesitan claves ni índice; desde un checkout con los extras dev)
 novus-rag eval
 
 # 3. ¿Están los verificadores de review_change? (su ausencia es SILENCIOSA)
@@ -516,6 +516,10 @@ which tsc  || echo "ℹ️ sin tsc global: se usa el del proyecto (node_modules/
 cd /tu-proyecto && novus-rag sync
 # Debe terminar con: 💎 ESTRUCTURA CONSOLIDADA: ...
 ```
+
+`eval` se ejecuta desde un checkout con los extras dev (`uv sync --extra dev` o
+`pip install -e '.[dev]'`): pytest y `test/` no se incluyen en el wheel. Desde un wheel imprime ese
+diagnóstico y termina, en lugar de mostrar un traceback.
 
 ### Problemas comunes
 
@@ -607,15 +611,24 @@ Cuando la pregunta nombra un verbo HTTP y una ruta (`GET /payments/invoices`),
 mapa, no hace nada. Define `NOVUS_ROUTE_RESOLVE=0` para desactivarlo. Sin LLM y
 sin cuota.
 
-Los resúmenes pesan 3x en la fusión RRF (`NOVUS_RRF_SUMMARY_WEIGHT`, por
-defecto 3; 1 restaura el peso igual), porque son la única capa que explica qué
-hace un archivo en lenguaje de negocio. Hay un boost aditivo pequeño por
-identificador (`NOVUS_PATH_BOOST`, por defecto 0,03) que premia los archivos
+Los resúmenes pesan 2x en la fusión RRF (`NOVUS_RRF_SUMMARY_WEIGHT`, por
+defecto 2; 1 restaura el peso igual). Cada contribución de recuperación suma
+`1/(60 + rank)`: con `rephrase=False` una pregunta fusiona texto completo y
+vectorial, así que una fila puede reunir como máximo `2/61`; con
+`rephrase=True` la pregunta reformulada añade hasta dos contribuciones más
+(`4/61`). Con 2x, un resumen hallado por una sola contribución no supera a código
+o contrato hallado por ambos recuperadores de una pregunta. Un peso mayor sí
+invirtió ese acuerdo en el benchmark hermético (sin rutas, `rephrase=False`).
+Los resúmenes siguen explicando en lenguaje de negocio qué hace un archivo. Hay
+un boost aditivo pequeño por identificador (`NOVUS_PATH_BOOST`, por defecto
+0,03) que premia los archivos
 cuyo nombre repite la acción/sustantivo de la pregunta (`StoreComment`,
 `DownloadPaymentFile`, `RecordBalance`), manda los verbos de escritura a
 `CommandHandler` y las preguntas de listar a `GetAll`/`List`/`Index`. No es un
-reranker: solo ajusta el orden RRF y está acotado. Define
-`NOVUS_PATH_BOOST=0` para desactivarlo.
+reranker: solo ajusta el orden RRF y está acotado. La instrucción literal
+`file:line` se elimina antes de tokenizar, para que no dé una coincidencia extra
+a archivos tipo `order-lines`; los términos reales `file`/`line` de dominio,
+alias o ruta siguen contando. Define `NOVUS_PATH_BOOST=0` para desactivarlo.
 
 Un proyecto puede añadir su propio glosario en
 `~/.novus-rag/glossary/<proyecto>.json` con `{"español": "términos código"}`.

@@ -38,6 +38,9 @@ def _isolated_config(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "USER_CONFIG", str(home / "config.toml"))
     monkeypatch.setattr(cfg, "WORKSPACES_DIR", str(home / "workspaces"))
     monkeypatch.setattr(cfg, "ENV_FILE", str(home / ".env"))
+    # Pin English so the literal assertions below do not depend on the host
+    # config or NOVUS_OUTPUT_LANGUAGE; monkeypatch restores it after each test.
+    monkeypatch.setattr(cfg, "output_language", lambda: "en")
     (home / "config.toml").write_text(
         '[output]\nlanguage = "en"\n'
         '[workflow]\nmode = "evidence"\nplans = false\nreviews = false\n'

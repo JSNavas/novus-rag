@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import traceback
 import unicodedata
 import warnings
 from contextlib import nullcontext
@@ -58,6 +57,7 @@ from novus_rules_en import (
     contract_section_en,
     contract_sections_en,
 )
+from novus_symbol_selection import is_editable_declaration
 from novus_telemetry import LatencyTracker, latency_summary, record_latency
 
 
@@ -454,7 +454,13 @@ TYPE_HINTS = {
                      "explain", "how does", "explica", "como funciona",
                      "execution order", "order of"],
     "error_path":   ["error", "excepcion", "exception", "catch", "falla", "fails", "failure", "rollback", "retry", "error path"],
-    "business_rule":["business rule", "regla de negocio", "regla", "rule", "negocio", "business", "lógica", "logic", "fórmula", "formula", "requisito", "prd", "comisión", "fee"],
+    # The bare English `rule` was removed: a code question such as
+    # "OrdersService cancelOrder shipped order cannot be cancelled rule" was
+    # typed as business_rule, took the docs fast path and returned NO_DATA even
+    # though the enforcing body was indexed. The precise `business rule` and
+    # the Spanish terms still select this type, and
+    # _INTENT_KEYWORDS["business"] still forces the docs section explicitly.
+    "business_rule":["business rule", "regla de negocio", "regla", "negocio", "business", "lógica", "logic", "fórmula", "formula", "requisito", "prd", "comisión", "fee"],
     # Project documentation (doc/, docs/): specs, architecture decisions,
     # connector playbooks. It complements the code, it does not replace it: these
     # chunks carry the heading breadcrumb and the real document line.
@@ -611,7 +617,10 @@ def _with_directive(fn):
 def _info() -> str:
     return f"Novus-RAG-Engine v{NOVUS_RAG_VERSION}"
 
-_INDEX_STAMP_CACHE: dict[str, tuple[float, str]] = {}
+# projects -> (index generation, time of the read, stamp). The generation makes the
+# 60 s TTL invalid across processes: a reindex done by another process bumps the
+# shared dataset version, so the old stamp cannot be served from a hot cache.
+_INDEX_STAMP_CACHE: dict[str, tuple[object, float, str]] = {}
 _triage_sem = asyncio.Semaphore(llm.parallel_limit(40))  # ≤8 with our own endpoint, see llm.py
 # The 4 was a per-provider assumption. `analyze_feature` launches 7 subqueries
 # and each one needs a summarizer call: with 4 slots the last chains started
@@ -657,6 +666,27 @@ def _dataset_version(t) -> int | None:
         return None
 
 
+def _dataset_fingerprint(t) -> int | None:
+    """Cheap on-disk fingerprint of a LOCAL LanceDB dataset: one stat of its
+    `_versions` folder, which changes on EVERY write (append, upsert, delete,
+    drop+recreate), no data read. It complements `version` for two cases the
+    number alone misses: a table dropped and recreated reuses version 1, and
+    some backends expose no version at all. None for remote/unknown backends so
+    callers fall back to the version or the DB path mtime.
+    """
+    try:
+        uri = getattr(t, "uri", None) or getattr(t, "_dataset_path", None)
+        if not uri:
+            return None
+        uri = str(uri)
+        if uri.startswith(("s3://", "gs://", "az://", "http://", "https://")):
+            return None
+        vdir = os.path.join(uri.removeprefix("file://"), "_versions")
+        return os.stat(vdir).st_mtime_ns
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def _drop_row_cache(motivo: str):
     """Drop the row cache. Keeping rows from ANOTHER index means serving its sha."""
     if _lancedb_cache:
@@ -671,6 +701,62 @@ def _language_output() -> str:
         return novus_config.output_language()
     except Exception:
         return "en"
+
+
+def _safe_failure_signature(error: BaseException) -> str:
+    """Exception class plus a trustworthy kind, never the exception text.
+
+    Provider bodies carry quota JSON, account URLs and prompt fragments, so
+    ``str(error)`` is untrusted and must not reach a log. A wrapper records the
+    narrow reason in ``cause`` from the SDK class or HTTP status; that canonical
+    reason wins over body parsing, which otherwise labels a timeout whose body
+    mentions usage limits as quota. Only fixed labels are emitted.
+    """
+    cls = type(error).__name__
+
+    def _from_cause(exc: BaseException) -> str | None:
+        cause = getattr(exc, "cause", None)
+        if isinstance(exc, TimeoutError) or cause == "timeout":
+            return "timeout"
+        if cause in ("quota", "rate"):
+            return cause
+        return None
+
+    kind = _from_cause(error)
+    if kind is None:
+        # A wrapped timeout keeps its cause on the inner exception.
+        reason = getattr(error, "__cause__", None) or getattr(error, "reason", None)
+        if reason is not None and reason is not error:
+            kind = _from_cause(reason)
+    if kind is None:
+        from provider_errors import failure_kind
+        body_kind = failure_kind(error)
+        if body_kind in ("quota", "rate"):
+            kind = body_kind
+    return f"{cls} kind={kind}" if kind else cls
+
+
+def _failure_notice(prefix: str, *, evidence_retained: bool = False) -> str:
+    """User-facing failure line for a search that could not complete.
+
+    An exception may carry an upstream body (quota JSON, account URLs, prompt
+    fragments): the caller logs only its class and a safe kind, but the answer
+    must never quote it. The notice claims no cause the search did not observe.
+    The summarizer cannot know what the index actually rendered: intent=tables
+    may discard rows or return zero. Its wording stays true in every context
+    and never asserts that literal evidence was retained.
+    """
+    if _language_output() == "es":
+        if evidence_retained:
+            return (f"⚠️ {prefix}: el resumen no se generó; "
+                    "reintenta con una query más específica.")
+        return (f"⚠️ {prefix}: la consulta no pudo completarse. "
+                "No se generó evidencia; reintenta con una query más específica.")
+    if evidence_retained:
+        return (f"⚠️ {prefix}: the summary was not generated; "
+                "try a more specific query.")
+    return (f"⚠️ {prefix}: the query could not be completed. "
+            "No evidence was generated; try a more specific query.")
 
 
 def _language_directive() -> str:
@@ -1431,6 +1517,9 @@ def _semantic_coverage(project: str, branch: str | None) -> dict:
         return {}
     total = int(pillar.get("total") or 0)
     done = int(pillar.get("done") or 0)
+    # A badge is only a cached reading: the indexer refreshes it when vectors
+    # land. Scanning the whole index on every partial badge would turn a cheap
+    # state lookup into a full semantic scan per query, so never do it here.
     return {"done": done, "total": total,
             "pct": int(pillar.get("pct") or (round(done * 100 / total) if total else 100))}
 
@@ -2746,16 +2835,17 @@ async def summarize_with_api_async(query, code_context, cache_key: str = "",
         raise
     except llm.LLMUnavailableError as e:
         # Not cached: a failure must not survive the provider going down.
-        _mcp_log(f"SUMMARIZER_SIN_LLM intent={intent} {e}")
+        _mcp_log(f"SUMMARIZER_SIN_LLM intent={intent} {_safe_failure_signature(e)}")
         if usage is not None:
             usage["finish_reason"] = "unavailable"
             usage["tokens"] = 0
-        return f"⚠️ Summarizer sin LLM: {e}. Esta sección no se generó; no es falta de datos en el índice."
+        return _failure_notice("Summarizer sin LLM", evidence_retained=True)
     except Exception as e:
         if usage is not None:
             usage["finish_reason"] = "error"
             usage["tokens"] = 0
-        return f"⚠️ Error Summarizer: {str(e)}"
+        _mcp_log(f"SUMMARIZER_ERROR intent={intent} {_safe_failure_signature(e)}")
+        return _failure_notice("Error Summarizer", evidence_retained=True)
     finally:
         _summarizer_sem.release()
 
@@ -3070,6 +3160,26 @@ def _is_orphan_business_part(text: str) -> bool:
     return bool(m and int(m.group(1)) >= 2)
 
 
+def _business_fast_section(row: dict) -> str:
+    """Exact indexed rule text plus its source path; never invents a line."""
+    body = (row.get("text") or "").strip()
+    source = _business_source_label(row)
+    return f"{body}\n\n📌 `{source}`" if source else body
+
+
+def _state_business_scope() -> str:
+    """State the docs-only limit of the fast path without inventing evidence."""
+    if _language_output() == "en":
+        return ('ℹ️ [Documented rules only: this path returns exact business '
+                'documentation, not implementation code. To see code, use '
+                'type_filter="code" and name the symbol.]')
+    return (
+        "ℹ️ [Solo reglas documentadas: esta vía devuelve el texto exacto de los "
+        "docs de negocio; no recupera cuerpo de código de implementación. "
+        "Para verlo, reformula con type_filter=\"code\" y el nombre del símbolo.]"
+    )
+
+
 async def _generate_business_query_variant(original_query: str) -> str | None:
     """
     P3.4 — generate a business-focused variant of the query.
@@ -3127,7 +3237,7 @@ async def _generate_business_query_variant(original_query: str) -> str | None:
         # Never turn a client cancellation into "no variant".
         raise
     except llm.LLMUnavailableError as exc:
-        _mcp_log(f"BUSINESS_VARIANT_SIN_LLM {exc}")
+        _mcp_log(f"BUSINESS_VARIANT_SIN_LLM {_safe_failure_signature(exc)}")
         return None
     except (asyncio.TimeoutError, Exception):
         return None
@@ -4617,10 +4727,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     [r.get('indexed_at', '') for r in br_results],
                     project=current_project, branch=_resolved_branch,
                     commit_sha=_first_commit(br_results))
-                br_text = "\n\n---\n\n".join(r.get('text', '') for r in br_results)
+                br_text = "\n\n---\n\n".join(_business_fast_section(r) for r in br_results)
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
                         f"{cache_badge}{fresh_badge}✅ [Sin summarizer — texto exacto de los docs de negocio ({len(br_results)} secciones, L2<{_BR_DISTANCE_THRESHOLD})]\n\n"
-                        f"### 🧠 BUSINESS RULES\n\n{br_text}")
+                        f"### 🧠 BUSINESS RULES\n\n{br_text}\n\n{_state_business_scope()}")
             else:
                 return (f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
                         f"⚠️ NO_DATA — este proyecto no tiene reglas de negocio indexadas, o ninguna regla "
@@ -5888,6 +5998,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                                         _motivo_commit)
         _extractive_mixed = (_is_extractive_mixed_query(
             intent, type_filter, resolved_type) and not map_only)
+        # P11-A — decide the route BEFORE building any task. On the mixed
+        # route neither the LLM summarizer nor the P3.4 business-variant task
+        # is created at all: building the latter and leaving it unawaited was
+        # the RuntimeWarning, and awaiting it (commit 727c2d7) turned every
+        # free search into a paid LLM variant call.
         summary_task = (None if _extractive_mixed else
                         summarize_with_api_async(
                             _effective_query, raw_context,
@@ -5916,6 +6031,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             # the same as for surfaces and bodies: the map asks for
             # sections, not each project's business prose.
             not map_only
+            # P11-A — the mixed route renders from rows. Any business_rule
+            # evidence it can show is already in scored_results, so the dual
+            # query (which generates a Spanish variant with an LLM) adds cost
+            # without evidence: skip it, no coroutine to await or leak.
+            and not _extractive_mixed
             and intent in _BUSINESS_AUTO_INJECT_INTENTS
             and resolved_type != "business_rule"
             # V11.9.42: analyze_feature passes True here because it already
@@ -5942,20 +6062,20 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 cache_key=f"{current_project}:{_resolved_branch}:business_inject",
             )
         else:
-            async def _empty():
-                return []
-            business_task = _empty()
+            # No coroutine on this branch: creating one just to drop it is
+            # what produced the "coroutine was never awaited" RuntimeWarning.
+            business_task = None
 
-        if _extractive_mixed:
-            # P41 — a mixed multi-type answer is rendered from the rows,
-            # not synthesized. The model capped at 12k tokens and could
-            # still open a section with NO_DATA above its own rows.
-            summary = _extractive_all_summary(raw_context, scored_results)
-            business_chunks = []
-        else:
-            summary, business_chunks = await asyncio.gather(
-                summary_task, business_task,
-            )
+        # P41 — a mixed multi-type answer is rendered from the rows, not
+        # synthesized: the model capped at 12k tokens and could still open a
+        # section with NO_DATA above its own rows. _resolve_search_sections
+        # renders it directly and reuses business_rule rows already in the
+        # context; the normal route still gathers the summarizer and the dual
+        # query. No task is built on the mixed route, so nothing leaks.
+        summary, business_chunks = await _resolve_search_sections(
+            _extractive_mixed, summary_task, business_task,
+            raw_context, scored_results,
+        )
         stale_files = []  # already validated and rejected above if anything was stale
 
         if trace is not None:
@@ -5985,18 +6105,27 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 and not _is_orphan_business_part(c.get("text", ""))
             ]
 
-        # Build the business rules block to append (if any)
+        # Build the business rules block to append (if any). On the mixed
+        # route the rows came from the main retrieval, so claiming a P3.4
+        # dual search (with its LLM variant) would be false — say where the
+        # evidence actually came from.
         _business_block = ""
         if business_chunks:
             _br_text = "\n\n---\n\n".join(c.get('text', '') for c in business_chunks)
+            _br_provenance = (
+                "Estas filas `business_rule` ya estaban en el contexto de la "
+                "búsqueda; la ruta extractiva no ejecuta la variante LLM. "
+                if _extractive_mixed else
+                "P3.4: el MCP hizo DOS búsquedas en paralelo — la query "
+                "original (lenguaje técnico) + una variante en español "
+                "generada por LLM (lenguaje de negocio). Resultados "
+                f"deduplicados y filtrados por relevancia (L2 < "
+                f"{_BUSINESS_DISTANCE_THRESHOLD}). "
+            )
             _business_block = (
                 f"\n\n### 🧠 BUSINESS RULES RELACIONADAS (docs/ — auto-inject)\n\n"
                 f"_Top-{len(business_chunks)} secciones del documento de negocio. "
-                f"P3.4: el MCP hizo DOS búsquedas en paralelo — la query "
-                f"original (lenguaje técnico) + una variante en español "
-                f"generada por LLM (lenguaje de negocio). Resultados "
-                f"deduplicados y filtrados por relevancia (L2 < "
-                f"{_BUSINESS_DISTANCE_THRESHOLD}). Citá el texto exacto al "
+                f"{_br_provenance}Citá el texto exacto al "
                 f"validar reglas; lanzá `intent=business` para la lista "
                 f"completa sin filtros._\n\n"
                 f"{_br_text}"
@@ -6755,7 +6884,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         return _text
 
     except Exception as e:
-        return f"⚠️ Error Crítico en modo Turbo: {str(e)}"
+        # Its raw text (an upstream 429 body, credentials, prompt fragments)
+        # never reaches the answer or the log. Keep only the class and a safe
+        # kind; no cause is inferred and no partial evidence is fabricated.
+        _mcp_log(f"SEARCH_CRITICAL {_safe_failure_signature(e)}")
+        return _failure_notice("Error Crítico en modo Turbo")
 
 _RE_NO_BODY_TAG = re.compile(r"\[CUERPO NO INDEXADO\](?!\s*—\s*Lanzar)")
 
@@ -6871,6 +7004,49 @@ def _sanitize_llm_output(txt: str, project: str | None = None) -> str:
     return _RE_NO_BODY_TAG.sub(_annotate, txt)
 
 
+_FRESHNESS_CLAIM_PREFIXES = (
+    "✅ [RAG FRESCO",
+    "🌿 [OTRA RAMA",
+    "🔴 [STALE",
+    "⚠️ [ANTIGÜEDAD NO JUZGABLE",
+    "⚠️ [Esto mide la antigüedad",
+    "⚠️ [índice de hace",
+)
+_FRESHNESS_DETAIL_PREFIX = "  "
+
+
+def _strip_freshness_claims(text: str) -> str:
+    """Drop per-project freshness claims from the COPY written to cache.
+
+    The badges are real alerts for the worktree that produced them (STALE,
+    OTRA RAMA, age) and must stay in the answer delivered to the caller. They
+    are removed only from a cached map, so a later hit in a different worktree
+    cannot read a claim it cannot verify. The multi guard inspects the ORIGINAL
+    payload before this runs: a map with a warning or a failure is never saved,
+    so stripping can never hide a warning from the guard.
+
+    Badge detail lines end at the blank line before the real answer content.
+    """
+    if not text:
+        return text
+    kept: list[str] = []
+    skipping = False
+    for line in text.splitlines(keepends=True):
+        bare = line.rstrip("\r\n")
+        if bare.startswith(_FRESHNESS_CLAIM_PREFIXES):
+            skipping = True
+            continue
+        if skipping:
+            if not bare.strip():
+                skipping = False
+            elif bare.startswith(_FRESHNESS_DETAIL_PREFIX):
+                continue
+            else:
+                skipping = False
+        kept.append(line)
+    return "".join(kept)
+
+
 async def _run_single(query: str, type_filter: str, project: str, timeout: float | None,
                        map_only: bool = False,
                        intent: str | None = None,
@@ -6908,6 +7084,9 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: float
         _sem_note = _semantic_partial_note(project)
         if _sem_note:
             result = _con_nota(_sem_note, result)
+    # Freshness badges stay in the answer: STALE, OTRA RAMA and age are real
+    # alerts the caller must see. Claims are removed only from the copy written
+    # to cache, after the guard has inspected the original multi payload.
     return (project, result)
 
 
@@ -7041,34 +7220,67 @@ def _query_keywords_hash(query: str, max_keywords: int = 5) -> str:
     return hashlib.md5("|".join(picked).encode()).hexdigest()[:10]
 
 
-def _index_stamp(projects: list[str]) -> str:
-    """Fingerprint of the index state: the most recent indexed_at per project.
+def _index_generation() -> object:
+    """Cross-process token for the index state; a reindex changes it everywhere.
 
-        Cheap (a 1-column projection, cached 60s) and sufficient: any reindex
-        moves the timestamp and changes the cache tag.
+    The LanceDB dataset version is held in the shared manifest, and `_get_table`
+    already does `checkout_latest` (~1 ms, manifest only) so a version written by
+    another process becomes visible here. A bare version number is NOT sufficient:
+    a table dropped and recreated reuses version 1 and some backends expose no
+    version, so the token also carries the `_versions` folder fingerprint (one
+    stat, changes on every write) and only then the DB path mtime as last resort.
+    The stamp stays cached 60 s, but only while this token is unchanged.
+    """
+    table = _get_table()
+    version = _dataset_version(table)
+    disk = _dataset_fingerprint(table)
+    if version is not None:
+        return ("version", version, disk)
+    if disk is not None:
+        return ("disk", disk)
+    try:
+        return ("mtime", os.stat(DB_PATH).st_mtime_ns)
+    except OSError:
+        return None  # no local dataset and no signal: no cross-process evidence
+
+
+def _index_stamp(projects: list[str]) -> str:
+    """Fingerprint of the index state for `projects`: dataset generation + the
+    most recent `indexed_at` among their rows.
+
+    Cheap: a 1-column projection, cached 60 s while `_index_generation` (version
+    + one stat, ~1 ms) does not change. The generation is ALSO hashed into the
+    stamp because `indexed_at` has 1 s resolution: two reindexes in the same
+    second, or a change/delete of older rows, keep `max(indexed_at)` unchanged
+    yet describe a different index. Keying only on the timestamp reused a stale
+    guide (measured with a real LanceDB dataset and a separate writer process).
 
     """
     global _INDEX_STAMP_CACHE
     key = "+".join(sorted(projects))
     now = time.time()
-    hit = _INDEX_STAMP_CACHE.get(key)
-    if hit and now - hit[0] < 60:
-        return hit[1]
+    generation = None
     try:
+        generation = _index_generation()
+        hit = _INDEX_STAMP_CACHE.get(key)
+        if hit and hit[0] == generation and now - hit[1] < 60:
+            return hit[2]
         table = _get_table()
         where = " OR ".join(f"project = '{p}'" for p in projects) if projects else None
         q = table.search().select(["indexed_at"]).limit(0)
         if where:
             q = q.where(where)
         rows = q.to_arrow().to_pylist()
-        stamp = max((r.get("indexed_at") or "" for r in rows), default="")
+        newest = max((r.get("indexed_at") or "" for r in rows), default="")
     except Exception:
-        stamp = ""
+        newest = ""
     # Hash, NOT the literal date: an ISO inside the tag breaks the
     # freshness parser of _engram_get_cached_map, which looks for "the first date in
-    # the block" and would find the tag's own date.
-    stamp = hashlib.md5(stamp.encode()).hexdigest()[:8] if stamp else ""
-    _INDEX_STAMP_CACHE[key] = (now, stamp)
+    # the block" and would find the tag's own date. Hashing the generation in
+    # catches rewrites that leave `newest` identical.
+    stamp = (hashlib.md5(f"{generation}|{newest}".encode()).hexdigest()[:8]
+             if newest or generation is not None else "")
+    _INDEX_STAMP_CACHE[key] = (generation, now, stamp)
     return stamp
 
 
@@ -7483,10 +7695,12 @@ async def _build_cross_project_section(
 
 
 def _is_cacheable_response(result: str | None) -> bool:
-    """P0.2: filters answers that must NOT be cached in engram.
-        Reject: explicit errors, empty answers, NO_DATA of the strict intent,
-        timeouts and unknown-project messages. If we cached them,
-        an isolated failure would poison the cache for 7 days.
+    """P0.2: single-answer cache filter — unchanged from before the multi work.
+
+    Only the head is inspected and only failure markers are rejected. A single
+    answer legitimately carries the freshness badge of the very worktree that
+    answered it, so widening this guard to the whole text or to badge markers
+    silently disables the single cache. Keep exactly the previous semantics.
 
     """
     if not result or len(result) < 200:
@@ -7495,6 +7709,33 @@ def _is_cacheable_response(result: str | None) -> bool:
     bad_markers = ("⚠️", "❌", "NO_DATA", "RAG TIMEOUT", "Error Crítico",
                    "no está indexada", "INTENT NO DETECTADO")
     return not any(m in head for m in bad_markers)
+
+
+def _is_cacheable_multi_payload(result: str | None) -> bool:
+    """Guard for a multi map, scanned end to end on the ORIGINAL payload.
+
+    A failure in ANY project block invalidates the whole map, so scan the full
+    text: a timeout, NO_DATA, a partial-coverage warning or a cap note can sit
+    after the first 300 bytes — inside the SECOND project's block — and a
+    head-only check let those through. Every freshness badge (STALE, OTRA RAMA,
+    age, even RAG FRESCO) also rejects the write: each one describes the
+    generating worktree and cannot be verified when a cached map is read later.
+    Real multi answers always carry such a badge, so no write is attempted and
+    the caller keeps every alert — caching stays off rather than persisting a
+    claim, or hiding a warning, that cannot be proven safe.
+
+    """
+    if not result or len(result) < 200:
+        return False
+    bad_markers = (
+        "⚠️", "❌", "🔴 [STALE", "🌿 [OTRA RAMA", "✅ [RAG FRESCO",
+        "NO_DATA", "RAG TIMEOUT", "Error Crítico", "no está indexada",
+        "INTENT NO DETECTADO", "omitido por presupuesto",
+        "acotado por presupuesto", "omitido entero", "cobertura semántica",
+        "no verificable", "ANTIGÜEDAD NO JUZGABLE", "CUERPO NO INDEXADO",
+        "CUERPO NO RECUPERADO",
+    )
+    return not any(m in result for m in bad_markers)
 
 
 async def _engram_save_map(loop, tag: str, content: str, project_hint: str) -> bool:
@@ -7594,27 +7835,284 @@ _ROUTE_QUERY_RE = re.compile(
 # camelCase method/hook names named in a question ("onModuleDestroy") need the
 # literal body that implements them, not a summary of nearby tests.
 _SYMBOL_QUERY_RE = re.compile(r"\bon[A-Z][A-Za-z0-9]{6,}\b")
+# A lowercase kebab-case token (`http-client`, but also prose `end-to-end`) is
+# NOT an explicit file signal: the same shape is ordinary prose and a filename
+# stem. It must never select a body — that would expose code the caller never
+# cited. The index can still NAME a candidate path (with its owner) so the
+# caller can cite it explicitly; the ambiguity is declared, never resolved by
+# guessing. The lookarounds keep explicit `path/to/http-client.ts` and
+# `project/http-client` citations out: those are handled by `_LITERAL_PATH_RE`.
+_BARE_STEM_TOKEN_RE = re.compile(
+    r"(?<![\w./-])[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?![\w./-])")
+_BARE_STEM_MIN_LEN = 4
+_BARE_STEM_MAX_CANDIDATES = 4
+_LITERAL_AMBIGUOUS_STEM_MARK = "⚠️ [NOVUS RAG LITERAL — STEM AMBIGUO, NO INCLUIDO]"
+# A round-2 query names a symbol and a path ("show me the snippet of
+# file.py.dedupe in evaluation/file.py"). The symbol token itself can look like
+# a path: it must not become a second `wanted` entry that dumps the file twice.
+_LITERAL_SNIPPET_RE = re.compile(
+    r"(?i)\b(?:snippet|body|code)\s+of\s+(.+?)\s+in\s+", re.DOTALL)
+# A contract declares the name right after `CONTRACT:` (optionally preceded by
+# its kind). Anchoring at the start avoids promoting a `dedupe(items)` mention
+# in a return type, while keeping EVERY indexed contract format as a valid
+# declaration: `Constant props [x.vue]`, `index($req): Response` (PHP),
+# `Interface Foo { ... }`, `Enum Color { ... }`, `Type Foo = ...`. Requiring
+# `(` or `{` here used to reject constants and bare signatures as missing.
+_RE_CONTRACT_DECL = re.compile(
+    r"^\s*CONTRACT:\s*(?:(?:Method|Function|Class|Interface|Struct|Enum|"
+    r"Constant|Type|Component|Record|Property|Variable)\s+)?"
+    r"([A-Za-z_$][\w$]*)\b")
+
+
+def _literal_query_parts(query: str) -> tuple[str, str | None]:
+    """Split a literal query into (text with paths only, named symbol)."""
+    text = query or ""
+    match = _LITERAL_SNIPPET_RE.search(text)
+    if not match:
+        return text, None
+    name = match.group(1).strip().strip("`\"'").rsplit(".", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
+        return text, None
+    paths_text = text[:match.start(1)] + " " + text[match.end(1):]
+    return paths_text, name
+
+
+def _literal_path_owner(name: str, projects: list[str]) -> str | None:
+    """Project a cited `project/path` belongs to; None for a bare path."""
+    path = str(name or "").strip()
+    for project in projects:
+        prefix = f"{project}/"
+        if path.startswith(prefix) and len(path) > len(prefix):
+            return project
+    return None
+
+
+def _literal_path_without_project(name: str, projects: list[str]) -> str:
+    """A cited `project/path` already carries the prefix added to the header."""
+    path = str(name or "").strip()
+    owner = _literal_path_owner(path, projects)
+    return path[len(owner) + 1:] if owner else path
+
+
+def _row_declares_symbol(row: dict, symbol: str, path: str) -> bool:
+    """True when this indexed row is the declaration the query named."""
+    text = str(row.get("text") or "").strip()
+    if text.startswith("FILE:"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+    if row.get("type") == "contract":
+        match = _RE_CONTRACT_DECL.match(text)
+        return bool(match and match.group(1) == symbol)
+    return is_editable_declaration(text, symbol, path)
+
+
+def _literal_rows_for_path(rows: list[dict], name: str, exact: bool) -> list[dict]:
+    """Rows of one project for a cited path.
+
+    A project-qualified citation comes from a `### project/path` header, so
+    its normalized path is complete: an exact match cannot pull another
+    project's nested directory with the same name. A bare citation keeps the
+    historical suffix match (citing `api.py` still finds `core/api.py`).
+    """
+    paths = [(row, str(row.get("path") or "").strip()) for row in rows]
+    if exact:
+        return [row for row, path in paths if path == name]
+    return [row for row, path in paths
+            if path.endswith(name) or name.endswith(path)]
+
+
 # Questions that need synthesis, not just the literal rows behind named paths.
+# The ES question words keep their accents: an accent-stripped ``cmo`` never
+# matches ``cómo``, so "¿cómo funciona X?" used to slip through to literal mode.
+# Unaccented spellings are kept for typed queries that omit the accent, including
+# the usual ``porque`` (not ``por que``) and the clitic ``explicame``.
 _LITERAL_SYNTHESIS_RE = re.compile(
     r"(?i)\b(?:why|how|explain|strategy|compare|recommend|plan|architecture|"
     r"conventions|business|gaps|faltantes|reglas|estrategia|explica|explicar|"
-    r"recomienda|comparar|resumen|debe|should)\b|\b(?:por qu|cu|cmo)\b")
+    r"explicame|explícame|recomienda|comparar|resumen|debe|should|"
+    r"por qué|por que|porque|cómo|como|cuál|cual|cuándo|cuando|cuánto|cuanto)\b")
+
+
+def _strip_literal_triggers(text: str) -> str:
+    """Blank out named paths, routes and symbols before checking for synthesis.
+
+    Their words are identifiers, not prose: the segments of a route such as
+    ``plan/business/strategy`` must not be read as a request for a business or
+    strategy summary. The same applies to ``business.strategy.ts`` and to a
+    camelCase symbol whose name contains a synthesis word.
+    """
+    for pattern in (_LITERAL_PATH_RE, _ROUTE_QUERY_RE, _SYMBOL_QUERY_RE):
+        text = pattern.sub(" ", text)
+    return text
 
 
 def _should_literal(query: str, type_filter: str | None) -> bool:
     """Decide literal-vs-summarizer without making the caller choose.
 
-    Literal when explicit file paths are named and no synthesis verb asks for
-    an explanation. Explicit type_filters other than code/auto are left to the
-    normal path. The caller can still override with literal=True/False.
+    Literal when a file path, route or camelCase symbol is named and no
+    synthesis verb asks for an answer. Explicit type_filters other than
+    code/auto are left to the normal path. An explicit ``literal=True/False``
+    from the caller bypasses this decision entirely (see the tool entry point).
     """
     if type_filter not in (None, "", "auto", "code"):
         return False
-    if _ROUTE_QUERY_RE.search(query or "") or _SYMBOL_QUERY_RE.search(query or ""):
-        return True
-    if not _LITERAL_PATH_RE.findall(query or ""):
+    text = query or ""
+    if not (_ROUTE_QUERY_RE.search(text)
+            or _SYMBOL_QUERY_RE.search(text)
+            or _LITERAL_PATH_RE.findall(text)):
         return False
-    return not _LITERAL_SYNTHESIS_RE.search(query or "")
+    # A synthesis verb asks for an ANSWER, not for raw indexed rows. Apply the
+    # same gate to every literal trigger: routes and camelCase symbols used to
+    # bypass it, so "why does onModuleDestroy fail?" returned literal code
+    # instead of the explanation the summarizer is for. Check only the prose:
+    # a named route's segments are identifiers, not synthesis words.
+    return not _LITERAL_SYNTHESIS_RE.search(_strip_literal_triggers(text))
+
+
+def _select_literal_rows(matching: list[dict], named_symbol: str | None,
+                         name: str) -> list[dict]:
+    """Distinct bodies (capped) then contracts, optionally narrowed to a symbol.
+
+    Distinct bodies of one file are distinct evidence: keeping only the longest
+    body of `bootstrap.js` hid the CSRF-token block at line 48. Order by indexed
+    line, drop overlapping slices with the same start, and let the byte cap in
+    the caller bound the answer (189 chunks / 137 KB for one service file used
+    to cut the tail of the response).
+    """
+    bodies = [r for r in matching if r.get("type") == "code"]
+    contracts = [r for r in matching if r.get("type") == "contract"]
+
+    def _start(row):
+        match = re.search(r"\(Line\s+(\d+)\)", str(row.get("text") or ""))
+        return int(match.group(1)) if match else 0
+
+    bodies.sort(key=lambda r: (_start(r), -len(str(r.get("text") or ""))))
+    seen = set()
+    distinct = []
+    for row in bodies:
+        start = _start(row)
+        key = start if start else str(row.get("text") or "")
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct.append(row)
+    if not named_symbol:
+        return distinct[:_LITERAL_MAX_BODIES_PER_PATH] + contracts
+    # Filter BEFORE capping: a declaration past the first N distinct bodies was
+    # dropped and then reported as missing. Contracts keep their slot after the
+    # bodies and are filtered by the same declaration rule.
+    declarations = [r for r in distinct
+                    if _row_declares_symbol(r, named_symbol, name)]
+    signatures = [r for r in contracts
+                  if _row_declares_symbol(r, named_symbol, name)]
+    return declarations[:_LITERAL_MAX_BODIES_PER_PATH] + signatures
+
+
+_LITERAL_UNVERIFIED_MARK = "⚠️ [FRESCURA NO VERIFICABLE — literal del índice]"
+_LITERAL_BRANCH_UNRESOLVED_MARK = "⚠️ [SELECCIÓN LITERAL INCOMPLETA — rama no resoluble]"
+
+
+def _literal_freshness_notice(rows_by_project: dict[str, list[dict]],
+                              cwd_selected: set[str] | None = None) -> str:
+    """Honest notice: literal rows carry no authoritative repo provenance.
+
+    The index stores a project name, a branch and a commit seal, but not the
+    physical repository the rows were indexed from. Two repos can share a
+    basename and a worktree can sit on any branch, so neither the name nor a
+    `git rev-parse` in the cwd proves that a row describes the repo in front of
+    us. Say how each project's branch was actually chosen: the cwd comparison
+    only for the projects where it decided the branch, the latest indexed one
+    otherwise. Without provenance a stale verdict is a guess: report UNVERIFIED.
+    """
+    if not rows_by_project:
+        return ""
+    projects = ", ".join(f"`{p}`" for p in rows_by_project)
+    selected = cwd_selected or set()
+    compared = [p for p in rows_by_project if p in selected]
+    indexed_only = [p for p in rows_by_project if p not in selected]
+    lines = [(
+        f"{_LITERAL_UNVERIFIED_MARK}\n"
+        "  Procedencia no verificable: el índice no identifica el repositorio "
+        "físico de estas filas.\n"
+        "  No afirmo que estén al día ni que estén desfasados; relee `path:line` "
+        "antes de editar.\n"
+    )]
+    if compared:
+        lines.append(
+            "  La rama de " + ", ".join(f"`{p}`" for p in compared) +
+            " se eligió comparando el nombre del proyecto con la rama del cwd; "
+            "eso no identifica el repositorio físico: dos repos con el mismo "
+            "nombre no se distinguen.\n")
+    if indexed_only:
+        lines.append(
+            "  La rama de " + ", ".join(f"`{p}`" for p in indexed_only) +
+            " es la última indexada, sin usar la rama del cwd; el nombre "
+            "del proyecto no identifica el repositorio físico.\n")
+    lines.append("  Estas filas no son evidencia del HEAD actual.\n")
+    lines.append(f"  Proyectos: {projects}")
+    return "".join(lines)
+
+
+def _literal_omission_notice(omitted: list[str]) -> str:
+    """Name the projects skipped because their branch could not be resolved.
+
+    The branch filter stays strict: a project with no resolvable branch is
+    skipped instead of searched across every branch. That skip must be visible,
+    or an incomplete selection reads as an empty index. The reason is the
+    failed resolution; it never claims the project has no indexed rows.
+    """
+    if not omitted:
+        return ""
+    projects = ", ".join(f"`{p}`" for p in omitted)
+    return (
+        f"{_LITERAL_BRANCH_UNRESOLVED_MARK}\n"
+        f"  Proyectos omitidos: {projects}.\n"
+        "  Motivo: no se pudo resolver su rama; no se seleccionaron filas de "
+        "ellos para no mezclar ramas. No afirmo que no tengan filas indexadas."
+    )
+
+
+def _literal_bare_stem_tokens(query: str) -> list[str]:
+    """Lowercase kebab tokens named without an extension in a literal query.
+
+    These are ONLY used to declare an ambiguity — never to select a body.
+    `_literal_query_parts` removes the named symbol and the regex lookarounds
+    exclude explicit `path/to/http-client.ts` / `project/http-client` citations,
+    so what remains is a genuinely bare token the caller wrote without saying
+    it is a file.
+    """
+    text = _literal_query_parts(query or "")[0]
+    tokens = (t for t in _BARE_STEM_TOKEN_RE.findall(text)
+              if len(t) >= _BARE_STEM_MIN_LEN)
+    return list(dict.fromkeys(tokens))
+
+
+def _literal_ambiguous_stem_notice(tokens: list[str],
+                                   candidates: list[tuple[str, str]],
+                                   omitted: int) -> str:
+    """Declare a bare stem without selecting it: no code, no invented identity.
+
+    The notice names indexed candidate paths ONLY as candidates, each with its
+    owning project, and says plainly that the token was not treated as a path
+    and contributed no body. Nothing here claims the token refers to any of
+    them; the caller decides by citing one with its extension. This is the
+    honest alternative to turning `end-to-end` prose into a file citation.
+    """
+    if not candidates:
+        return ""
+    lines = [
+        f"{_LITERAL_AMBIGUOUS_STEM_MARK}\n"
+        "  La query nombra " + ", ".join(f"`{t}`" for t in tokens) +
+        " sin extensión. No los he tratado como rutas: son prosa o símbolos "
+        "ambiguos y no han aportado ningún cuerpo.\n"
+        "  El índice contiene estas rutas con ese stem exacto (proyecto/ruta):",
+    ]
+    lines.extend(f"  - `{project}/{path}`" for project, path in candidates)
+    if omitted:
+        lines.append(f"  Omitidas por el límite: {omitted} ruta(s) más con el "
+                     "mismo stem; no afirmo que falten en el índice.")
+    lines.append("  No afirmo que el token se refiera a alguna de ellas: cita "
+                 "la que quieras con extensión para traer su cuerpo literal.")
+    return "\n".join(lines)
 
 
 async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
@@ -7624,14 +8122,19 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     This is the context-saving path proven in the controlled A/B: when the
     caller already knows the files, one answer carries the evidence instead of
     making the agent open each file and keep useless reads in its context.
-    Nothing is inferred: only literal indexed text is returned. Every indexed
-    row for the named paths is delivered — the explicit paths bound the work;
-    the outer tool cap bounds the final answer. Do not trade evidence away for
-    a smaller context: the point is that the agent needs no file reads.
+    Nothing is inferred: only literal indexed text is returned. Without a named
+    symbol every indexed row of the path is delivered; with one, only the body
+    that declares it. The outer tool cap bounds the final answer. Do not trade
+    evidence away for a smaller context: the point is that the agent needs no
+    file reads.
     """
-    wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(query or "")))
+    paths_text, named_symbol = _literal_query_parts(query)
+    wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(paths_text)))
     routes = _ROUTE_QUERY_RE.findall(query or "")
     symbols = _SYMBOL_QUERY_RE.findall(query or "")
+    # Ambiguous bare kebab tokens are collected to DECLARE a possible file,
+    # never to select one. Path/route/symbol selection below stays unchanged.
+    bare_stem_tokens = _literal_bare_stem_tokens(query)
     if not wanted and not routes and not symbols:
         return ("⚠️ [NOVUS RAG LITERAL] Sin ruta explícita en la query. "
                 "Escribe `path/to/file.ts` (o varios) para traer cuerpo literal "
@@ -7642,18 +8145,86 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
         targets = [str(p).strip() for p in projects if str(p).strip()]
     else:
         targets = [os.path.basename(os.getcwd())]
+    # One path can be cited for several projects (A/core/api.py and
+    # B/core/api.py normalize to the same path). Keep EVERY owner: a single
+    # owner per path silently dropped the second citation. `None` means a bare
+    # path, which still searches all targets. A qualifier can also be a real
+    # directory in a different project (`api` vs `demo/api/api.py`), so the
+    # full path is kept as a second, exact-match citation.
+    # A qualified citation pins BOTH forms: the full path (qualifier may be a
+    # real directory) and the normalized path IN ITS OWNER. Without the latter,
+    # `A/core/api.py` was searched by suffix, so `A/other/core/api.py` matched
+    # and was headed `### A/core/api.py` — a citation whose header lied about
+    # the real path. The exactness is per (path, project) so a bare citation of
+    # the same normalized path still keeps its historical suffix match in the
+    # other projects it searches.
+    owner_by_path: dict[str, set[str | None]] = {}
+    exact_paths: set[str] = set()
+    exact_projects: dict[str, set[str]] = {}
+    for cited in wanted:
+        cited_path = str(cited or "").strip()
+        normalized = _literal_path_without_project(cited_path, targets)
+        owner = _literal_path_owner(cited_path, targets)
+        owners = owner_by_path.setdefault(normalized, set())
+        if owner is None:
+            owners.add(None)
+        else:
+            owners.add(owner)
+            exact_projects.setdefault(normalized, set()).add(owner)
+            owner_by_path.setdefault(cited_path, set()).add(None)
+            exact_paths.add(cited_path)
+    wanted = list(owner_by_path)
     table = _get_table()
+    loop = asyncio.get_running_loop()
+    # Resolve the branch with the SAME rule as the normal search path: only the
+    # repo we are in has a worktree branch worth comparing, and only when the
+    # project name matches its basename. A foreign project has no worktree to
+    # compare, so it keeps the most recently indexed branch. This is a
+    # best-effort selection, not an identity proof: the index never stores the
+    # physical repository, so homonymous repos remain indistinguishable (the
+    # notice below says so).
+    cwd_project = os.path.basename(os.getcwd())
+    cwd_branch = await loop.run_in_executor(None, _get_current_branch)
     rows_by_project: dict[str, list[dict]] = {}
+    branch_by_project: dict[str, str] = {}
+    cwd_selected: set[str] = set()
+    omitted: list[str] = []
     for project in targets:
         branch = await _latest_branch(project)
         if not branch:
+            # An unresolvable branch is not a mandate to search every branch:
+            # that would mix rows the caller never selected and pin them to no
+            # revision at all. Keep the original branch-scoped selection, skip
+            # this project and record it: the answer must name what was left
+            # out and why, instead of reading as an empty index.
+            omitted.append(project)
             continue
+        if project == cwd_project and cwd_branch:
+            # Best-effort: a failed discovery must not fail the whole answer.
+            # Keep the branch already resolved by `_latest_branch` and do not
+            # claim in the notice that the cwd comparison decided it.
+            selected = None
+            try:
+                dates = await loop.run_in_executor(
+                    None,
+                    lambda p=project: table.search().where(
+                        f"project = '{p.replace(chr(39), chr(39)*2)}'")
+                    .limit(50000).select(["branch", "indexed_at"]).to_list())
+                selected = _pick_query_branch(project, cwd_project, cwd_branch,
+                                              _indexed_branch_dates(dates))
+            except Exception as exc:  # noqa: BLE001 — the index may fail in many ways
+                print(f"⚠️ [Branch] discovery failed: {type(exc).__name__}")
+            if selected == cwd_branch:
+                branch = selected
+                cwd_selected.add(project)
         where = (f"project = '{project.replace(chr(39), chr(39)*2)}' AND "
                  f"branch = '{branch.replace(chr(39), chr(39)*2)}' AND "
                  "type IN ('code', 'contract')")
         rows_by_project[project] = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: table.search().where(where)
-            .select(["path", "text", "type"]).limit(None).to_list())
+            None, lambda w=where: table.search().where(w)
+            .select(_cols("path", "text", "type", "project", "branch", "commit_sha"))
+            .limit(None).to_list())
+        branch_by_project[project] = branch
     if not wanted and symbols:
         # Resolve named camelCase symbols to the files that carry them.
         for rows in rows_by_project.values():
@@ -7683,6 +8254,7 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
             for path in sorted(ranked, key=lambda p: (-ranked[p], p))[:4]:
                 if path not in wanted:
                     wanted.append(path)
+                    owner_by_path[path] = {None}
     if not wanted and routes:
         # Resolve the named route to indexed files: a segment in the path
         # (e.g. "parlay") plus the leaf in the body (e.g. "tick").
@@ -7707,66 +8279,116 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
                 if score >= 5 and path not in wanted:
                     candidates.append((score, path))
         candidates.sort(key=lambda item: (-item[0], item[1]))
-        wanted.extend(path for _, path in candidates[:4])
+        for path in (path for _, path in candidates[:4]):
+            if path not in wanted:
+                wanted.append(path)
+                owner_by_path[path] = {None}
+    # The original `orders.ts ... http-client` case: `http-client` is a bare
+    # stem, not a path. Do NOT add its body — kebab-case is prose too, and
+    # treating `end-to-end` as a file would expose code nobody cited. Instead,
+    # look up only indexed paths whose basename stem is exactly that token and
+    # name them as CANDIDATES with their owner. An explicit `project/path`
+    # citation scopes the search to its owner; a bare citation keeps every
+    # project the caller selected (each credited separately). A cap bounds the
+    # notice and every dropped path is named, so omission is never silent.
+    ambiguous_candidates: list[tuple[str, str]] = []
+    ambiguous_omitted = 0
+    if bare_stem_tokens:
+        stem_set = set(bare_stem_tokens)
+        explicit_owners = {p for owners in exact_projects.values() for p in owners}
+        found: set[tuple[str, str]] = set()
+        for project, rows in rows_by_project.items():
+            if explicit_owners and project not in explicit_owners:
+                continue
+            for row in rows:
+                path = str(row.get("path") or "").strip()
+                name = path.rsplit("/", 1)[-1]
+                stem = name.rsplit(".", 1)[0] if "." in name else name
+                if stem in stem_set and path not in wanted:
+                    found.add((project, path))
+        ordered = sorted(found)
+        ambiguous_candidates = ordered[:_BARE_STEM_MAX_CANDIDATES]
+        ambiguous_omitted = len(ordered) - len(ambiguous_candidates)
     # Round-robin across (project, path) so one verbose project cannot spend
     # the whole byte budget before the other project's files are seen.
     groups: list[tuple[str, str, list[dict]]] = []
     for project, rows in rows_by_project.items():
         for name in wanted:
-            matching = [row for row in rows
-                        if str(row.get("path") or "").endswith(name)
-                        or name.endswith(str(row.get("path") or ""))]
+            owners = owner_by_path.get(name, {None})
+            if None not in owners and project not in owners:
+                continue
+            exact = name in exact_paths or project in exact_projects.get(name, ())
+            matching = _literal_rows_for_path(rows, name, exact)
             if matching:
-                # Keep the most complete body for the path plus every contract
-                # signature: smaller code chunks are overlapping slices, not
-                # extra evidence, and dumping them hits the response cap and
-                # cuts the tail of the answer (measured: 189 chunks / 137 KB
-                # for one service file).
-                bodies = [r for r in matching if r.get("type") == "code"]
-                contracts = [r for r in matching if r.get("type") == "contract"]
-                # Distinct bodies of the same file are distinct evidence: in a
-                # real review, keeping only the longest body of `bootstrap.js`
-                # dropped the CSRF-token block and left the shorter line 48
-                # invisible, so the agent had to open the file. Order by the
-                # indexed line, drop overlapping slices with the same start,
-                # and let the byte cap bound the answer.
-                def _start(row):
-                    match = re.search(r"\(Line\s+(\d+)\)",
-                                      str(row.get("text") or ""))
-                    return int(match.group(1)) if match else 0
-
-                bodies.sort(key=lambda r: (_start(r),
-                                           -len(str(r.get("text") or ""))))
-                seen = set()
-                distinct = []
-                for row in bodies:
-                    start = _start(row)
-                    key = start if start else str(row.get("text") or "")
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    distinct.append(row)
-                selected = distinct[:_LITERAL_MAX_BODIES_PER_PATH] + contracts
-                groups.append((project, name, selected))
+                groups.append((project, name,
+                               _select_literal_rows(matching, named_symbol,
+                                                    name)))
     blocks: list[str] = []
     used = 0
     # The RAG's advantage is delivering the complete evidence in one answer.
     # Do NOT shrink it to a couple of rows for speed: only the explicit paths
     # bound the work, and the outer tool cap bounds the delivered response.
+    emitted: set[tuple[str, int]] = set()
+    declarations_found = False
     for project, name, rows in groups:
         for row in rows:
+            if named_symbol and _row_declares_symbol(row, named_symbol, name):
+                declarations_found = True
+            rid = (project, id(row))
+            if rid in emitted:
+                continue
             text = str(row.get("text") or "")
-            block = (f"### {project}/{name} ({row.get('type', '')})\n{text}")
+            # The rows were selected by `branch = ...`: name that branch on the
+            # block itself. Without it a query issued from main silently shows
+            # code from the most recently indexed feature branch. It is the
+            # indexed selection, not a claim about the repo in front of us —
+            # the freshness notice below keeps provenance unverified.
+            block = (f"### {project}/{name} ({row.get('type', '')}) "
+                     f"🌿 rama indexada: {branch_by_project[project]}\n{text}")
             size = len(block.encode("utf-8"))
             if max_bytes is not None and used + size > max_bytes:
+                # The declaration IS indexed: truncation must not be reported
+                # as an absence. Keep it for another group, never claim it is
+                # missing below.
                 continue
             blocks.append(block)
+            emitted.add(rid)
             used += size
+    omission = _literal_omission_notice(list(dict.fromkeys(omitted)))
+    stem_notice = _literal_ambiguous_stem_notice(
+        bare_stem_tokens, ambiguous_candidates, ambiguous_omitted)
+    omissions = "\n\n".join(n for n in (omission, stem_notice) if n)
     if not blocks:
+        # No rows were selected. If a project's branch could not be resolved,
+        # or a bare stem named a possible indexed file, say so: claiming "no
+        # indexed rows" here would invent an absence we never checked, and
+        # silently dropping the candidate would hide a useful explicit path.
+        # These notices are also the whole answer, so they stay inside the cap.
+        if omissions:
+            return omissions
+        if named_symbol:
+            if declarations_found:
+                return (f"⚠️ [NOVUS RAG LITERAL] El cuerpo que declara "
+                        f"`{named_symbol}` existe pero no cabe en el límite de "
+                        "respuesta; pide menos rutas.")
+            return (f"⚠️ [NOVUS RAG LITERAL] Ningún cuerpo indexado declara "
+                    f"`{named_symbol}` en las rutas indicadas; no se inventa contenido. "
+                    "Pide la ruta sin el símbolo para ver el archivo completo.")
         return ("⚠️ [NOVUS RAG LITERAL] No hay filas indexadas para esas rutas "
                 "en los proyectos indicados; no se inventa contenido.")
-    return ("🚀 [NOVUS RAG LITERAL | sin resumidor | "
-            f"{len(blocks)} bloques]\n\n" + "\n\n".join(blocks))
+    # Literal mode skips the summarizer, not the honesty gate. Branch selection
+    # reuses the cwd/basename rule, but indexed rows still have no authoritative
+    # repo provenance: no file read, no model call, and freshness stays
+    # unverified. The notice states both the selection rule and its limit.
+    notice = _literal_freshness_notice(rows_by_project, cwd_selected)
+    header = ("🚀 [NOVUS RAG LITERAL | sin resumidor | "
+              f"{len(blocks)} bloques]\n\n")
+    # Both notices go before the blocks: the cap trims from the end, so the
+    # incomplete selection is reported even when the payload is capped.
+    notices = "\n\n".join(n for n in (omissions, notice) if n)
+    if notices:
+        return notices + "\n\n" + header + "\n\n".join(blocks)
+    return header + "\n\n".join(blocks)
 
 
 @mcp.tool(annotations=_hints(False, True, open_world=True))
@@ -7835,7 +8457,18 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     if literal is None:
         literal = _should_literal(query, type_filter)
     if literal:
-        answer = await _literal_evidence_answer(query, projects)
+        try:
+            answer = await _literal_evidence_answer(query, projects)
+        except asyncio.CancelledError:
+            # The caller gave up; a cancellation is not an index failure. The
+            # summarized path re-raises it for the same reason.
+            raise
+        except Exception as exc:
+            # The literal branch reads the index directly. An unreadable index
+            # must end in the same honest notice as the summarized branch, not
+            # in a raw exception that breaks the MCP tool.
+            _mcp_log(f"LITERAL_CRITICAL {_safe_failure_signature(exc)}")
+            answer = _failure_notice("Error Crítico en modo literal")
         return _compact_mcp_answer(answer)
     async with _RAG_GLOBAL_SEM:
         # DB reads are lines inside the db_impact chunks; there is no "db_read" type. The RAG's own
@@ -7926,6 +8559,11 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         _loop = asyncio.get_running_loop()
         _cached = await _engram_get_cached_map(_loop, _cache_tag_pre, _ENGRAM_CACHE_TTL_HOURS)
         if _cached:
+            # Old entries can still carry the baked-in "verificada solo para
+            # ... desde este worktree" claim. Drop only that notice on read;
+            # an unrecognisable marker makes this a miss, never a guess.
+            _cached = _drop_legacy_multi_notice(_cached)
+        if _cached:
             # P2.6 — throttle: cascades of instant cache hits hang the
             # VS Code client. 800ms gives it room to draw the previous
             # answer before receiving the next one.
@@ -7941,10 +8579,15 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             )
             _cached_answer = (
                 f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | CACHED ENGRAM | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_cached_mode}]\n"
-                f"⚙️ Mapa recuperado de engram (tag={_cache_tag_pre}). Sin llamar al RAG.\n"
-                f"📂 Proyectos: {_valid}\n\n"
-                f"{_cached}\n\n"
-                f"{_cached_tip}"
+                # The notice is presentation, not cached content: it is rebuilt
+                # from the worktree that receives the map. Per-project alerts
+                # (STALE, OTRA RAMA) still arrive verbatim; only the old baked
+                # global claim was removed on read.
+                + _freshness_multi_notice(_valid)
+                + f"⚙️ Mapa recuperado de engram (tag={_cache_tag_pre}). Sin llamar al RAG.\n"
+                + f"📂 Proyectos: {_valid}\n\n"
+                + f"{_cached}\n\n"
+                + f"{_cached_tip}"
             )
             return _con_nota(_nota_intent_multi,
                              _cap_multi_project_answer(_cached_answer, _valid))
@@ -7987,9 +8630,13 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                     "⚙️ Modo: MAPA arquitectónico (sin snippets). Para ver código de un\n"
                     "   método específico, haz una query single al proyecto correspondiente.\n"
                 )
-            combined = (
+            # The freshness notice is PRESENTATION, not payload: it describes
+            # the worktree where the answer is delivered, never claims a
+            # cwd-based guarantee, and is regenerated on every call (see the
+            # CACHED branch). It must never be stored.
+            _multi_notice = _freshness_multi_notice(_valid)
+            payload = (
                 f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | FRESH PARCIAL | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_mode_label}]\n"
-                + _freshness_multi_notice(_valid)
                 + _mode_line
                 + f"📂 Proyectos: {_valid}\n"
                 + "".join(sections)
@@ -7998,23 +8645,33 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             # V-f10 — the split happens where the project blocks are known,
             # so the cap never cuts the second project out. The outer layer
             # applies the same cap again as a last line of defence.
-            combined = _cap_multi_project_answer(combined, _valid)
+            _uncapped = payload
+            payload = _cap_multi_project_answer(payload, _valid)
+            _cap_trimmed = payload != _uncapped
 
             # === ENGRAM AUTO-SAVE (non-blocking for the caller) ===
-            # We save the fresh map so the NEXT query with the same
-            # projects+type retrieves it from engram. The save is a
-            # subprocess; we do not wait for its result to answer quickly.
-            # P0.2: only cache useful answers (no errors or NO_DATA).
+            # Guard the ORIGINAL payload, badges included: a warning (STALE,
+            # OTRA RAMA, age) or a failure in any block means no write is
+            # attempted. A trimmed map is a skeleton and is not cached either.
+            # Only when health is proven do we strip claims from a COPY and
+            # save that; the caller's answer keeps every badge and detail.
+            _save_attempted = _is_cacheable_multi_payload(payload) and not _cap_trimmed
             _saved = False
-            if _is_cacheable_response(combined):
+            if _save_attempted:
+                _cached_payload = _strip_freshness_claims(payload)
                 _saved = await _engram_save_map(
-                    _loop, _cache_tag_pre, combined,
+                    _loop, _cache_tag_pre, _cached_payload,
                     project_hint=os.path.basename(os.getcwd()),
                 )
-            _save_note = ("✅ Cacheado en engram (próxima query similar lo usará)"
-                          if _saved else
-                          "⚠️ Engram save falló (sin caché, próxima query repetirá el multi)")
-            combined += (
+            if _saved:
+                _save_note = "✅ Cacheado en engram (próxima query similar lo usará)"
+            elif _save_attempted:
+                _save_note = "⚠️ Engram save falló (sin caché, próxima query repetirá el multi)"
+            else:
+                # A guard rejection is not a failed save: no write was tried.
+                _save_note = ("ℹ️ No cacheado: respuesta no apta para caché "
+                              "(no se intentó guardar; no es un fallo de save)")
+            combined = _multi_notice + payload + (
                 f"\n\n═══════════════════════════════════════════════════════\n"
                 f"💾 {_save_note}\n"
                 f"   Tag: {_cache_tag_pre}\n"
@@ -8036,8 +8693,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             raise
         except Exception as e:
             _dt = time.perf_counter() - _t0
-            _mcp_log(f"ERROR multi query='{_q_short}' dt={_dt:.1f}s exc={type(e).__name__}: {e}\n{traceback.format_exc()}")
-            return f"⚠️ Error Crítico multi: {str(e)}"
+            _mcp_log(f"ERROR multi query='{_q_short}' dt={_dt:.1f}s exc={_safe_failure_signature(e)}")
+            return _failure_notice("Error Crítico multi")
 
     # === SINGLE (no projects, or 1 explicit project) ===
     # No deadline by default: only an explicit query_timeout bounds the call.
@@ -8162,8 +8819,8 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         raise
     except Exception as e:
         _dt = time.perf_counter() - _t0
-        _mcp_log(f"ERROR query='{_q_short}' dt={_dt:.1f}s exc={type(e).__name__}: {e}\n{traceback.format_exc()}")
-        return f"⚠️ Error Crítico: {str(e)}"
+        _mcp_log(f"ERROR query='{_q_short}' dt={_dt:.1f}s exc={_safe_failure_signature(e)}")
+        return _failure_notice("Error Crítico")
 
 
 async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
@@ -9486,22 +10143,27 @@ def _pick_query_branch(anchor: str, cwd_project: str, cwd_branch: str | None,
     return max(indexed_at, key=lambda b: indexed_at[b]) if indexed_at else None
 
 
-async def _latest_branch(project: str) -> str | None:
-    """Most recently indexed branch of a project.
+def _indexed_branch_dates(rows: list[dict]) -> dict[str, str]:
+    """Latest indexed_at per branch, from rows already read from the index."""
+    latest: dict[str, str] = {}
+    for row in rows:
+        branch = row.get("branch")
+        if branch:
+            latest[branch] = max(latest.get(branch, ""),
+                                 row.get("indexed_at", "") or "")
+    return latest
 
-    """
+
+async def _latest_branch(project: str) -> str | None:
+    """Most recently indexed branch of a project."""
     loop = asyncio.get_running_loop()
     table = _get_table()
 
     def _branch() -> str | None:
         rows = (table.search().where(f"project = '{project}'")
                 .limit(50000).select(["branch", "indexed_at"]).to_list())
-        _latest: dict[str, str] = {}
-        for r in rows:
-            b = r.get("branch")
-            if b:
-                _latest[b] = max(_latest.get(b, ""), r.get("indexed_at", "") or "")
-        return max(_latest, key=lambda b: _latest[b]) if _latest else None
+        latest = _indexed_branch_dates(rows)
+        return max(latest, key=lambda b: latest[b]) if latest else None
 
     try:
         return await loop.run_in_executor(None, _branch)
@@ -13158,6 +13820,43 @@ def _extractive_all_summary(raw_context: str, scored_results: list) -> str:
     return _cab + "\n\n" + "\n\n".join(_parts)
 
 
+def _business_chunks_from_context(scored_results: list) -> list:
+    """Business-rule rows the main retrieval already put in the context.
+
+    P11-A — the extractive mixed route renders from rows. The P3.4 dual query
+    generates a Spanish business-language variant with an LLM on every
+    search, so it must NOT run here: the `business_rule` chunks that the
+    general search already retrieved are reused instead. When none were
+    retrieved there is no evidence to show, and nothing is invented.
+    """
+    return [(row or {}) for row, _score in (scored_results or [])
+            if (row or {}).get("type") == "business_rule"]
+
+
+async def _resolve_search_sections(extractive: bool, summary_task,
+                                   business_task, raw_context: str,
+                                   scored_results: list) -> tuple[str, list]:
+    """Finish the single-project answer without an LLM on the mixed route.
+
+    P41 keeps the mixed route extractive: no LLM summarizer runs there, and
+    no P3.4 business-variant call is made either. Business evidence comes
+    from the `business_rule` rows already in `scored_results`. The caller
+    builds no task on that route, so nothing is left unawaited. The normal
+    route still gathers the summarizer and the dual query. When auto-inject
+    does not apply (map_only, _skip_business_inject), `business_task` is None
+    and the empty business result is kept instead of passing None to gather.
+    """
+    if extractive:
+        return (_extractive_all_summary(raw_context, scored_results),
+                _business_chunks_from_context(scored_results))
+    if business_task is None:
+        # asyncio.gather rejects None. The caller builds no business coroutine
+        # on this route, so await only the summarizer and keep the business
+        # section empty — no coroutine is created, hence none can leak.
+        return await summary_task, []
+    return await asyncio.gather(summary_task, business_task)
+
+
 def _body_order(usados: dict[str, dict], query: list[str],
                       gaps: list[str], render: list[str],
                       nombrados: set[str] | None = None,
@@ -16406,11 +17105,15 @@ async def analyze_implementation_task(
 
 _GUIDE_CACHE_DIR = os.path.join(_cfg.USER_DIR, "cache", "guides")
 _GUIA_EN_CURSO: dict[str, "asyncio.Future"] = {}   # guide key -> the build in progress
+# Shape written by _save_guide_cache. A file with valid JSON but without these
+# fields is a stale/corrupt entry, not a hit: the caller indexes them directly.
+_GUIDE_CACHE_FIELDS = ("cuerpo", "estado", "rutas")
 
 
 def _guide_cache_key(task: str, projects: list[str]) -> str:
     """Same text + projects + index state + deadline policy = the same guide. A re-index
-    changes `_index_stamp` and an explicit-deadline change changes
+    changes `_index_stamp` (which hashes both the dataset generation and the newest
+    `indexed_at`) and an explicit-deadline change changes
     `novus_deadlines.signature()`; either invalidates a guide generated under a
     shorter user-set deadline."""
     import hashlib
@@ -16423,18 +17126,34 @@ def _guide_cache_key(task: str, projects: list[str]) -> str:
 def _read_guide_cache(clave: str) -> dict | None:
     try:
         with open(os.path.join(_GUIDE_CACHE_DIR, clave + ".json"), encoding="utf-8") as f:
-            return json.load(f)
+            datos = json.load(f)
     except (OSError, ValueError):
         return None
+    # Valid JSON is not necessarily a guide: the caller does datos["cuerpo"] and
+    # datos["estado"], so an incomplete or corrupt entry must be a cache miss.
+    if not isinstance(datos, dict) or any(k not in datos for k in _GUIDE_CACHE_FIELDS):
+        return None
+    if (not isinstance(datos["cuerpo"], str) or not isinstance(datos["estado"], str)
+            or not isinstance(datos["rutas"], list)):
+        return None
+    return datos
 
 
 def _save_guide_cache(clave: str, datos: dict) -> None:
     try:
         os.makedirs(_GUIDE_CACHE_DIR, exist_ok=True)
-        tmp = os.path.join(_GUIDE_CACHE_DIR, clave + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(datos, f, ensure_ascii=False)
-        os.replace(tmp, os.path.join(_GUIDE_CACHE_DIR, clave + ".json"))
+        # One temp per writer: two processes caching the same key must not open
+        # (and truncate) the same .tmp before the atomic replace.
+        fd, tmp = tempfile.mkstemp(prefix=clave + ".", suffix=".tmp", dir=_GUIDE_CACHE_DIR)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(datos, f, ensure_ascii=False)
+            os.replace(tmp, os.path.join(_GUIDE_CACHE_DIR, clave + ".json"))
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass  # already published by os.replace
         # A guide stops being valid at the next re-index anyway: keep a week, so the folder
         # does not grow forever (each guide is ~16 KB).
         limite = time.time() - 7 * 86400
@@ -16472,20 +17191,61 @@ def _role_policy(task: str, role: str | None) -> str:
 
 
 def _freshness_multi_notice(projects) -> str:
-    """State plainly what freshness could and could not be verified in a multi query.
+    """State plainly that a multi map's freshness is not verifiable here.
 
-    `git rev-parse` only describes the repo in front of us, so claiming a plain
-    "FRESH" for N projects was dishonest for the N-1 we cannot check.
+    The server's cwd describes at most one worktree, and a cached map may be
+    delivered long after it was generated, in a different one. Claiming
+    "verificada solo para X" from the cwd is a guarantee we cannot honour, so
+    the notice never depends on cwd: every project needs its `path:line`
+    re-read before editing.
     """
     if not projects or len(projects) < 2:
         return ""
-    current = os.path.basename(os.getcwd())
-    if current in projects:
-        return (f"⚠️ [Frescura multi-proyecto: verificada solo para `{current}` desde este "
-                "worktree; los demás proyectos no se pueden verificar aquí. Relee `path:line` "
-                "antes de editar.]\n\n")
-    return ("⚠️ [Frescura multi-proyecto no verificable: ninguno de los proyectos consultados es "
-            "el worktree actual. Relee `path:line` antes de editar.]\n\n")
+    return ("⚠️ [Frescura multi-proyecto no verificable desde el servidor: el worktree actual "
+            "no acredita la frescura de todos los proyectos consultados. Relee `path:line` "
+            "de cada proyecto antes de editar.]\n\n")
+
+
+_LEGACY_MULTI_NOTICE_PREFIXES = (
+    "⚠️ [Frescura multi-proyecto: verificada solo para `",
+    "⚠️ [Multi-project freshness: verified only for `",
+)
+_LEGACY_MULTI_NOTICE_RE = re.compile(
+    r"⚠️ \[(?:Frescura multi-proyecto: verificada solo para|"
+    r"Multi-project freshness: verified only for) `[^`\n]+` "
+    r"(?:desde este worktree|from this worktree); "
+    r"(?:los demás proyectos no se pueden verificar aquí\. Relee `path:line` antes de editar\.|"
+    r"the other projects cannot be verified here\. Re-read `path:line` before editing\.)\]"
+)
+
+
+def _drop_legacy_multi_notice(text: str) -> str | None:
+    """Drop the old baked-in multi freshness claim from a cached map.
+
+    Entries saved before the notice was split out can still carry the
+    "verificada solo para ... desde este worktree" claim (ES or EN). Only that
+    exact notice line and its own blank separator are removed: per-project
+    STALE / OTRA RAMA badges, their details and the useful content stay
+    byte-for-byte. ``None`` means a legacy marker was found but could not be
+    identified with certainty, so the caller must treat the hit as a miss.
+    """
+    if not text:
+        return text
+    lines = text.splitlines(keepends=True)
+    kept: list[str] = []
+    i = 0
+    while i < len(lines):
+        bare = lines[i].rstrip("\r\n")
+        if bare.startswith(_LEGACY_MULTI_NOTICE_PREFIXES):
+            if not _LEGACY_MULTI_NOTICE_RE.fullmatch(bare):
+                return None
+            i += 1
+            if i < len(lines) and not lines[i].strip():
+                i += 1
+            continue
+        kept.append(lines[i])
+        i += 1
+    return "".join(kept)
 
 
 def _guide_freshness(project: str) -> str:
@@ -17494,11 +18254,14 @@ def _warm_subtask_guides(project: str, queries: list[str]) -> None:
 @_doc_language
 async def update_subtask(ticket: str, status: str | None = None, thread: str | None = None,
                          model: str | None = None, commit: str | None = None,
-                         project: str | None = None, reason: str | None = None) -> str:
+                         project: str | None = None, reason: str | None = None,
+                         workdir: str | None = None, branch: str | None = None) -> str:
     """Updates one subtask of a plan: status (pending | in_progress | done | blocked | cancelled),
-    the thread that runs it, the model that answered and the commit. The planner sets in_progress,
-    thread and model when it launches a sub-agent; the executor sets done with its commit, or with
-    `reason` when nothing had to change (it already existed). `done` requires the ticket's probe to
+    the thread that runs it, the model that answered, the commit and the checkout identity. The
+    planner sets in_progress, thread and model when it launches a sub-agent; the executor sets done
+    with its commit, or with `reason` when nothing had to change (it already existed). `workdir` and
+    `branch` accredit the checkout a plan already registered without them, so command probes can run
+    without re-registering the plan and losing its history. `done` requires the ticket's probe to
     pass; without a probe, `reason` is the explicit waiver."""
     if not novus_config.workflow_enabled("plans"):
         return _WORKFLOW_DISABLED["plans"]
@@ -17513,7 +18276,8 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
         await asyncio.get_running_loop().run_in_executor(
             None, lambda: _orq.update_index(proj, ticket, status=status, thread=thread or "",
                                           model=model or "", commit=commit or "",
-                                          reason=reason or ""))
+                                          reason=reason or "", workdir=workdir or "",
+                                          branch=branch or ""))
     except (ValueError, RuntimeError) as e:
         return f"⚠️ No se actualizó: {e}"
     return f"🧭 `{ticket}` actualizada" + (f" ({status})" if status else "") + "."
@@ -17612,11 +18376,14 @@ def _probe_index_version(project: str, branch: str | None = None) -> str:
 
 
 def _probe_workdir(project: str, ticket: str) -> str:
-    """Checkout a probe's `command` checks must run in.
+    """The checkout a probe's `command` checks run in, accredited by the plan.
 
-    A sub-agent's ticket carries its `workdir` in the plan memory; without it a
-    command runs in the MCP server's cwd (a different repo) and fails with a
-    misleading MODULE_NOT_FOUND even though the code is correct.
+    Only the ticket's explicit `workdir` in the plan memory proves which checkout
+    a sub-agent works in. The MCP server can run in any repo (a foreign one, a
+    homonymous one, a subdirectory or a worktree named after the thread): a git
+    root inferred from that cwd proves no project identity. With no explicit
+    workdir return "", so no identity is invented; `novus_probes.run_probe`
+    blocks the command checks instead of running them in the server's cwd.
     """
     try:
         import orchestrator as _orq
@@ -17625,12 +18392,6 @@ def _probe_workdir(project: str, ticket: str) -> str:
         if ruta and os.path.isdir(ruta):
             return ruta
     except Exception:  # noqa: BLE001, S110 - best effort: an absent workdir is not an error
-        pass
-    try:
-        raiz = _git_out(["rev-parse", "--show-toplevel"], os.getcwd())
-        if raiz and os.path.basename(raiz) == project and os.path.isdir(raiz):
-            return raiz
-    except Exception:  # noqa: BLE001, S110 - fall back to the caller's cwd
         pass
     return ""
 
@@ -17685,6 +18446,47 @@ async def _run_probe_bridge(project: str, probe: dict) -> dict:
 def _probe_evidence_lines(evidence: list[dict]) -> list[str]:
     return [f"- {'✅' if e.get('ok') else '❌'} `{e.get('kind', '')}`: {e.get('reason', '')}"
             for e in evidence or []]
+
+
+def _probe_pass_report(probe: dict, evidence: list[dict]) -> str:
+    """PASS wording: a human verdict is genuine; a recorded FAIL is never proof.
+
+    A failed execution is recorded, not demonstrated: a broken test or a missing
+    dependency fails a run just as the symptom does. No PASS is presented as
+    certainty, and the done gate is unchanged.
+    """
+    checks = [c for c in (probe.get("checks") or []) if isinstance(c, dict)]
+    kinds = {str(c.get("kind")) for c in checks}
+    approval_ok = any(isinstance(e, dict) and e.get("kind") == "approval"
+                      and e.get("ok") is True for e in (evidence or []))
+
+    # Merely configuring `approval` never substitutes the behavioural test: the
+    # human verdict needs a passing approval check with real evidence.
+    if kinds == {"approval"} and approval_ok:
+        return ("✅ **PASS (aprobación humana)** — una persona confirmó la sonda; "
+                "no se exige línea base fallida. El ticket puede darse por terminado.")
+
+    recorded = _probes.has_recorded_failure(probe)
+    if recorded is None:
+        detail = ("La sonda se creó antes de registrar fallos: no puede inferirse "
+                  "su historial y no se inventa.")
+    elif recorded:
+        detail = ("Hay un fallo registrado, pero un FAIL previo registrado no prueba "
+                  "que la comprobación detectó el síntoma: puede ser un test roto o "
+                  "una dependencia ausente.")
+    else:
+        detail = "no consta línea base fallida: la sonda nunca falló en los registros."
+
+    notice = ("⚠️ **PASS sin certeza** — " + detail +
+              " Este PASS no prueba que el cambio funcionó; no afirma cobertura por "
+              "comprobación ni por tipo.")
+    if "approval" in kinds and approval_ok:
+        notice += ("\n\nℹ️ La aprobación humana quedó registrada, pero no sustituye la "
+                   "comprobación conductual.")
+    notice += ("\n\nℹ️ El gate permite cerrar: `update_subtask(status=\"done\")` no queda "
+               "bloqueado por este aviso. Define la sonda antes de trabajar y confirma "
+               "que falla, o usa una sonda solo de `approval` para un veredicto humano.")
+    return notice
 
 
 def _probe_mark_blocked(project: str, ticket: str, why: str) -> None:
@@ -17798,12 +18600,23 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
         `Error Crítico`, at most 40,000 bytes and containing `expect`.
       - `approval`: always fails until a human approves; it never passes by itself.
 
-    First call with `checks` stores the baseline and says the first run must
+    First call with `checks` stores the probe and says the first run must
     FAIL (a probe is not evidence by itself). Later calls run it and record the
-    result. After `orchestrator.MAX_INTENTOS` failed runs the ticket is BLOCKED
-    and must return to the planner; a blocked probe does not burn more attempts
-    until it is redefined. Command checks run in the ticket's saved workdir.
-    Only `index`/`answer` probes go stale on a reindex.
+    result: `n` counts every execution, passing or failing. Every PASS except a
+    genuine human verdict on an approval-only probe gets a warning: a recorded
+    FAIL only says a run failed — a broken test or a missing dependency fails a
+    run too — so it is not proof that the check detected the symptom, and no PASS
+    is certainty or individually attributed to a check ("no consta línea base
+    fallida" when nothing is on record). The done gate is unchanged, so the
+    warning still allows `update_subtask(status="done")`. A passing `approval`
+    check is genuine human evidence only on an approval-only probe: on a mixed
+    probe it never substitutes or hides the behavioural check. A legacy probe
+    with no failure record is reported as unknown instead of invented. Define
+    the probe before working and confirm it fails, or use an approval-only probe
+    for a human verdict. When a run fails on execution `orchestrator.MAX_INTENTOS` or
+    later the ticket is BLOCKED and must return to the planner; a blocked probe
+    does not burn more attempts until it is redefined. Command checks run in the
+    ticket's saved workdir. Only `index`/`answer` probes go stale on a reindex.
     """
     if not novus_config.workflow_enabled("probes"):
         return _WORKFLOW_DISABLED["probes"]
@@ -17867,7 +18680,7 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
     blocked = (not result.get("passed")) and n >= max_attempts
     recorded = dict(result)
     recorded["blocked"] = blocked
-    _p.record_result(proj, ticket, recorded)
+    probe = _p.record_result(proj, ticket, recorded)
     _record_probe_telemetry("probe_run", proj, ticket, bool(result.get("passed")))
     if blocked:
         _record_probe_telemetry("probe_block", proj, ticket, False)
@@ -17876,7 +18689,7 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
               f"_{len(checks_list)} comprobación(es), intento {n}/{max_attempts}._\n\n")
     body = "\n".join(_probe_evidence_lines(result.get("evidence") or [])) + "\n"
     if result.get("passed"):
-        return header + "✅ **PASS** — la sonda pasa; el ticket puede darse por terminado.\n\n" + body
+        return header + _probe_pass_report(probe, result.get("evidence") or []) + "\n\n" + body
     if blocked:
         _probe_mark_blocked(proj, ticket, f"sonda fallida tras {n} intentos")
         return (header + "⛔ **BLOCKED** — límite de intentos alcanzado "

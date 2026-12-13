@@ -257,26 +257,55 @@ and in the conventions of `analyze_feature`, so the agent names things right bef
 
 Defines and runs the task's executable probe. Define it when the task OPENS with
 `checks=[{kind, run, expect}]` (command/query + expected marker); the first run must FAIL. Later
-calls rerun the same probe and return PASS / FAIL / BLOCKED. Kinds: `command` (exit 0 + marker),
+calls rerun the same probe (`n` counts every execution, passing or failing) and return PASS /
+FAIL / BLOCKED. Every PASS gets a warning except a genuine human verdict on an approval-only probe:
+"no consta línea base fallida" when nothing is on record, or a reminder that a recorded FAIL only
+says a run failed — a broken test or a missing dependency fails a run too — so it does not prove the
+check detected the symptom. No PASS is certainty or individual/per-kind coverage. The done gate is
+unchanged, so the warning still allows `update_subtask(status="done")`. A passing `approval` check
+is genuine human evidence only on an approval-only probe; on a mixed `approval` + `command` probe
+it never substitutes or hides the command. Configuring `approval` is never an automatic
+replacement for the test. A legacy probe without a failure record reports its history as unknown
+instead of inventing one. Define the probe before working and confirm it fails, or
+use an approval-only probe for a human verdict. Kinds: `command`
+(exit 0 + marker),
 `index` (RAG query answer), `answer` (feature answer with no model code or critical error),
 `approval` (a human only — never a fake PASS). For frontend, verify behaviour (test, loader,
 action, state), not pixels: `verify_task` **rejects** a frontend probe that uses a snapshot/pixel
 comparison (`toMatchSnapshot`, `toHaveScreenshot`, `--update-snapshots`, image-snapshot libraries)
 or that only has build/lint; it accepts a component/route/action test, a mocked fetch, an `index`
 assertion or an `approval` for purely visual changes. Snapshots remain optional evidence, never the
-PASS criterion. After `MAX_INTENTOS` failures the ticket is `blocked` and returns to
-the planner. `review_change(paths, ticket)` runs the probe with the static review, and
+PASS criterion. A failure on execution `MAX_INTENTOS` or later leaves the ticket `blocked` and
+returns it to the planner. `review_change(paths, ticket)` runs the probe with the static review, and
 `update_subtask(status="done")` requires a passing probe or an explicit `reason` waiver.
 Passing tests are not enough: the original symptom must be gone. There is no `novus-rag verify`
 CLI command — use `novus-rag task` for the guide and this tool for the probe.
 
-A `command` check runs in the ticket's saved `workdir` (or the check's own `cwd`), not in the
-MCP server's cwd: a probe created by a sub-agent keeps running in that agent's checkout. A
-reindex only makes `index`/`answer` probes stale; `command` probes read the disk and keep their
-baseline. A blocked probe is not executed again and burns no further attempt: redefine it with
-`checks` to reset the counter. The executor owns the three review attempts; the planner steps in
-only when they are exhausted or when integrating the merged result. Do not put a changing count in
-`expect` (`pass 9` stops existing when a tenth test is added): assert exit 0 or a stable marker.
+A `command` check runs in the ticket's saved `workdir`, or in the check's own `cwd` resolved
+inside it, never in the MCP server's cwd: an absolute `cwd` is used as-is and a relative one is
+resolved against that workdir. Only a workdir recorded as accredited by the plan when the probe was
+defined is trusted; a saved workdir with no such provenance blocks the command. `index`, `answer`
+and `approval` checks never consult the workdir. A probe created by a sub-agent keeps running in
+that agent's checkout. If the probe has no existing `workdir`, or the check's resolved `cwd` does
+not exist or is not a directory, the command is blocked before execution with a reason naming the
+path; nothing
+is run and there is no fallback to the server cwd. A reindex only makes `index`/`answer` probes
+stale; `command` probes read the disk and keep their baseline. A blocked probe is not executed
+again and burns no further attempt: redefine it with `checks` to reset the counter. The executor
+owns the three review attempts; the planner steps in only when they are exhausted or when
+integrating the merged result. Do not put a changing count in `expect` (`pass 9` stops existing
+when a tenth test is added): assert exit 0 or a stable marker.
+
+**Recovering a missing `workdir`.** A blocked command probe means the ticket has no accredited
+checkout. Give the subtask an explicit `workdir` pointing to an existing checkout in the plan
+(`register_plan` / `update_subtask`), so `verify_task` saves it, then redefine the probe with
+`checks` (which also resets the attempt counter). If the check sets `cwd`, make it an existing
+absolute directory or a path that resolves inside that workdir. A legacy probe saved before the
+`workdir` field existed — or one carrying a workdir inferred by an older version, with no record
+that the plan accredited it — is blocked, not validated: a git root or cwd inferred from the MCP
+server proves no project identity and is never claimed as an accredited workdir. Redefine the probe
+with `checks` so the current plan accredits its workdir. Its failure history stays unknown, never
+invented.
 
 ## `remember(...)` and `project_memory(...)` — the project memory
 

@@ -6,11 +6,22 @@ pure Python (no MCP, no index access): the caller supplies the raw output of an
 
 Checks:
   command   shell command must exit 0 and, when `expect` is set, print it;
-            runs in the probe's saved workdir (or the check's own `cwd`)
+            runs in the probe's saved workdir (or the check's own `cwd`
+            resolved there); a missing cwd blocks it before execution. Only a
+            workdir recorded as accredited by the plan at probe creation runs a
+            command: a saved workdir with no such provenance (legacy/inferred)
+            blocks it too
   index     the RAG answer must contain `expect` (a text or a `path:line`)
   answer    an analyze_feature answer: no model code, no critical error,
             at most 40,000 bytes and the expected marker
   approval  never passes: it always asks for human approval
+
+Each probe also keeps a `failures` count: every failed execution increments it,
+whatever the cause. That is all it means. A recorded FAIL says a run failed — a
+broken test or a missing dependency can fail a check just as the symptom can — so
+it never proves the check detected the symptom, and no PASS is presented as
+certainty. Probes saved before the field existed keep it `None` (history unknown),
+never a guessed zero.
 """
 from __future__ import annotations
 
@@ -24,6 +35,7 @@ from datetime import UTC, datetime
 import novus_config as cfg
 
 KINDS = ("command", "index", "answer", "approval")
+WORKDIR_FROM_PLAN = "plan"
 ANSWER_MAX_BYTES = 40_000
 ANSWER_FORBIDDEN = ("CÓDIGO DEL MODELO", "Error Crítico")
 DEFAULT_TIMEOUT = 120
@@ -76,8 +88,10 @@ def new_probe(project: str, ticket: str, checks, title: str = "",
               index_version: str = "", workdir: str = "") -> dict:
     """The baseline probe, with the exact schema stored on disk.
 
-    `workdir` is the project/subtask checkout: `command` checks run there, not in
-    the cwd of whichever agent happened to define the probe.
+    `workdir` is the project/subtask checkout supplied by the explicit plan:
+    `command` checks run there, not in the cwd of whichever agent happened to
+    define the probe. Only a workdir passed here is recorded as accredited by
+    the plan; a saved workdir without that record is not trusted.
     """
     return {
         "ticket": ticket,
@@ -86,8 +100,10 @@ def new_probe(project: str, ticket: str, checks, title: str = "",
         "checks": normalize_checks(checks),
         "index_version": index_version or "",
         "workdir": workdir or "",
+        "workdir_source": (WORKDIR_FROM_PLAN if workdir else ""),
         "created_at": _now(),
         "attempts": 0,
+        "failures": 0,
         "last_result": None,
     }
 
@@ -121,18 +137,24 @@ def load_probe(project: str, ticket: str) -> dict | None:
     if not isinstance(data, dict):
         return None
     data.setdefault("attempts", 0)
+    # Legacy probes have no failure history: None means unknown, never assume zero.
+    data.setdefault("failures", None)
     data.setdefault("last_result", None)
     data.setdefault("checks", [])
     data.setdefault("workdir", "")
+    # A legacy probe may carry a workdir but has no proof the plan accredited it.
+    data.setdefault("workdir_source", "")
     return data
 
 
 def record_result(project: str, ticket: str, result: dict) -> dict:
-    """Store the last run and count one more attempt. Returns the updated probe."""
+    """Store the last run and count one execution and any failed execution."""
     probe = load_probe(project, ticket)
     if probe is None:
         raise FileNotFoundError(probe_path(project, ticket))
     probe["attempts"] = int(probe.get("attempts") or 0) + 1
+    if not (result or {}).get("passed"):
+        probe["failures"] = int(probe.get("failures") or 0) + 1
     entry = dict(result or {})
     entry.setdefault("evidence", [])
     entry["at"] = _now()
@@ -143,9 +165,23 @@ def record_result(project: str, ticket: str, result: dict) -> dict:
 
 
 def attempts(project: str, ticket: str) -> int:
-    """How many times this probe has been run."""
+    """How many times this probe has been run, passing or failing."""
     probe = load_probe(project, ticket)
     return int(probe.get("attempts") or 0) if probe else 0
+
+
+def has_recorded_failure(probe: dict) -> bool | None:
+    """Whether a failed execution is on record for this probe.
+
+    `True` means at least one run failed, `False` means none is on record, and
+    `None` means the probe predates failure tracking and its history cannot be
+    inferred. A recorded failure is not proof that the symptom was detected: a
+    broken test or a missing dependency fails a run just as the symptom does.
+    """
+    failures = probe.get("failures")
+    if failures is None:
+        return None
+    return int(failures) > 0
 
 
 def _evidence(check: dict, ok: bool, reason: str) -> dict:
@@ -199,17 +235,41 @@ def _run_answer(check: dict, raw: str) -> dict:
     return _evidence(check, True, f"answer {size} bytes and clean")
 
 
-def _command_cwd(check: dict, workdir: str) -> str | None:
-    """The check's own cwd wins; otherwise the probe's project checkout.
+def _command_cwd(check: dict, workdir: str) -> tuple[str | None, str]:
+    """Resolve the check's cwd inside the probe's accredited checkout.
 
-    An explicit relative `cwd` is resolved against that checkout. A path that no
-    longer exists (a deleted worktree) falls back to the caller's cwd instead of
-    failing every command with a misleading OSError.
+    An absolute `cwd` is used as-is; a relative one is resolved against that
+    checkout. A path that does not exist or is not a directory is refused with a
+    precise reason instead of returning None: a None cwd would make subprocess
+    run in the server's cwd, executing an untrusted command in a foreign repo.
+    `run_probe` calls this only with an existing workdir.
     """
-    cwd = str(check.get("cwd") or workdir or "")
-    if cwd and not os.path.isabs(cwd) and workdir:
-        cwd = os.path.join(workdir, cwd)
-    return cwd if cwd and os.path.isdir(cwd) else None
+    explicit = str(check.get("cwd") or "")
+    if not explicit:
+        return workdir, ""
+    absolute = os.path.isabs(explicit)
+    cwd = explicit if absolute else os.path.join(workdir, explicit)
+    if not os.path.isdir(cwd):
+        origin = ("absolute check cwd" if absolute
+                  else f"relative check cwd {explicit!r} in workdir {workdir!r}")
+        return None, (f"command blocked: {origin} resolves to {cwd!r}, which does not "
+                      "exist or is not a directory; the command was NOT executed "
+                      "(no fallback to the server cwd)")
+    return cwd, ""
+
+
+def _blocked_command_reason(workdir: str, source: str) -> str:
+    """Why a command check was refused, without executing anything."""
+    if not workdir:
+        return ("command blocked: no accredited workdir from the plan; the command was "
+                "NOT executed (the server cwd is not a project checkout)")
+    if source != WORKDIR_FROM_PLAN:
+        return (f"command blocked: saved workdir {workdir!r} has no explicit plan "
+                "provenance (legacy or inferred); the command was NOT executed. "
+                "Redefine the probe with `verify_task(ticket, checks=[...])` so the "
+                "current plan accredits its workdir")
+    return (f"command blocked: accredited workdir {workdir!r} no longer exists; "
+            "the command was NOT executed")
 
 
 def run_probe(project: str, probe: dict, runner=None) -> dict:
@@ -217,15 +277,26 @@ def run_probe(project: str, probe: dict, runner=None) -> dict:
 
     `runner(check)` returns the RAW text for `index`/`answer` checks. `command`
     and `approval` are executed here, so a probe made only of them needs no
-    runner. Command checks run in the probe's saved workdir (or the check's own
-    `cwd`), not in the server's cwd. Returns `{"passed": bool, "evidence": ...}`.
+    runner. A command check runs only in the probe's saved workdir that the plan
+    accredited when the probe was defined (or the check's own `cwd` resolved
+    inside it). With no workdir, one recorded without plan provenance (a legacy
+    or inferred one), a workdir that no longer exists, or a check `cwd` that does
+    not exist, the command is blocked before execution and never falls back to
+    the server's cwd. Other check kinds ignore the workdir entirely. Returns
+    `{"passed": bool, "evidence": ...}`.
     """
     evidence = []
     workdir = str(probe.get("workdir") or "")
+    source = str(probe.get("workdir_source") or "")
     for check in probe.get("checks") or []:
         kind = check.get("kind")
         if kind == "command":
-            item = _run_command(check, cwd=_command_cwd(check, workdir))
+            if not workdir or source != WORKDIR_FROM_PLAN or not os.path.isdir(workdir):
+                item = _evidence(check, False, _blocked_command_reason(workdir, source))
+            else:
+                cwd, reason = _command_cwd(check, workdir)
+                item = (_evidence(check, False, reason) if reason
+                        else _run_command(check, cwd=cwd))
         elif kind == "approval":
             item = _evidence(check, False, "requires human approval")
         elif kind in ("index", "answer"):

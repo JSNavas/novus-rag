@@ -107,6 +107,29 @@ def test_good_answer_passes() -> None:
     assert passed, reason
 
 
+def test_prose_route_without_path_line_is_not_route_evidence() -> None:
+    # A verb inside an architecture sentence is not a retrieved HTTP route.
+    # check_urls already demands a route next to a real path:line; the feature
+    # probe must apply the same standard, or a feature whose urls subquery
+    # returned nothing passes merely because prose mentions `GET /...`.
+    route = "  GET /payment/wallet/balance en src/modules/wallet/wallet.controller.ts:21\n"
+    anchor = "- `src/modules/wallet/wallet.controller.ts:21` — WalletController\n"
+    prose = "  The architecture summary mentions GET /catalog/countries as an example.\n"
+    answer = GOOD_FEATURE.replace(route, "").replace(anchor, anchor + prose)
+
+    passed, reason = E.check_feature(answer)
+    assert not passed
+    assert "route" in reason
+
+    passed, reason = E.check_feature(answer.replace(prose, route))
+    assert passed, reason  # real route with path:line stays a PASS
+
+    passed, reason = E.check_feature(
+        answer.replace(prose, "  sin rutas indexadas para esta feature.\n")
+    )
+    assert passed, reason  # honest absence stays a PASS
+
+
 def test_oversized_answer_fails() -> None:
     answer = GOOD_FEATURE + "x" * (E.MAX_ANALYZE_BYTES + 1)
     passed, reason = E.check_feature(answer)

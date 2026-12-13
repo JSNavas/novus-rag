@@ -275,6 +275,7 @@ def test_a_single_extension_map():
     for _ext in (".rs", ".vue", ".mts", ".cts"):
         assert _ext in ip.CODE_EXTS
     assert ip.LANG_MAP[".mts"] == "typescript"
+    assert ip.LANG_MAP[".go"] == "go"
 
 
 def test_the_reader_understands_struct_and_enum():

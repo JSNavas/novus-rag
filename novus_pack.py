@@ -207,9 +207,21 @@ def _deps(root: str) -> set[str]:
         out.update((pk.get(k) or {}).keys())
     return out
 
+def _is_gin_project(root):
+    go_mod = os.path.join(root, "go.mod")
+
+    try:
+        with open(go_mod, encoding="utf-8") as f:
+            return "github.com/gin-gonic/gin" in f.read()
+    except OSError:
+        return False
+
 
 def detect_stack(root: str = ".") -> tuple[str, str]:
     """(stack, label). Most specific markers first (Next also brings react)."""
+    if _is_gin_project(root):
+        return "go", "Go (Gin) project detected"
+    
     d = _deps(root)
     if not d:
         return "", ""
@@ -280,6 +292,20 @@ def _template(root: str, stack: str, label: str) -> tuple[list[str], str]:
         if E("scripts"): inc.append("scripts/**/*")
         if E("nest-cli.json"): inc.append("nest-cli.json")
         inc.append("package.json")
+    elif stack == "go":
+         inc.extend(["*.go", "go.mod", "go.sum"])
+
+         if E("cmd"):
+             inc.append("cmd/**/*")
+
+         if E("internal"):
+             inc.append("internal/**/*")
+
+         if E("pkg"):
+             inc.append("pkg/**/*")
+
+         if E("api"):
+             inc.append("api/**/*")
     elif stack in ("remix", "react-router"):
         inc.append("app/**/*")
         for f in ("react-router.config.ts", "remix.config.js", "vite.config.ts"):
@@ -325,6 +351,8 @@ def _template(root: str, stack: str, label: str) -> tuple[list[str], str]:
         if E("Makefile"): inc.append("Makefile")
         return inc, "🕸️ Estructura: API Gateway/Config-Heavy Detectado"
     return inc, label
+
+
 
 
 def _count_code(path: str, cap: int = 2000) -> int:

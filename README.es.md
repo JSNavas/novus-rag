@@ -1,4 +1,4 @@
-# <img src="https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/novus-rag-icon.png" alt="Novus Rag" width="40" height="46" align="absmiddle"> Novus Rag
+# <img src="https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/novus-rag-icon.png" alt="Novus Rag" width="40" height="47" align="absmiddle"> Novus Rag
 
 [![Versión en PyPI](https://img.shields.io/pypi/v/novus-rag?color=blue)](https://pypi.org/project/novus-rag/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)

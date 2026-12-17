@@ -17,6 +17,7 @@ Hermetic: no index, no model, no network, no provider keys. Same fixture rows
 for both languages; the `load_state` cache is reset for every case.
 """
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -24,6 +25,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+# The canonical warning is authored in Spanish and translated by i18n. CI has
+# no user config, so pin the default before importing i18n; the test itself
+# still switches languages through novus_config.output_language below.
+os.environ.setdefault("NOVUS_OUTPUT_LANGUAGE", "es")
 
 import i18n
 import index_project as ip

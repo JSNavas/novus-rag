@@ -155,6 +155,10 @@ async def test_guide_cold_and_hot_keep_identical_warning(
                                 PROJECT, [PROJECT], TASK)
 
     cache: dict[str, dict] = {}
+    # The guide builder reads the table before calling the resolver. CI has no
+    # index on disk, so wire the same fake table there too: the only missing
+    # provenance must come from the rejected ROUTES contract.
+    monkeypatch.setattr(m, "_get_table", lambda: table)
     monkeypatch.setattr(m, "_read_guide_cache", lambda k: cache.get(k))
     monkeypatch.setattr(m, "_save_guide_cache", lambda k, v: cache.__setitem__(k, v))
     monkeypatch.setattr(m, "_GUIDE_CACHE_DIR", str(tmp_path))

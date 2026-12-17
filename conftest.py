@@ -19,6 +19,10 @@ import pytest
 
 # The setup wizard must never install real git hooks or Engram from a test.
 os.environ.setdefault("NOVUS_NO_EXTRAS", "1")
+# The canonical warning text and several fixtures are authored in Spanish. CI
+# has no user config, so pin the default before any test imports i18n; tests
+# that exercise English still switch the language explicitly.
+os.environ.setdefault("NOVUS_OUTPUT_LANGUAGE", "es")
 
 _SCRIPTS = {"test_mcp_health", "test_chunk_integrity"}
 # Proyecto indexado contra el que corren los tests de integración. Sin él, esos tests se saltan:

@@ -37,7 +37,7 @@ def _git(root, *args):
 
 def _make_repo(root):
     os.makedirs(root)
-    _git(root, "init", "-q")
+    _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.email", "t@t")
     _git(root, "config", "user.name", "t")
     with open(os.path.join(root, "a.ts"), "w") as f:

@@ -11299,6 +11299,9 @@ _MANDATORY_SECTION_HEADS = (
     "## 🔗 DEPENDENCIES",
     "## 🔗 PROPS, CONTEXT, HOOKS Y STORES",
     f"{_CAB_RUTAS}",
+    # A rejected/uncertain ROUTES contract is provenance: dropping it reads as
+    # "there are no routes", so it must survive the byte budget too.
+    "## 🛣️ Rutas no recuperadas del índice (procedencia del parse)",
 )
 # Margin for the limit notice, which is prepended and also counts.
 _NOTICE_MARGIN_ANALYZE = 700

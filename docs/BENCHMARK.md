@@ -14,7 +14,8 @@ The historical agent runs below are not fully reproducible from the public check
 their executor harness and task files are private. `novus_demo.py` reproduces the sample
 code, but not those experiments. For a small, fully public evaluation of file coverage
 and citations, use [the public evaluation protocol](EVALUATION.md). It is not a replay
-of the historical agent comparison and does not establish task-completion gains.
+of the historical agent comparison; run it on your own corpus to measure file coverage,
+citations and task outcomes for your setup.
 
 > **2026-12-04 update.** The free models live on their own path (`/zen/v1`) with the same
 > `OPENCODE_API_KEY_N`; OpenCode Go (`/zen/go/v1`) does not include them. The default was free-first,

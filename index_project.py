@@ -5503,6 +5503,71 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 walk(child)
             return
 
+        # Type alias: `type SortOrder = ...`. The `export` wrapper is walked
+        # through above, so this is the declaration node itself. Before this
+        # branch a param typed `order: SortOrder` was the only occurrence left
+        # in the file: the alias had no chunk, symbol or contract (the
+        # whole-file fallback only fired when the file had no functions at all).
+        if node.type == 'type_alias_declaration':
+            name_node = node.child_by_field_name('name')
+            if name_node is not None:
+                tname = get_text(name_node)
+                start_line = node.start_point[0] + 1
+                if tname and tname not in result["symbols"]:
+                    result["symbols"][tname] = start_line
+                # Byte-exact declaration body, starting at `type`, not at the
+                # export wrapper and not at a preceding `{`.
+                text = get_text_raw(node).strip()
+                key = (node.start_byte, node.end_byte)
+                if key not in seen_ranges:
+                    seen_ranges.add(key)
+                    if len(text) <= CODE_CHUNK_MAX_CHARS:
+                        result["chunks"].append({"text": text, "line": start_line})
+                    else:
+                        # Same criterion as a giant interface: split at whole
+                        # lines, never mid-line and never truncate silently.
+                        result["chunks"].extend(_split_by_lines(text, start_line))
+                # `CONTRACT: Type Foo = ...` is already a valid declaration for
+                # _RE_CONTRACT_DECL; reuse it instead of inventing a format.
+                # An oversized alias is several line chunks: a full-text
+                # signature would duplicate the payload and let an >8000-char
+                # alias evade the budget through its contract. Keep a compact
+                # signature with an explicit delimitation note instead.
+                if len(text) <= CODE_CHUNK_MAX_CHARS:
+                    _signature = re.sub(r"^type\s+", "", text, count=1)
+                else:
+                    # A single-line alias carries the whole >8000-char RHS in
+                    # its first line, so reusing that line would blow the very
+                    # budget the body chunks respect. Keep the REAL name plus
+                    # its AST type parameters only when they fit, and state
+                    # the fragmentation explicitly: a truncated RHS must never
+                    # be presented as a complete type definition.
+                    _header = "CONTRACT: Type "
+                    _tail = f" [{path}]"
+                    _note = (" = … (declaración partida en fragmentos [parte N/M] "
+                             "en este path; cuerpo no incluido)")
+                    _params = ""
+                    for _child in node.children:
+                        if _child.type == 'type_parameters':
+                            _params = get_text(_child).strip()
+                            break
+                    _budget = (CODE_CHUNK_MAX_CHARS - len(_header)
+                               - len(_tail) - len(_note))
+                    if _budget < len(tname):
+                        # Path so long it ate the budget: keep only the name.
+                        _sig_body = tname
+                    else:
+                        _base = tname + _params
+                        _sig_body = _base if len(_base) <= _budget else tname
+                    _signature = _sig_body + _note
+                    # Last-resort guarantee: only the contract is bounded; the
+                    # body keeps the pre-existing whole-line split limit.
+                    if (len(_header) + len(_signature) + len(_tail)
+                            > CODE_CHUNK_MAX_CHARS):
+                        _signature = tname
+                result["contracts"].append(f"CONTRACT: Type {_signature} [{path}]")
+            return
+
         def run_function(node, _forced_name=None, _fn=None):
             nonlocal method_count
             method_count += 1
@@ -5790,7 +5855,87 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
     #    (a literal route declared after a parameterized one is unreachable).
     source_lines = content.split("\n")
 
-    def _annotate(ini: int) -> tuple[str, str]:
+    # A route's call annotation must be bounded by the REAL handler node from
+    # the tree this function already built. A 14-line text window both cut long
+    # handlers (repo.update at notes.routes.ts:420) and bled into the next
+    # method (the indented `}` never hit `startswith("}")`). Here we use the
+    # exact byte range of that node; strings/comments are never call nodes, so
+    # a `repo.fake(` mentioned in prose cannot become a call. No new parser, no
+    # brace balancing, no receiver/regex/ranking/callgraph expansion; other
+    # languages and the no-trusted-node case keep the original window verbatim.
+    _CALL_RECEIVER_RE = re.compile(
+        r"\b((?:repo|tagsRepo|service|svc|\w+Repo|\w+Service)\.\w+)\s*\(")
+    _ROUTE_HANDLER_TYPES = frozenset({
+        'method_definition', 'method_declaration', 'function_declaration',
+        'function_definition', 'function_item', 'arrow_function',
+        'function_expression', 'function', 'generator_function',
+    })
+    _AST_ROUTE_LANGS = frozenset({'typescript', 'tsx', 'javascript'})
+
+    def _route_node(byte_off: int, wanted: str):
+        """Innermost node of `wanted` starting exactly at `byte_off`."""
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.start_byte == byte_off and node.type == wanted:
+                return node
+            if node.start_byte <= byte_off < node.end_byte:
+                stack.extend(node.children)
+        return None
+
+    def _handler_node(byte_off: int, is_decorator: bool):
+        """Exact AST node whose source bounds the handler for this route."""
+        route = _route_node(byte_off, 'decorator' if is_decorator else 'call_expression')
+        if route is None:
+            return None
+        if not is_decorator:
+            args = route.child_by_field_name('arguments')
+            funcs = [c for c in (args.named_children if args else [])
+                     if c.type in _ROUTE_HANDLER_TYPES]
+            # Middleware/sibling calls share the row: only the LAST function
+            # argument is the route handler. A named handler has none, so the
+            # call node bounds the scan and no later method is borrowed.
+            return funcs[-1] if funcs else route
+        parent = route.parent
+        if parent is None:
+            return None
+        if parent.type in _ROUTE_HANDLER_TYPES:
+            return parent
+        sibs = list(parent.named_children)
+        idx = next((i for i, s in enumerate(sibs) if s.id == route.id), None)
+        if idx is None:
+            return None
+        # Several decorators may precede one method: take the first handler
+        # sibling after this decorator, never the following method's calls.
+        return next((s for s in sibs[idx + 1:] if s.type in _ROUTE_HANDLER_TYPES), None)
+
+    def _handler_calls(node):
+        """Receiver calls (existing format) in `node`, from AST callees only.
+
+        The receiver regex is applied to the call's `function` field, never to
+        the whole `call_expression`: `res.json('repo.fake(')` has callee
+        `res.json`, so text inside its arguments cannot become a fake call. The
+        appended `(` stands for the argument list every call has, leaving the
+        regex itself unchanged. Children are pushed in reverse so the LIFO pop
+        walks the source in order: duplicates keep their first occurrence and
+        `call_entries[:4]` selects the earliest callees, not the last ones.
+        """
+        found = []
+        stack = [node]
+        while stack:
+            n = stack.pop()
+            if n.type == 'call_expression':
+                callee = n.child_by_field_name('function')
+                if callee is not None:
+                    text = (content_bytes[callee.start_byte:callee.end_byte]
+                            .decode('utf8', 'replace') + '(')
+                    for c in _CALL_RECEIVER_RE.findall(text):
+                        if c not in found:
+                            found.append(c)
+            stack.extend(reversed(n.children))
+        return found
+
+    def _annotate(ini: int, off: int, is_decorator: bool) -> tuple[str, str]:
         """Comment immediately before the route and what its handler calls.
 
         The comment matters: that is where constraints not inferable from
@@ -5809,40 +5954,57 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
             if prev.startswith(("//", "*", "/*", "#")):
                 comment = prev.lstrip("/*# ").strip()
         call_entries = []
-        _since = ini
-        if literal.startswith("@"):
-            # V11.9.124 — NestJS: between `@Get('teams')` and the method there
-            # can be 30 lines of `@ApiResponse({...})`. The 14-line window did
-            # not reach the handler and the route came out without it:
-            # `GET /catalog/teams :: @Get('teams')`, impossible to join with
-            # `getTeams`. Skip ahead to the signature (first line outside the
-            # decorators' parentheses).
-            _prof = 0
-            _ls = scan.split("\n")  # no comments: a `/** @param */` is not the signature
-            for k in range(ini - 1, min(ini + 120, len(_ls))):
-                _l = _ls[k]
-                _st = _l.strip()
-                if _prof == 0 and k > ini - 1 and not _st.startswith("@") and _st:
-                    _method_fields = re.match(r"(?:(?:public|private|protected|async|static)\s+)*([A-Za-z_$][\w$]*)\s*[(<]", _st)
-                    if _method_fields:
-                        call_entries.append(_method_fields.group(1))
-                        _since = k + 1
-                    break
-                _prof += _l.count("(") + _l.count("{") + _l.count("[") \
-                    - _l.count(")") - _l.count("}") - _l.count("]")
-        for k in range(_since, min(_since + 14, len(source_lines))):
-            for c in re.findall(r"\b((?:repo|tagsRepo|service|svc|\w+Repo|\w+Service)\.\w+)\s*\(",
-                                source_lines[k]):
+        handler = None
+        if lang in _AST_ROUTE_LANGS:
+            # `scan` blanks comments without moving offsets, so `off` is also
+            # the character index in `content`; convert to the byte offset the
+            # tree was parsed with.
+            handler = _handler_node(len(content[:off].encode('utf8')), is_decorator)
+        if handler is not None:
+            if is_decorator:
+                _name = handler.child_by_field_name('name')
+                if _name is not None:
+                    call_entries.append(
+                        content_bytes[_name.start_byte:_name.end_byte].decode('utf8', 'replace'))
+            for c in _handler_calls(handler):
                 if c not in call_entries:
                     call_entries.append(c)
-            if source_lines[k].startswith("});") or source_lines[k].startswith("}"):
-                break
+        else:
+            # Original window, unchanged, for other languages / no trusted node.
+            _since = ini
+            if literal.startswith("@"):
+                # V11.9.124 — NestJS: between `@Get('teams')` and the method there
+                # can be 30 lines of `@ApiResponse({...})`. The 14-line window did
+                # not reach the handler and the route came out without it:
+                # `GET /catalog/teams :: @Get('teams')`, impossible to join with
+                # `getTeams`. Skip ahead to the signature (first line outside the
+                # decorators' parentheses).
+                _prof = 0
+                _ls = scan.split("\n")  # no comments: a `/** @param */` is not the signature
+                for k in range(ini - 1, min(ini + 120, len(_ls))):
+                    _l = _ls[k]
+                    _st = _l.strip()
+                    if _prof == 0 and k > ini - 1 and not _st.startswith("@") and _st:
+                        _method_fields = re.match(r"(?:(?:public|private|protected|async|static)\s+)*([A-Za-z_$][\w$]*)\s*[(<]", _st)
+                        if _method_fields:
+                            call_entries.append(_method_fields.group(1))
+                            _since = k + 1
+                        break
+                    _prof += _l.count("(") + _l.count("{") + _l.count("[") \
+                        - _l.count(")") - _l.count("}") - _l.count("]")
+            for k in range(_since, min(_since + 14, len(source_lines))):
+                for c in re.findall(r"\b((?:repo|tagsRepo|service|svc|\w+Repo|\w+Service)\.\w+)\s*\(",
+                                    source_lines[k]):
+                    if c not in call_entries:
+                        call_entries.append(c)
+                if source_lines[k].startswith("});") or source_lines[k].startswith("}"):
+                    break
         return comment, ", ".join(call_entries[:4]), literal
 
     routes = []
     for m in _ROUTE_CALL_RE.finditer(scan):
         src_line = scan[:m.start()].count("\n") + 1
-        routes.append((src_line, m.group(1).upper(), m.group(2)) + _annotate(src_line))
+        routes.append((src_line, m.group(1).upper(), m.group(2)) + _annotate(src_line, m.start(), False))
     _prefixes = [(m.start(), (m.group(1) or m.group(2) or "").strip("/"))
                  for m in _CONTROLLER_PREFIX_RE.finditer(scan)]
     for m in _ROUTE_DECORATOR_RE.finditer(scan):
@@ -5850,7 +6012,7 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
         # The enclosing @Controller is the last one declared before it.
         _pref = next((p for pos, p in reversed(_prefixes) if pos < m.start()), "")
         _route_path = "/" + "/".join(x for x in (_pref, m.group(2).strip("/")) if x)
-        routes.append((src_line, m.group(1).upper(), _route_path) + _annotate(src_line))
+        routes.append((src_line, m.group(1).upper(), _route_path) + _annotate(src_line, m.start(), True))
     if routes:
         routes.sort()
         # Dedup by (line, verb, route): the two regexes (call and decorator)

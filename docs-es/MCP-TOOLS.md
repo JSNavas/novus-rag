@@ -82,6 +82,19 @@ estrellas, plan de lanzamiento) sin fichero concreto ni verbo de implementación
 edición. Estas guías usan su propia clave de caché, así que no reutilizan una guía de edición anterior
 para el mismo texto.
 
+**Peticiones documentales declaradas.** Solo una **declaración explícita** convierte la petición
+del planificador en `🗺️ Contexto para el plan` sin símbolo de edición: el usuario califica el
+encargo como documental («encargo documental», «petición documental», `documentary task`,
+`documentary request`). Una cláusula que solo dice que no se pide cambiar código («no se pide
+cambiar código», `no code changes requested`) significa que no se edita, no que la intención sea
+documental, así que conserva la guía normal incluso con un verbo de corrección. Los nombres, rutas y
+extensiones documentales **no** son declaraciones: «MongoDB documents» es dato de dominio y
+«config.txt» es entrada del parser, así que ambos siguen la guía normal. Tampoco lo son los verbos
+`lee`/`revisa`/`consolida`/`resume` ni sustantivos como planes, notas, memoria o informes. No hace
+falta reconocer toda petición documental: ante incertidumbre se usa la guía normal con su
+incertidumbre. Una petición que además pide corregir o crear código conserva su símbolo de edición
+real. Estas guías también usan una clave de caché propia.
+
 **Planificador: plan ya existente.** Antes de construir la guía de 9 puntos, la tool busca un plan
 indexado bajo `docs/` cuyo nombre de fichero termine en `plan`, `roadmap` o `propuesta` y cuya ruta
 comparta términos relevantes con la tarea. Si hay uno, responde en segundos (una consulta local,
@@ -104,6 +117,14 @@ con rutas de fichero explícitas devuelve su texto literal indexado en una sola 
 llama al resumidor**: un bloque de contexto pequeño en lugar de varias lecturas de fichero que el
 agente conservaría en su contexto. Nunca inventa contenido; sin rutas explícitas lo dice, y las
 preguntas abiertas siguen usando la búsqueda normal.
+
+**La frescura literal se verifica por sello de commit.** Para el proyecto cuya rama se eligió
+comparando con el cwd, el `commit_sha` de las filas se compara con el HEAD de esa rama con el mismo
+`git rev-parse` que usa el modo normal: no se lee ningún fichero ni se llama al modelo. Si coincide,
+emite `✅ FRESCURA VERIFICADA` con el sha corto; si no, rechaza con
+`⛔ [FRESCURA RECHAZADA — La rama se movió]` y ambos commits, y esas filas no deben usarse como
+evidencia. Los proyectos sin HEAD comparable (un proyecto foráneo, o una rama de otro worktree)
+conservan una nota breve y neutra: `⚠️ [FRESCURA NO VERIFICABLE — literal del índice]`.
 
 **Un solo estado por cuerpo.** Un cuerpo de código se declara incluido (cuerpo literal entregado),
 recortado (solo firma, con una query `Lanzar:` exacta), recuperado por nombre exacto o ausente, con
@@ -175,20 +196,25 @@ reglas contra alucinaciones; las secciones nunca se mezclan en un único prompt.
 entre cercos) en vez de prosa del modelo; `full` (caro) y `fast` (rápido) mantienen el formato
 resumido que se muestra abajo.
 
-**El silencio es para la sección vacía, no para la que contesta otra cosa.** La cabecera lleva la
-**rama y la fecha del índice** consultado, y declara arriba —una vez— si una palabra clave de la propia
-feature tiene **cero coincidencias** en él:
+**En `full`/`fast`, el silencio es para la sección vacía, no para la que contesta otra cosa.** Esos
+modos llevan en la cabecera la **rama y la fecha del índice** y declaran arriba —una vez— si una
+palabra clave de la feature tiene **cero coincidencias** ahí. Una keyword sin coincidencia solo
+significa que esa subconsulta no la recuperó: no recuperado no es lo mismo que no indexado, y
+tampoco es ausencia comprobada; por sí sola no pide reindexar. Confirma con `literal=True` sobre una
+ruta real del bundle antes de declarar GAP. `map` retorna antes: su cabecera trae la rama y el
+recuento de filas literales, y `⚠️ Sin filas indexadas para esas secciones; no se inventa contenido.`
+significa que no se recuperaron filas, no que el índice esté vacío ni que el elemento falte.
 
 ```
 🎯 [ANALYZE_FEATURE | project=notes-app | rama=main | indexed=2026-11-02 | feature='note templates' | sections=6/7 | dt=32.0s]
-⚠️ Sin coincidencias para 'templates' en el índice (notes-app::main, 577 chunks): ni fichero, ni símbolo, ni tabla.
-   Lo que sigue es el contexto más cercano, NO la feature pedida. Antes de planificar sobre esto,
-   comprueba que el código exista en la rama indexada (git branch / list_indexed_projects) y
-   reindexa si vive en otra.
+⚠️ Sin coincidencias de keyword para 'templates' en las filas recuperadas (notes-app::main, 577
+   chunks); el contexto cercano no es la feature pedida. No recuperado no es lo mismo que no
+   indexado ni que ausencia comprobada; confirma con `literal=True` sobre una ruta real del bundle
+   antes de declarar GAP.
 ```
 
-**Si no hay NADA, el RAG no deja al agente en el aire.** Cuando las subconsultas vuelven vacías, la
-respuesta incluye los vecinos más cercanos del índice por similitud vectorial:
+**En `full`/`fast`, cuando no vuelve ninguna fila la respuesta sigue listando los vecinos más
+cercanos del índice por similitud vectorial:**
 
 ```
 🧭 LO MÁS CERCANO QUE SÍ ESTÁ INDEXADO (por similitud, no es una respuesta):
@@ -200,9 +226,10 @@ respuesta incluye los vecinos más cercanos del índice por similitud vectorial:
     search_novus_knowledge("architecture of setTagsForNote", projects=["notes-app"])
 ```
 
-Por qué: el contrato prohíbe al agente caer al filesystem, así que un vacío sin pista lo deja sin
-movimiento legal, y en la práctica abre `cat`. Con los vecinos, el movimiento barato vuelve a ser otra
-consulta. Cuesta un embedding, no una llamada al LLM.
+Por qué: el contrato mantiene al agente fuera del filesystem, y un vecino ofrece una siguiente
+consulta barata (un embedding, sin llamada al LLM) en vez de dejarlo sin movimiento legal. `map`
+ya trae filas literales con `path:line`, así que esta pista de vecinos corresponde solo a los modos
+con resumen.
 
 **`analyze_feature` o `search_novus_knowledge`:**
 
@@ -366,23 +393,39 @@ la respuesta pueda nombrar el símbolo exacto de implementación y no solo su co
 
 **Las preguntas normales son válidas.** No necesitas keyword ni `type_filter` para preguntar en
 lenguaje natural: se busca libremente y el tipo detectado decide la sección. La keyword o el
-`type_filter` solo fuerzan una sección. Cuando la pregunta nombra un endpoint (`cron/parlay/tick`)
+`type_filter` eligen el foco; no garantizan una sección aislada, y la ruta resumida puede incluir
+evidencia complementaria. Los tipos resueltos concretos y la ruta literal siguen aplicando. Para un
+inventario de rutas o tablas sin explicación, usa
+`analyze_feature(mode="map", sections=["urls", "tables"], feature_name=..., projects=...)` — filas
+literales del índice con `path:line`, sin llamadas a `llm.complete`. Cuando la pregunta nombra un endpoint (`cron/parlay/tick`)
 o un hook largo de ciclo de vida (`onModuleDestroy`), la herramienta lo resuelve al código literal
 del handler en vez de resumir tests cercanos. Los docs dicen la lógica que **debería** ser; el
 código muestra dónde está **aplicada**: una pregunta de comportamiento va a flujo/código, no a
 documentación.
 
+**Peticiones explícitas de definición.** Una consulta que pide explícitamente la definición o
+declaración de un símbolo nombrado —`where is the type alias SortOrder defined`, `definition of X`,
+`definición de X`— resuelve la declaración exacta de las filas indexadas del proyecto y la rama
+seleccionados, con `path:line`, sin llamar al modelo. Los nombres entre comillas o backticks se
+aceptan con su caso exacto y sin coincidencias por subcadena. Una palabra suelta `type`/`class` en
+prosa (`type safety`, `class diagram`, `return type inference`) NO es esa petición; tampoco lo son
+un ProperName suelto ni una pregunta why/how/explain, y siguen con la búsqueda normal, igual que un
+`type_filter` explícito no-code y `literal=False`. Una referencia al nombre (por ejemplo un tipo de
+parámetro) no es una declaración; si varios ficheros o proyectos la declaran, se listan todos sin
+elegir uno, y si ninguno la declara se informa del hueco sin inventar una ruta. Los avisos de hueco
+y de ambigüedad siguen el idioma de salida configurado (EN/ES).
+
 | Parámetro | Valores válidos | Descripción |
 |---|---|---|
-| `query` | string | El lenguaje natural es válido; agrega nombres exactos de clase/método cuando los tengas. Una keyword del catálogo o un `type_filter` explícito solo fuerza una sección. |
-| `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Fuerza el tipo de chunk. `auto` (por defecto) lo detecta por keywords. `all` = sin filtro. |
+| `query` | string | El lenguaje natural es válido; agrega nombres exactos de clase/método cuando los tengas. Una keyword del catálogo o un `type_filter` explícito elige el foco; no garantiza una sección aislada, y la ruta resumida puede incluir evidencia complementaria. |
+| `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` · `urls` · `tables` · `gaps` | Fuerza el tipo de chunk. `auto` (por defecto) lo detecta por keywords. `all` = sin filtro. `urls`/`tables`/`gaps` son filtros de intención que buscan en todos los tipos; no garantizan un bundle único de una sección ni sin modelo. |
 | `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitido/vacío → proyecto actual. Un nombre → ese proyecto (rama resuelta sola). ≥2 nombres → MAPA multiproyecto (N consultas en paralelo). Usa `list_indexed_projects()` para los nombres exactos; el nombre indexado no es necesariamente el del repo en GitHub ([PROJECT-NAMES.md](PROJECT-NAMES.md)). |
 
 ### Modos de respuesta
 
 | Modo | Cuándo | Contenido | Tamaño típico |
 |---|---|---|---|
-| **SINGLE (intent estricto)** | un proyecto con **keyword** de intent | SOLO la sección pedida | 1,5–2,5 KB |
+| **SINGLE (intent estricto)** | un proyecto con **keyword** de intent | Sección enfocada; la ruta resumida puede incluir evidencia complementaria, pero no se garantiza una sección aislada | Variable (presupuesto de salida existente) |
 | **SINGLE (pregunta normal)** | un proyecto, sin keyword ni `type_filter` | Búsqueda libre; el tipo detectado decide la sección. Rutas/hooks nombrados se resuelven a código literal del handler | 2–40 KB |
 | **MULTI (MAPA)** | `projects=["A","B",...]` | Un bloque por proyecto: comunidades + URLs + matriz + **🗄️ TABLAS DB** + **🌉 LLAMADAS ENTRE PROYECTOS**. Sin snippets ni huecos (salvo que se pidan) | ~7 KB por bloque |
 
@@ -426,6 +469,7 @@ python -m pytest test   # solo clon del repo; los usuarios de PyPI ejecutan pyte
 |---|---|
 | `test_repomix_contract.py` | El XML de repomix se parsea **byte a byte** igual que el disco y `path:line` nunca se desplaza. Corre el repomix instalado contra fixtures hechos para romper el formato. Ejecútalo antes de actualizar repomix. |
 | `test_freshness_branch.py` | Los estados de frescura sobre repos git reales: cambios sin commitear, `checkout --`, merges, commits locales, otra rama, índices sin `commit_sha`, sin git. |
+| `test_literal_seal_freshness.py`, `test_literal_freshness_notice.py` | Las respuestas literales verifican el sello de commit contra el HEAD de la rama (verificado / movido / foráneo), conservan los bloques y no leen ficheros ni llaman al resumidor. |
 | `test_contradictions.py` | Una respuesta nunca se contradice: avisos de "sin coincidencias" que no son huecos reales, y prosa que declara ausente lo que la propia respuesta muestra. |
 | `test_verify_tsconfig.py` | El paso de compilador de `review_change` no miente en ninguna dirección: ni errores inventados (ESM, alias `paths`) ni errores que se escapan. |
 | `test_embed_cache.py` | La caché de embeddings nunca se carga ni se reescribe entera, y lo viejo de cada proyecto se purga al reindexarlo. |

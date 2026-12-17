@@ -74,6 +74,13 @@ _ARTIFACTS = {
 
 _CODE_SOURCE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php",
                      ".go", ".rs", ".vue", ".svelte", ".java", ".kt")
+# JS/TS extensions the indexer parses (index_project.LANG_MAP). Kept local:
+# index_project imports novus_pack, so importing it here would be circular, and
+# _CODE_SOURCE_EXTS is broader (.py/.php/.go/...) and misses .mts/.cts.
+_ROOT_SOURCE_EXTS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+# Root source files are stored as exact includes, not globs: `_match_glob` matches a
+# bare name at every level, and glob chars in a real filename would be read as syntax.
+_ROOT_EXACT = "@root:"
 _SOURCE_DIR_CACHE: dict[str, bool] = {}
 
 
@@ -339,6 +346,16 @@ def _template(root: str, stack: str, label: str) -> tuple[list[str], str]:
     elif stack in ("express", "fastify", "node"):
         for d_ in ("src", "lib", "routes", "scripts"):
             if E(d_): inc.append(f"{d_}/**/*")
+        # A Node entry point often sits at the repo root (`server.js`, `index.ts`).
+        # Naming only subdirectories left it out of the pack and the indexer never
+        # saw it. Add the real files as exact root names: dotfiles and symlinks stay
+        # out, and a same-named file in an unrelated folder must not ride along.
+        for name in sorted(os.listdir(root)):
+            full = os.path.join(root, name)
+            if name.startswith(".") or os.path.islink(full) or not os.path.isfile(full):
+                continue
+            if name.endswith(_ROOT_SOURCE_EXTS):
+                inc.append(_ROOT_EXACT + name)
         inc.append("package.json")
     elif E("src"):
         inc.append("src/**/*")
@@ -479,6 +496,8 @@ def empaquetar(raiz: str = ".", log=None) -> int:
     inc, label = includes(raiz, log)
     if label:
         log(label)
+    # repomix takes plain patterns; the exact-root marker is internal to pack_files.
+    inc_repomix = [p.removeprefix(_ROOT_EXACT) for p in inc]
     expected = os.environ.get("NOVUS_REPOMIX_EXPECTED")
     try:
         ver = subprocess.run(["repomix", "--version"], capture_output=True, text=True, check=False).stdout.strip()
@@ -488,10 +507,10 @@ def empaquetar(raiz: str = ".", log=None) -> int:
     if expected and ver != expected:
         log(f"⚠️  repomix {ver} != esperado {expected}: verifica con test/test_repomix_contract.py")
     budget = os.environ.get("NOVUS_REPOMIX_TOKEN_BUDGET")
-    cmd = ["repomix"] + (["--include", ",".join(inc)] if inc else ["."]) + \
+    cmd = ["repomix"] + (["--include", ",".join(inc_repomix)] if inc else ["."]) + \
         ["--style", "xml", "--output", "repomix-output.xml", "--ignore", ",".join(ignore_list())] + \
         (["--token-budget", budget] if budget else [])
-    log(("📦 Empaquetando lógica vital (Inclusión Forzada): " + ",".join(inc)) if inc else
+    log(("📦 Empaquetando lógica vital (Inclusión Forzada): " + ",".join(inc_repomix)) if inc else
         "⚠️ Sin plantilla de stack conocida; empaquetando todo el repo con exclusiones...")
     p = subprocess.run(cmd, cwd=raiz, capture_output=True, text=True, check=False)
     output = _collapse_binaries(p.stdout + p.stderr)
@@ -672,6 +691,17 @@ def _match_glob(path: str, pattern: str) -> bool:
     return (not res) if neg else res
 
 
+def _inc_matches(path: str, inc: list[str]) -> bool:
+    """Include check: '@root:' entries are exact root filenames, never globs."""
+    for pat in inc:
+        if pat.startswith(_ROOT_EXACT):
+            if "/" not in path and path == pat[len(_ROOT_EXACT):]:
+                return True
+        elif _match_glob(path, pat):
+            return True
+    return False
+
+
 def _collect_gitignore(root: str):
     """List of (relative base, pattern list) for every .gitignore in the tree."""
     out = []
@@ -824,7 +854,7 @@ def pack_files(raiz: str = ".", log=None) -> list:
             rel_posix = rel.replace(os.sep, "/")
             # include check — a service worker is application logic even when
             # the stack's include pattern only names `src/**`.
-            if not any(_match_glob(rel_posix, p) for p in inc) and not is_service_worker(rel_posix):
+            if not _inc_matches(rel_posix, inc) and not is_service_worker(rel_posix):
                 continue
             # ignore globs
             ignored = False

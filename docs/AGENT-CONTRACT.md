@@ -199,7 +199,9 @@ search_novus_knowledge(
 ```
 
 > **Round 2 does NOT apply after `analyze_feature`**: the macro already ran its subqueries with
-> strict intents; an empty section is a real gap.
+> strict intents; an empty section was not surfaced by that subquery. That is not proof of an
+> unindexed or absent item: confirm with `literal=True` on a path from the bundle (or the exact
+> query) before declaring a GAP.
 
 > **No false gaps:** never declare an injection GAP without a Round 2 with
 > `type_filter="dependencies"`. Most injection gaps are false negatives from queries without
@@ -304,7 +306,8 @@ support is marked in place, not in a footnote.
 
 | Marker | Meaning | What to do |
 |---|---|---|
-| ✅ **FRESH RAG** | The indexed `commit_sha` is the branch tip. The index describes committed reality. | Trust it. No need to check the disk. |
+| ✅ **FRESH RAG** | The index is recent: that measures age, NOT that the branch is up to date. | Check the branch commit before treating a literal as source of truth. |
+| ⚠️ **[FRESHNESS UNVERIFIED — literal from the index]** | That literal row has no verifiable HEAD provenance. | It is not evidence of the current HEAD; re-read `path:line` before editing. |
 | ✅ **FRESH RAG + ✏️ files** | The index is up to date; what changed is your **uncommitted** copy. | Re-read ONLY those files before editing them. |
 | 🌿 **OTHER BRANCH** | You are on a different branch than the indexed one. The answer describes the indexed one faithfully. | Use it as a reference. |
 | ⛔ **No answer** | The branch tip moved (merge/pull/commit) and re-indexing did not happen. | `novus-rag sync` after a merge, `novus-rag update` for file changes. This is **not** permission to go to the filesystem. |

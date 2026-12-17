@@ -1,7 +1,7 @@
 """Help lists every CLI subcommand and prints in the configured language."""
 import argparse
-import io
 import contextlib
+import io
 
 import novus_cli
 import novus_help
@@ -26,6 +26,14 @@ def _subcommands() -> set[str]:
 def test_help_lists_every_subcommand():
     in_help = {c.split()[1] for _t, cmds in novus_help.SECCIONES for c, _es, _en in cmds if c.startswith("novus-rag ")}
     assert _subcommands() <= in_help
+
+
+def test_help_inventory_covers_accounts_and_repo_hooks():
+    entries = [(c, es, en) for _s, cmds in novus_help.SECCIONES for c, es, en in cmds]
+    assert any(c == "novus-rag help" for c, _es, _en in entries)
+    assert any("hooks" in c and "repo" in c for c, _es, _en in entries)
+    assert any("accounts.account" in c and "cuenta" in es and "account" in en
+               for c, es, en in entries)
 
 
 def test_help_in_english(monkeypatch):

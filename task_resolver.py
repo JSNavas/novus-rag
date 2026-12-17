@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 import unicodedata
 from itertools import pairwise
@@ -102,6 +103,16 @@ for _k, _v in {
     "enviar": ["send", "notify"], "correo": ["mail", "email", "notification"], "correos": ["mail", "email"],
     "falla": ["fail", "failure", "error", "exception"], "fallo": ["fail", "failure", "error"],
     "save": ["save", "store"], "validez": ["valid", "validity", "validation"], "valido": ["valid"],
+    # General operation verbs: the ES/EN forms of ONE act reach the same EN
+    # identifiers through the EXISTING glossary and form normalization. The
+    # participial state `guardado`/`guardada` is deliberately NOT a stop word:
+    # it stays a queryable field/state and its lexical `save` variant does not,
+    # by itself, assert a write act. No project jargon (`template`, `manager`,
+    # `importnotes`) is an equivalent. No new mechanism or ranking signal.
+    "guardar": ["save", "store"], "guarda": ["save", "store"],
+    "validar": ["validation", "validate"],
+    "persistir": ["persist", "save", "store"], "persiste": ["persist", "save", "store"],
+    "persist": ["persist", "save", "store"],
     "cambia": ["change", "update"], "eliminar": ["delete", "destroy", "remove"], "borrar": ["delete", "destroy"],
     "boton": ["button"], "usuario": ["user"], "usuarios": ["user"], "permiso": ["permission", "policy", "can"],
     "permisos": ["permission", "policy", "can"], "rol": ["role"], "roles": ["role"], "pago": ["payment"],
@@ -242,6 +253,15 @@ def terminos(task: str) -> dict[str, list[str]]:
     # Compound words written apart ("power ups", "tap to phone") are joined so they
     # can also be searched as an identifier; their translation is learned by the index (_alias_del_indice).
     texto = re.sub(r"(?i)\b([a-z]{3,})[\s-]+(ups?|ins?|outs?)\b", r"\1\2", task or "")
+    # A qualifier names the SHAPE of a value, not a domain concept. "media por
+    # defecto" (EN "medium by default") must not seed `defecto`/`default` as a
+    # term: the UI label "Cuaderno por defecto" would then teach `_index_alias`
+    # the alias `template` and crown template symbols for a priority task. The
+    # match is PHRASE-SCOPED to the two demonstrated modifier contexts only:
+    # `por defecto` / `by default`. A standalone `default` (identifier,
+    # `default.ts`, `default-export`, the English domain word) and a standalone
+    # `defecto`/`defectos` ("gestionar defectos") stay intact. No phrase list.
+    texto = re.sub(r"(?i)\b(?:por\s+defecto|by\s+default)\b", " ", texto)
     for tok in re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ_][\wÁÉÍÓÚÜÑáéíóúüñ]{2,}", texto):
         base = _strip_accents(tok).lower()
         if base in _STOP:
@@ -398,6 +418,92 @@ def _prefix_mounted_routes(rutas: list[dict], codigo: list[dict]) -> None:
             r["route"] = pref + ("" if r["route"] == "/" else r["route"])
 
 
+# A ``ROUTES:`` contract joins items with ``"; "``, but the verbatim route
+# source after ``::`` may contain that separator (``res.json('x; y')``) and
+# call-like text. The ``ROUTES: N endpoints`` enumerator counts the renderer's
+# real items, so a head-shaped string inside a literal makes heads > N: that
+# mismatch is detectable ambiguity, not a route. The renderer appends ONE
+# ``-> name, name`` suffix after the literal and an optional ``  // comment``
+# after that; an arrow that only lives in a ``//`` comment is not a suffix.
+# This reader stays inside that one format: no general-language parser, no
+# name whitelist, no new field, no ranking change.
+_ROUTE_HEAD_RE = re.compile(
+    r"(?:(?<=;\s)|(?<=\|\s))\b(GET|POST|PUT|PATCH|DELETE)\s+(\S+)\s+en\s+(\S+?):(\d+)(?=\s|;|$)")
+_ROUTE_COUNT_RE = re.compile(r"^ROUTES:\s*(\d+)\s+endpoints\b")
+# The renderer's own comment delimiter is ``  // `` (two or more spaces, after
+# the call suffix); a ``//`` written inside the literal is a different token.
+_ROUTE_RENDER_COMMENT_RE = re.compile(r"\s{2,}//[^\n]*$")
+_ROUTE_CALLS_RE = re.compile(
+    r"\s+->\s+([\w.$]+(?:\s*,\s*[\w.$]+)*)\s*$")
+
+
+def _routes_warn(es: str, en: str) -> None:
+    """The existing ``⚠️`` stderr convention: declare non-recovery, never guess.
+
+    One line carries both languages so it applies to either output language
+    without a new i18n entry, field, tool or workflow.
+    """
+    print(f"⚠️ [ROUTES] {es} / {en}", file=sys.stderr)
+
+
+def _parse_routes_contract(txt: str, avisos: list[str] | None = None) -> list[dict]:
+    """Read the route items of one ``ROUTES:`` contract, in declaration order.
+
+    Keeps verb, route, file:line and the renderer's ``->`` call suffix of each
+    item; the ``::`` literal and its inline ``//`` text stay in ``raw``. The
+    legacy format is ambiguous without escaping: when the enumerator disagrees
+    with the heads, or an arrow only lives in a comment, this refuses to guess —
+    the contract is rejected, or the known route is kept with empty handlers.
+    The uncertainty is logged to stderr (a log, not the source of truth) and,
+    in canonical Spanish, recorded in ``avisos`` so ``load_state`` carries it as
+    provenance to the final guide — cold and cached. The i18n layer renders that
+    note in the configured language. No new route field, no ranking change.
+    """
+    heads = list(_ROUTE_HEAD_RE.finditer(txt))
+    count = _ROUTE_COUNT_RE.match(txt)
+    if count and len(heads) > int(count.group(1)):
+        es = (f"contrato ambiguo: no se recuperaron rutas "
+              f"(enumerador={count.group(1)}, heads={len(heads)}); no se inventan ítems")
+        _routes_warn(
+            es,
+            f"ambiguous contract: routes not recovered "
+            f"(enumerator={count.group(1)}, heads={len(heads)}); no items guessed")
+        if avisos is not None:
+            avisos.append(es)
+        return []
+    rutas = []
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(txt)
+        tail = txt[m.end():end]
+        if i + 1 < len(heads):
+            tail = tail.rstrip()
+            if tail.endswith(";"):
+                tail = tail[:-1].rstrip()
+        payload = re.sub(r"^\s*::\s*", "", tail)
+        clean = re.sub(r"\s*\[[^\]]+\]\s*$", "", payload)
+        clean = _ROUTE_RENDER_COMMENT_RE.sub("", clean)
+        mc = _ROUTE_CALLS_RE.search(clean)
+        calls = [h.strip() for h in mc.group(1).split(",") if h.strip()] if mc else []
+        if calls and re.search(r"\s//", clean[:mc.start()]):
+            # An inline `//` before the arrow means the arrow may belong to a
+            # comment instead of the renderer's suffix. Keep the known route
+            # with no guessed handler; the comment stays in `raw`.
+            es = f"anotación incierta en {m.group(3)}:{m.group(4)}: handler no recuperado"
+            _routes_warn(
+                es,
+                f"uncertain annotation at {m.group(3)}:{m.group(4)}: handler not recovered")
+            if avisos is not None:
+                avisos.append(es)
+            calls = []
+        rutas.append({"verb": m.group(1), "route": m.group(2), "path": m.group(3),
+                      "line": int(m.group(4)), "handlers": [h.split(".")[-1] for h in calls],
+                      # Qualified class when the annotation names one (Laravel
+                      # `Ctrl.method`): two controllers with a `list` differ.
+                      "clases": [h.rsplit(".", 1)[0].rsplit(".", 1)[-1] for h in calls if "." in h],
+                      "raw": payload[:120]})
+    return rutas
+
+
 def load_state(table, project: str) -> dict:
     hit = _CACHE.get(project)
     if hit and time.time() - hit[0] < 300:
@@ -407,12 +513,16 @@ def load_state(table, project: str) -> dict:
     filas = (table.search().where(f"project = '{project}'").limit(400000)
              .select(["path", "type", "text", "branch", "indexed_at"]).to_list())
     if not filas:
-        data = {"project": project, "vacio": True}
+        data = {"project": project, "vacio": True, "rutas_avisos": []}
         _CACHE[project] = (time.time(), data)
         return data
     rama = max(filas, key=lambda r: r.get("indexed_at") or "")["branch"]
     filas = [f for f in filas if f["branch"] == rama]
     metodos, rutas, bd, cruces, tests, codigo, conv = [], [], [], [], {}, [], ""
+    # Ephemeral provenance: a rejected/uncertain ROUTES contract is not an empty
+    # index. The canonical ES notes are carried to `sections()` and the final
+    # guide; stderr stays only a log. No new index schema, no persisted field.
+    avisos_rutas: list[str] = []
     ctor: dict[str, tuple[str, str]] = {}
     ident: list[str] = []
     eventos: list[dict] = []
@@ -446,16 +556,7 @@ def load_state(table, project: str) -> dict:
                         metodos.append({"name": m.group(1), "params": m.group(2)[:160], "ret": m.group(3) or "",
                                         "cls": cls, "path": path})
             elif txt.startswith("ROUTES:"):
-                for item in txt.split("; "):
-                    mr = re.search(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(\S+)\s+en\s+(\S+?):(\d+)(?:\s+::\s+(.*))?", item)
-                    if mr:
-                        handlers = re.findall(r"(?:->|,)\s*([\w.]+)", mr.group(5) or "")
-                        rutas.append({"verb": mr.group(1), "route": mr.group(2), "path": mr.group(3),
-                                      "line": int(mr.group(4)), "handlers": [h.split(".")[-1] for h in handlers],
-                                      # Handler class when the route names it (Laravel `Ctrl.method`):
-                                      # two controllers with a `list` are not the same route.
-                                      "clases": [h.rsplit(".", 1)[0].rsplit(".", 1)[-1] for h in handlers if "." in h],
-                                      "raw": (mr.group(5) or "")[:120]})
+                rutas.extend(_parse_routes_contract(txt, avisos_rutas))
             elif txt.startswith("TESTS: "):
                 mt = re.match(r"TESTS: (\S+) cubierto por (.*)", txt, re.DOTALL)
                 if mt:
@@ -489,6 +590,7 @@ def load_state(table, project: str) -> dict:
     _prefix_mounted_routes(rutas, codigo)
     data = {"project": project, "branch": rama, "metodos": metodos, "rutas": rutas, "bd": bd,
             "cruces": cruces, "tests": tests, "codigo": codigo, "conv": conv, "ctor": ctor,
+            "rutas_avisos": avisos_rutas,
             "identidad": list(dict.fromkeys(x for x in ident if x))[:8],
             "eventos": [dict(x) for x in {(e["kind"], e["event"], e["who"], e["path"]): e for e in eventos}.values()]}
     _CACHE[project] = (time.time(), data)
@@ -551,6 +653,15 @@ def _index_alias(d: dict, base: str) -> list[str]:
                  "resource", "component", "providers", "provider", "listeners", "events",
                  "notifications", "jobs", "console", "commands", "requests", "request", "store", "show",
                  "edit", "list", "form", "modal", "page", "layout", "assets", "nova", "js", "vue", "php", "ts"}
+    # Application-tier folders are architecture, not this project's name for a
+    # business concept: a UI literal under `src/client/` taught `notas`, `media`
+    # and `valida` the same alias `client`, inflating their coverage with code
+    # that is not about them. They join the existing genericas filter ONLY as a
+    # tier directory (first segment, or right under `src`/`app`); a file name or
+    # a nested domain folder (`src/domain/client/`) keeps its genuine
+    # Client/Customer identifier. No global `_STOP` entry, no ranking change.
+    capas = {"client", "server", "frontend", "backend"}
+    raices = {"src", "app"}
     por_parte: dict[str, set] = {}
     ficheros = set()
     for c in d.get("codigo", []):
@@ -561,11 +672,16 @@ def _index_alias(d: dict, base: str) -> list[str]:
         if not rx_lit.search(_strip_accents(c["body"] or "")):
             continue
         ficheros.add(c["path"])
-        for seg in re.split(r"[/.]", c["path"]):
-            for parte in set(_partes(seg)) | {seg.lower()}:
-                if len(parte) > 3 and parte not in genericas and parte not in _STOP and not parte.isdigit() \
-                        and not rx_lit.fullmatch(parte):
-                    por_parte.setdefault(parte, set()).add(c["path"])
+        segmentos = c["path"].split("/")
+        for i, seg in enumerate(segmentos):
+            es_capa = i + 1 < len(segmentos) and (i == 0 or segmentos[i - 1].lower() in raices)
+            for pieza in re.split(r"[/.]", seg):
+                for parte in set(_partes(pieza)) | {pieza.lower()}:
+                    if es_capa and parte in capas:
+                        continue
+                    if len(parte) > 3 and parte not in genericas and parte not in _STOP and not parte.isdigit() \
+                            and not rx_lit.fullmatch(parte):
+                        por_parte.setdefault(parte, set()).add(c["path"])
     alias = []
     if ficheros:
         # A UI string ("Sincronizando 1 transacción...") normally lives in ONE
@@ -1037,6 +1153,8 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                       and b in ("cms", "panel", "admin", "backoffice", "front", "api", "cache", "ingesta")]
         por_project[p] = {"cands": cands, "tablas": tablas, "rutas": rutas, "evidencia": round(evidencia, 1),
                            "identidad": d.get("identidad") or [], "ident_hits": ident_hits,
+                           # Provenance only: which ident_hits were INFERRED, never quoted from the task.
+                           "ident_inferidas": [],
                            "terminos": sorted({h for c in cands[:30] for h in c["hits"]} |
                                               {h for v in tablas.values() for h in v["hits"]})}
     top = max((v["evidencia"] for v in por_project.values()), default=0) or 1
@@ -1058,6 +1176,9 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                 factor = 0.4 if d.get("rutas") else 1.0
                 v["evidencia"] = round(v["evidencia"] + 0.5 * top * len(ui) * factor, 1)
                 v["ident_hits"] = sorted(set(v.get("ident_hits", [])) | {"interfaz"})
+                # Inferred from UI paths, not a word the task wrote: keep the token and
+                # score, but remember it is a selection signal, not a citation.
+                v["ident_inferidas"] = sorted(set(v.get("ident_inferidas", [])) | {"interfaz"})
     # The task NAMES where the change goes: "the queries ... IN a Symfony monolith by calls to
     # the endpoint of a legacy Laravel microservice". The project after "en" is the one edited; the one after
     # "endpoint/servicio/api de" is the one called (it already exists). a real task made
@@ -1066,6 +1187,8 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
     if sitio:
         por_project[sitio]["evidencia"] = round(por_project[sitio]["evidencia"] + 1.0 * top, 1)
         por_project[sitio]["ident_hits"] = sorted(set(por_project[sitio].get("ident_hits", [])) | {"la tarea lo nombra como sitio del cambio"})
+        por_project[sitio]["ident_inferidas"] = sorted(set(por_project[sitio].get("ident_inferidas", []))
+                                                       | {"la tarea lo nombra como sitio del cambio"})
     orden = sorted(por_project, key=lambda p: -por_project[p]["evidencia"])
     return {"terms": terms, "por_project": por_project, "orden": orden, "es_esquema": es_esquema}
 
@@ -1848,6 +1971,15 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
         out.append(cmp_)
     top_ev = max((v["evidencia"] for v in pp.values()), default=0) or 1
     datos = {p: load_state(table, p) for p in pp}
+    # P57b — the uncertainty of a rejected ROUTES contract is provenance, not
+    # absence: it is emitted even when ANOTHER contract of the same project
+    # yielded valid routes. Canonical ES here; `in_language` translates it with
+    # the existing i18n mechanism, and it is snapshotted in the cached guide.
+    avisos_rutas = [
+        f"- ⚠️ `{p}`: {aviso}"
+        for p in res["orden"]
+        for aviso in (datos[p].get("rutas_avisos") or [])
+    ]
 
     def ref(c):
         ln, _ = definicion(datos[c["project"]], c["name"], c["path"])
@@ -1930,16 +2062,45 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
         tbs = ", ".join(f"`{t}`" for t, _v in sorted(v["tablas"].items(),
                                                        key=lambda kv: (-len(kv[1]["hits"]), -kv[1]["score"]))[:4])
         rts = ", ".join(f"`{r['verb']} {r['route']}`" for r in v["rutas"][:3])
-        ident = (f" — se declara «{v['identidad'][0]}»" + (f" (la tarea dice {', '.join(v['ident_hits'])})"
-                 if v.get("ident_hits") else "")) if v.get("identidad") else ""
+        # Not every ident_hit is a quote: UI/sitio hits are inferred by the resolver.
+        inferidas = set(v.get("ident_inferidas") or [])
+        literales = [h for h in v.get("ident_hits", []) if h not in inferidas]
+        senales = [h for h in v.get("ident_hits", []) if h in inferidas]
+        atrib = []
+        if literales:
+            atrib.append(f"la tarea dice {', '.join(literales)}")
+        if senales:
+            atrib.append(f"señales de selección: {', '.join(senales)}")
+        ident = ""
+        if v.get("identidad"):
+            ident = f" — se declara «{v['identidad'][0]}»"
+            if atrib:
+                ident += f" ({'; '.join(atrib)})"
         filas.append(f"- `{p}` — {rol} (evidencia {v['evidencia']}){ident} — {role_by_evidence(datos[p], datos)}: {syms}"
                      + (f"; tablas {tbs}" if tbs else "") + (f"; rutas {rts}" if rts else ""))
-    roles = [f"- La tarea dice **{', '.join(v['ident_hits'])}** → es `{p}`, que se declara «{v['identidad'][0]}»"
-             + (f" ({v['identidad'][1]})" if len(v['identidad']) > 1 and v['identidad'][1] != v['identidad'][0] else "")
-             + (". La interfaz que lo usa no está indexada; su API sí." if "interfaz" not in v["ident_hits"] else ".")
-             for p, v in pp.items() if v.get("ident_hits") and v.get("identidad")]
+    roles = []
+    for p, v in pp.items():
+        if not v.get("ident_hits") or not v.get("identidad"):
+            continue
+        inferidas = set(v.get("ident_inferidas") or [])
+        literales = [h for h in v["ident_hits"] if h not in inferidas]
+        senales = [h for h in v["ident_hits"] if h in inferidas]
+        if literales:
+            cabeza = f"- La tarea dice **{', '.join(literales)}**"
+            extra = f" (señales de selección: {', '.join(senales)})" if senales else ""
+        else:
+            cabeza = f"- Señales de selección: **{', '.join(senales)}**"
+            extra = ""
+        roles.append(cabeza + f" → es `{p}`, que se declara «{v['identidad'][0]}»"
+                     + (f" ({v['identidad'][1]})" if len(v['identidad']) > 1 and v['identidad'][1] != v['identidad'][0] else "")
+                     + extra
+                     + (". La interfaz que lo usa no está indexada; su API sí." if "interfaz" not in v["ident_hits"] else "."))
     out.append("## 🎯 Proyectos a tocar (por evidencia, no por el orden de la consulta)\n\n"
                + ("\n".join(roles) + "\n" if roles else "") + "\n".join(filas))
+
+    if avisos_rutas:
+        out.append("## 🛣️ Rutas no recuperadas del índice (procedencia del parse)\n\n"
+                   + "\n".join(dict.fromkeys(avisos_rutas)))
 
     # 2b. Current schema of the task tables (H7), in every project
     esq = []

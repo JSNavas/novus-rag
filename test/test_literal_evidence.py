@@ -1,6 +1,7 @@
 """Literal mode returns indexed evidence in one answer, without an LLM call."""
 import asyncio
 import os
+import re
 import sys
 
 import pytest
@@ -621,3 +622,482 @@ def test_byte_cap_message_is_translated_to_english():
     assert "The body declaring `dedupe`" in translated
     assert "response limit; ask for fewer paths." in translated
     assert "Ningún cuerpo" not in translated
+
+
+def test_multiline_ts_signature_delivers_body_and_line(monkeypatch):
+    """A multi-line generic TS method must not degrade to a CONTRACT-only answer.
+
+    Anonymous fixture (no benchmark path or symbol). The simulated `code` row
+    holds the real body at a real line; the `contract` row for the same symbol
+    must not be the only survivor of symbol selection.
+    """
+    code_text = ("FILE: src/policies/guard.ts (Line 30)\n"
+                 "public applyGuard<T = any>(\n"
+                 "  @Req() ctx: T,\n"
+                 "  options: { retry: number; label: string },\n"
+                 "): boolean {\n"
+                 "  return this.pipeline.run(ctx, options);\n"
+                 "}")
+    _install_with(monkeypatch, [
+        {"path": "src/policies/guard.ts", "type": "contract",
+         "text": "CONTRACT: Method applyGuard(ctx: T, options: Options) -> boolean "
+                 "in Guard [src/policies/guard.ts]"},
+        {"path": "src/policies/guard.ts", "type": "code", "text": code_text},
+    ])
+    out = asyncio.run(M.search_novus_knowledge(
+        "show me the snippet of guard.ts.applyGuard in src/policies/guard.ts",
+        projects=["demo"], literal=True))
+    assert "public applyGuard<T = any>(" in out
+    assert "return this.pipeline.run(ctx, options);" in out  # body, not just signature
+    assert "Line 30" in out  # real path:line citation
+    assert "### demo/src/policies/guard.ts (code)" in out
+    assert "no cabe en el límite" not in out  # not flagged as omitted at once
+    assert "Ningún cuerpo indexado declara" not in out
+    assert CALLS == []
+
+
+@pytest.mark.parametrize("query", [
+    # The exact literal shape of the original failure: no `guard.ts.` prefix.
+    "show me the snippet of applyGuard in src/policies/guard.ts",
+    # The qualified form delivered by the earlier canonical test.
+    "show me the snippet of guard.ts.applyGuard in src/policies/guard.ts",
+])
+def test_unqualified_and_qualified_multiline_queries_agree(monkeypatch, query):
+    """Both literal query forms select the same declaration body and citation."""
+    code_text = ("FILE: src/policies/guard.ts (Line 30)\n"
+                 "public applyGuard<T = any>(\n"
+                 "  @Req() ctx: T,\n"
+                 "  options: { retry: number; label: string },\n"
+                 "): boolean {\n"
+                 "  return this.pipeline.run(ctx, options);\n"
+                 "}")
+    _install_with(monkeypatch, [
+        {"path": "src/policies/guard.ts", "type": "contract",
+         "text": "CONTRACT: Method applyGuard(ctx: T, options: Options) -> boolean "
+                 "in Guard [src/policies/guard.ts]"},
+        {"path": "src/policies/guard.ts", "type": "code", "text": code_text},
+    ])
+    out = asyncio.run(M.search_novus_knowledge(query, projects=["demo"], literal=True))
+    assert "public applyGuard<T = any>(" in out
+    assert "return this.pipeline.run(ctx, options);" in out
+    assert "Line 30" in out
+    assert "### demo/src/policies/guard.ts (code)" in out
+    assert "Ningún cuerpo indexado declara" not in out
+    assert "no cabe en el límite" not in out
+    assert CALLS == []
+
+
+def test_single_line_paren_in_string_delivers_body_and_line(monkeypatch):
+    """The base-supported signature must reach the answer, not just contract."""
+    code_text = ('FILE: src/policies/guard.ts (Line 30)\n'
+                 'public applyGuard(value: string = "("): boolean { return true; }')
+    _install_with(monkeypatch, [
+        {"path": "src/policies/guard.ts", "type": "contract",
+         "text": "CONTRACT: Method applyGuard(value: string) -> boolean "
+                 "in Guard [src/policies/guard.ts]"},
+        {"path": "src/policies/guard.ts", "type": "code", "text": code_text},
+    ])
+    out = asyncio.run(M.search_novus_knowledge(
+        "show me the snippet of applyGuard in src/policies/guard.ts",
+        projects=["demo"], literal=True))
+    assert 'public applyGuard(value: string = "(")' in out
+    assert "return true;" in out
+    assert "Line 30" in out
+    assert "### demo/src/policies/guard.ts (code)" in out
+    assert "Ningún cuerpo indexado declara" not in out
+    assert "no cabe en el límite" not in out
+    assert CALLS == []
+
+
+# --- explicit declaration requests (narrow literal gate) --------------------
+
+DECL_QUERY = "where is the type alias SortOrder defined"
+
+
+def _decl_rows():
+    return [
+        _body("src/client/utils/sortNotes.ts", 4,
+              "type SortOrder = 'recent' | 'oldest' | 'alphabetical';"),
+        {"path": "src/client/utils/sortNotes.ts", "type": "contract",
+         "text": "CONTRACT: Type SortOrder = 'recent' | 'oldest'; "
+                 "[src/client/utils/sortNotes.ts]"},
+        _body("src/client/utils/sortNotes.ts", 6,
+              "export function sortNotes(notes: Note[], order: SortOrder) {\n"
+              "  return notes;\n}"),
+    ]
+
+
+def _route_sentinel(monkeypatch):
+    seen = []
+
+    async def _summarizer(*args, **kwargs):
+        seen.append(args[0] if args else None)
+        return "__SUMMARIZER__"
+
+    monkeypatch.setattr(M, "_search_novus_knowledge_public_impl", _summarizer)
+    return seen
+
+
+def test_explicit_definition_query_delivers_only_the_exact_declaration(monkeypatch):
+    """The public auto path resolves an indexed declaration with no provider."""
+    _install_with(monkeypatch, _decl_rows())
+    out = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"]))
+    assert "DECLARACIÓN" not in out and "sin resumidor" in out
+    assert "FILE: src/client/utils/sortNotes.ts (Line 4)" in out
+    assert "CONTRACT: Type SortOrder" in out
+    assert "### demo/src/client/utils/sortNotes.ts (code) 🌿 rama indexada: main" in out
+    assert "order: SortOrder" not in out  # parameter reference is not a declaration
+    assert "function sortNotes" not in out
+    assert CALLS == []
+
+
+def test_definition_query_does_not_promote_a_parameter_reference(monkeypatch):
+    _install_with(monkeypatch, [
+        _body("src/sortNotes.ts", 6,
+              "export function sortNotes(order: SortOrder) { return order; }"),
+        {"path": "src/sortNotes.ts", "type": "contract",
+         "text": "CONTRACT: Method sortNotes(order: SortOrder) [src/sortNotes.ts]"},
+    ])
+    out = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "Ninguna fila indexada declara `SortOrder`" in out
+    assert "sortNotes" not in out
+    assert CALLS == []
+
+
+def test_definition_query_rejects_a_longer_symbol_with_the_name_as_substring(monkeypatch):
+    _install_with(monkeypatch, [
+        _body("src/sort.ts", 4, "type SortOrderLegacy = 'recent';"),
+        {"path": "src/sort.ts", "type": "contract",
+         "text": "CONTRACT: Type SortOrderLegacy = 'recent'; [src/sort.ts]"},
+    ])
+    out = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "Ninguna fila indexada declara `SortOrder`" in out
+    assert "SortOrderLegacy" not in out
+    assert CALLS == []
+
+
+def test_definition_query_declares_two_files_without_choosing(monkeypatch):
+    rows = _decl_rows() + [_body("src/other.ts", 9, "type SortOrder = 'a';")]
+    _install_with(monkeypatch, rows)
+    out = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "DECLARACIÓN AMBIGUA" in out
+    assert "src/client/utils/sortNotes.ts" in out
+    assert "src/other.ts" in out
+    assert "### " not in out  # no body was selected on a caller's behalf
+    assert CALLS == []
+
+
+def test_definition_query_declares_two_project_owners_without_choosing(monkeypatch):
+    _install_per_project(monkeypatch, {
+        "A": [_body("src/sort.ts", 4, "type SortOrder = 'a';")],
+        "B": [_body("src/sort.ts", 4, "type SortOrder = 'b';")],
+    })
+    out = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["A", "B"], literal=True))
+    assert "DECLARACIÓN AMBIGUA" in out
+    assert "`A` / `main` / `src/sort.ts`" in out
+    assert "`B` / `main` / `src/sort.ts`" in out
+    assert "### " not in out
+    assert CALLS == []
+
+
+class _BranchQuery(_Query):
+    def __init__(self, by_branch):
+        self._by_branch = by_branch
+        self._rows = []
+
+    def where(self, clause):
+        match = re.search(r"branch = '([^']+)'", clause)
+        self._rows = self._by_branch.get(match.group(1), []) if match else []
+        return self
+
+    def to_list(self):
+        return self._rows
+
+
+class _BranchTable:
+    def __init__(self, by_branch):
+        self._by_branch = by_branch
+
+    def search(self):
+        return _BranchQuery(self._by_branch)
+
+
+def test_definition_query_uses_only_the_selected_branch(monkeypatch):
+    """Both branches declare it; only the resolved branch is evidence."""
+    monkeypatch.setattr(M, "_get_table", lambda: _BranchTable({
+        "develop": [_body("src/sort.ts", 4, "type SortOrder = 'develop';")],
+        "main": [_body("src/sort.ts", 4, "type SortOrder = 'main';")],
+    }))
+
+    async def _branch(_project):
+        return "develop"
+
+    monkeypatch.setattr(M, "_latest_branch", _branch)
+    out = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "rama indexada: develop" in out
+    assert "'develop'" in out
+    assert "'main'" not in out
+    assert CALLS == []
+
+
+def test_definition_gate_keeps_explicit_filters_and_literal_false_on_summarizer(monkeypatch):
+    _install_with(monkeypatch, _decl_rows())
+    seen = _route_sentinel(monkeypatch)
+    for tf, lit in (("conventions", None), ("all", None), ("code", False)):
+        out = asyncio.run(M.search_novus_knowledge(
+            DECL_QUERY, type_filter=tf, projects=["demo"], literal=lit))
+        assert "__SUMMARIZER__" in out
+        assert "sin resumidor" not in out
+    assert seen == [DECL_QUERY, DECL_QUERY, DECL_QUERY]
+    assert CALLS == []
+
+
+def test_definition_gate_excludes_synthesis_and_plain_proper_name():
+    for query, tf in (
+        ("why is the type alias SortOrder defined?", None),
+        ("how does SortOrder work?", None),
+        ("explain the SortOrder declaration", None),
+        ("SortOrder", "code"),
+        ("where is the client defined", "code"),
+        ("what type of error is this", "code"),
+    ):
+        assert M._should_literal(query, tf) is False, query
+    assert M._should_literal(DECL_QUERY, "code") is True
+    assert M._should_literal(DECL_QUERY, None) is True
+    assert M._should_literal(DECL_QUERY, "auto") is True
+    assert M._should_literal(DECL_QUERY, "all") is False
+    assert M._should_literal(DECL_QUERY, "conventions") is False
+
+
+def test_definition_query_with_an_explicit_path_still_narrows_to_declaration(monkeypatch):
+    _install_with(monkeypatch, _decl_rows())
+    out = asyncio.run(M.search_novus_knowledge(
+        "where is the type alias SortOrder defined in "
+        "src/client/utils/sortNotes.ts",
+        type_filter="code", projects=["demo"], literal=True))
+    assert "FILE: src/client/utils/sortNotes.ts (Line 4)" in out
+    assert "order: SortOrder" not in out
+    assert out.count("### ") == 2  # code + contract for the exact declaration
+    assert CALLS == []
+
+
+# --- CTO review: narrow grammar, symmetric names, cited-symbol priority, i18n --
+
+_PROSE_KIND_WORDS = (
+    "type safety",
+    "class diagram",
+    "return type inference",
+    "what type of error is this",
+)
+
+
+def test_bare_kind_words_in_prose_stay_on_the_summarizer(monkeypatch):
+    """A bare type/class word is not an explicit definition request."""
+    seen = _route_sentinel(monkeypatch)
+    for query in _PROSE_KIND_WORDS:
+        out = asyncio.run(M.search_novus_knowledge(
+            query, type_filter="code", projects=["demo"]))
+        assert "__SUMMARIZER__" in out, query
+        assert "sin resumidor" not in out, query
+    assert seen == list(_PROSE_KIND_WORDS)
+    assert CALLS == []
+
+
+def test_bare_kind_words_never_open_the_declaration_gate():
+    for query in _PROSE_KIND_WORDS:
+        assert M._literal_declaration_symbol(query) is None, query
+        assert M._should_literal(query, "code") is False, query
+    assert M._should_literal(DECL_QUERY, "code") is True
+
+
+def test_backtick_and_quoted_declaration_names_resolve_exactly(monkeypatch):
+    _install_with(monkeypatch, _decl_rows())
+    for query in (
+        "where is the type alias `SortOrder` defined",
+        'where is the type alias "SortOrder" defined',
+        "where is the type alias 'SortOrder' defined",
+        "¿dónde se define el alias de tipo `SortOrder`?",
+        "definición de `SortOrder`",
+    ):
+        out = asyncio.run(M.search_novus_knowledge(
+            query, type_filter="code", projects=["demo"]))
+        assert "FILE: src/client/utils/sortNotes.ts (Line 4)" in out, query
+        assert "CONTRACT: Type SortOrder" in out, query
+        assert "order: SortOrder" not in out, query
+    assert CALLS == []
+
+
+def test_declaration_symbol_is_exact_case_and_no_substring():
+    for query in (DECL_QUERY, "definition of `SortOrder`"):
+        assert M._literal_declaration_symbol(query) == "SortOrder"
+    assert M._literal_declaration_symbol(
+        "where is the type alias `sortorder` defined") == "sortorder"
+    assert M._literal_declaration_symbol("SortOrder") is None
+    assert M._literal_declaration_symbol(
+        "where is the type alias SortOrderLegacy defined") == "SortOrderLegacy"
+
+
+def test_cited_named_path_snippet_is_not_overwritten_by_a_declaration(monkeypatch):
+    _install_with(monkeypatch, _decl_rows())
+    out = asyncio.run(M.search_novus_knowledge(
+        "show me the snippet of sortNotes in src/client/utils/sortNotes.ts "
+        "where the type alias SortOrder is defined",
+        type_filter="code", projects=["demo"], literal=True))
+    assert "export function sortNotes" in out
+    assert "FILE: src/client/utils/sortNotes.ts (Line 6)" in out
+    assert "CONTRACT: Type SortOrder" not in out
+    assert CALLS == []
+
+
+def test_declaration_name_with_synthesis_keyword_keeps_its_gate():
+    for query, symbol in (
+        ("where is the class PlanBuilder defined", "PlanBuilder"),
+        ("where is the type alias BusinessRule defined", "BusinessRule"),
+    ):
+        assert M._literal_declaration_symbol(query) == symbol
+        assert M._should_literal(query, "code") is True, query
+    assert M._should_literal("PlanBuilder", "code") is False
+    assert M._should_literal("explain the PlanBuilder declaration", "code") is False
+
+
+def test_declaration_gap_notice_follows_output_language(monkeypatch):
+    _install_with(monkeypatch, [
+        _body("src/sortNotes.ts", 6,
+              "export function sortNotes(order: SortOrder) { return order; }"),
+    ])
+    es = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "Ninguna fila indexada declara `SortOrder`" in es
+    assert "No indexed row declares" not in es
+    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
+    en = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "No indexed row declares `SortOrder`" in en
+    assert "Ninguna fila indexada declara" not in en
+    assert CALLS == []
+
+
+def test_declaration_ambiguity_notice_follows_output_language(monkeypatch):
+    _install_with(monkeypatch, _decl_rows() + [
+        _body("src/other.ts", 9, "type SortOrder = 'a';")])
+    es = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "DECLARACIÓN AMBIGUA" in es
+    assert "AMBIGUOUS DECLARATION" not in es
+    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
+    en = asyncio.run(M.search_novus_knowledge(
+        DECL_QUERY, type_filter="code", projects=["demo"], literal=True))
+    assert "AMBIGUOUS DECLARATION" in en
+    assert "DECLARACIÓN AMBIGUA" not in en
+    assert "src/client/utils/sortNotes.ts" in en
+    assert "src/other.ts" in en
+    assert CALLS == []
+
+
+# --- CTO follow-up: two distinct declaration names are never resolved by order ----
+
+_TWO_NAMES = "definition of Foo and definition of Bar"
+
+
+def test_two_distinct_declaration_names_do_not_open_the_literal_gate():
+    """The first match must not silently win: auto keeps the summarizer."""
+    assert M._literal_declaration_symbol(_TWO_NAMES) is None
+    assert M._should_literal(_TWO_NAMES, "code") is False
+    assert M._should_literal(_TWO_NAMES, None) is False
+    assert M._should_literal(_TWO_NAMES, "auto") is False
+
+
+def test_two_declaration_names_differing_by_case_or_not_substrings():
+    """Distinct identifiers are ambiguous even when one contains the other."""
+    for query in (
+        "definition of Foo and definition of foo",
+        "definition of Foo and definition of FooBar",
+        "definition of SortOrder and definition of Order",
+        "definition of `Foo` y definición de Bar",
+    ):
+        assert M._literal_declaration_symbol(query) is None, query
+        assert M._should_literal(query, "code") is False, query
+
+
+def test_repeated_same_declaration_name_is_not_artificial_ambiguity():
+    """One name repeated, with the same case or quoted, is still one name."""
+    for query, symbol in (
+        ("definition of Foo and definition of Foo", "Foo"),
+        ("definition of `SortOrder` and definición de SortOrder", "SortOrder"),
+        ("where is the type alias SortOrder defined and definición de SortOrder",
+         "SortOrder"),
+    ):
+        assert M._literal_declaration_symbol(query) == symbol, query
+        assert M._should_literal(query, "code") is True, query
+
+
+def test_two_declaration_names_stay_on_the_summarizer(monkeypatch):
+    """Public auto path: ambiguity never opens literal mode."""
+    seen = _route_sentinel(monkeypatch)
+    queries = [
+        _TWO_NAMES,
+        "definition of Foo and definition of foo",
+        "definition of Foo and definition of FooBar",
+    ]
+    for query in queries:
+        out = asyncio.run(M.search_novus_knowledge(
+            query, type_filter="code", projects=["demo"]))
+        assert "__SUMMARIZER__" in out, query
+        assert "sin resumidor" not in out, query
+    assert seen == queries
+    assert CALLS == []
+
+
+def test_explicit_literal_true_without_a_route_does_not_deliver_the_first_name(
+        monkeypatch):
+    """An explicit override still cannot pick Foo just because it came first."""
+    _install_with(monkeypatch, [
+        _body("src/foo.ts", 4, "type Foo = 'a';"),
+        {"path": "src/foo.ts", "type": "contract",
+         "text": "CONTRACT: Type Foo = 'a'; [src/foo.ts]"},
+        _body("src/bar.ts", 4, "type Bar = 'b';"),
+    ])
+    out = asyncio.run(M.search_novus_knowledge(
+        _TWO_NAMES, type_filter="code", projects=["demo"], literal=True))
+    assert "Sin ruta explícita" in out or "No explicit path" in out
+    assert "src/foo.ts" not in out
+    assert "src/bar.ts" not in out
+    assert "### " not in out
+    assert CALLS == []
+
+
+def test_cited_snippet_keeps_priority_with_two_declaration_names(monkeypatch):
+    """The existing `snippet of X in path` priority survives the new parser."""
+    _install_with(monkeypatch, _decl_rows())
+    out = asyncio.run(M.search_novus_knowledge(
+        "show me the snippet of sortNotes in src/client/utils/sortNotes.ts "
+        "where the type alias SortOrder is defined and class PlanBuilder defined",
+        type_filter="code", projects=["demo"], literal=True))
+    assert "export function sortNotes" in out
+    assert "FILE: src/client/utils/sortNotes.ts (Line 6)" in out
+    assert "CONTRACT: Type SortOrder" not in out
+    assert CALLS == []
+
+
+def test_explicit_literal_false_and_why_how_still_use_the_summarizer(monkeypatch):
+    """An explicit False and WHY/HOW prose keep their prior behaviour."""
+    _install_with(monkeypatch, _decl_rows())
+    seen = _route_sentinel(monkeypatch)
+    queries = [
+        "why is the type alias SortOrder defined?",
+        "how does SortOrder work?",
+    ]
+    for query in queries:
+        out = asyncio.run(M.search_novus_knowledge(
+            query, type_filter="code", projects=["demo"], literal=False))
+        assert "__SUMMARIZER__" in out, query
+        assert "sin resumidor" not in out, query
+        assert M._should_literal(query, "code") is False
+    assert seen == queries
+    assert CALLS == []

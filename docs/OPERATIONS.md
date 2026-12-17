@@ -16,7 +16,7 @@ edit a file", but "when the tip of the indexed branch moves".
 novus-rag hooks install      # the init wizard already offers it
 ```
 
-It installs five **global** git hooks (in your `core.hooksPath`, or `~/.novus-rag/git-hooks` if you have
+It installs six **global** git hooks (in your `core.hooksPath`, or `~/.novus-rag/git-hooks` if you have
 none) that contain no project: each one asks `novus-rag indexed` whether this `project::branch` is
 in the index and does nothing otherwise. Installed once, they work for all your present and future
 repos and never block a repo that does not use the RAG.
@@ -30,6 +30,9 @@ repos and never block a repo that does not use the RAG.
 - **`commit-msg`** checks the message against the style the repo already follows, measured on its
   last 40 commits: Conventional Commits when the repo uses them, the same language, no
   `Co-Authored-By` when the repo has none, a short subject. Same `warn` mode and `--no-verify`.
+- **`post-commit`** re-indexes in the background after a direct commit on the indexed branch, so
+  committing does not leave the RAG behind. Merge commits are left to `post-merge`, so the same
+  update is never requested twice.
 - **`post-merge`** re-indexes in the background and marks as done, in the project memory, the
   tasks in progress that the merged commits clearly describe.
 - **`post-rewrite`** does the same re-index after a rebase (`git pull --rebase`, `git rebase`),
@@ -65,10 +68,16 @@ copy steps aside, so the review never runs twice. `novus-rag hooks repo` does it
 
 Because a global `core.hooksPath` makes git ignore `.git/hooks`, the hooks run the repo's own
 `.git/hooks/<name>` first. A repo with its own local `core.hooksPath` (husky) keeps its hooks:
-`novus-rag hooks status` tells you, and you add `novus-rag review --staged` to its pre-commit.
+`novus-rag sync` (and `novus-rag hooks repo`) detects that local path and adds the marked
+`post-commit` block to `.husky/post-commit`, next to the project's own hook and never inside
+husky's generated `.husky/_` copy. Your own hook keeps running and is never deleted or
+rewritten; installing twice leaves one block, with the CLI pinned to your real `HOME`. No global
+`core.hooksPath` is set for these repos. `novus-rag hooks status` tells you which is active, and
+you still add `novus-rag review --staged` to the repo's pre-commit.
 In a clone or sandbox of an indexed project, `git config novus-rag.postmerge off` turns off the
-re-index and the task closing (so it does not overwrite the shared index); the pre-commit review
-stays on. `novus-rag hooks status` to see them, `uninstall` to remove them.
+automatic re-index after commits, merges and rebases and the task closing (so it does not overwrite
+the shared index); the pre-commit review stays on. `novus-rag hooks status` to see them, `uninstall`
+to remove them.
 
 ### Once per project
 
@@ -297,7 +306,7 @@ The graph is extracted from the AST without an LLM. Changing models or accounts 
 re-indexing; restart the MCP (`novus-rag restart`). The Nomic embeddings and their database are
 independent of this choice.
 
-Incremental updates reuse the graph when indexed source content is unchanged. Python packaging copies under build/lib are excluded. The pre-commit hook reviews changes, the pre-push hook saves memory, and merge/rebase hooks update the index. Direct commits still require update.
+Incremental updates reuse the graph when indexed source content is unchanged. Python packaging copies under build/lib are excluded. The pre-commit hook reviews changes, the pre-push hook saves memory, and commit/merge/rebase hooks update the index. A direct commit on the indexed branch now refreshes it too.
 
 Release builds use a fresh build directory. Publication verifies both archives, excludes bench/ and stale build files, and smoke-tests the installed CLI and demo generator outside the checkout.
 
@@ -374,6 +383,7 @@ evidence.
 Compare the same task, model and starting commit with and without the index. Measure cold and
 warm retrieval, input tokens, context bytes and how many times files are re-read. The index is a
 map of the **committed** state: with worktrees or uncommitted changes, read the exact
-`path:line` again before editing. `rg`/`fd` wins for a single known file; Novus is meant for
-questions that cross layers or projects.
+`path:line` again before editing. In that comparison `rg`/`fd` is the faster baseline for a single
+known file; with a known path or symbol `literal=True` returns the indexed text in ~1 s without a
+model call. Novus is meant for questions that cross layers or projects.
 

@@ -22,6 +22,7 @@ _ES_EN = [
     ("(en el código:", "(in the code:"), ("🎯 Proyectos a tocar (por evidencia, no por el orden de la consulta)",
      "🎯 Projects to touch (by evidence, not by query order)"),
     ("— **principal**", "— **primary**"), ("— **afectado**", "— **affected**"), ("relación débil (verificar)", "weak relation (verify)"),
+    ("Señales de selección", "Selection signals"), ("señales de selección", "selection signals"),
     ("🗄️ Esquema actual de las tablas de la tarea (entidades, literal)", "🗄️ Current schema of the task's tables (entities, literal)"),
     ("⚙️ ¿Código, configuración o infraestructura?", "⚙️ Code, configuration or infrastructure?"),
     ("🔁 Mapa de propagación del cambio (qué más se toca o se puede romper)", "🔁 Change propagation map (what else is touched or may break)"),
@@ -211,6 +212,15 @@ _ES_EN = [
      + "Pide la ruta sin el símbolo para ver el archivo completo.",
      " in the given paths; nothing is invented. "
      + "Ask for the path without the symbol to see the whole file."),
+    # ROUTES provenance (candidate `4da8342`): a rejected/uncertain contract is
+    # not absence. These fixed fragments are translated by the existing i18n
+    # layer; the dynamic counts and file:line stay byte-identical in both languages.
+    ("Rutas no recuperadas del índice (procedencia del parse)", "Routes not recovered from the index (parse provenance)"),
+    ("contrato ambiguo: no se recuperaron rutas", "ambiguous contract: routes not recovered"),
+    ("no se inventan ítems", "no items guessed"),
+    ("enumerador=", "enumerator="),
+    ("anotación incierta en", "uncertain annotation at"),
+    (": handler no recuperado", ": handler not recovered"),
     ("CUERPO NO RECUPERADO", "BODY NOT RECOVERED"), ("CUERPO NO DISPONIBLE — solo se indexó la firma.", "BODY NOT AVAILABLE — only the signature was indexed."),
     ("traído por nombre exacto", "recovered by exact name"), ("recuperado por nombre exacto", "recovered by exact name"),
     ("⚠️ Los planes de Novus están desactivados ([workflow] plans). Usa tu planificador o activa `novus-rag config set workflow.plans true`.",

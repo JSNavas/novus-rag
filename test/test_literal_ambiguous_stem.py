@@ -278,6 +278,9 @@ def test_plain_literal_answer_is_unchanged(monkeypatch):
     assert "src/api/orders.ts" in out
     assert "src/api/router.ts" not in out
     assert "FRESCURA NO VERIFICABLE" in out
+    # A foreign project has no comparable HEAD: brief neutral note, no verdict.
+    assert "Sin HEAD comparable para `bench-web`" in out
+    assert "FRESCURA VERIFICADA" not in out
     assert CALLS == []
 
 

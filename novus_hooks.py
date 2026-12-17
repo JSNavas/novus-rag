@@ -8,10 +8,14 @@ running `git commit` and `git merge`, so that is where the brain checks the hand
               its own naming pattern on the staged files. A ❌ or VERIFY_FAILED
               blocks the commit (`[review] mode = "warn"` in `.novus-rag.toml` only
               warns; `git commit --no-verify` or NOVUS_SKIP_REVIEW=1 skips it).
+  post-commit re-indexes in the background after a direct commit on the indexed
+              branch, so committing does not leave the RAG behind. Merge commits
+              are left to post-merge: the same update is never requested twice.
   post-merge  re-indexes in the background (`update`) and closes, in the
               project memory, the tasks whose files the merge brought in.
-  `git config novus.postmerge off` in a clone or sandbox turns off both (no re-index of the
-  shared index, no task closing); the pre-commit review stays on.
+  `git config novus.postmerge off` in a clone or sandbox turns off the automatic
+  re-index (post-commit, post-merge and post-rewrite) and the task closing; the
+  pre-commit review stays on.
   post-rewrite  the same re-index after a rebase (`git pull --rebase`), which moves
               the branch without running post-merge. Not on `commit --amend`.
   pre-push   refreshes the current indexed branch after the remote confirms
@@ -24,7 +28,9 @@ projects that do not use the RAG are never blocked or touched.
 Where: the global `core.hooksPath`. If the user has none, ~/.novus-rag/git-hooks is
 created and set; because a global hooksPath makes git ignore `.git/hooks`, every
 hook we write first runs the repo's own `.git/hooks/<name>` when there is one.
-Repos with their own local hooksPath (husky) keep theirs: `status` lists that.
+Repos with their own local hooksPath (husky) keep theirs: our post-commit block is
+added to `.husky/post-commit` next to it, and `status` lists that. No global hooksPath
+is set for them, and the hook keeps the real HOME of the user who installed it.
 
 NOTE: the public function names `instalar`, `desinstalar`, `estado`, `instalar_repo`,
 `global_instalado`, the constant `PROPIO` and the helpers `_DUENO`/`_bloque` keep their
@@ -43,7 +49,7 @@ import time
 
 import novus_config as cfg
 
-HOOKS = ("pre-commit", "commit-msg", "post-merge", "post-rewrite", "pre-push")
+HOOKS = ("pre-commit", "commit-msg", "post-commit", "post-merge", "post-rewrite", "pre-push")
 PROPIO = os.path.join(cfg.USER_DIR, "git-hooks")
 _DUENO = os.path.join(PROPIO, ".novus-owned")   # we set core.hooksPath: we may unset it
 _REPO_CLI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "novus-rag")
@@ -108,6 +114,22 @@ if [ -z "$NOVUS_SKIP_REVIEW" ] && {cli} indexed --any-branch >/dev/null 2>&1; th
 fi
 {fin}
 ''',
+    "post-commit": '''{ini}
+# NOVUS RAG: a direct commit on the indexed branch also refreshes the index.
+# The same switch as post-merge keeps sandboxes/clones from writing the shared index.
+# A merge commit has 2+ parents: post-merge already asked for that update, so skip
+# it here instead of requesting the same re-index twice.
+if [ "$(git config --get novus-rag.postcommit || git config --get novus.postcommit || git config --get novus-rag.postmerge || git config --get novus.postmerge)" != "off" ] && {cli} indexed >/dev/null 2>&1; then
+  if [ "$(git rev-list --parents -n 1 HEAD 2>/dev/null | wc -w)" -le 2 ]; then
+    _novus_root="$(git rev-parse --show-toplevel)"
+    _novus_start="$(git rev-parse HEAD)"
+    _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
+    {cli} telemetry record commit --kind fs >/dev/null 2>&1 || true
+    {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
+  fi
+fi
+{fin}
+''',
     "post-merge": '''{ini}
 # NOVUS RAG: re-index in the background and close remembered tasks the merge delivered.
 if [ "$(git config --get novus-rag.postmerge || git config --get novus.postmerge)" != "off" ] && {cli} indexed >/dev/null 2>&1; then
@@ -140,7 +162,9 @@ if [ "$(git config --get novus-rag.pushstate || git config --get novus.pushstate
 fi
 # Git has no post-push hook. Wait in the background until the remote actually
 # contains the pushed commit; failed/rejected pushes never start an update.
-if [ "$(git config --get novus-rag.pushupdate)" != "off" ]; then
+# Only the indexed branch of a project that uses the RAG gets a watcher: a
+# project outside the index is left completely alone.
+if [ "$(git config --get novus-rag.pushupdate)" != "off" ] && {cli} indexed >/dev/null 2>&1; then
   _novus_root="$(git rev-parse --show-toplevel 2>/dev/null)"
   _novus_head="$(git rev-parse HEAD 2>/dev/null)"
   _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
@@ -239,6 +263,47 @@ _REPO_GUARD = ('''# >>> novus-rag repo guard >>>
 ''')
 
 
+def _local_hooks_path(raiz: str) -> str | None:
+    """This repo's own core.hooksPath (e.g. husky), never the global one."""
+    return _git(["config", "--local", "--get", "core.hooksPath"], cwd=raiz)
+
+
+def _user_hooks_dir(raiz: str, hooks_path: str) -> str:
+    """Where the project's hook scripts live behind a local hooksPath."""
+    root = _git(["rev-parse", "--show-toplevel"], cwd=raiz) or raiz
+    path = os.path.expanduser(hooks_path)
+    if not os.path.isabs(path):
+        path = os.path.join(root, path)
+    path = os.path.normpath(path)
+    # Husky points core.hooksPath at its generated `_` directory; its wrapper
+    # sources the user's hook one level up. Never write into the generated copy.
+    if os.path.basename(path) == "_":
+        path = os.path.dirname(path)
+    return path
+
+
+def _put_repo_post_commit(hooks_dir: str) -> str:
+    """Add or refresh only our marked block; the project's own hook stays as it is."""
+    path = os.path.join(hooks_dir, "post-commit")
+    ini, end = _mark("post-commit")
+    block = _block("post-commit")
+    previous = _read(path) if os.path.exists(path) else ""
+    if ini in previous and end in previous:
+        new = previous[:previous.index(ini)] + block.rstrip("\n") + previous[previous.index(end) + len(end):]
+        action = "updated"
+    elif previous.strip():
+        new = previous.rstrip("\n") + "\n\n" + block
+        action = "added to your existing hook"
+    else:
+        new = "#!/usr/bin/env sh\n" + block
+        action = "installed"
+    if new != previous:
+        os.makedirs(hooks_dir, exist_ok=True)
+        _write(path, new)
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return action if new != previous else "already up to date"
+
+
 def instalar_repo(raiz: str = ".", salida=print) -> bool:
     """Writes the hooks into this repo's .git/hooks (sync calls it: indexing = activating).
 
@@ -269,6 +334,10 @@ def instalar_repo(raiz: str = ".", salida=print) -> bool:
         if new != previous:
             _write(path, new)
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    local = _local_hooks_path(raiz)
+    if local:
+        user_dir = _user_hooks_dir(raiz, local)
+        salida(f"🪝 post-commit: {_put_repo_post_commit(user_dir)} ({os.path.join(user_dir, 'post-commit')})")
     salida(f"🪝 hooks in {d} (they work for any agent, whatever its HOME)")
     return True
 

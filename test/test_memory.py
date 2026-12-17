@@ -75,9 +75,11 @@ def test_warns_about_regression_when_done_work_fails(engram):
     text = "La opción de reordenar las tareas arrastrándolas falla: no guarda el orden"
     out = memory.task_warning("shop-api", text)
     assert "POSIBLE REGRESIÓN" in out and "7c77f3d5" in out and "git log 7c77f3d5..HEAD" in out
-    # Without failure words: the same done task is only a hint, not an alarm
+    # Without failure words and without every title token (arrastrando/arrastrándolas):
+    # the DONE task is only a weak hint, not an alarm and not a stop.
     out2 = memory.task_warning("shop-api", "quiero cambiar el reordenar tareas a otro estilo")
-    assert "POSIBLE REGRESIÓN" not in out2 and "ya está HECHA" in out2
+    assert "POSIBLE REGRESIÓN" not in out2
+    assert "Posible relación: **`Reordenar tareas arrastrando`**" in out2
 
 
     # The LOOSE case (matches by meaning alone, e.g. subtasks in another language): with a

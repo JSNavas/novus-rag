@@ -214,8 +214,9 @@ search_novus_knowledge(
 ```
 
 > **Ronda 2 NO aplica después de `analyze_feature`**. La macro ya ejecutó las 5
-> subqueries con intent estricto interno; si una sección vino vacía, es GAP
-> real (no falta búsqueda).
+> subconsultas con intent estricto interno; una sección vacía significa que esa
+> subconsulta no la recuperó: no prueba que el elemento esté sin indexar ni ausente. Confirma con
+> `literal=True` sobre una ruta del bundle (o la query exacta) antes de declarar GAP.
 
 > **Regla anti-gap falso**: Nunca declarar un GAP de inyección sin haber lanzado
 > una Ronda 2 con `type_filter="dependencies"`. El 90% de los gaps de inyección
@@ -322,7 +323,8 @@ en una nota al pie. Esta es la tabla de marcas y qué hacer con cada una.
 
 | Marca | Qué significa | Qué hacer |
 |---|---|---|
-| ✅ **RAG FRESCO** | El `commit_sha` indexado es el tip de la rama. El índice describe la realidad commiteada. | Fiarse. No cotejar contra el disco. |
+| ✅ **RAG FRESCO** | El índice es reciente: eso mide antigüedad, NO que la rama esté al día. | Comprueba el commit de la rama antes de tratar un literal como fuente de verdad. |
+| ⚠️ **[FRESCURA NO VERIFICABLE — literal del índice]** | Ese literal no tiene procedencia verificable de HEAD. | No es evidencia del HEAD actual; relee `path:line` antes de editar. |
 | ✅ **RAG FRESCO + ✏️ ficheros** | El índice está al día; lo que cambió es tu copia **sin commitear**. | Releer SOLO esos ficheros antes de editarlos. |
 | 🌿 **OTRA RAMA** | Estás en una rama distinta de la indexada. La respuesta describe la indexada y es fiel a ella. | Usarla como referencia. No hace falta indexar tu rama. |
 | ⛔ **No hay respuesta** | El tip de la rama se movió (merge/pull/commit) y la reindexación no llegó. | `novus-rag sync` si fue un merge, `novus-rag update` si solo ficheros. **No** es permiso para ir al filesystem. |

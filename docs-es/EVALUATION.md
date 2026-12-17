@@ -22,6 +22,14 @@ evaluador y los tests viven en este repositorio, y toda la ejecución ocurre sin
 - El coste de indexación se mide aparte, con el benchmark de escala de
   [BENCHMARK.md](BENCHMARK.md); nunca se mezcla con estas métricas.
 
+## Arnés público A/B
+
+Los arneses con modelo en `evaluation/novus-ab/` (`run_ab.py`,
+`run_ab_multiproject.py`, `run_agent_rag_vs_rg.py`) leen el modelo de
+`NOVUS_AB_MODEL` (por defecto `hy4-flash`), el archivo de claves de
+`NOVUS_AB_KEYS_FILE` y la CLI de `NOVUS_AB_CLI`. Fijan una sola cuenta de
+OpenCode con `--account N` y escriben sólo dentro de un workdir aislado.
+
 ## Dataset
 
 `evaluation/demo-impact.json` contiene tres preguntas sobre impacto y contratos, cada
@@ -186,8 +194,8 @@ cobertura de archivos. Es una ejecución, sin comparación entre agentes ni tare
 
 ## Comparar condiciones
 
-Para comparar con y sin una función, sigue este protocolo. La comparación emparejada y repetida
-está pendiente; la comprobación aislada anterior no demuestra una ventaja comparativa.
+Para comparar con y sin una función, sigue este protocolo. La ejecución aislada anterior es una
+sola corrida de desarrollo; usa el protocolo para medir la diferencia en tu propio proyecto.
 
 - Mismo agente, mismo modelo, mismo prompt, mismos proyectos generados: sólo cambia la función
   bajo prueba entre las dos condiciones.

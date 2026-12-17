@@ -7869,6 +7869,62 @@ _RE_CONTRACT_DECL = re.compile(
     r"Constant|Type|Component|Record|Property|Variable)\s+)?"
     r"([A-Za-z_$][\w$]*)\b")
 
+# An explicit DECLARATION request names the symbol right after a definition
+# phrase, in EN or ES. Two shapes count, both code-specific: a composite phrase
+# that already means a declaration ("type alias X", "definition of X",
+# "definición de X"), or a bare declaration kind followed by a name AND a
+# definition verb ("class PlanBuilder defined"). A bare type/class word in
+# ordinary prose ("type safety", "class diagram", "return type inference")
+# never matches. A quoted or backtick name is accepted symmetrically and
+# validated as an exact identifier below; no domain or symbol name is hard-coded
+# and this stays far narrower than a general semantic resolver.
+_LITERAL_DECL_NAME = r"`[^`]+`|\"[^\"]+\"|'[^']+'|[A-Za-z_$][\w$]*"
+_LITERAL_DECL_PHRASE = (
+    r"(?:type\s+alias|alias\s+de\s+tipo|"
+    r"(?:definition|declaration|definici[oó]n|declaraci[oó]n)\s+(?:of|de)|"
+    r"(?:class|interface|enum|record|struct|function|method|constant|variable)"
+    r"\s+declaration)"
+)
+_LITERAL_DECL_KIND = r"(?:type|class|interface|enum|alias|record|struct)"
+_LITERAL_DECL_VERB = r"(?:defined|define|defines|definida|definido|se\s+define)\b"
+_LITERAL_DECLARATION_RE = re.compile(
+    rf"(?i)\b(?:{_LITERAL_DECL_PHRASE}\s+(?P<phrase_name>{_LITERAL_DECL_NAME})"
+    rf"|{_LITERAL_DECL_KIND}\s+(?P<kind_name>{_LITERAL_DECL_NAME})"
+    rf"\s+{_LITERAL_DECL_VERB})")
+_LITERAL_DECLARATION_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "at", "by", "de", "defined", "does", "do", "did",
+    "el", "en", "es", "for", "how", "in", "is", "la", "of", "on", "o", "or",
+    "para", "que", "that", "the", "this", "to", "un", "una", "was", "were",
+    "what", "when", "where", "which", "why", "with", "y",
+})
+
+
+def _literal_declaration_symbol(query: str) -> str | None:
+    """Symbol whose declaration an explicit definition query asks for.
+
+    Only a definition/declaration phrase immediately followed by an identifier
+    counts, in EN or ES. A quoted/backtick name is unwrapped from the SAME
+    delimiters on both sides, keeping its exact case; a longer name that merely
+    contains the symbol is never shortened. The stopword filter keeps prose out
+    and nothing here guesses a symbol from a bare CamelCase/PascalCase word.
+    Every phrase is parsed; several DISTINCT names are ambiguous and claim no
+    symbol, so the first match is never picked by order. One name repeated is
+    still one name.
+    """
+    names: list[str] = []
+    for match in _LITERAL_DECLARATION_RE.finditer(query or ""):
+        raw = (match.group("phrase_name") or match.group("kind_name") or "").strip()
+        if len(raw) >= 2 and raw[0] in "`\"'" and raw[-1] == raw[0]:
+            raw = raw[1:-1]
+        name = raw.strip()
+        if not name or name.lower() in _LITERAL_DECLARATION_STOPWORDS:
+            continue
+        if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
+            continue
+        if name not in names:
+            names.append(name)
+    return names[0] if len(names) == 1 else None
+
 
 def _literal_query_parts(query: str) -> tuple[str, str | None]:
     """Split a literal query into (text with paths only, named symbol)."""
@@ -7946,7 +8002,8 @@ def _strip_literal_triggers(text: str) -> str:
     strategy summary. The same applies to ``business.strategy.ts`` and to a
     camelCase symbol whose name contains a synthesis word.
     """
-    for pattern in (_LITERAL_PATH_RE, _ROUTE_QUERY_RE, _SYMBOL_QUERY_RE):
+    for pattern in (_LITERAL_PATH_RE, _ROUTE_QUERY_RE, _SYMBOL_QUERY_RE,
+                    _LITERAL_DECLARATION_RE):
         text = pattern.sub(" ", text)
     return text
 
@@ -7954,15 +8011,18 @@ def _strip_literal_triggers(text: str) -> str:
 def _should_literal(query: str, type_filter: str | None) -> bool:
     """Decide literal-vs-summarizer without making the caller choose.
 
-    Literal when a file path, route or camelCase symbol is named and no
-    synthesis verb asks for an answer. Explicit type_filters other than
-    code/auto are left to the normal path. An explicit ``literal=True/False``
-    from the caller bypasses this decision entirely (see the tool entry point).
+    Literal when a file path, route, camelCase symbol or an EXPLICIT
+    definition/declaration request ("where is the type alias X defined",
+    "definición de X") names a symbol and no synthesis verb asks for an answer.
+    A bare type/class word in prose never selects literal mode. Explicit
+    type_filters other than code/auto are left to the normal path. An explicit
+    ``literal=True/False`` bypasses this decision entirely (tool entry point).
     """
     if type_filter not in (None, "", "auto", "code"):
         return False
     text = query or ""
-    if not (_ROUTE_QUERY_RE.search(text)
+    if not (_literal_declaration_symbol(text)
+            or _ROUTE_QUERY_RE.search(text)
             or _SYMBOL_QUERY_RE.search(text)
             or _LITERAL_PATH_RE.findall(text)):
         return False
@@ -8037,47 +8097,178 @@ def _select_literal_doc_rows(matching: list[dict],
 
 _LITERAL_UNVERIFIED_MARK = "⚠️ [FRESCURA NO VERIFICABLE — literal del índice]"
 _LITERAL_BRANCH_UNRESOLVED_MARK = "⚠️ [SELECCIÓN LITERAL INCOMPLETA — rama no resoluble]"
+_LITERAL_VERIFIED_MARK = "✅ FRESCURA VERIFICADA"
+_LITERAL_MOVED_MARK = "⛔ [FRESCURA RECHAZADA — La rama se movió]"
+
+
+def _literal_seal_state(rows: list[dict], project_root: str,
+                        branch: str, cwd_project: str) -> tuple[str, tuple[str, str] | str | None]:
+    """Freshness of the cwd project's rows with the normal mode's own check.
+
+    'verified' carries the indexed sha, 'moved' carries (indexed, current) and
+    'unverifiable' carries None. Only `git rev-parse` runs: no file is read and
+    no model is called. Rows that cannot be tied to this worktree stay
+    unverifiable instead of inventing a verdict.
+    """
+    movio = _branch_moved(rows, project_root, branch, cwd_project)
+    if movio:
+        return "moved", movio
+    sha = next((r.get("commit_sha") for r in rows if r.get("commit_sha")), None)
+    if not sha:
+        return "unverifiable", None
+    actual = _git_out(["rev-parse", branch], project_root)
+    if not actual or actual != sha:
+        return "unverifiable", None
+    return "verified", sha
+
+
+def _literal_moved_detail(rows_by_project: dict[str, list[dict]],
+                          cwd_selected: set[str] | None,
+                          project_root: str,
+                          branch_by_project: dict[str, str] | None) -> tuple[str, str] | None:
+    """First cwd project whose seal says the branch moved, for a real refusal."""
+    selected = cwd_selected or set()
+    branches = branch_by_project or {}
+    for project, rows in rows_by_project.items():
+        branch = branches.get(project)
+        if project not in selected or not branch:
+            continue
+        kind, detail = _literal_seal_state(rows, project_root, branch, project)
+        if kind == "moved" and isinstance(detail, tuple):
+            return detail
+    return None
 
 
 def _literal_freshness_notice(rows_by_project: dict[str, list[dict]],
-                              cwd_selected: set[str] | None = None) -> str:
-    """Honest notice: literal rows carry no authoritative repo provenance.
+                              cwd_selected: set[str] | None = None,
+                              *,
+                              project_root: str | None = None,
+                              branch_by_project: dict[str, str] | None = None) -> str:
+    """Seal for the cwd project; a short neutral note for foreign projects.
 
-    The index stores a project name, a branch and a commit seal, but not the
-    physical repository the rows were indexed from. Two repos can share a
-    basename and a worktree can sit on any branch, so neither the name nor a
-    `git rev-parse` in the cwd proves that a row describes the repo in front of
-    us. Say how each project's branch was actually chosen: the cwd comparison
-    only for the projects where it decided the branch, the latest indexed one
-    otherwise. Without provenance a stale verdict is a guess: report UNVERIFIED.
+    Only a project whose branch was chosen by comparing it with the cwd has a
+    HEAD to compare against. That reuses the normal mode's branch-moved check:
+    a matching commit seal is reported as VERIFIED with the short sha, a
+    mismatch is rejected as "La rama se movió". Foreign projects keep a brief
+    provenance note. Nothing here reads a file or calls the summarizer.
     """
     if not rows_by_project:
         return ""
-    projects = ", ".join(f"`{p}`" for p in rows_by_project)
     selected = cwd_selected or set()
-    compared = [p for p in rows_by_project if p in selected]
-    indexed_only = [p for p in rows_by_project if p not in selected]
-    lines = [(
-        f"{_LITERAL_UNVERIFIED_MARK}\n"
-        "  Procedencia no verificable: el índice no identifica el repositorio "
-        "físico de estas filas.\n"
-        "  No afirmo que estén al día ni que estén desfasados; relee `path:line` "
-        "antes de editar.\n"
-    )]
-    if compared:
-        lines.append(
-            "  La rama de " + ", ".join(f"`{p}`" for p in compared) +
-            " se eligió comparando el nombre del proyecto con la rama del cwd; "
-            "eso no identifica el repositorio físico: dos repos con el mismo "
-            "nombre no se distinguen.\n")
-    if indexed_only:
-        lines.append(
-            "  La rama de " + ", ".join(f"`{p}`" for p in indexed_only) +
-            " es la última indexada, sin usar la rama del cwd; el nombre "
-            "del proyecto no identifica el repositorio físico.\n")
-    lines.append("  Estas filas no son evidencia del HEAD actual.\n")
-    lines.append(f"  Proyectos: {projects}")
-    return "".join(lines)
+    branches = branch_by_project or {}
+    english = _language_output() == "en"
+    lines: list[str] = []
+    foreign: list[str] = []
+    for project, rows in rows_by_project.items():
+        branch = branches.get(project)
+        if project not in selected or not project_root or not branch:
+            foreign.append(project)
+            continue
+        kind, detail = _literal_seal_state(rows, project_root, branch, project)
+        if kind == "verified":
+            lines.append(
+                f"{_LITERAL_VERIFIED_MARK} — `{project}` "
+                f"{'on' if english else 'en'} `{branch}` @ `{str(detail)[:8]}`. "
+                + ("The rows' seal matches the branch HEAD; no file was read."
+                   if english else
+                   "El sello de las filas coincide con el HEAD de la rama; no se leyó ningún fichero."))
+        elif kind == "moved" and isinstance(detail, tuple):
+            indexado, actual = detail
+            lines.append(
+                f"{_LITERAL_MOVED_MARK}: `{project}` "
+                f"{'on' if english else 'en'} `{branch}` — "
+                f"La rama se movió desde el indexado: {indexado[:8]} → {actual[:8]}. "
+                + ("The index no longer describes this branch; these rows are rejected."
+                   if english else
+                   "El índice ya no describe esta rama; estas filas se rechazan."))
+        else:
+            foreign.append(project)
+    if foreign:
+        names = ", ".join(f"`{p}`" for p in foreign)
+        compared = [p for p in foreign if p in selected]
+        indexed_only = [p for p in foreign if p not in selected]
+        block = [
+            f"{_LITERAL_UNVERIFIED_MARK}\n"
+            "  " + ("No comparable HEAD for " if english else "Sin HEAD comparable para ")
+            + names
+            + (": I do not claim they are current or stale; re-read `path:line` before editing.\n"
+               if english else
+               ": no afirmo que estén al día ni desfasados; relee `path:line` antes de editar.\n")
+        ]
+        # Keep the neutral selection rule for rows with no HEAD to compare:
+        # it names how each branch was chosen without claiming provenance.
+        if compared:
+            block.append(
+                "  La rama de " + ", ".join(f"`{p}`" for p in compared) +
+                " se eligió comparando el nombre del proyecto con la rama del cwd; "
+                "eso no identifica el repositorio físico: dos repos con el mismo "
+                "nombre no se distinguen.\n")
+        if indexed_only:
+            block.append(
+                "  La rama de " + ", ".join(f"`{p}`" for p in indexed_only) +
+                " es la última indexada, sin usar la rama del cwd; el nombre "
+                "del proyecto no identifica el repositorio físico.\n")
+        block.append("  Estas filas no son evidencia del HEAD actual.\n")
+        block.append(f"  Proyectos: {names}")
+        lines.append("".join(block))
+    return "\n\n".join(lines)
+
+
+def _literal_declaration_gap_notice(symbol: str, omitted: list[str]) -> str:
+    """Honest gap when no indexed row in the selected project/branch declares it.
+
+    No path and no body are invented, and the summarizer is not started: the
+    caller gets the exact follow-up shape that does resolve a known path. The
+    wording follows the same output-language mechanism as the rest of literal
+    mode, so an English answer never leaks the Spanish notice.
+    """
+    english = _language_output() == "en"
+    lines = [
+        ("⚠️ [NOVUS RAG LITERAL] "
+         + (f"No indexed row declares `{symbol}` on the indexed branches of the "
+            "selected projects; no path or body is invented."
+            if english else
+            f"Ninguna fila indexada declara `{symbol}` en las ramas indexadas de "
+            "los proyectos indicados; no se inventa ruta ni cuerpo.")),
+        ("  If you know the file, cite it with `show me the snippet of "
+         f"{symbol} in path/to/file.ts` to see its literal declaration."
+         if english else
+         "  Si conoces el fichero, cítalo con `show me the snippet of "
+         f"{symbol} in path/to/file.ts` para ver su declaración literal."),
+    ]
+    omission = _literal_omission_notice(list(dict.fromkeys(omitted)))
+    if omission:
+        lines.append(omission)
+    return "\n".join(lines)
+
+
+def _literal_declaration_ambiguity_notice(symbol: str,
+                                          declared: dict[tuple[str, str], list[dict]],
+                                          branch_by_project: dict[str, str],
+                                          omitted: list[str]) -> str:
+    """List every indexed owner/branch; never pick one by path or hit heuristics.
+
+    Language follows the existing output-language mechanism; the owner/branch/
+    path rows are the same literals in both languages.
+    """
+    english = _language_output() == "en"
+    lines = [
+        ("⚠️ [NOVUS RAG LITERAL — "
+         + ("AMBIGUOUS DECLARATION] Several indexed rows declare " if english
+            else "DECLARACIÓN AMBIGUA] Varias filas indexadas declaran ")
+         + f"`{symbol}`. "
+         + ("I do not pick one: cite `project/path` to bring only that declaration."
+            if english else
+            "No elijo una: cita `project/path` para traer solo esa declaración.")),
+        ("  Indexed declarations (project, branch, path):" if english else
+         "  Declaraciones indexadas (proyecto, rama, ruta):"),
+    ]
+    for project, path in sorted(declared):
+        lines.append(f"  - `{project}` / `{branch_by_project[project]}` / `{path}`")
+    omission = _literal_omission_notice(list(dict.fromkeys(omitted)))
+    if omission:
+        lines.append(omission)
+    return "\n".join(lines)
 
 
 def _literal_omission_notice(omitted: list[str]) -> str:
@@ -8157,13 +8348,23 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     file reads.
     """
     paths_text, named_symbol = _literal_query_parts(query)
+    cited_symbol = named_symbol
     wanted = list(dict.fromkeys(_LITERAL_PATH_RE.findall(paths_text)))
     routes = _ROUTE_QUERY_RE.findall(query or "")
     symbols = _SYMBOL_QUERY_RE.findall(query or "")
     # Ambiguous bare kebab tokens are collected to DECLARE a possible file,
     # never to select one. Path/route/symbol selection below stays unchanged.
     bare_stem_tokens = _literal_bare_stem_tokens(query)
-    if not wanted and not routes and not symbols:
+    # An explicit declaration request is resolved from indexed rows below, not
+    # from a cited path; a bare ProperName alone still needs that path. A
+    # `snippet of X in path` citation is explicit too: it has priority, so a
+    # second declaration name in the same prose never silently replaces it.
+    decl_symbol = _literal_declaration_symbol(query)
+    if cited_symbol and decl_symbol and decl_symbol != cited_symbol:
+        decl_symbol = None
+    if decl_symbol and not named_symbol:
+        named_symbol = decl_symbol
+    if not wanted and not routes and not symbols and not decl_symbol:
         return ("⚠️ [NOVUS RAG LITERAL] Sin ruta explícita en la query. "
                 "Escribe `path/to/file.ts` (o varios) para traer cuerpo literal "
                 "sin resumidor; para preguntas abiertas usa la búsqueda normal.")
@@ -8253,6 +8454,26 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
             .select(_cols("path", "text", "type", "project", "branch", "commit_sha"))
             .limit(None).to_list())
         branch_by_project[project] = branch
+    if decl_symbol and not wanted and not routes:
+        # Resolve ONLY an exact declaration from rows already selected by
+        # project AND branch. References in parameters and longer names with
+        # the symbol as a substring never count (`_row_declares_symbol`).
+        declared: dict[tuple[str, str], list[dict]] = {}
+        for project, rows in rows_by_project.items():
+            for row in rows:
+                path = str(row.get("path") or "").strip()
+                if _row_declares_symbol(row, decl_symbol, path):
+                    declared.setdefault((project, path), []).append(row)
+        if not declared:
+            return _literal_declaration_gap_notice(decl_symbol, omitted)
+        if len(declared) > 1:
+            return _literal_declaration_ambiguity_notice(
+                decl_symbol, declared, branch_by_project, omitted)
+        owner, cited = next(iter(declared))
+        wanted = [cited]
+        owner_by_path = {cited: {owner}}
+        exact_paths = {cited}
+        exact_projects = {cited: {owner}}
     if not wanted and symbols:
         # Resolve named camelCase symbols to the files that carry them.
         for rows in rows_by_project.values():
@@ -8356,7 +8577,9 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     # cited paths that produced no group, and ONLY those doc-shaped types, so
     # code paths, project ownership and branch selection stay as above.
     grouped = {(project, name) for project, name, _ in groups}
-    for name in wanted:
+    # A declaration request resolves from code/contract rows only: doc chunks
+    # can mention the name but never declare it (`_row_declares_symbol`).
+    for name in (() if decl_symbol else wanted):
         owners = owner_by_path.get(name, {None})
         for project in targets:
             if (project, name) in grouped:
@@ -8454,10 +8677,21 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
         return ("⚠️ [NOVUS RAG LITERAL] No hay filas indexadas para esas rutas "
                 "en los proyectos indicados; no se inventa contenido.")
     # Literal mode skips the summarizer, not the honesty gate. Branch selection
-    # reuses the cwd/basename rule, but indexed rows still have no authoritative
-    # repo provenance: no file read, no model call, and freshness stays
-    # unverified. The notice states both the selection rule and its limit.
-    notice = _literal_freshness_notice(rows_by_project, cwd_selected)
+    # reuses the cwd/basename rule; the commit seal of the rows selected from
+    # the cwd project is checked against that branch's HEAD with the same
+    # `git rev-parse` the normal mode uses. No file is read and no model runs:
+    # a matching seal is verified, a moved branch is REFUSED (no rows are
+    # returned), and foreign projects keep a brief neutral note.
+    project_root = os.getcwd()
+    moved = _literal_moved_detail(rows_by_project, cwd_selected, project_root,
+                                  branch_by_project)
+    if moved:
+        # Same refusal as the summarized path: text alone saying "rejected"
+        # while still delivering the rows would be a false green.
+        return _refuse_stale_answer([], [], query, moved)
+    notice = _literal_freshness_notice(
+        rows_by_project, cwd_selected,
+        project_root=project_root, branch_by_project=branch_by_project)
     header = ("🚀 [NOVUS RAG LITERAL | sin resumidor | "
               f"{len(blocks)} bloques]\n\n")
     # Both notices go before the blocks: the cap trims from the end, so the
@@ -8482,18 +8716,28 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     Read/grep/find to explore, map flows or find where something lives — the RAG
     returns `path:line`. The filesystem is only for changing files.
 
-    When NOT to use it: for a single known file, `rg`/`fd` is faster and cheaper.
-    Novus earns its cost on questions that cross files, layers or projects, or
-    when the index is already warm. `list_indexed_projects()` gives exact names.
+    Benchmark note (measurement only, not usage advice): for a single known file
+    `rg`/`fd` is the faster baseline. With a known path or symbol, `literal=True`
+    returns the indexed text in ~1 s with no model call. Novus earns its cost on
+    questions that cross files, layers or projects, or when the index is already
+    warm. `list_indexed_projects()` gives exact names.
 
     Args:
     - query: plain language is fine. Add exact class/method names when you
       have them. An intent keyword (architecture, snippet, where is, tables,
-      deps, conventions, gaps, business rule) or an explicit type_filter only
-      FORCES one section; without either the search is free across all types.
+      deps, conventions, gaps, business rule) or an explicit type_filter
+      selects the focus; focus filters do not guarantee a single isolated
+      section, and the summary route may include complementary evidence.
+      Concrete resolved types and the literal route still apply. Without
+      either, the search is free across all types. For a bare inventory of
+      routes/tables without explanation, use analyze_feature(mode="map",
+      sections=["urls", "tables"], feature_name=..., projects=...) — literal
+      index rows with path:line, no llm.complete calls.
     - type_filter: "auto" detects the type from the query's keywords.
         Values: auto, architecture, summary, code, contract, dependencies,
-        health, db_impact, flow, error_path, conventions, business_rule, all
+        health, db_impact, flow, error_path, conventions, business_rule, all,
+        plus intent-only urls, tables, gaps (search all types; no guarantee
+        of a single-section, model-free bundle)
     - projects: optional list of projects.
         Omitted/empty → the current directory's project. If that directory is
                         not indexed, the indexed candidates are offered and an
@@ -12021,7 +12265,11 @@ def _ensure_feature_routes_note(text_value: str,
         return text_value
     if _RE_FEATURE_ROUTE_ROW.search(text_value):
         return text_value
-    if "sin rutas" in text_value.lower() or "no se recuperó una ruta" in text_value.lower():
+    # A rejected/uncertain contract is provenance, not absence: never answer
+    # `sin rutas indexadas` over an explicit "not recovered" note (cold or cached).
+    if ("sin rutas" in text_value.lower() or "no se recuperó una ruta" in text_value.lower()
+            or "no se recuperaron rutas" in text_value.lower()
+            or "handler no recuperado" in text_value.lower()):
         return text_value
     _nota = "_sin rutas indexadas para esta feature._"
     if _CAB_RUTAS in text_value:
@@ -16367,6 +16615,52 @@ def _is_strategy_request(task: str, role: str) -> bool:
                           r"estrellas|stars|plan de lanzamiento|launch plan)\b", text))
 
 
+# 2.1 — only an EXPLICIT DECLARATION switches a planner request to the no-code
+# document guide: the user declares the assignment/request/work documentary.
+# Defensible ES/EN equivalents of that declaration, nothing more. A clause that
+# only says no code change is requested is NOT a declaration: it means no edit,
+# not documentary intent. Generic document names and paths/extensions are
+# deliberately NOT signals: "MongoDB documents" is domain data, "config.txt" is
+# parser input and a bare path/extension is a reference. No technical vocabulary
+# is blacklisted and no isolated doc token is inferred. Recognising every
+# documentary request is out of scope — ambiguity falls back to the normal guide.
+# A simultaneous code-change verb still wins so mixed doc+fix tasks keep their
+# legitimate edit.
+_DOC_DECLARATION_RX = re.compile(
+    r"(?i)(?:"
+    # ES: the assignment/request/task/work/petition is declared documentary
+    r"\b(?:encargo|petici[oó]n|tarea|trabajo|solicitud)\s+(?:es\s+)?documental\b"
+    # EN: a documentary task/request/work/assignment is declared
+    r"|\bdocumentary\s+(?:task|request|work|assignment)\b"
+    r"|\b(?:task|request|work|assignment)\s+is\s+documentary\b"
+    r")")
+_DOC_CODE_CHANGE_RX = re.compile(
+    r"(?i)\b(?:fix\w*|arregla\w*|corrige\w*|corrig\w*|repara\w*|repair\w*|"
+    r"implementa\w*|implement\w*|refactor\w*|modifica\w*|modify\w*|"
+    r"edit\w*|editar|a[nñ]ad\w*|agreg\w*|add\w*|crea\w*|creat\w*|"
+    r"cambi\w*|change(?:s|d|ing)?\b|ajusta\w*|adjust\w*)\b")
+
+
+def _is_documentary_request(task: str, role: str) -> bool:
+    """Is the planner explicitly declaring documentary work?
+
+    Only an explicit declaration counts: the assignment is said to be
+    documentary. A clause that only says no code change is requested means no
+    edit, not documentary intent, so it never switches the route. Generic
+    document names, paths and extensions are not declarations — "MongoDB
+    documents" is domain data and "config.txt" is parser input — so they stay
+    on the normal guide with its uncertainty. On ambiguity the normal guide
+    wins; a real code-change verb in the same request also wins so mixed
+    doc+fix tasks keep their edit point.
+    """
+    if role != "planner":
+        return False
+    text = task or ""
+    if not _DOC_DECLARATION_RX.search(text):
+        return False
+    return not _DOC_CODE_CHANGE_RX.search(text)
+
+
 _PLAN_DOC_RX = re.compile(r"(?:^|/)[^/]*(?:plan|roadmap|propuesta)[^/]*\.(?:md|txt)$", re.I)
 _PLAN_TERM_RX = re.compile(r"[a-z0-9áéíóúüñ]{4,}")
 _PLAN_LINE_RX = re.compile(r"\(Line\s+(\d+)\)")
@@ -16852,9 +17146,15 @@ async def analyze_implementation_task(
         _existing_weak = _existing_weak or ""
     _memory_text = _existing_weak + await _task_memory([primary] + (related_projects or []), task)
     _projects_guia = [primary] + (related_projects or [])
+    _doc = _is_documentary_request(task, _rol)
     _clave_guia = _guide_cache_key(task, _projects_guia)
     if _is_strategy_request(task, _rol):
         _clave_guia += ":strategy"
+    elif _doc:
+        # A declared documentary request used to be served a cached edit guide
+        # whose main symbol came from an incidental mention. Give it its own key
+        # so a cold build produces the no-symbol context, never that stale symbol.
+        _clave_guia += ":documentary"
     _hit = _read_guide_cache(_clave_guia)
     if _hit:
         # The planner already asked this exact question on this exact index: every agent that
@@ -17137,6 +17437,15 @@ async def analyze_implementation_task(
             plan = ("## 🗺️ Contexto para el plan\n\n"
                     "La solicitud es estratégica; revisa la evidencia y los pendientes "
                     "antes de definir tareas concretas. No se selecciona un símbolo de edición.")
+        elif _doc:
+            # The document still carries context and pending items. If an edit is
+            # genuinely needed it is a Markdown/doc file, never an unrelated code
+            # method plucked out of a prose mention of a previous answer.
+            plan = ("## 🗺️ Contexto para el plan\n\n"
+                    "La solicitud es documental; revisa la evidencia y los pendientes "
+                    "antes de proponer cambios. Si hay que editar algo, señala el fichero "
+                    "documental, no un método de código mencionado de pasada. "
+                    "No se selecciona un símbolo de edición.")
         else:
             plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
                                  reuse_notes, test_plan, project_impact,
@@ -17221,17 +17530,28 @@ _GUIA_EN_CURSO: dict[str, "asyncio.Future"] = {}   # guide key -> the build in p
 # Shape written by _save_guide_cache. A file with valid JSON but without these
 # fields is a stale/corrupt entry, not a hit: the caller indexes them directly.
 _GUIDE_CACHE_FIELDS = ("cuerpo", "estado", "rutas")
+# Explicit INTERNAL revision of the resolver/guide semantics baked into the key
+# (the inline token already present in `_guide_cache_key`). Bump only this token
+# when a resolver fix changes what a guide says: a guide cached under the previous
+# token becomes a miss without a public version bump, a global purge, a provider
+# call or a config change. Repeated calls with the same revision still hit.
+# Route handlers from `task_resolver.load_state` feed candidate scores and the
+# endpoint evidence a guide asserts; reading only the ``->`` suffix changes
+# those words for route tasks, so a guide cached under the old parser must
+# miss. No public NOVUS_VER bump, no purge, no model call, no reindex.
+_GUIDE_SEMANTICS_REVISION = "routes-handler-parse-v1"
 
 
 def _guide_cache_key(task: str, projects: list[str]) -> str:
-    """Same text + projects + index state + deadline policy = the same guide. A re-index
-    changes `_index_stamp` (which hashes both the dataset generation and the newest
-    `indexed_at`) and an explicit-deadline change changes
-    `novus_deadlines.signature()`; either invalidates a guide generated under a
-    shorter user-set deadline."""
+    """Same text + projects + index state + deadline policy + resolver revision = the
+    same guide. A re-index changes `_index_stamp` (which hashes both the dataset
+    generation and the newest `indexed_at`), an explicit-deadline change changes
+    `novus_deadlines.signature()` and a resolver-semantics change bumps
+    `_GUIDE_SEMANTICS_REVISION`; any of them invalidates a guide generated under
+    the old semantics or a shorter user-set deadline."""
     import hashlib
     base = "\x1f".join([_norm_query(task), ",".join(projects), _index_stamp(projects), NOVUS_VER,
-                         str(novus_config.output_language()), "operation-evidence-v1",
+                         str(novus_config.output_language()), _GUIDE_SEMANTICS_REVISION,
                          novus_deadlines.signature()])
     return hashlib.sha256(base.encode()).hexdigest()[:32]
 
@@ -19229,12 +19549,14 @@ async def analyze_feature(feature_name: str,
             tables, urls. With no list, `NOVUS_ANALYZE_SUBQUERIES` decides.
 
     Returns:
-        A markdown report with one section per angle. In `map` (barato) mode these
-        are literal rows; in `full` (caro) and `fast` (rápido) they are model
-        sections. Sections with no rows are omitted. If a keyword has zero
-        matches in the index, the header says so once: what follows is the
-        closest context, not the feature. The header also carries the branch
-        and date of the index.
+        A markdown report with one section per angle. `map` (barato) returns early
+        with literal rows: its header carries the branch and a row count, and an
+        empty "sin filas" means nothing was retrieved, not that the item is absent.
+        In `full` (caro) and `fast` (rápido) the sections are model-written and the
+        header also carries the index date and a zero-keyword-match notice: what
+        follows is the closest context, not the feature. The nearest-neighbour
+        hint belongs to those summarized modes only; `map` already has `path:line`
+        rows to confirm with `literal=True`.
     """
     # Same coercion as in search_novus_knowledge: a bare string is an
     # expected client error, not a toolset failure.
@@ -19330,7 +19652,8 @@ async def analyze_feature(feature_name: str,
         )
         _map_answer = _cab_map + (
             "\n\n---\n\n" + _bundle if _bundle else
-            "\n\n⚠️ Sin filas indexadas para esas secciones; no se inventa contenido.")
+            "\n\n⚠️ Sin filas indexadas para esas secciones; no se inventa contenido. "
+            "El vacío no prueba ausencia.")
         _mcp_log(
             f"DONE  analyze_feature feature='{_q_short}' mode=map "
             f"dt={_dt_map:.2f}s rows={_n_rows} sections={_n_secs}"
@@ -20659,18 +20982,22 @@ async def analyze_feature(feature_name: str,
                 # notice is not read either.
                 _ok = ", ".join(f"'{_w}'" for _w in _encontradas)
                 _notice = (
-                    f"{_nota_idioma}\nℹ️ {_kws} no aparece en el índice ({_donde}); "
-                    f"{_ok} sí. Lo que sigue se construyó sobre eso: si "
-                    f"esperabas algo específico de {_kws}, no está indexado."
+                    f"{_nota_idioma}\nℹ️ {_kws} no apareció en las filas "
+                    f"recuperadas de este subquery ({_donde}); {_ok} sí. Lo "
+                    f"que sigue se construyó sobre eso: para {_kws}, una "
+                    f"keyword sin coincidencia no prueba que no esté indexado "
+                    f"ni que falte; confirma con `literal=True` sobre una "
+                    f"ruta real del bundle antes de declarar GAP."
                 )
             else:
                 _notice = (
-                    f"{_nota_idioma}\n⚠️ Sin coincidencias para {_kws} en el índice ({_donde}): "
-                    f"ni fichero, ni símbolo, ni tabla.\n"
-                    f"   Lo que sigue es el contexto más cercano, NO la feature "
-                    f"pedida. Antes de planificar sobre esto: comprobá que el "
-                    f"código exista en la rama indexada (git branch / "
-                    f"list_indexed_projects) y re-indexá si vive en otra."
+                    f"{_nota_idioma}\n⚠️ Sin coincidencias de keyword para "
+                    f"{_kws} en las filas recuperadas ({_donde}); el contexto "
+                    f"cercano no prueba ausencia.\n"
+                    f"   No recuperado no es lo mismo que no indexado ni que "
+                    f"ausencia comprobada. Lo que sigue es contexto cercano, "
+                    f"NO la feature pedida; confirma con `literal=True` sobre "
+                    f"una ruta real del bundle antes de declarar GAP."
                 )
 
         _mem_af = (await _task_memory([_project_hint], feature_name)

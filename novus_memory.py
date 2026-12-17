@@ -259,13 +259,14 @@ def task_warning(project: str, text: str, ids_extra: set | None = None) -> str:
     # in another language); anything else matched only by meaning is a hint, see below.
     found += [e for e in by_meaning if e.get("status") in ("postponed", "cancelled")]
     by_meaning = [e for e in by_meaning if e.get("status") not in ("postponed", "cancelled")]
-    # A DONE task only stops the work when its title is this task ("copy a note" shared three words
-    # with the detail of "print a note" and the guide asked the user to confirm).
+    # A DONE task only stops the work when every token of its title is in this task ("copy a note"
+    # shared three words with the detail of "print a note" and the guide asked the user to confirm).
+    # A partial overlap stays a weak hint in `by_meaning`, so its context is never lost.
     q = _tokens(text)
 
     def _same_title(e: dict) -> bool:
         title_tokens = _tokens(e["title"])
-        return bool(title_tokens) and len(q & title_tokens) / len(title_tokens) > 0.5
+        return bool(title_tokens) and title_tokens <= q
     weak = [e for e in found if e["kind"] == "task" and e.get("status") == "done" and not _same_title(e)]
     found = [e for e in found if e not in weak]
     by_meaning = weak + by_meaning

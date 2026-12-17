@@ -79,6 +79,18 @@ launch plan) with no concrete file or implementation verb returns `🗺️ Conte
 of the 9-point plan: evidence and open items, with no edit symbol. These guides use their own cache
 key, so they do not reuse an earlier edit guide for the same text.
 
+**Declared documentary requests.** Only an **explicit declaration** switches a planner request to
+a `🗺️ Contexto para el plan` guide with no edit symbol: the user calls the assignment a documentary
+task/request/work (`encargo documental`, `petición documental`, `documentary task`,
+`documentary request`). A clause that only says no code change is requested (`no se pide cambiar
+código`, `no code changes requested`) means no edit, not documentary intent, so it keeps the normal
+guide even alongside a code-fix verb. Generic document names, paths and extensions are **not**
+declarations: "MongoDB documents" is domain data and "config.txt" is parser input, so both stay on
+the normal guide. Read/review/consolidate/summarize verbs and nouns such as plans, notes, memory and
+reports are not declarations either. Recognising every documentary request is out of scope: under
+uncertainty the normal guide (with its uncertainty) is used. A request that also asks to fix or
+create code keeps its real edit symbol. These guides use a separate cache key too.
+
 **Planner: existing plan document.** Before building the 9-point guide, the tool looks for an
 indexed plan under `docs/` whose file name ends in `plan`, `roadmap` or `propuesta` and whose path
 shares salient terms with the task. If one matches, it answers in seconds (one local query, no
@@ -99,6 +111,14 @@ re-reads the files it will touch. Guides older than a week are removed.
 file paths returns their indexed literal text in one answer and calls **no summarizer**: one small
 context block instead of several file reads the agent would otherwise keep in its context. It never
 infers content; without explicit paths it says so, and open-ended questions keep the normal search.
+
+**Literal freshness is verified by commit seal.** For the project whose branch was chosen from the
+cwd, the indexed rows' `commit_sha` is compared with that branch's HEAD using the same
+`git rev-parse` check as normal mode: no file is read and no model is called. A match emits
+`✅ FRESCURA VERIFICADA` with the short sha; a mismatch rejects with
+`⛔ [FRESCURA RECHAZADA — La rama se movió]` and both commits, and the rows must not be used as
+evidence. Projects without a comparable HEAD (a foreign project, or another worktree branch) keep
+one brief, neutral `⚠️ [FRESCURA NO VERIFICABLE — literal del índice]` note.
 
 **One state per body.** A code body is reported as included (literal body delivered), cut (signature
 only, with an exact `Lanzar:` query), recovered by exact name, or absent — keyed by symbol *and*
@@ -165,20 +185,24 @@ anti-hallucination rules; sections are never mixed into one super-prompt. In `ma
 the same headers hold **raw index rows** (`path:line` + fenced literal text) instead of model prose;
 `full` (expensive) and `fast` (quick) keep the summarized format shown below.
 
-**Silence is for an empty section, not for one that answers something else.** The header carries
-the **branch and date of the index** that was queried, and states once at the top when a keyword of
-the feature itself has **zero matches** in it:
+**In `full`/`fast`, silence is for an empty section, not for one that answers something else.**
+Those modes carry the **branch and date of the index** in the header and state once at the top when
+a keyword of the feature has **zero matches** there. A keyword miss only means the row was not
+surfaced by that subquery: not recovered is not the same as not indexed, and neither is a verified
+absence; by itself it does not call for a re-index. Confirm with `literal=True` on a real path from
+the bundle before declaring a GAP. `map` returns earlier: its header carries the branch and the
+literal row count, and `⚠️ Sin filas indexadas para esas secciones; no se inventa contenido.` means
+no rows were retrieved, not that the index is empty or the item absent.
 
 ```
 🎯 [ANALYZE_FEATURE | project=notes-app | branch=main | indexed=2026-11-02 | feature='note templates' | sections=6/7 | dt=32.0s]
-⚠️ No matches for 'templates' in the index (notes-app::main, 577 chunks): no file, symbol or table.
-   What follows is the closest context, NOT the requested feature. Before planning on it, check
-   that the code exists in the indexed branch (git branch / list_indexed_projects) and re-index if
-   it lives in another one.
+⚠️ No keyword matches for 'templates' in the retrieved rows (notes-app::main, 577 chunks); the
+   nearby context is not the requested feature. Not recovered is not the same as not indexed or a
+   verified absence; confirm with `literal=True` on a real path from the bundle before declaring a GAP.
 ```
 
-**When there is NOTHING, the RAG does not leave the agent stranded.** When the subqueries come back
-empty, the answer includes the index's nearest neighbours by vector similarity:
+**In `full`/`fast`, when no rows come back the answer still lists the index's nearest neighbours by
+vector similarity:**
 
 ```
 🧭 THE CLOSEST THINGS THAT ARE INDEXED (by similarity, not an answer):
@@ -190,9 +214,9 @@ empty, the answer includes the index's nearest neighbours by vector similarity:
     search_novus_knowledge("architecture of setTagsForNote", projects=["notes-app"])
 ```
 
-Why: the contract forbids the agent from falling back to the filesystem, so an empty answer with no
-hint leaves it with no legal move — and in practice it runs `cat`. With the neighbours, the cheap
-move is another query again. It costs one embedding, not an LLM call.
+Why: the contract keeps the agent off the filesystem, and a neighbour offers a cheap next query
+(one embedding, no LLM call) instead of leaving no legal move. `map` already carries literal
+`path:line` rows, so this neighbour hint belongs to the summarized modes only.
 
 **`analyze_feature` vs `search_novus_knowledge`:**
 
@@ -338,13 +362,28 @@ their line, up to a budget; what does not fit is declared with the query to ask 
 
 **Plain questions are valid.** You do not need an intent keyword or `type_filter` to ask in normal
 language: the query runs as free search and the auto-detected type decides the section. A keyword
-or `type_filter` only forces one section. When the question names an endpoint (`cron/parlay/tick`)
+or `type_filter` selects the focus; focus filters do not guarantee a single isolated section, and
+the summary route may include complementary evidence. Concrete resolved types and the literal route
+still apply. For a bare inventory of routes or tables with no explanation, use
+`analyze_feature(mode="map", sections=["urls", "tables"], feature_name=..., projects=...)` — literal
+index rows with `path:line`, no `llm.complete` calls. When the question names an endpoint (`cron/parlay/tick`)
 or a long lifecycle hook (`onModuleDestroy`), the tool resolves it to the literal code of the
 handler instead of summarizing nearby tests. Docs represent the logic that *should* be; code shows
 where it is *applied* — a question about behaviour goes to flow/code, not to documentation.
 `How does X ...?` questions (detected as `flow`) also carry the literal code bodies of the retrieved
 symbols, with the same three-chunk cap as snippet mode, so the answer can name the exact
 implementation symbol instead of only its contract.
+
+**Explicit definition requests.** A query that explicitly asks for a named symbol's definition
+or declaration — `where is the type alias SortOrder defined`, `definition of X`, `definición de X`
+— resolves the exact declaration from the indexed rows of the selected project and branch, with
+`path:line`, and calls no model. Quoted or backtick names are accepted with exact case and no
+substring match. A bare `type`/`class` word in prose (`type safety`, `class diagram`, `return type
+inference`) is NOT such a request; a bare ProperName and a why/how/explain question also keep the
+normal search, as do explicit non-code filters and `literal=False`. A reference to the name (for
+example a parameter type) is not a declaration; when several files or projects declare it all are
+listed without choosing one, and when none does the gap is reported instead of inventing a path.
+The gap and ambiguity notices follow the configured output language (EN/ES).
 
 - **Unindexed project:** if the current directory's project has no index, the answer lists the indexed
   candidates and asks for an explicit `projects=[...]`; it does not search other projects silently.
@@ -358,15 +397,15 @@ implementation symbol instead of only its contract.
 
 | Parameter | Valid values | Description |
 |---|---|---|
-| `query` | string | Plain English is fine; add exact class/method names when you have them. A keyword from the catalog or an explicit `type_filter` only forces one section. |
-| `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` | Forces the chunk type. `auto` (default) detects it from keywords. `all` = no filter. |
+| `query` | string | Plain English is fine; add exact class/method names when you have them. A keyword from the catalog or an explicit `type_filter` selects the focus; focus filters do not guarantee a single isolated section, and the summary route may include complementary evidence. |
+| `type_filter` | `auto` · `all` · `architecture` · `summary` · `code` · `contract` · `dependencies` · `health` · `db_impact` · `conventions` · `business_rule` · `flow` · `error_path` · `cross_call` · `urls` · `tables` · `gaps` | Forces the chunk type. `auto` (default) detects it from keywords. `all` = no filter. `urls`/`tables`/`gaps` are intent-only filters that search all types; they do not guarantee a single-section, model-free bundle. |
 | `projects` | `None` · `[]` · `["proj"]` · `["A","B","C"]` | Omitted/empty → current project. One name → that project (branch resolved automatically). ≥2 names → multi-project MAP (N single queries in parallel). Use `list_indexed_projects()` for exact names; the indexed name is not necessarily the GitHub repository name ([PROJECT-NAMES.md](PROJECT-NAMES.md)). |
 
 ### Answer modes
 
 | Mode | When | Content | Typical size |
 |---|---|---|---|
-| **SINGLE (strict intent)** | one project with an intent **keyword** | ONLY the requested section | 1.5–2.5 KB |
+| **SINGLE (strict intent)** | one project with an intent **keyword** | Focused section; the summary route may include complementary evidence, but a single isolated section is not guaranteed | Variable (existing output budget) |
 | **SINGLE (plain question)** | one project, no keyword or `type_filter` | Free search; the detected type decides the section. Named routes/hooks resolve to literal handler code | 2–40 KB |
 | **MULTI (MAP)** | `projects=["A","B",...]` | One block per project: communities + URLs + matrix + **🗄️ DB TABLES** + **🌉 CROSS-PROJECT CALLS**. No snippets, no gaps (unless asked) | ~7 KB per block |
 
@@ -410,6 +449,7 @@ python -m pytest test   # repo checkout only; PyPI users run pytest in their own
 |---|---|
 | `test_repomix_contract.py` | The repomix XML is parsed **byte for byte** like the disk and `path:line` never shifts. Runs the installed repomix against fixtures built to break the format. Run it before upgrading repomix. |
 | `test_freshness_branch.py` | The freshness states on real git repos: uncommitted edits, `checkout --`, merges, local commits, another branch, indexes without `commit_sha`, no git. |
+| `test_literal_seal_freshness.py`, `test_literal_freshness_notice.py` | Literal answers verify the commit seal against the branch HEAD (verified / moved / foreign), keep the block payload intact, and neither read a file nor call the summarizer. |
 | `test_contradictions.py` | An answer never contradicts itself: "no matches" warnings that are not real gaps, and prose that declares missing what the answer itself shows. |
 | `test_verify_tsconfig.py` | The compiler step of `review_change` never lies in either direction: no invented errors (ESM, `paths` aliases) and no missed ones. |
 | `test_embed_cache.py` | The embeddings cache is never loaded or rewritten whole, and each project's stale entries are purged when it is re-indexed. |

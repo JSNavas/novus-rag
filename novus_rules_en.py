@@ -359,7 +359,10 @@ Do NOT use Read or grep to understand code during an analysis round: query the R
 intent. Read is only for the step right before Edit/Write.
 
 #### ROUND 2 — MANDATORY BEFORE DECLARING A GAP (single queries only)
-Not after analyze_feature: an empty section there is a real gap.
+Not after analyze_feature: an empty section only means that subquery did
+not surface it; not recovered is not the same as not indexed or a verified
+absence. Confirm with `literal=True` on a real path from the bundle before
+declaring a GAP.
 Before writing anything under ⚠️ GAPS:
 - Injection gap ("cannot confirm X injects Y") → first run
   search_novus_knowledge(query="[ClassName] constructor inject depends on [Other]", type_filter="dependencies").
@@ -386,6 +389,8 @@ save or search them yourself.
 The index describes THE COMMITTED BRANCH, not your disk:
   · ✅ FRESH RAG → the index is recent; that measures age, NOT that the branch is up to date.
     Check the branch commit before treating a literal as source of truth.
+  · ⚠️ [FRESHNESS UNVERIFIED — literal from the index] → not evidence of the
+    current HEAD; re-read `path:line` before editing.
   · ✅ FRESH RAG + ✏️ listed files → index up to date; your uncommitted copy changed. Re-read ONLY
     those files before editing them.
   · 🌿 OTHER BRANCH → the answer describes the indexed branch faithfully; use it as a reference.
@@ -510,7 +515,9 @@ TOOL_DIRECTIVE_EN = """
 ⛔ NOVUS: the RAG is the source of truth to UNDERSTAND the code. `Read`/`grep`/`find`
 are NOT exploration tools: use them only on the `path:line` this answer gave you, right
 before an `Edit`/`Write`.
-If you see a `Run: ...` (next to every missing-body marker), run THAT query — do not fall
-back to the filesystem. `[LITERAL BODY → path:line]` asks for nothing: that code, with its
-real signature, is in 📎 LITERAL BODIES at the end.
+Delivered bodies are in this answer (`📄`/`📎` section, with their real signature); a
+`path:line` with `Full body:` / `Cuerpo completo:` / `Lanzar: ...` is only a pointer.
+Run that query ONLY if a body your task needs is missing here: do not walk the pointer
+list as a checklist or re-request a body already delivered just because the header
+changed. If unsure, cite the `path:line`; do not fall back to the filesystem.
 """

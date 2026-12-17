@@ -1,0 +1,51 @@
+{
+  "project": "cross-repo",
+  "repositories": [
+    {
+      "name": "nestjs",
+      "repository": "nestjs/nest",
+      "license": "MIT",
+      "commit": "b60a70f089f6b783205f6ffd3a0e6e82c2de1ef3"
+    },
+    {
+      "name": "flask",
+      "repository": "pallets/flask",
+      "license": "BSD-3-Clause",
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e"
+    },
+    {
+      "name": "fastify",
+      "repository": "fastify/fastify",
+      "license": "MIT",
+      "commit": "45a7975dd39237ec7c129564d6dc5248d3422f08"
+    }
+  ],
+  "projects": ["nestjs", "flask", "fastify"],
+  "conditions": {
+    "index": "pre-built shared isolated index over the 3 fixed commits",
+    "cache": "index pre-built before measurement; the scored multi-project query itself is cold (one call per run)",
+    "repos": 3,
+    "baseline": "rg-style keyword search + full read of up to 5 best-matching files across all 3 repos"
+  },
+  "cases": [
+    {
+      "id": "framework-request-error-startup",
+      "query": "How do three web frameworks route an incoming request and handle failures: in NestJS, which enum declares a route's HTTP verb and which helper runs custom exception filters; in Fastify, which method installs a custom error handler and which error code is raised when that handler is not a function; and in Flask, which method dispatches a request inside the WSGI application context and which request-preparation function runs first? Name the exact symbols and the flow.",
+      "task": "How do three web frameworks route an incoming request and handle failures: in NestJS, which enum declares a route's HTTP verb and which helper runs custom exception filters; in Fastify, which method installs a custom error handler and which error code is raised when that handler is not a function; and in Flask, which method dispatches a request inside the WSGI application context and which request-preparation function runs first? Name the exact symbols and the flow.",
+      "search_terms": ["route", "verb", "exception", "filter", "handler", "error", "dispatch", "wsgi", "request"],
+      "needles": [
+        "RequestMethod",
+        "invokeCustomFilters",
+        "setErrorHandler",
+        "FST_ERR_ERROR_HANDLER_NOT_FN",
+        "wsgi_app",
+        "preprocess_request"
+      ],
+      "needle_origin": {
+        "nestjs": ["RequestMethod", "invokeCustomFilters"],
+        "fastify": ["setErrorHandler", "FST_ERR_ERROR_HANDLER_NOT_FN"],
+        "flask": ["wsgi_app", "preprocess_request"]
+      }
+    }
+  ]
+}

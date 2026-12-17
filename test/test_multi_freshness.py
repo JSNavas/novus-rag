@@ -6,9 +6,11 @@ RAG call, engram read/write, logs, cross-project section) are replaced.
 """
 import asyncio
 import os
+import socket
 
 import pytest
 
+import llm
 import novus_config
 import novus_mcp as M
 
@@ -19,6 +21,53 @@ import novus_mcp as M
 @pytest.fixture(autouse=True)
 def _spanish_multi_notices(monkeypatch):
     monkeypatch.setattr(novus_config, "output_language", lambda: "es")
+
+
+_PROVIDER_KEY_NAMES = (
+    "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+    "OPENROUTER_API_KEY", "AZURE_OPENAI_API_KEY", "NOVUS_API_KEY",
+    "DEEPSEEK_API_KEY", "HF_TOKEN", "OPENCODE_API_KEY", "OPENCODE_API_KEY_2",
+    "OPENCODE_API_KEY_3", "NOVUS_EMBED_API_KEY",
+)
+
+
+@pytest.fixture
+def offline_guard(monkeypatch, tmp_path):
+    """Fail-closed I/O boundary, installed before the code under test runs.
+
+    Provider keys are removed and HOME/NOVUS_HOME point at an empty temporary
+    directory. Synthesis, embeddings and network primitives raise instead of
+    reaching a provider; the returned counters must stay empty. Only I/O is
+    replaced: intent detection, the multi wrapper and `_run_single` stay real.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("NOVUS_HOME", str(home / ".novus-rag"))
+    for name in _PROVIDER_KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+    calls = {"synthesis": [], "network": []}
+
+    def blocked(bucket, label):
+        def _blocked(*args, _label=label, **kwargs):
+            calls[bucket].append(_label)
+            raise AssertionError(f"fail-closed: {_label}")
+        return _blocked
+
+    for module in (llm, M):
+        for name in ("complete", "embed", "embedding", "embeddings", "aembed"):
+            if callable(getattr(module, name, None)):
+                monkeypatch.setattr(module, name, blocked(
+                    "synthesis", f"{module.__name__}.{name}"))
+    for name in ("create_connection", "getaddrinfo"):
+        monkeypatch.setattr(socket, name, blocked("network", f"socket.{name}"))
+    monkeypatch.setattr(socket.socket, "connect", blocked("network", "socket.connect"))
+
+    yield calls
+
+    assert calls["synthesis"] == [], calls["synthesis"]
+    assert calls["network"] == [], calls["network"]
 
 
 # Long, content-like and free of every failure marker: a healthy block.
@@ -52,14 +101,22 @@ def _badged_inner(project="alpha"):
 
 
 def _run_multi(monkeypatch, tmp_path, *, cached=None, inners=None,
-               projects=("alpha", "beta"), save_result=True, cap=None):
-    """Drive the real multi path with real `_run_single` and only I/O mocked."""
-    calls = {"save": [], "single": []}
+               projects=("alpha", "beta"), save_result=True, cap=None,
+               query="architecture of payments", real_intent=False,
+               public=False, cross_section=""):
+    """Drive the real multi path with real `_run_single` and only I/O mocked.
+
+    `real_intent=True` leaves `_resolve_intent` untouched so keyword detection
+    is the product's own. `public=True` goes through the MCP entrypoint and
+    returns its final answer instead of the implementation's raw payload.
+    """
+    calls = {"save": [], "single": [], "kwargs": [], "cross": []}
     inners = inners if inners is not None else [_badged_inner(p) for p in projects]
 
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
     monkeypatch.setattr(M, "_search_timeout", lambda: None)
-    monkeypatch.setattr(M, "_resolve_intent", lambda q, tf: (None, ""))
+    if not real_intent:
+        monkeypatch.setattr(M, "_resolve_intent", lambda q, tf: (None, ""))
     monkeypatch.setattr(M, "_index_stamp", lambda p: "stamp")
     monkeypatch.setattr(M, "_CACHE_HIT_THROTTLE_MS", 0)
     monkeypatch.setattr(M, "_await_model", lambda coro, timeout=None: coro)
@@ -70,6 +127,11 @@ def _run_multi(monkeypatch, tmp_path, *, cached=None, inners=None,
     async def fake_inner(query, type_filter, projects, **kwargs):
         idx = len(calls["single"])
         calls["single"].append(projects[0])
+        calls["kwargs"].append({
+            "map_only": kwargs.get("map_only"),
+            "intent": kwargs.get("intent"),
+            "multi_block": list(kwargs.get("multi_block") or []),
+        })
         return inners[idx]
 
     async def get_cached(loop, tag, ttl):
@@ -80,15 +142,21 @@ def _run_multi(monkeypatch, tmp_path, *, cached=None, inners=None,
         return save_result
 
     async def cross(valid):
-        return ""
+        calls["cross"].append(list(valid))
+        return cross_section
 
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", fake_inner)
     monkeypatch.setattr(M, "_engram_get_cached_map", get_cached)
     monkeypatch.setattr(M, "_engram_save_map", capture_cache_write)
     monkeypatch.setattr(M, "_build_cross_project_section", cross)
     monkeypatch.chdir(tmp_path)
-    out = asyncio.run(M._search_novus_knowledge_public_impl(
-        "architecture of payments", "auto", list(projects)))
+    if public:
+        monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
+        out = asyncio.run(M.search_novus_knowledge(
+            query, "auto", list(projects), literal=False))
+    else:
+        out = asyncio.run(M._search_novus_knowledge_public_impl(
+            query, "auto", list(projects)))
     return out, calls
 
 
@@ -420,3 +488,79 @@ def test_capped_legacy_hit_keeps_the_new_notice_and_loses_the_old_claim(monkeypa
     assert out.count("Frescura multi-proyecto") == 1
     assert any(note in out for note in ("acotado", "acotada", "omitido"))
     assert len(out.encode("utf-8")) <= 2000
+
+
+# --- P1.5: compact intent detection reaches the FINAL public multi answer ---
+
+_CROSS_SENTINEL = "🚧 [SECCIÓN CROSS-PROJECT SIMULADA — sólo en MAPA]"
+
+
+def _canned_snippet_inner(project):
+    """Canned single answer. The SNIPPETS section is injected by this mock.
+
+    The same body is used for the compact and MAPA cases, so a SNIPPETS header
+    in MAPA output only proves the mock was passed through — never that MAPA
+    promises snippets.
+    """
+    return (
+        "🚀 [NOVUS RAG - TITAN TURBO | type=code | branch=main]\n"
+        f"### 📦 SNIPPETS — {project}\n"
+        f"FILE: src/{project}/handler.ts (Line 42)\n"
+        f"export function handle{project.title()}() {{ return 1; }}\n"
+        f"Evidence: src/{project}/handler.ts:42\n"
+    )
+
+
+def test_compact_intent_reaches_the_public_multi_answer(
+        monkeypatch, tmp_path, offline_guard):
+    """Real `_resolve_intent` + real `_run_single`, I/O boundaries mocked only."""
+    out, calls = _run_multi(
+        monkeypatch, tmp_path,
+        query="snippets of error handling in alpha and beta",
+        inners=[_canned_snippet_inner(p) for p in ("alpha", "beta")],
+        real_intent=True, public=True, cross_section=_CROSS_SENTINEL,
+    )
+    assert calls["single"] == ["alpha", "beta"]
+    assert calls["kwargs"] == [
+        {"map_only": False, "intent": "snippets", "multi_block": ["alpha", "beta"]},
+        {"map_only": False, "intent": "snippets", "multi_block": ["alpha", "beta"]},
+    ]
+    assert "mode=intent=snippets" in out
+    assert "⚙️ Modo: intent=snippets" in out
+    assert "sin keyword de intent compacto" in out
+    assert out.count("📂 PROYECTO:") == 2
+    assert out.count("### 📦 SNIPPETS") == 2
+    for project in ("alpha", "beta"):
+        assert f"📂 PROYECTO: {project}" in out
+        assert f"src/{project}/handler.ts:42" in out
+        assert f"handle{project.title()}" in out
+    assert calls["cross"] == []
+    assert _CROSS_SENTINEL not in out
+    assert offline_guard["synthesis"] == [], offline_guard["synthesis"]
+    assert offline_guard["network"] == [], offline_guard["network"]
+
+
+def test_mapa_contrast_uses_map_kwargs_and_keeps_cross_section(
+        monkeypatch, tmp_path, offline_guard):
+    """Same canned bodies: MAPA wiring differs, no snippet promise is inferred."""
+    canned = [_canned_snippet_inner(p) for p in ("alpha", "beta")]
+    out, calls = _run_multi(
+        monkeypatch, tmp_path,
+        query="architecture of payments in alpha and beta",
+        inners=canned, real_intent=True, public=True,
+        cross_section=_CROSS_SENTINEL,
+    )
+    assert calls["single"] == ["alpha", "beta"]
+    assert [c["map_only"] for c in calls["kwargs"]] == [True, True]
+    assert [c["intent"] for c in calls["kwargs"]] == [None, None]
+    assert all(c["multi_block"] == ["alpha", "beta"] for c in calls["kwargs"])
+    assert "mode=MAPA" in out
+    assert "⚙️ Modo: MAPA arquitectónico (sin snippets)" in out
+    assert calls["cross"] == [["alpha", "beta"]]
+    assert _CROSS_SENTINEL in out
+    # The header is from the mock in BOTH cases; only the product's mode line
+    # says MAPA carries no snippets. No semantic filtering is credited here.
+    assert all("### 📦 SNIPPETS" in inner for inner in canned)
+    assert "### 📦 SNIPPETS" in out
+    assert offline_guard["synthesis"] == [], offline_guard["synthesis"]
+    assert offline_guard["network"] == [], offline_guard["network"]

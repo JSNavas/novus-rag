@@ -136,6 +136,8 @@ bench-api declares no route for GET /orders/{id}/shipment, so the gateway call h
 
 After editing, `review_change` runs the project's compiler/linter and checks naming, security, and untouched callers/tests. `verify_task` enforces probe-first verification (the probe must fail before edits and pass before a subtask can close). With `role="planner"`, `analyze_implementation_task` also checks whether a domain method already implements the task before generating a plan.
 
+<!-- mcp-name: io.github.JSNavas/novus-rag -->
+
 ## Benchmark
 
 Measured on the repository's own demo tasks (3 runs per side on the shipment task with `opencode-go/deepseek-v4.1-flash`, plus small-model executor runs):

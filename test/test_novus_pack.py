@@ -1,5 +1,9 @@
 """What enters the pack per stack (was `mix` in the shell). Equality verified with `mix` on 56 repos."""
 import json
+import os
+import shutil
+
+import pytest
 
 import novus_pack as pk
 
@@ -170,3 +174,142 @@ def test_go_template_includes_project_files(tmp_path):
     assert "go.sum" in inc
     assert "cmd/**/*" in inc
     assert "internal/**/*" in inc
+
+
+def _node_root_fixture(tmp_path, dependency):
+    return _mk(tmp_path, {
+        "package.json": json.dumps({"name": "sample", "dependencies": {dependency: "1"}}),
+        "server.js": "export const start = () => 1;\n",
+        "config.ts": "export const conf = 1;\n",
+        "lib/helper.js": "export const h = 1;\n",
+        "src/main.ts": "export const m = 1;\n",
+    })
+
+
+def test_node_root_source_enters_the_pack(tmp_path, monkeypatch):
+    """A Node entry point lives at the repo root, not under lib/src."""
+    monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
+    expected = {"express": "express", "fastify": "fastify", "some-lib": "node"}
+    for dependency, stack in expected.items():
+        case = tmp_path / dependency
+        case.mkdir()
+        root = _node_root_fixture(case, dependency)
+        paths = dict(pk.pack_files(root))
+        assert pk.detect_stack(root)[0] == stack
+        assert "server.js" in paths
+        assert "export const start" in paths["server.js"]
+        assert "config.ts" in paths
+        assert "lib/helper.js" in paths and "src/main.ts" in paths
+        assert "package.json" in paths
+
+
+def test_node_root_source_respects_exclusions(tmp_path, monkeypatch):
+    """The new root includes do not override ignore rules, gitignore or symlinks."""
+    monkeypatch.setenv("NOVUS_MASTER_IA_IGNORE", "dropped-root.js")
+    root = _mk(tmp_path, {
+        "package.json": json.dumps({"name": "sample", "dependencies": {"fastify": "1"}}),
+        "server.js": "export const start = () => 1;\n",
+        "dropped-root.js": "export const no = 1;\n",
+        ".gitignore": "gitignored-root.js\n",
+        "gitignored-root.js": "export const no = 1;\n",
+        ".hidden.js": "export const no = 1;\n",
+        "secret.env": "KEY=value\n",
+        "node_modules/pkg/index.js": "export const no = 1;\n",
+        "dist/bundle.js": "export const no = 1;\n",
+    })
+    os.symlink(os.path.join(root, "server.js"), os.path.join(root, "linked.js"))
+    paths = dict(pk.pack_files(root))
+    assert "server.js" in paths
+    for excluded in ("dropped-root.js", "gitignored-root.js", ".hidden.js", "secret.env",
+                     "node_modules/pkg/index.js", "dist/bundle.js", "linked.js", ".gitignore"):
+        assert excluded not in paths
+
+
+@pytest.mark.parametrize("dependency", ["express", "fastify", "some-lib"])
+def test_node_root_name_does_not_pull_out_of_template_homonym(tmp_path, monkeypatch, dependency):
+    """A bare root name must not match the same basename in an unrelated folder.
+
+    `other/` holds a single file, below CODE_DIR_MIN, so autodetection cannot be
+    the reason it would enter the pack.
+    """
+    monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
+    root = _mk(tmp_path, {
+        "package.json": json.dumps({"name": "sample", "dependencies": {dependency: "1"}}),
+        "server.js": "export const root = 1;\n",
+        "lib/helper.js": "export const h = 1;\n",
+        "lib/server.js": "export const lib_server = 1;\n",
+        "src/main.ts": "export const m = 1;\n",
+        "src/server.js": "export const src_server = 1;\n",
+        "other/server.js": "export const OTHER = 1;\n",
+    })
+    paths = dict(pk.pack_files(root))
+    assert pk.detect_stack(root)[0] in ("express", "fastify", "node")
+    assert "server.js" in paths and "export const root" in paths["server.js"]
+    # directories selected by the template keep their own homonyms
+    assert "lib/server.js" in paths and "src/server.js" in paths
+    # the out-of-template folder is below the autodetect threshold and shares
+    # only the basename, so it must not enter the pack
+    assert "other/server.js" not in paths
+    assert "export const OTHER" not in "".join(paths.values())
+
+
+def test_node_root_source_names_with_glob_chars_are_literal(tmp_path, monkeypatch):
+    """Real filenames with glob characters are matched literally, not as patterns."""
+    monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
+    root = _mk(tmp_path, {
+        "package.json": json.dumps({"name": "sample", "dependencies": {"fastify": "1"}}),
+        "server[1].js": "export const literal = 1;\n",
+        "other/server1.js": "export const decoy = 1;\n",
+    })
+    paths = dict(pk.pack_files(root))
+    assert "server[1].js" in paths
+    assert "other/server1.js" not in paths
+
+
+def test_node_root_source_all_eight_extensions(tmp_path, monkeypatch):
+    """The eight promised JS/TS extensions reach the pack from the root."""
+    monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
+    exts = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+    files = {"package.json": json.dumps({"name": "sample", "dependencies": {"fastify": "1"}})}
+    files.update({f"entry{i}{ext}": f"export const e{i} = {i};\n"
+                  for i, ext in enumerate(exts)})
+    root = _mk(tmp_path, files)
+    paths = dict(pk.pack_files(root))
+    assert {f"entry{i}{ext}" for i, ext in enumerate(exts)} <= set(paths)
+
+
+@pytest.mark.skipif(shutil.which("repomix") is None,
+                    reason="repomix is not installed; the XML pack path cannot be exercised")
+def test_node_root_includes_reach_repomix_xml_unchanged(tmp_path, monkeypatch):
+    """The '@root:' -> '--include' translation keeps exact root names in the real XML.
+
+    This exercises the whole path: the real repomix subprocess and the indexer's
+    XML parser, not the argv or the include helper. A bare root name must not
+    pull an out-of-template homonym, and glob chars in a real name stay literal.
+    """
+    from index_project import parse_repomix_xml
+
+    monkeypatch.delenv("NOVUS_MASTER_IA_IGNORE", raising=False)
+    root = _mk(tmp_path, {
+        "package.json": json.dumps({"name": "sample", "dependencies": {"fastify": "1"}}),
+        "server.js": "export const root = 1;\n",
+        "config.ts": "export const conf = 1;\n",
+        "server[1].js": "export const literal = 1;\n",
+        "lib/helper.js": "export const h = 1;\n",
+        "lib/server.js": "export const lib_server = 1;\n",
+        "src/main.ts": "export const m = 1;\n",
+        "src/server.js": "export const src_server = 1;\n",
+        "other/server.js": "export const OTHER = 1;\n",
+        "other/server1.js": "export const DECOY = 1;\n",
+    })
+    assert pk.empaquetar(root, log=lambda *_: None) == 0
+    parsed = dict(parse_repomix_xml(os.path.join(root, "repomix-output.xml")))
+
+    assert "server.js" in parsed and "export const root" in parsed["server.js"]
+    assert "config.ts" in parsed
+    assert "server[1].js" in parsed and "export const literal" in parsed["server[1].js"]
+    # directories selected by the template keep their own homonyms
+    assert "lib/server.js" in parsed and "src/server.js" in parsed
+    # out-of-template names share only the basename and must not ride along
+    assert "other/server.js" not in parsed and "other/server1.js" not in parsed
+    assert not any("OTHER" in c or "DECOY" in c for c in parsed.values())

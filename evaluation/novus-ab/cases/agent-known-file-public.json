@@ -1,0 +1,27 @@
+{
+  "project": "flask",
+  "repository": "pallets/flask",
+  "license": "BSD-3-Clause",
+  "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+  "conditions": {
+    "index": "pre-built isolated index (same shared DB as the cross-repo run)",
+    "cache": "warm; literal mode makes no model call for retrieval",
+    "repos": 1,
+    "arms": ["rag-literal", "rg-plus-read", "no-context"]
+  },
+  "cases": [
+    {
+      "id": "flask-request-dispatch",
+      "task": "In the Flask application module, how is a request dispatched inside the WSGI application context? Name the exact symbols and the flow.",
+      "query": "src/flask/app.py full_dispatch_request",
+      "path": "src/flask/app.py",
+      "symbol": "full_dispatch_request",
+      "needles": [
+        "full_dispatch_request",
+        "preprocess_request",
+        "dispatch_request",
+        "wsgi_app"
+      ]
+    }
+  ]
+}

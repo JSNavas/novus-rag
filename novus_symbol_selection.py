@@ -57,9 +57,16 @@ _RE_JS_DECL = re.compile(
 _RE_JS_VALUE = re.compile(
     r"^\s*(?:export\s+)?(?:default\s+)?(?:const|let|var)\s+"
     r"([A-Za-z_$][\w$]*)\s*(?:=|:)")
+# The original single-line pattern is kept verbatim as a fast path: any
+# signature it accepted before the multiline change stays a declaration,
+# including default values whose strings contain parentheses.
 _RE_JS_METHOD = re.compile(
     r"^\s*(?:(?:public|private|protected|static|async|readonly)\s+)*"
     r"([A-Za-z_$][\w$]*)\s*(?:<[^>]*>\s*)?\([^\n]*\)\s*(?::[^\n{]*)?\{")
+_RE_JS_METHOD_HEAD = re.compile(
+    r"^\s*(?:(?:public|private|protected|static|async|readonly)\s+)*"
+    r"([A-Za-z_$][\w$]*)\s*(?:<[^>]*>\s*)?\(")
+_RE_JS_METHOD_TAIL = re.compile(r"\s*(?::[^;{}]*?)?\{")
 _RE_PHP_DECL = re.compile(
     r"(?m)^\s*(?:(?:public|protected|private|static|final|abstract)\s+)*"
     r"(?:function|class|interface|trait)\s+&?([A-Za-z_]\w*)\b")
@@ -85,6 +92,84 @@ def _name(symbol: str) -> str:
 
 def _is_python(path_or_lang: str) -> bool:
     return path_or_lang.lower().endswith(".py") or path_or_lang.lower() == "python"
+
+
+def _js_ts_method_name(body: str) -> str | None:
+    """Name of a JS/TS method declared at the head of `body`, if any.
+
+    The signature may span lines. Balance parentheses from the first `(` so a
+    decorator or nested call in the parameters cannot close it early; only the
+    body brace after the matching `)` makes this a declaration, not a call.
+    Parentheses inside strings, template literals and comments are not syntax
+    and are skipped, so a `(` in a default value cannot break the balance.
+    """
+    # Fast path: the pre-change single-line pattern, verbatim. It preserves
+    # every signature the base accepted (e.g. `value: string = "("`) and avoids
+    # reclassifying it as a call.
+    fast = _RE_JS_METHOD.match(body)
+    if fast:
+        return fast.group(1)
+
+    head = _RE_JS_METHOD_HEAD.match(body)
+    if not head:
+        return None
+
+    depth = 1
+    quote = ""
+    escaped = False
+    line_comment = False
+    block_comment = False
+    pos = head.end()
+    end = len(body)
+    while pos < end:
+        char = body[pos]
+        nxt = body[pos + 1] if pos + 1 < end else ""
+
+        if line_comment:
+            if char == "\n":
+                line_comment = False
+            pos += 1
+            continue
+        if block_comment:
+            if char == "*" and nxt == "/":
+                block_comment = False
+                pos += 2
+            else:
+                pos += 1
+            continue
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            pos += 1
+            continue
+
+        if char == "/" and nxt == "/":
+            line_comment = True
+            pos += 2
+            continue
+        if char == "/" and nxt == "*":
+            block_comment = True
+            pos += 2
+            continue
+        if char in ("'", '"', "`"):
+            quote = char
+            pos += 1
+            continue
+
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                if not _RE_JS_METHOD_TAIL.match(body, pos + 1):
+                    return None
+                return head.group(1)
+        pos += 1
+    return None
 
 
 def classify_symbol_occurrence(body: str, symbol: str, path_or_lang: str) -> str:
@@ -125,9 +210,11 @@ def classify_symbol_occurrence(body: str, symbol: str, path_or_lang: str) -> str
         return "declaration"
     if name in _JS_NON_SYMBOLS:
         return "keyword"
-    for pattern in (_RE_JS_DECL, _RE_JS_VALUE, _RE_JS_METHOD):
+    for pattern in (_RE_JS_DECL, _RE_JS_VALUE):
         if any(m.group(1) == name for m in pattern.finditer(body)):
             return "declaration"
+    if _js_ts_method_name(body) == name:
+        return "declaration"
     if any(m.group(1) == name for m in _RE_CALL.finditer(body)):
         return "call"
     if name in _JS_BUILTIN_CALLS:

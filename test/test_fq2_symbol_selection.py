@@ -8,6 +8,8 @@ fix distinguishes them from declarations, it does not erase them.
 
 Evidence: bench/reproductions/q1-2026-12-07 (Q1A-01, negative guards).
 """
+import pytest
+
 import implementation_plan as ip
 import novus_mcp as mcp
 
@@ -137,3 +139,98 @@ def test_calls_remain_visible_as_non_declaration_occurrences():
     kinds = {(sym, kind) for kind, sym, _ref in found}
     assert ("print", "call") in kinds
     assert ("except", "keyword") in kinds
+
+
+# Anonymous TS fixture: a generic method whose signature spans several lines,
+# with a decorator and an object-typed parameter. No benchmark path or symbol.
+MULTILINE_TS = """public applyGuard<T = any>(
+  @Req() ctx: T,
+  options: { retry: number; label: string },
+): boolean {
+  return this.pipeline.run(ctx, options);
+}"""
+
+
+def test_js_ts_multiline_generic_signature_is_a_declaration():
+    from novus_symbol_selection import (
+        classify_symbol_occurrence,
+        is_editable_declaration,
+    )
+
+    assert classify_symbol_occurrence(MULTILINE_TS, "applyGuard", "guard.ts") == "declaration"
+    assert is_editable_declaration(MULTILINE_TS, "applyGuard", "guard.ts") is True
+
+
+def test_multiline_calls_and_lookalikes_are_not_declarations():
+    from novus_symbol_selection import is_editable_declaration
+
+    # A real multiline call, including an object and an arrow as arguments.
+    call = ("applyGuard(\n"
+            "  { key: value },\n"
+            "  () => run(ctx),\n"
+            ");\n")
+    assert is_editable_declaration(call, "applyGuard", "guard.ts") is False
+    # A comment and a string that merely look like the signature.
+    comment = "// public applyGuard<T = any>(\n//   ctx: T,\n// ): boolean {\n"
+    assert is_editable_declaration(comment, "applyGuard", "guard.ts") is False
+    literal = 'const note = "applyGuard(\\n ctx: T\\n): boolean {";'
+    assert is_editable_declaration(literal, "applyGuard", "guard.ts") is False
+    # Control-flow keywords stay keywords, never declarations.
+    assert is_editable_declaration("if (ready) {\n  run();\n}", "if", "guard.ts") is False
+    assert is_editable_declaration("for (const x of xs) {\n  run(x);\n}", "for", "guard.ts") is False
+    assert is_editable_declaration("try {\n  run();\n} catch (e) {\n  log(e);\n}", "catch", "guard.ts") is False
+    # A different symbol is not declared by this snippet.
+    assert is_editable_declaration(MULTILINE_TS, "otherGuard", "guard.ts") is False
+    # An ambiguous truncated snippet has no balanced signature and no body.
+    truncated = "public applyGuard<T = any>(\n  ctx: T,\n"
+    assert is_editable_declaration(truncated, "applyGuard", "guard.ts") is False
+
+
+# Regression for a behaviour the base already accepted: a single-line method
+# signature whose default value contains a parenthesis inside a string. The
+# multiline change must not reclassify it as a call. Anonymous fixture only.
+SINGLE_LINE_PAREN_IN_STRING = (
+    'public applyGuard(value: string = "("): boolean { return true; }')
+
+
+def test_single_line_paren_inside_string_stays_a_declaration():
+    """A `(` in a string is not syntax: keep the single-line declaration."""
+    from novus_symbol_selection import (
+        classify_symbol_occurrence,
+        is_editable_declaration,
+    )
+
+    assert classify_symbol_occurrence(
+        SINGLE_LINE_PAREN_IN_STRING, "applyGuard", "guard.ts") == "declaration"
+    assert is_editable_declaration(
+        SINGLE_LINE_PAREN_IN_STRING, "applyGuard", "guard.ts") is True
+
+
+@pytest.mark.parametrize("snippet", [
+    'public applyGuard(value: string = ")"): boolean { return true; }',
+    'public applyGuard(v: string = "("): boolean { return v === "("; }',
+    'public applyGuard(/* keep ( open */ v: string): boolean { return true; }',
+    'public applyGuard(v: string = build(1)): boolean { return true; }',
+    ('public applyGuard(\n  v: string = "(", // note ( not syntax\n): boolean {\n'
+     '  return true;\n}'),
+])
+def test_single_line_and_multiline_signature_variants_stay_declarations(snippet):
+    """Quotes, comments and nested calls in the parameters keep the balance."""
+    from novus_symbol_selection import is_editable_declaration
+
+    assert is_editable_declaration(snippet, "applyGuard", "guard.ts") is True
+
+
+@pytest.mark.parametrize("snippet", [
+    'applyGuard("(");',
+    'applyGuard({ key: value }, () => run(ctx));',
+    'applyGuard(\n  { key: value },\n  () => run(ctx),\n);',
+    'const note = "applyGuard( ctx: T ): boolean {";',
+    '// public applyGuard(v: string = "("): boolean {',
+    'public applyGuard(v: string = "(":',
+])
+def test_calls_comments_and_truncated_signatures_are_not_declarations(snippet):
+    """Existing negatives stay negative after the compatibility fast path."""
+    from novus_symbol_selection import is_editable_declaration
+
+    assert is_editable_declaration(snippet, "applyGuard", "guard.ts") is False

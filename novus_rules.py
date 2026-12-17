@@ -415,7 +415,9 @@ NO uses Read ni grep para entender código durante una ronda de análisis: consu
 intent correcto. Read es solo para el paso justo antes de un Edit/Write.
 
 #### RONDA 2 — OBLIGATORIA ANTES DE DECLARAR UN GAP (solo consultas sueltas)
-No después de analyze_feature: ahí una sección vacía es un gap real.
+No después de analyze_feature: una sección vacía solo indica que esa subconsulta no
+la recuperó; no recuperado no es lo mismo que no indexado ni ausencia comprobada.
+Confirma con `literal=True` sobre una ruta real del bundle antes de declarar GAP.
 Antes de escribir nada bajo ⚠️ GAPS:
 - Gap de inyección ("no puedo confirmar que X inyecta Y") → lanza primero
   search_novus_knowledge(query="[ClassName] constructor inject depends on [Other]", type_filter="dependencies").
@@ -442,6 +444,8 @@ los busques tú.
 El índice describe LA RAMA COMMITEADA, no tu disco:
   · ✅ RAG FRESCO → el índice es reciente; mide antigüedad, NO que la rama esté al día. Comprueba el
     commit de la rama antes de tratar un literal como fuente de verdad.
+  · ⚠️ [FRESCURA NO VERIFICABLE — literal del índice] → no es evidencia del HEAD;
+    relee `path:line` antes de editar.
   · ✅ RAG FRESCO + ✏️ ficheros listados → índice al día; tu copia sin commitear cambió. Vuelve a
     leer SOLO esos ficheros antes de editarlos.
   · 🌿 OTRA RAMA → la respuesta describe fielmente la rama indexada; úsala como referencia.
@@ -559,9 +563,11 @@ TOOL_DIRECTIVE_ES = """
 ⛔ NOVUS: el RAG es la fuente de verdad para ENTENDER el código. `Read`/`grep`/`find`
 NO son herramientas de exploración: úsalos solo sobre el `path:line` que esta
 respuesta ya te dio, como paso inmediato antes de un `Edit`/`Write`.
-Si ves un `Lanzar: ...` (va pegado a cada marcador de cuerpo ausente), ejecuta
-ESA query — no caigas al filesystem. `[CUERPO LITERAL → path:line]` no pide nada:
-ese código, con su firma real, va en 📎 CUERPOS LITERALES al final.
+Los cuerpos entregados están en esta respuesta (sección `📄`/`📎`, con su firma real);
+un `path:line` con `Full body:` / `Cuerpo completo:` / `Lanzar: ...` es solo un puntero.
+Ejecuta esa query SOLO si para tu tarea falta un cuerpo que aquí no se entregó: no
+recorras la lista de punteros como checklist ni vuelvas a pedir un cuerpo ya entregado
+por cambiar el encabezado. Ante la duda, cita el `path:line`; no caigas al filesystem.
 """
 
 

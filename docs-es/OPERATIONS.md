@@ -16,7 +16,7 @@ Este flujo responde una sola pregunta: **¿cuándo deja el índice de describir 
 novus-rag hooks install      # el asistente init ya lo ofrece
 ```
 
-Instala cinco hooks de git **globales** (en tu `core.hooksPath`, o en `~/.novus-rag/git-hooks` si no
+Instala seis hooks de git **globales** (en tu `core.hooksPath`, o en `~/.novus-rag/git-hooks` si no
 tienes) que no llevan ningún proyecto dentro: cada uno pregunta a `novus-rag indexed` si este
 `proyecto::rama` está en el índice y, si no, no hace nada. Instalados una vez, valen para todos tus
 repos presentes y futuros y nunca bloquean un repo que no usa el RAG.
@@ -30,6 +30,9 @@ repos presentes y futuros y nunca bloquean un repo que no usa el RAG.
 - **`commit-msg`** revisa el mensaje contra el estilo que ya sigue el repo, medido en sus últimos 40
   commits: Conventional Commits si el repo los usa, el mismo idioma, sin `Co-Authored-By` si el repo
   no los lleva, un asunto corto. Mismo modo `warn` y mismo `--no-verify`.
+- **`post-commit`** reindexa en segundo plano tras un commit directo en la rama indexada, para que
+  hacer commit no deje el RAG atrás. Los commits de merge se dejan a `post-merge`, así que nunca se
+  pide dos veces la misma actualización.
 - **`post-merge`** reindexa en segundo plano y marca como hechas, en la memoria del proyecto, las
   tareas en curso que los commits mergeados describen claramente.
 - **`post-rewrite`** hace el mismo reindexado tras un rebase (`git pull --rebase`, `git rebase`),
@@ -67,10 +70,16 @@ hace a mano.
 
 Como un `core.hooksPath` global hace que git ignore `.git/hooks`, los hooks ejecutan primero el
 `.git/hooks/<nombre>` propio del repo. Un repo con su propio `core.hooksPath` local (husky) conserva
-sus hooks: `novus-rag hooks status` te lo dice, y añades `novus-rag review --staged` a su pre-commit.
-En un clon o sandbox de un proyecto indexado, `git config novus-rag.postmerge off` apaga el reindexado y
-el cierre de tareas (para que no pise el índice compartido); la revisión del pre-commit sigue
-activa. `novus-rag hooks status` para verlos, `uninstall` para quitarlos.
+sus hooks: `novus-rag sync` (y `novus-rag hooks repo`) detecta esa ruta local y añade el bloque
+marcado `post-commit` en `.husky/post-commit`, junto al hook propio del proyecto y nunca dentro de
+la copia generada `.husky/_` de husky. Tu hook sigue ejecutándose y no se borra ni se reescribe;
+instalar dos veces deja un solo bloque, con el CLI fijado a tu `HOME` real. A estos repos no se les
+fija un `core.hooksPath` global. `novus-rag hooks status` te dice cuál está activo, y sigues
+añadiendo `novus-rag review --staged` al pre-commit del repo.
+En un clon o sandbox de un proyecto indexado, `git config novus-rag.postmerge off` apaga el reindexado
+automático tras commits, merges y rebases y el cierre de tareas (para que no pise el índice
+compartido); la revisión del pre-commit sigue activa. `novus-rag hooks status` para verlos,
+`uninstall` para quitarlos.
 
 ### Una vez por proyecto
 
@@ -299,7 +308,7 @@ clave 1). Para contarlo en un sync: `grep -o "using opencode:[^ ]*" <log> | sort
 El grafo se extrae del AST sin LLM. Cambiar de modelo o de cuentas no requiere reindexar; reinicia el
 MCP (`novus-rag restart`). Los embeddings Nomic y su base son independientes de esta elección.
 
-Las actualizaciones incrementales reutilizan el grafo si no cambia el contenido del código fuente. Se excluyen las copias de empaquetado Python en build/lib. El pre-commit revisa cambios, el pre-push guarda memoria y los hooks de merge/rebase actualizan el índice. Los commits directos siguen requiriendo update.
+Las actualizaciones incrementales reutilizan el grafo si no cambia el contenido del código fuente. Se excluyen las copias de empaquetado Python en build/lib. El pre-commit revisa cambios, el pre-push guarda memoria y los hooks de commit/merge/rebase actualizan el índice. Un commit directo en la rama indexada también lo refresca.
 
 Las releases se construyen en un directorio nuevo. Antes de publicar se verifican ambos archivos, se excluyen bench/ y restos de build, y se prueban la CLI instalada y el generador de demo fuera del checkout.
 
@@ -379,6 +388,7 @@ Novus solo aporta evidencia.
 Compara la misma tarea, modelo y commit inicial con y sin índice. Mide recuperación fría y
 caliente, tokens de entrada, bytes de contexto y cuántas veces se releen archivos. El índice es
 un mapa del estado **commiteado**: con worktrees o cambios sin commitear, vuelve a leer el
-`path:line` exacto antes de editar. `rg`/`fd` gana para un fichero conocido; Novus está pensado
-para preguntas que cruzan capas o proyectos.
+`path:line` exacto antes de editar. En esa comparación `rg`/`fd` es la línea base más rápida para un
+fichero conocido; con ruta o símbolo conocido `literal=True` devuelve el texto indexado en ~1 s sin
+llamada al modelo. Novus está pensado para preguntas que cruzan capas o proyectos.
 

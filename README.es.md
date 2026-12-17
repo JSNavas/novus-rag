@@ -136,6 +136,8 @@ bench-api declares no route for GET /orders/{id}/shipment, so the gateway call h
 
 Tras editar, `review_change` ejecuta el compilador/linter del proyecto y revisa nombres, seguridad, llamadores y tests sin tocar. `verify_task` exige verificación por sonda (debe fallar antes de editar y pasar antes de cerrar la subtarea). Con `role="planner"`, `analyze_implementation_task` comprueba además si un método ya implementa la tarea antes de planificar.
 
+<!-- mcp-name: io.github.JSNavas/novus-rag -->
+
 ## Benchmark
 
 Mediciones sobre las tareas demo del repositorio (3 ejecuciones por lado en la tarea de envío con `opencode-go/deepseek-v4.1-flash`, más ejecuciones con modelos pequeños):

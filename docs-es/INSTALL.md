@@ -66,10 +66,13 @@ Termina con dos preguntas más, que también hace cuando conservas tu configurac
 
 - **Hooks de git** (recomendado): un `pre-commit` global que ejecuta `novus-rag review --staged` (el
   compilador del proyecto y su propio patrón de nombres sobre las líneas que cambiaste; un ❌
-  bloquea el commit) y un `post-merge` global que reindexa y cierra en la memoria las tareas
-  terminadas. Se instalan una vez por máquina y solo actúan en proyectos indexados. Funcionan
-  igual haga el commit quien lo haga: Claude Code, Codex, Cursor, OpenCode o una persona.
-  `novus-rag hooks status|uninstall`.
+  bloquea el commit), un `post-commit` global que reindexa tras un commit directo en la rama
+  indexada y un `post-merge` global que reindexa y cierra en la memoria las tareas terminadas.
+  Se instalan una vez por máquina y solo actúan en proyectos indexados. Funcionan igual haga el
+  commit quien lo haga: Claude Code, Codex, Cursor, OpenCode o una persona. En un repo con un
+  `core.hooksPath` local (husky), la instalación lo detecta y escribe el bloque `post-commit` en
+  `.husky/post-commit`: los hooks propios del proyecto siguen intactos y no se fija ningún
+  `core.hooksPath` global. `novus-rag hooks status|uninstall`.
 - **Engram** (memoria entre chats): se instala con Homebrew o Go si falta. Ver
   [ENGRAM.md](ENGRAM.md).
 

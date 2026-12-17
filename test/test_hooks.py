@@ -102,9 +102,132 @@ def test_merge_closes_only_clearly_matching_tasks(tmp_path, monkeypatch):
 def test_postmerge_can_be_turned_off_per_repo(git_aislado):
     novus_hooks.instalar(lambda *_: None)
     d = novus_hooks.dir_global()
-    for h in ("post-merge", "post-rewrite"):
+    for h in ("post-commit", "post-merge", "post-rewrite"):
         assert "git config --get novus-rag.postmerge" in _read_text_file(os.path.join(d, h))
     assert "novus-rag.postmerge" not in _read_text_file(os.path.join(d, "pre-commit"))
+
+
+def test_post_commit_refreshes_index_and_skips_merge_commits(git_aislado):
+    novus_hooks.instalar(lambda *_: None)
+    d = novus_hooks.dir_global()
+    txt = _read_text_file(os.path.join(d, "post-commit"))
+    assert "post-commit" in novus_hooks.HOOKS
+    assert "spawn request" in txt and "indexed" in txt
+    # A merge commit (2+ parents) is left to post-merge: no duplicate update.
+    assert "rev-list --parents" in txt and "-le 2" in txt
+    assert "close-merged" not in txt
+
+
+def test_post_commit_hook_requests_update_only_for_direct_commits(tmp_path, monkeypatch):
+    """Run the generated hook on a real repo: a direct commit updates, a merge does not."""
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    cli = stub / "novus-rag"
+    cli.write_text('#!/bin/sh\nprintf "cli %s\\n" "$*" >> "$NOVUS_STUB_LOG"\nexit 0\n')
+    cli.chmod(0o755)
+    runner = stub / "stubpython"
+    runner.write_text('#!/bin/sh\nprintf "runner %s\\n" "$*" >> "$NOVUS_STUB_LOG"\nexit 0\n')
+    runner.chmod(0o755)
+    log = tmp_path / "calls.log"
+    monkeypatch.setenv("NOVUS_STUB_LOG", str(log))
+    monkeypatch.setattr(novus_hooks, "CLI", str(cli))
+    monkeypatch.setattr(novus_hooks.sys, "executable", str(runner))
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git("init", "-q", cwd=str(r))
+    hook = r / ".git" / "hooks" / "post-commit"
+    hook.write_text("#!/bin/sh\n" + novus_hooks._block("post-commit"))
+    hook.chmod(0o755)
+    ident = ("-c", "user.email=a@b", "-c", "user.name=a")
+    _git(*ident, "commit", "-q", "--allow-empty", "-m", "one", cwd=str(r))
+    direct = log.read_text()
+    assert "cli indexed" in direct and "cli telemetry record commit" in direct
+    assert "runner" in direct and "spawn request" in direct
+    _git("checkout", "-q", "-b", "other", cwd=str(r))
+    _git(*ident, "commit", "-q", "--allow-empty", "-m", "two", cwd=str(r))
+    _git("checkout", "-q", "-", cwd=str(r))
+    before = log.read_text().count("spawn request")
+    _git(*ident, "merge", "-q", "--no-ff", "-m", "merge", "other", cwd=str(r))
+    assert log.read_text().count("spawn request") == before
+
+
+def test_post_commit_hook_is_inert_when_project_is_not_indexed(tmp_path, monkeypatch):
+    """A project outside the index gets no update, no telemetry and no reindex process."""
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    cli = stub / "novus-rag"
+    cli.write_text('#!/bin/sh\nprintf "cli %s\\n" "$*" >> "$NOVUS_STUB_LOG"\n'
+                   '[ "$1" = indexed ] && exit 1\nexit 0\n')
+    cli.chmod(0o755)
+    runner = stub / "stubpython"
+    runner.write_text('#!/bin/sh\nprintf "runner %s\\n" "$*" >> "$NOVUS_STUB_LOG"\nexit 0\n')
+    runner.chmod(0o755)
+    log = tmp_path / "calls.log"
+    monkeypatch.setenv("NOVUS_STUB_LOG", str(log))
+    monkeypatch.setattr(novus_hooks, "CLI", str(cli))
+    monkeypatch.setattr(novus_hooks.sys, "executable", str(runner))
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git("init", "-q", cwd=str(r))
+    hook = r / ".git" / "hooks" / "post-commit"
+    hook.write_text("#!/bin/sh\n" + novus_hooks._block("post-commit"))
+    hook.chmod(0o755)
+    _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q",
+         "--allow-empty", "-m", "one", cwd=str(r))
+    calls = log.read_text()
+    assert "cli indexed" in calls
+    assert "telemetry" not in calls and "spawn request" not in calls
+
+
+def test_review_and_push_hooks_are_inert_when_project_is_not_indexed(tmp_path, monkeypatch):
+    """A project outside the index is not reviewed, not blocked and not watched."""
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    cli = stub / "novus-rag"
+    cli.write_text('#!/bin/sh\nprintf "cli %s\\n" "$*" >> "$NOVUS_STUB_LOG"\n'
+                   '[ "$1" = indexed ] && exit 1\nexit 0\n')
+    cli.chmod(0o755)
+    log = tmp_path / "calls.log"
+    monkeypatch.setenv("NOVUS_STUB_LOG", str(log))
+    monkeypatch.setattr(novus_hooks, "CLI", str(cli))
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git("init", "-q", cwd=str(r))
+    _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q",
+         "--allow-empty", "-m", "init", cwd=str(r))
+    msg = tmp_path / "msg"
+    msg.write_text("feat: algo\n")
+    for name, args in (("pre-commit", []), ("commit-msg", [str(msg)])):
+        hook = r / ".git" / "hooks" / name
+        hook.write_text("#!/bin/sh\n" + novus_hooks._block(name))
+        hook.chmod(0o755)
+        result = subprocess.run([str(hook), *args], cwd=str(r), capture_output=True, text=True, check=False)
+        assert result.returncode == 0
+    push = r / ".git" / "hooks" / "pre-push"
+    push.write_text("#!/bin/sh\n" + novus_hooks._PUSH_INPUT + novus_hooks._block("pre-push"))
+    push.chmod(0o755)
+    sha = _git("rev-parse", "HEAD", cwd=str(r))
+    result = subprocess.run([str(push), "origin"], cwd=str(r), input=f"{sha} {sha} refs/heads/main {sha}\n",
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0
+    calls = log.read_text()
+    # pre-commit, commit-msg and the memory half of pre-push ask --any-branch;
+    # the watcher half asks for the indexed branch only.
+    assert calls.count("cli indexed --any-branch") == 3
+    assert calls.count("cli indexed\n") == 1
+    assert "review" not in calls and "watch-push" not in calls
 
 
 def test_repo_hooks_work_without_global_and_respect_foreign_hooks(git_aislado):
@@ -129,7 +252,7 @@ def test_commit_msg_hook_runs_the_message_review(tmp_path, monkeypatch):
 
 
 def test_merge_hooks_refresh_graph_only_through_update():
-    for hook in ("post-merge", "post-rewrite"):
+    for hook in ("post-commit", "post-merge", "post-rewrite"):
         body = novus_hooks._block(hook)
         assert " request " in body
         assert " graph;" not in body
@@ -155,3 +278,77 @@ def test_installed_hook_launcher_resolves_outside_checkout(tmp_path, monkeypatch
     expected = Path(module.sys.executable).parent / "novus-rag"
     assert module.CLI == str(expected)
     assert expected.is_file()
+
+
+def test_local_hooks_path_adds_post_commit_in_husky_user_hook(git_aislado):
+    """A husky local hooksPath gets our post-commit beside it, not in its generated dir."""
+    r = git_aislado / "repo"
+    r.mkdir()
+    _git("init", "-q", cwd=str(r))
+    _git("config", "--local", "core.hooksPath", ".husky/_", cwd=str(r))
+    generated = r / ".husky" / "_" / "post-commit"
+    generated.parent.mkdir(parents=True)
+    generated.write_text("#!/bin/sh\n# husky generated, do not touch\n")
+    assert novus_hooks.instalar_repo(str(r), lambda *_: None)
+    hook = r / ".husky" / "post-commit"
+    txt = hook.read_text()
+    assert txt.startswith("#!/usr/bin/env sh\n")
+    assert "novus-rag post-commit >>>" in txt and "spawn request" in txt
+    assert os.access(hook, os.X_OK)
+    assert generated.read_text() == "#!/bin/sh\n# husky generated, do not touch\n"
+    assert "novus-rag repo guard" in (r / ".git" / "hooks" / "post-commit").read_text()
+    assert novus_hooks.dir_global() is None
+
+
+def test_local_hooks_path_post_commit_keeps_project_hook_and_is_idempotent(git_aislado):
+    """The project's own hook stays intact; reinstalling never duplicates our block."""
+    import shlex
+    r = git_aislado / "repo"
+    r.mkdir()
+    _git("init", "-q", cwd=str(r))
+    _git("config", "--local", "core.hooksPath", ".husky/_", cwd=str(r))
+    hook = r / ".husky" / "post-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    own = "#!/usr/bin/env sh\necho 'project post-commit'\n"
+    hook.write_text(own)
+    assert novus_hooks.instalar_repo(str(r), lambda *_: None)
+    first = hook.read_text()
+    assert first.startswith(own.rstrip("\n")) and "spawn request" in first
+    assert f'HOME={shlex.quote(os.path.expanduser("~"))}' in first
+    assert novus_hooks.instalar_repo(str(r), lambda *_: None)
+    second = hook.read_text()
+    assert second.count("novus-rag post-commit >>>") == 1
+    assert second.startswith(own.rstrip("\n"))
+
+
+def test_local_hooks_path_post_commit_requests_update(tmp_path, monkeypatch):
+    """The installed block runs through a husky-style wrapper on a direct commit."""
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    cli = stub / "novus-rag"
+    cli.write_text('#!/bin/sh\nprintf "cli %s\\n" "$*" >> "$NOVUS_STUB_LOG"\nexit 0\n')
+    cli.chmod(0o755)
+    runner = stub / "stubpython"
+    runner.write_text('#!/bin/sh\nprintf "runner %s\\n" "$*" >> "$NOVUS_STUB_LOG"\nexit 0\n')
+    runner.chmod(0o755)
+    log = tmp_path / "calls.log"
+    monkeypatch.setenv("NOVUS_STUB_LOG", str(log))
+    monkeypatch.setattr(novus_hooks, "CLI", str(cli))
+    monkeypatch.setattr(novus_hooks.sys, "executable", str(runner))
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git("init", "-q", cwd=str(r))
+    _git("config", "--local", "core.hooksPath", ".husky/_", cwd=str(r))
+    wrapper = r / ".husky" / "_" / "post-commit"
+    wrapper.parent.mkdir(parents=True)
+    wrapper.write_text('#!/bin/sh\nexec sh "$(dirname -- "$0")/../post-commit" "$@"\n')
+    wrapper.chmod(0o755)
+    assert novus_hooks.instalar_repo(str(r), lambda *_: None)
+    _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q",
+         "--allow-empty", "-m", "one", cwd=str(r))
+    calls = log.read_text()
+    assert "cli indexed" in calls and "spawn request" in calls

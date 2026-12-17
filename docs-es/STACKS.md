@@ -47,6 +47,11 @@ TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`), JavaScript (`.js`, `.jsx`, `.mjs`, `
 Rust y el `<script>` de los ficheros Vue. Los docs Markdown se indexan por secciones. Lo demás que
 entra al pack se trocea por líneas, conservando su número de línea real.
 
+Para Express, Fastify y Node.js genérico, el pack incluye también los ficheros fuente
+JavaScript/TypeScript de la raíz del repositorio (las extensiones citadas arriba), de modo que un
+punto de entrada en la raíz como `server.js` o `index.ts` llega al índice. Las reglas de exclusión,
+`.gitignore` y los symlinks siguen aplicando.
+
 ## Añadir un stack
 
 Un stack nuevo necesita tres cosas: su detección en `novus_pack.py` (qué ficheros entran al pack),

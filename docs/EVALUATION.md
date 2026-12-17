@@ -20,6 +20,14 @@ evaluator and the tests all live in this repository, and the whole run happens o
 - Indexing cost is measured separately, by the scale benchmark in [BENCHMARK.md](BENCHMARK.md);
   it is never mixed into these scores.
 
+## Public A/B harness
+
+The model-based harnesses in `evaluation/novus-ab/` (`run_ab.py`,
+`run_ab_multiproject.py`, `run_agent_rag_vs_rg.py`) read the model from
+`NOVUS_AB_MODEL` (default `hy4-flash`), the keys file from `NOVUS_AB_KEYS_FILE`
+and the CLI from `NOVUS_AB_CLI`. They pin one OpenCode account with `--account N`
+and write only inside an isolated workdir.
+
 ## Dataset
 
 `evaluation/demo-impact.json` holds three questions about impact and contracts, each with
@@ -180,8 +188,8 @@ file coverage. This is one run, with no agent comparison or task-completion clai
 
 ## Comparing conditions
 
-To compare with and without a feature, follow this protocol. The paired, repeated comparison
-has not been run; the standalone smoke run above does not establish a comparative benefit.
+To compare with and without a feature, follow this protocol. The smoke run above is a single
+development run; use the protocol below to measure any difference in your own project.
 
 - Same agent, same model, same prompt, same generated projects: only the feature under test
   changes between the two conditions.

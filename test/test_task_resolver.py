@@ -1,6 +1,11 @@
 """Resolving real tasks against the index."""
+import re
+
+import pytest
+
+import i18n
 import index_project as ip
-import novus_mcp  # noqa: F401  (loads keys before the indexer)
+import novus_mcp
 import task_resolver as tr
 
 
@@ -288,3 +293,133 @@ def test_spanish_cross_project_terms_reach_the_english_routes():
         "Expón el estado del envío y el seguimiento del pedido a través del gateway")
     assert "shipment" in terms
     assert "order" in terms
+
+
+@pytest.fixture
+def isolated_cache(monkeypatch):
+    """Fresh resolver cache for one test, restored by monkeypatch afterwards.
+
+    The module-level `tr._CACHE` was previously cleared in place, which leaked
+    state into other tests. Swapping the attribute restores the original object
+    when the test ends, so no other test can be contaminated.
+    """
+    fresh = {}
+    monkeypatch.setattr(tr, "_CACHE", fresh)
+    return fresh
+
+
+class _IndexRows:
+    """Self-contained index substitute: no DB, LLM, embeddings, Engram or network.
+
+    `where` honours the project filter so a multi-project fixture stays real;
+    every other chain call is a pass-through.
+    """
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def search(self):
+        return self
+
+    def where(self, clause):
+        m = re.search(r"project = '([^']+)'", clause)
+        return _IndexRows([r for r in self._rows if r["project"] == m.group(1)]) if m else self
+
+    def limit(self, _n):
+        return self
+
+    def select(self, _cols):
+        return self
+
+    def to_list(self):
+        return list(self._rows)
+
+
+def _declared_project(project, identity):
+    return {"project": project, "path": "package.json", "type": "code",
+            "text": f'FILE: package.json (Line 1)\n{{"name": "{identity}"}}',
+            "branch": "main", "indexed_at": "2026-01-01"}
+
+
+def _ui_file(project, path, component):
+    return {"project": project, "path": path, "type": "code",
+            "text": f"FILE: {path} (Line 1)\nexport default function {component}() {{ return null; }}",
+            "branch": "main", "indexed_at": "2026-01-01"}
+
+
+# The invariant values asserted below were captured from BASE 7b5b48a with these
+# exact (non-idealised) fixtures: selection, scores, evidence, terms and role
+# markers must not move — only the attribution wording changes. Small invariant
+# assertions, not a giant rendered-guide snapshot.
+def test_inferred_ui_signal_is_not_attributed_as_a_task_quote(isolated_cache):
+    """`vista` earns the UI bonus; `interfaz` is an inference, never a task quote."""
+    rows = [_declared_project("demo", "Demo App"), _ui_file("demo", "src/DemoView.tsx", "DemoView")]
+    table = _IndexRows(rows)
+    res = tr.resolve_symbol(table, ["demo"], "vista")
+    assert res["orden"] == ["demo"]
+    v = res["por_project"]["demo"]
+    assert v["evidencia"] == 2.0                             # BASE 7b5b48a: 2.0
+    assert v["ident_hits"] == ["interfaz"]                  # BASE 7b5b48a: same
+    assert v["terminos"] == ["vista"]
+    assert v["ident_inferidas"] == ["interfaz"]             # new provenance field
+    texto = tr.sections(table, res, "demo", ["demo"], "vista")
+    assert "La tarea dice **interfaz**" not in texto
+    assert "(la tarea dice interfaz)" not in texto
+    assert "señales de selección" in texto
+    assert "se declara «Demo App»" in texto                  # evidence/roles/projects kept
+    assert "**principal** (evidencia 2.0)" in texto          # role marker unchanged vs BASE
+
+
+def test_literal_api_hit_is_still_attributed_to_the_task(isolated_cache):
+    """A task that really names the API keeps its literal citation."""
+    table = _IndexRows([_declared_project("payments", "Payments API")])
+    res = tr.resolve_symbol(table, ["payments"], "Crear endpoint de la API")
+    v = res["por_project"]["payments"]
+    assert v["evidencia"] == 0.6                             # BASE 7b5b48a: 0.6
+    assert v["ident_hits"] == ["api"]                        # BASE 7b5b48a: same
+    assert v["ident_inferidas"] == []                        # no inference here
+    texto = tr.sections(table, res, "payments", ["payments"], "Crear endpoint de la API")
+    assert "La tarea dice **api**" in texto
+    assert "señales de selección" not in texto
+    assert "evidencia 0.6" in texto                          # score/role unchanged vs BASE
+
+
+def test_mixed_literal_api_and_inferred_ui_attribution_en_es(isolated_cache):
+    """Literal identity hit and inferred UI signal stay distinct in both languages."""
+    rows = [_declared_project("payments", "Payments API"),
+            _ui_file("payments", "src/PaymentsView.tsx", "PaymentsView")]
+    table = _IndexRows(rows)
+    task = "Muestra la vista de la API de pagos"
+    res = tr.resolve_symbol(table, ["payments"], task)
+    v = res["por_project"]["payments"]
+    assert res["orden"] == ["payments"]
+    assert (v["evidencia"], v["ident_hits"], v["terminos"], v["identidad"]) == (
+        7.1, ["api", "interfaz"], ["pagos", "vista"], ["Payments API"])  # BASE 7b5b48a
+    assert v["ident_inferidas"] == ["interfaz"]              # only UI is inferred
+    es = tr.sections(table, res, "payments", ["payments"], task)
+    assert "La tarea dice **api**" in es                     # literal kept
+    assert "(la tarea dice api; señales de selección: interfaz)" in es
+    assert "La tarea dice **api, interfaz**" not in es       # no false joint quote
+    assert "**principal** (evidencia 7.1)" in es             # role/score unchanged
+    en = i18n.traducir(es, "en")                             # real i18n table
+    assert "(la tarea dice api; selection signals: interfaz)" in en
+    assert "señales de selección" not in en                   # translated, no Spanish leak
+    assert "La tarea dice **api**" in en                      # literal citation survives
+
+
+def test_inferred_site_signal_is_not_a_task_quote(isolated_cache):
+    """`_project_nombrado` infers a site; its marker must not look like a task quote."""
+    table = _IndexRows([_declared_project("payments", "Payments API")])
+    task = "Mueve la logica en payments"
+    res = tr.resolve_symbol(table, ["payments"], task)
+    v = res["por_project"]["payments"]
+    assert v["evidencia"] == 1.0                             # BASE 7b5b48a: 1.0
+    assert v["ident_hits"] == ["la tarea lo nombra como sitio del cambio"]
+    assert v["ident_inferidas"] == ["la tarea lo nombra como sitio del cambio"]
+    es = tr.sections(table, res, "payments", ["payments"], task)
+    assert "- Señales de selección: **la tarea lo nombra como sitio del cambio**" in es
+    assert "La tarea dice **la tarea lo nombra" not in es
+    assert "(la tarea dice la tarea lo nombra" not in es
+    assert "se declara «Payments API»" in es                  # evidence/roles kept
+    en = i18n.traducir(es, "en")
+    assert "- Selection signals: **la tarea lo nombra como sitio del cambio**" in en

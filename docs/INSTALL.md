@@ -66,10 +66,13 @@ how many sub-agents run at once and workspace (without an interactive terminal i
 commented template). It ends with two more questions, also asked when you keep your configuration:
 
 - **Git hooks** (recommended): a global `pre-commit` that runs `novus-rag review --staged` (the
-  project's compiler and its own naming pattern on the lines you changed; a ❌ blocks the commit)
-  and a global `post-merge` that re-indexes and closes finished tasks in the memory. Installed once
-  per machine, they only act in indexed projects. Works the same whoever commits: Claude Code,
-  Codex, Cursor, OpenCode or a person. `novus-rag hooks status|uninstall`.
+  project's compiler and its own naming pattern on the lines you changed; a ❌ blocks the commit),
+  a global `post-commit` that re-indexes after a direct commit on the indexed branch, and a global
+  `post-merge` that re-indexes and closes finished tasks in the memory. Installed once per machine,
+  they only act in indexed projects. Works the same whoever commits: Claude Code, Codex, Cursor,
+  OpenCode or a person. In a repo with a local `core.hooksPath` (husky), the install detects it
+  and writes the `post-commit` block into `.husky/post-commit`: the project's own hooks stay
+  intact and no global `core.hooksPath` is set. `novus-rag hooks status|uninstall`.
 - **Engram** (memory across chats): installed with Homebrew or Go when missing. See
   [ENGRAM.md](ENGRAM.md).
 

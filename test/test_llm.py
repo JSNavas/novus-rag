@@ -551,6 +551,7 @@ def test_opencode_dynamic_keys_and_final_message(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_LLM_PROVIDER", "opencode")
     monkeypatch.setenv("NOVUS_LLM_MODEL", "beam-free")
     monkeypatch.setenv("NOVUS_LLM_FALLBACK_MODELS", "deepseek-v4.1-flash")
+    monkeypatch.setenv("NOVUS_ACCOUNT_MODE", "auto")
     for k in list(__import__("os").environ):
         if k.startswith("OPENCODE_API_KEY"):
             monkeypatch.delenv(k)

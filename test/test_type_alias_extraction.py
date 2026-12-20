@@ -1,7 +1,7 @@
 """TypeScript `type` aliases are indexed as declaration chunks, symbols and contracts.
 
 Hermetic, self-contained reproduction of the real extraction -> table -> public
-literal-lookup path. The notas2 source is embedded verbatim from the indexed
+literal-lookup path. The demo-notes source is embedded verbatim from the indexed
 origin body (`develop`, `src/client/utils/sortNotes.ts:4`); its full git blob SHA
 is asserted below. All other fixtures are minimal and inline. No DB, MCP server,
 network, Engram, LLM or embedding call. The Appendix A guard is injected by the
@@ -281,7 +281,7 @@ def test_giant_alias_uses_line_split_without_silent_truncation():
 
 def test_named_literal_selection_of_giant_alias_excludes_continuations():
     out = ip.extract_all_chunks("src/big.ts", _giant_source(), "typescript")
-    rows = _generated_rows(out, project="notas2", branch="develop", path="src/big.ts")
+    rows = _generated_rows(out, project="demo-notes", branch="develop", path="src/big.ts")
     selected = M._select_literal_rows(rows, "Big", "src/big.ts")
     assert selected, "the declaration contract must remain selectable"
     # Continuation chunks start with `[parte N/M]`; they never pass as the
@@ -358,7 +358,7 @@ def test_alias_pair_similar_names_keep_contracts_bounded():
 
 # --- Public literal lookup, table generated from extractor output ----------
 
-def _generated_rows(out, project="notas2", branch="develop", path=PATH):
+def _generated_rows(out, project="demo-notes", branch="develop", path=PATH):
     """Rows are BUILT from the extractor, never hand-written as an ideal row."""
     meta = {"project": project, "branch": branch,
             "commit_sha": "7eaae9286dd4a826395616d1ffea2dff6f70790f"}
@@ -425,7 +425,7 @@ def _public_answer(rows, query, monkeypatch):
     monkeypatch.setattr(M, "_search_novus_knowledge_public_impl", summarizer)
 
     answer = asyncio.run(M.search_novus_knowledge(
-        query, type_filter="code", projects=["notas2"], literal=True))
+        query, type_filter="code", projects=["demo-notes"], literal=True))
     return answer, events
 
 

@@ -178,7 +178,7 @@ _GENERIC_VERBS = {"calcular", "conectar", "modificar",
 
 # Words that name the SHAPE of the work, not a concept of the task. Mapped to symbols they
 # filled "Dónde vive cada concepto" with lines like "botón → NotebookView, NoteTaskList…"
-# (measured on notas2 P10). They still score retrieval; they just do not get a glossary line.
+# (measured on an internal notes project). They still score retrieval; they just do not get a glossary line.
 _CONCEPT_NOISE = {
     "src", "tsx", "ts", "jsx", "js", "props", "void", "boolean", "string", "number",
     "array", "interface", "type", "componente", "componentes", "estado", "estados",

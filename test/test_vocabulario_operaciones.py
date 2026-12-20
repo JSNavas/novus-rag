@@ -109,7 +109,7 @@ def _state(bodies, project):
 @pytest.fixture
 def dominios(monkeypatch):
     """Two real domains resolved through the product path, no index query."""
-    states = {"notas2": _state(NOTAS, "notas2"),
+    states = {"demo-notes": _state(NOTAS, "demo-notes"),
               "plantillas": _state(PLANTILLAS, "plantillas")}
     monkeypatch.setattr(tr, "load_state", lambda table, project: states[project])
     guardado = dict(tr._ALIAS_CACHE)
@@ -134,12 +134,12 @@ def _con_operacion(res, project, *nombres):
 # --- POSITIVES: the operation word recovers the relevant real symbol --------
 
 @pytest.mark.parametrize("forma,proyecto,simbolo", [
-    ("guarda", "notas2", "save"),
-    ("guardar", "notas2", "save"),
+    ("guarda", "demo-notes", "save"),
+    ("guardar", "demo-notes", "save"),
     ("guarda", "plantillas", "save"),
 ])
 def test_guardar_recupera_save_en_dos_dominios(dominios, forma, proyecto, simbolo):
-    res = _res(proyecto, f"{forma} notas" if proyecto == "notas2" else f"{forma} plantilla")
+    res = _res(proyecto, f"{forma} notas" if proyecto == "demo-notes" else f"{forma} plantilla")
     clave = tr._glossary_key(forma) or forma
     variantes = set(res["terms"].get(clave, []))
     assert {"save", "store"} <= variantes, (forma, res["terms"])
@@ -149,12 +149,12 @@ def test_guardar_recupera_save_en_dos_dominios(dominios, forma, proyecto, simbol
 
 
 @pytest.mark.parametrize("forma,proyecto,simbolo", [
-    ("valida", "notas2", "validateNote"),
-    ("validar", "notas2", "validateNote"),
+    ("valida", "demo-notes", "validateNote"),
+    ("validar", "demo-notes", "validateNote"),
     ("valida", "plantillas", "validateTemplateInput"),
 ])
 def test_validar_recupera_validate_en_dos_dominios(dominios, forma, proyecto, simbolo):
-    res = _res(proyecto, f"{forma} notas" if proyecto == "notas2" else f"{forma} plantilla")
+    res = _res(proyecto, f"{forma} notas" if proyecto == "demo-notes" else f"{forma} plantilla")
     clave = tr._glossary_key(forma) or forma
     variantes = set(res["terms"].get(clave, []))
     assert {"validation", "validate"} <= variantes, (forma, res["terms"])
@@ -164,11 +164,11 @@ def test_validar_recupera_validate_en_dos_dominios(dominios, forma, proyecto, si
 
 
 @pytest.mark.parametrize("forma,proyecto", [
-    ("persiste", "notas2"), ("persistir", "notas2"), ("persist", "notas2"),
+    ("persiste", "demo-notes"), ("persistir", "demo-notes"), ("persist", "demo-notes"),
     ("persiste", "plantillas"), ("persist", "plantillas"),
 ])
 def test_persistir_recupera_save_con_hit_de_operacion(dominios, forma, proyecto):
-    res = _res(proyecto, f"{forma} notas" if proyecto == "notas2" else f"{forma} plantilla")
+    res = _res(proyecto, f"{forma} notas" if proyecto == "demo-notes" else f"{forma} plantilla")
     clave = tr._glossary_key(forma) or forma
     variantes = set(res["terms"].get(clave, []))
     assert {"persist", "save", "store"} <= variantes, (forma, res["terms"])
@@ -178,20 +178,20 @@ def test_persistir_recupera_save_con_hit_de_operacion(dominios, forma, proyecto)
 
 
 def test_en_llega_a_los_mismos_identificadores_que_es(dominios):
-    es = _res("notas2", "guarda y valida notas")
-    en = _res("notas2", "save and validate notes")
-    es_nombres = {c["name"] for c in _cands(es, "notas2")}
-    en_nombres = {c["name"] for c in _cands(en, "notas2")}
+    es = _res("demo-notes", "guarda y valida notas")
+    en = _res("demo-notes", "save and validate notes")
+    es_nombres = {c["name"] for c in _cands(es, "demo-notes")}
+    en_nombres = {c["name"] for c in _cands(en, "demo-notes")}
     assert "save" in es_nombres and "save" in en_nombres
     assert any(n.startswith("validate") for n in es_nombres)
     assert any(n.startswith("validate") for n in en_nombres)
-    assert "persist" in set(_res("notas2", "persist notes")["terms"].get("persist", []))
+    assert "persist" in set(_res("demo-notes", "persist notes")["terms"].get("persist", []))
 
 
 def test_literales_existentes_no_se_pierden(dominios):
     # `save`/`store` and `validation`/`validate` were already real glossary
     # identifiers; the ES forms must join them, not overwrite them.
-    res = _res("notas2", TAREA_PRIORIDAD_ES)
+    res = _res("demo-notes", TAREA_PRIORIDAD_ES)
     assert "save" in set(tr.GLOSSARY_ES_EN["save"])
     assert "store" in set(tr.GLOSSARY_ES_EN["save"])
     assert {"validation", "validate"} <= set(tr.GLOSSARY_ES_EN["validacion"])
@@ -202,10 +202,10 @@ def test_literales_existentes_no_se_pierden(dominios):
 def test_tarea_prioridad_en_recupera_operaciones(dominios):
     # The EN translation of the same C2 task reaches the same identifiers
     # without any ES hint; neither language needs a new flag to do it.
-    res = _res("notas2", TAREA_PRIORIDAD_EN)
+    res = _res("demo-notes", TAREA_PRIORIDAD_EN)
     assert {"validation", "validate"} <= set(res["terms"].get("validacion", []))
     assert {"persist", "save", "store"} <= set(res["terms"].get("persist", []))
-    nombres = {c["name"] for c in _cands(res, "notas2")}
+    nombres = {c["name"] for c in _cands(res, "demo-notes")}
     assert "save" in nombres
     assert any(n.startswith("validate") for n in nombres)
 
@@ -214,7 +214,7 @@ def test_tarea_prioridad_en_recupera_operaciones(dominios):
 
 @pytest.mark.parametrize("forma", ["guarda", "guardar"])
 def test_save_declarado_no_aprende_ruido_de_ui(dominios, forma):
-    res = _res("notas2", f"{forma} notas")
+    res = _res("demo-notes", f"{forma} notas")
     clave = tr._glossary_key(forma) or forma
     variantes = set(res["terms"].get(clave, []))
     assert not (variantes & {"template", "manager"}), (clave, variantes)
@@ -222,9 +222,9 @@ def test_save_declarado_no_aprende_ruido_de_ui(dominios, forma):
 
 
 def test_valida_no_aprende_importnotes_como_operacion(dominios):
-    res = _res("notas2", "valida notas")
+    res = _res("demo-notes", "valida notas")
     clave = tr._glossary_key("valida")
-    import_hits = [c for c in _con_operacion(res, "notas2", "importNotes")
+    import_hits = [c for c in _con_operacion(res, "demo-notes", "importNotes")
                    if clave in (c.get("hits") or [])]
     assert import_hits == [], [c.get("hits") for c in import_hits]
 
@@ -236,10 +236,10 @@ def test_guardado_es_estado_queryable_y_no_se_borra(dominios):
     # keeps the concept and still reaches the code that names it.
     assert "guardado" not in tr._STOP
     assert "guardadas" not in tr._STOP
-    res = _res("notas2", "Muestra el campo guardado de las notas")
+    res = _res("demo-notes", "Muestra el campo guardado de las notas")
     assert "guardar" in res["terms"], res["terms"]  # concept survives resolution
-    nombres = {c["name"] for c in _cands(res, "notas2")}
-    assert "save" in nombres, [c["name"] for c in _cands(res, "notas2")[:8]]
+    nombres = {c["name"] for c in _cands(res, "demo-notes")}
+    assert "save" in nombres, [c["name"] for c in _cands(res, "demo-notes")[:8]]
 
 
 def _sin_afirmacion_write(res, states, task):
@@ -256,8 +256,8 @@ def _sin_afirmacion_write(res, states, task):
 
 def test_lectura_no_afirma_operacion_write_sin_evidencia(dominios):
     task = "Muestra las notas guardadas y su fecha de creacion"
-    res = _res("notas2", task)
-    cands = _cands(res, "notas2")
+    res = _res("demo-notes", task)
+    cands = _cands(res, "demo-notes")
     assert cands, "resolver devolvió sin candidatos"
     # `guardadas` survives as the `guardar` concept and `save` may be a top
     # candidate by lexical hit. That is NOT a write claim: with no declared
@@ -270,8 +270,8 @@ def test_lectura_no_afirma_operacion_write_sin_evidencia(dominios):
 
 def test_cliente_ordenar_no_afirma_escritura(dominios):
     task = "Ordena las notas por fecha con el utilitario cliente existente"
-    res = _res("notas2", task)
-    cands = _cands(res, "notas2")
+    res = _res("demo-notes", task)
+    cands = _cands(res, "demo-notes")
     assert cands[0]["name"] == "sortNotes", [c["name"] for c in cands[:4]]
     assert not any("guardar" in (c.get("hits") or []) for c in cands), [c.get("hits") for c in cands]
     assert not any("persist" in (c.get("hits") or []) for c in cands)

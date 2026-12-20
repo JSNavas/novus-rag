@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 import novus_mcp as m
 
 TASK = "Añade prioridad a la API de notas (alta, media, baja; media por defecto)"
-PROJECTS = ["notas2"]
+PROJECTS = ["demo-notes"]
 # The current revision is read from the module, never hardcoded in the test:
 # a resolver-semantics change bumps it and these cold/hot checks keep working.
 NEW = m._GUIDE_SEMANTICS_REVISION

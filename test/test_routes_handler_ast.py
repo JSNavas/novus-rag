@@ -2,7 +2,7 @@
 
 Two verbatim extracts pin the defect reported in ``relaciones-indice-aislado.md``:
 
-* notas2@7eaae928 ``src/server/notes.routes.ts`` — the ``PUT /:id`` handler is
+* demo-notes@7eaae928 ``src/server/notes.routes.ts`` — the ``PUT /:id`` handler is
   long; ``repo.ownsNotebook`` and ``repo.update`` live past the old 14-line
   window, while ``repo.moveToTrash`` belongs to the NEXT handler.
 * bench-api@85125a8 ``src/modules/coupons/coupons.controller.ts`` — the
@@ -28,7 +28,7 @@ import index_project as ip
 import novus_mcp  # noqa: F401  (loads keys before the indexer)
 import task_resolver as tr
 
-# Verbatim extract, notas2@7eaae928 src/server/notes.routes.ts:382-441.
+# Verbatim extract, demo-notes@7eaae928 src/server/notes.routes.ts:382-441.
 PUT_SRC = """router.put('/:id', (req, res) => {
   const { userId } = res.locals;
   const { id } = req.params;

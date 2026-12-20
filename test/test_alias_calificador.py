@@ -80,7 +80,7 @@ BODIES = {
 def _state():
     """Sufficient mocked index state: real-shaped candidate rows + minimal bodies."""
     return {
-        "project": "notas2",
+        "project": "demo-notes",
         "codigo": [
             {"path": p, "body": b, "line": 1} for p, b in BODIES.items()
         ],
@@ -106,7 +106,7 @@ def mocked(monkeypatch):
 
 
 def _template_hits(res, concept="defecto"):
-    return {c["name"] for c in res["por_project"]["notas2"]["cands"]
+    return {c["name"] for c in res["por_project"]["demo-notes"]["cands"]
             if "Template" in c["name"] and concept in (c.get("hits") or [])}
 
 
@@ -118,7 +118,7 @@ def test_es_por_defecto_is_not_a_domain_term(mocked):
 
 
 def test_es_no_template_alias_from_qualifier(mocked):
-    res = tr.resolve_symbol(None, ["notas2"], TASK_ES)
+    res = tr.resolve_symbol(None, ["demo-notes"], TASK_ES)
     assert "defecto" not in res["terms"], res["terms"]
     assert _template_hits(res) == set(), _template_hits(res)
 
@@ -129,14 +129,14 @@ def test_en_default_is_not_a_domain_term(mocked):
 
 
 def test_en_no_template_alias_from_qualifier(mocked):
-    res = tr.resolve_symbol(None, ["notas2"], TASK_EN)
+    res = tr.resolve_symbol(None, ["demo-notes"], TASK_EN)
     assert "default" not in res["terms"], res["terms"]
     assert _template_hits(res, "default") == set(), _template_hits(res, "default")
 
 
 def test_es_sections_has_no_defecto_glossary_line(mocked):
-    res = tr.resolve_symbol(None, ["notas2"], TASK_ES)
-    txt = tr.sections(None, res, "notas2", ["notas2"], TASK_ES)
+    res = tr.resolve_symbol(None, ["demo-notes"], TASK_ES)
+    txt = tr.sections(None, res, "demo-notes", ["demo-notes"], TASK_ES)
     assert "**defecto**" not in txt, txt[:400]
 
 
@@ -166,7 +166,7 @@ def test_default_camelcase_identifier_token_kept(mocked):
 
 
 def test_standalone_default_reaches_resolution(mocked):
-    res = tr.resolve_symbol(None, ["notas2"], "Set the default sort order")
+    res = tr.resolve_symbol(None, ["demo-notes"], "Set the default sort order")
     assert "default" in res["terms"], res["terms"]
 
 
@@ -188,8 +188,8 @@ def test_explicit_identifiers_are_preserved(mocked):
     terms = tr.terminos(task)
     assert "handletemplateselect" in terms, terms
     assert "sortselector" in terms, terms
-    res = tr.resolve_symbol(None, ["notas2"], task)
-    names = {c["name"] for c in res["por_project"]["notas2"]["cands"]}
+    res = tr.resolve_symbol(None, ["demo-notes"], task)
+    names = {c["name"] for c in res["por_project"]["demo-notes"]["cands"]}
     assert {"handleTemplateSelect", "SortSelector"} <= names, names
 
 

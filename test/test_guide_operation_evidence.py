@@ -69,7 +69,7 @@ def _module_state(project: str, path: str, table: str, writes: dict,
 
 def _notes_state():
     return _module_state(
-        "notas2", NOTES_PATH, "notes",
+        "demo-notes", NOTES_PATH, "notes",
         {"create": ("insert", "INSERT"), "archive": ("update", "UPDATE"),
          "restore": ("update", "UPDATE"), "moveToTrash": ("update", "UPDATE"),
          "update": ("update", "UPDATE")},
@@ -98,12 +98,12 @@ def _structural(state: dict, task: str, project: str) -> list[str]:
 
 def test_n4_promotes_the_routed_write_points():
     state = _notes_state()
-    section = _evidence(state, TAREA_N4, "notas2")
+    section = _evidence(state, TAREA_N4, "demo-notes")
     for op in ("create", "archive", "restore", "moveToTrash"):
         assert f"notes.repo.ts.{op}" in section, (op, section[:600])
     # `update:107` is a real DB_IMPACT row but no route handler: declared limit.
     assert "notes.repo.ts.update" not in section
-    promoted = _structural(state, TAREA_N4, "notas2")
+    promoted = _structural(state, TAREA_N4, "demo-notes")
     assert len(promoted) == 4
     assert all(any(f"`notes.repo.ts.{op}`" in e for op in
                    ("create", "archive", "restore", "moveToTrash")) for e in promoted)
@@ -133,8 +133,8 @@ def test_coupons_promotes_only_the_resource_repository_writes():
 def test_guide_section_names_the_write_points(sections_cache):
     """End-to-end through `sections()`: the emitted guide names all four ops."""
     table = object()
-    res = tr.resolve_symbol(table, ["notas2"], TAREA_N4)
-    guide = tr.sections(table, res, "notas2", ["notas2"], TAREA_N4)
+    res = tr.resolve_symbol(table, ["demo-notes"], TAREA_N4)
+    guide = tr.sections(table, res, "demo-notes", ["demo-notes"], TAREA_N4)
     start = guide.find("## Puntos de entrada alternativos y operaciones por proyecto")
     assert start >= 0
     end = guide.find("\n## ", start + 10)
@@ -155,8 +155,8 @@ def test_literal_bodies_are_the_write_points_not_a_ui_component(sections_cache):
         "path": "src/client/components/TrashView.tsx",
     })
     table = object()
-    res = tr.resolve_symbol(table, ["notas2"], TAREA_N4)
-    guide = tr.sections(table, res, "notas2", ["notas2"], TAREA_N4)
+    res = tr.resolve_symbol(table, ["demo-notes"], TAREA_N4)
+    guide = tr.sections(table, res, "demo-notes", ["demo-notes"], TAREA_N4)
     start = guide.find("## 📄 Cuerpos literales")
     assert start >= 0
     end = guide.find("\n## ", start + 10)
@@ -171,7 +171,7 @@ def test_literal_bodies_are_the_write_points_not_a_ui_component(sections_cache):
 def test_read_only_task_promotes_nothing():
     state = _notes_state()
     assert tr._op_read_only(TAREA_SOLO_LECTURA)
-    assert _structural(state, TAREA_SOLO_LECTURA, "notas2") == []
+    assert _structural(state, TAREA_SOLO_LECTURA, "demo-notes") == []
 
 
 def test_ui_only_explicit_file_promotes_nothing():
@@ -181,23 +181,23 @@ def test_ui_only_explicit_file_promotes_nothing():
     state["metodos"].append({"name": "TrashNoteCard", "cls": "TrashView.tsx",
                              "params": "", "ret": "", "path": "src/client/components/TrashView.tsx"})
     assert tr._op_choose_resource(TAREA_UI, state)[0] is None
-    assert _structural(state, TAREA_UI, "notas2") == []
+    assert _structural(state, TAREA_UI, "demo-notes") == []
 
 
 def test_other_resource_does_not_promote_notes():
     notes = _notes_state()
     templates = _module_state(
-        "notas2", TEMPLATES_PATH, "templates",
+        "demo-notes", TEMPLATES_PATH, "templates",
         {"create": ("insert", "INSERT"), "remove": ("delete", "DELETE")},
         handlers=("create", "remove"),
     )
-    state = {"project": "notas2", "codigo": notes["codigo"] + templates["codigo"],
+    state = {"project": "demo-notes", "codigo": notes["codigo"] + templates["codigo"],
              "metodos": notes["metodos"] + templates["metodos"],
              "bd": notes["bd"] + templates["bd"],
              "rutas": notes["rutas"] + templates["rutas"],
              "cruces": [], "conv": "", "vacio": False, "tests": {},
              "ctor": {}, "eventos": [], "identidad": []}
-    promoted = _structural(state, TAREA_OTRO, "notas2")
+    promoted = _structural(state, TAREA_OTRO, "demo-notes")
     assert all("notes.repo.ts" not in e for e in promoted), promoted
     assert tr._op_choose_resource(TAREA_OTRO, state)[0] != "note"
 
@@ -215,11 +215,11 @@ def test_no_db_impact_promotes_nothing():
 def test_explicit_file_anchors_the_module():
     notes = _notes_state()
     templates = _module_state(
-        "notas2", TEMPLATES_PATH, "templates",
+        "demo-notes", TEMPLATES_PATH, "templates",
         {"create": ("insert", "INSERT")},
         handlers=("create",),
     )
-    state = {"project": "notas2", "codigo": notes["codigo"] + templates["codigo"],
+    state = {"project": "demo-notes", "codigo": notes["codigo"] + templates["codigo"],
              "metodos": notes["metodos"] + templates["metodos"],
              "bd": notes["bd"] + templates["bd"],
              "rutas": notes["rutas"] + templates["rutas"],
@@ -227,7 +227,7 @@ def test_explicit_file_anchors_the_module():
              "ctor": {}, "eventos": [], "identidad": []}
     table, module, mode = tr._op_choose_resource(TAREA_EXPLICITA, state)
     assert (table, module, mode) == ("note", "notes.repo", "explicit")
-    promoted = _structural(state, TAREA_EXPLICITA, "notas2")
+    promoted = _structural(state, TAREA_EXPLICITA, "demo-notes")
     assert promoted and all("notes.repo.ts" in e for e in promoted), promoted
     assert all("templates.repo.ts" not in e for e in promoted), promoted
 

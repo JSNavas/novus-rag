@@ -36,6 +36,26 @@ def test_both_contracts_carry_the_literal_and_optional_keyword_rules():
         assert "RECHAZAN" not in source
 
 
+def test_both_contracts_carry_the_exploration_budget_after_batching():
+    es = R.AGENT_CONTRACT_ES
+    en = R.AGENT_CONTRACT_EN
+    es_rule = (
+        "⏱️ Presupuesto de exploración: tras analyze_implementation_task no "
+        "encadenes consultas RAG: máximo 3 consultas más antes de empezar a "
+        "editar. Si aun no lo tienes claro, edita lo mas probable y valida con "
+        "review_change."
+    )
+    en_rule = (
+        "⏱️ Exploration budget: after analyze_implementation_task do not chain "
+        "RAG queries: at most 3 more before you start editing. If it is still "
+        "unclear, edit the most likely place and validate with review_change."
+    )
+    assert es_rule in es
+    assert en_rule in en
+    assert es.index("Agrupa en un solo turno") < es.index(es_rule)
+    assert en.index("Batch all independent RAG queries") < en.index(en_rule)
+
+
 def test_section_filter_uses_the_selected_language():
     selected = asyncio.run(M.novus_rag_contract(
         section="ROUND 2" if R.AGENT_CONTRACT is R.AGENT_CONTRACT_EN

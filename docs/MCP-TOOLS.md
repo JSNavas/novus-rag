@@ -109,14 +109,19 @@ re-reads the files it will touch. Guides older than a week are removed.
 
 **Literal mode for a known edit set.** `search_novus_knowledge(..., literal=True)` with explicit
 file paths returns their indexed literal text in one answer and calls **no summarizer**: one small
-context block instead of several file reads the agent would otherwise keep in its context. It never
-infers content; without explicit paths it says so, and open-ended questions keep the normal search.
+context block instead of several file reads the agent would otherwise keep in its context. A literal
+symbol query (`body of X`, `show me the snippet of X`) also resolves without a path: it delivers the
+declaring body first and at most one extra block marked as additional context; when the answer is
+capped it includes the exact continuation command (same query, next offset, remaining blocks and
+bytes). It never infers content; a literal query without a path or identifiable symbol says so, and
+open-ended questions keep the normal search.
 
 **Literal freshness is verified by commit seal.** For the project whose branch was chosen from the
 cwd, the indexed rows' `commit_sha` is compared with that branch's HEAD using the same
 `git rev-parse` check as normal mode: no file is read and no model is called. A match emits
-`✅ FRESCURA VERIFICADA` with the short sha; a mismatch rejects with
-`⛔ [FRESCURA RECHAZADA — La rama se movió]` and both commits, and the rows must not be used as
+`✅ FRESCURA VERIFICADA` with the short sha. A mismatch follows `[mcp] stale_policy`: `warn`
+(default) answers from the indexed rows with a warning showing both commits, while `refuse` rejects
+with `⛔ [FRESCURA RECHAZADA — La rama se movió]` and both commits, and the rows must not be used as
 evidence. Projects without a comparable HEAD (a foreign project, or another worktree branch) keep
 one brief, neutral `⚠️ [FRESCURA NO VERIFICABLE — literal del índice]` note.
 

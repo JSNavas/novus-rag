@@ -414,6 +414,69 @@ def test_named_symbol_filter_still_honours_the_body_budget(monkeypatch):
     assert CALLS == []
 
 
+@pytest.mark.parametrize("query", [
+    "body of targetSymbol",
+    "show me the snippet of targetSymbol",
+    "cuerpo de targetSymbol",
+])
+def test_symbol_query_delivers_declaration_first_and_at_most_one_extra_context(
+        monkeypatch, query):
+    rows = [
+        _body("bench/regenerate_core.py", 10,
+              "def _run(cmd):\n    return targetSymbol(cmd)"),
+        _body("planner/implementation_plan.py", 20,
+              "def _task_file_hints(task):\n    return targetSymbol(task)"),
+        _body("novus_mcp.py", 30,
+              "def select_body_candidate(symbol, rows):\n"
+              "    return targetSymbol(symbol)"),
+        _body("planner/planned.py", 40,
+              "def targetSymbol(x):\n    return x + 1"),
+    ]
+    _install_with(monkeypatch, rows)
+    out = asyncio.run(M.search_novus_knowledge(
+        query, projects=["demo"], literal=True))
+    assert out.startswith("⚠️ [NOVUS RAG LITERAL") is False
+    assert "### demo/planner/planned.py (code)" in out
+    assert "def targetSymbol(x):\n    return x + 1" in out
+    assert out.count("### ") == 2
+    assert out.count("— contexto adicional") == 1
+    assert out.index("### demo/planner/planned.py") < out.index(
+        "— contexto adicional")
+    assert out.split("### ", 1)[1].startswith("demo/planner/planned.py")
+    # Only one non-declaring body survives, explicitly marked as context.
+    assert "def _run(cmd):" in out
+    assert "def _task_file_hints(task):" not in out
+    assert "def select_body_candidate(symbol, rows):" not in out
+    assert CALLS == []
+
+
+def test_symbol_query_without_declaration_invents_nothing(monkeypatch):
+    _install_with(monkeypatch, [
+        _body("bench/regenerate_core.py", 10,
+              "def _run(cmd):\n    return targetSymbol(cmd)"),
+    ])
+    out = asyncio.run(M.search_novus_knowledge(
+        "body of targetSymbol", projects=["demo"], literal=True))
+    assert "Ninguna fila indexada declara `targetSymbol`" in out
+    assert "### " not in out
+    assert CALLS == []
+
+
+def test_symbol_query_without_identifiable_symbol_keeps_previous_behavior(
+        monkeypatch):
+    _install_with(monkeypatch, [
+        _body("planner/planned.py", 40,
+              "def targetSymbol(x):\n    return x + 1"),
+    ])
+    assert M._literal_query_parts("body of the") == ("body of the", None)
+    assert M._should_literal("body of the", None) is False
+    out = asyncio.run(M.search_novus_knowledge(
+        "body of the", projects=["demo"], literal=True))
+    assert "Sin ruta explícita" in out or "No explicit path" in out
+    assert "### " not in out
+    assert CALLS == []
+
+
 def test_missing_symbol_message_is_english_when_output_is_english(monkeypatch):
     import novus_config
 

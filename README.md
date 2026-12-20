@@ -4,7 +4,7 @@
 
 **See what a code change affects — routes, callers, tables, and rules — before your AI agent edits.**
 
-[![PyPI v11.9.248](https://img.shields.io/badge/pypi-v11.9.248-blue)](https://pypi.org/project/novus-rag/11.9.248/)
+[![PyPI v11.9.249](https://img.shields.io/badge/pypi-v11.9.249-blue)](https://pypi.org/project/novus-rag/11.9.249/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![CI publish — tests + release](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
@@ -204,7 +204,7 @@ The index tracks one committed branch, not dirty working-tree edits, and every r
 | Index at the branch tip | fresh RAG | trust it |
 | Uncommitted files on the indexed branch | fresh RAG + file list | re-read only those files before editing |
 | Different branch | other branch, verified against the index | use it as reference |
-| Branch tip moved without re-indexing | no answer, with both commits | `novus-rag update` or `sync` |
+| Branch tip moved without re-indexing | answer from the indexed commit, with a warning and both commits (`[mcp] stale_policy`) | `novus-rag update` or `sync` |
 
 A confirmed `git push` triggers a background auto-update through the installed hook; it logs to `.novus-reindex.log` and pauses with a clear message if the disk cannot hold a rewrite. After every write the indexer prunes old LanceDB versions, so repeated updates do not accumulate fragments.
 

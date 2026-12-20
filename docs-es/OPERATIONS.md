@@ -107,21 +107,22 @@ A partir de ahí el hook reconoce el proyecto.
      describe;
    - en la rama indexada con cambios sin commitear, con la marca ✅ *"RAG FRESCO"* más la lista de
      ficheros que has tocado, para que el agente los relea antes de editar.
-   No hace falta indexar tu rama. El RAG solo se niega si el proyecto no tiene **ninguna** rama
-   indexada.
+   No hace falta indexar tu rama. Por defecto, el RAG solo se niega si el proyecto no tiene
+   **ninguna** rama indexada.
 2. **Mergeas a `main`** (o `git pull`): el hook se dispara, toma un lock atómico en
    `.git/novus-reindex.lock`, lanza `novus-rag update` en segundo plano y escribe
    el log en `$repo/.novus-reindex.log`.
 3. **Si el hook falla** (sin red, sin clave): el `commit_sha` del índice ya no coincide con
-   `git rev-parse main`, y entonces —y solo entonces— el RAG **se niega a responder** y muestra
-   `abc12345 → def67890` con el comando que lo arregla.
+   `git rev-parse main`. Por defecto (`[mcp] stale_policy = "warn"`) el RAG sigue respondiendo
+   desde el commit indexado, mostrando `abc12345 → def67890` y el comando que lo arregla; con
+   `stale_policy = "refuse"` mantienes el comportamiento anterior de no responder.
 
 ### Cuándo lanzar cada comando a mano
 
 | Situación | Comando |
 |---|---|
 | Merge a la rama indexada | **nada** — el hook |
-| El hook falló y el RAG se niega | `novus-rag sync` |
+| El hook falló (índice por detrás de la rama) | `novus-rag sync` |
 | Commiteaste directo en la rama indexada | `novus-rag update` (o `sync` si moviste ficheros) |
 | Quieres frescura continua mientras editas | `novus-rag watch` (opcional) |
 | Cambiaste el extractor de UN lenguaje (p. ej. PHP) | `novus-rag relang php` desde la carpeta del proyecto: reprocesa solo esos ficheros indexados (156 ficheros PHP en ~7 min frente a ~86 min de un sync completo). Nunca toca el grafo ni las convenciones |

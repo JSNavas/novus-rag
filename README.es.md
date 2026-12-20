@@ -4,7 +4,7 @@
 
 **Mira qué afecta un cambio de código —rutas, llamadores, tablas y reglas— antes de que tu agente de IA edite.**
 
-[![PyPI v11.9.248](https://img.shields.io/badge/pypi-v11.9.248-blue)](https://pypi.org/project/novus-rag/11.9.248/)
+[![PyPI v11.9.249](https://img.shields.io/badge/pypi-v11.9.249-blue)](https://pypi.org/project/novus-rag/11.9.249/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![CI publish — tests + release](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
 [![Licencia: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
@@ -204,7 +204,7 @@ El índice describe una rama commiteada, no cambios sin commitear, y cada cabece
 | Índice en la punta de la rama | RAG fresco | confiar |
 | Ficheros sin commitear en la rama indexada | RAG fresco + lista de ficheros | releer solo esos ficheros antes de editar |
 | Otra rama | otra rama, verificada contra el índice | usarla como referencia |
-| La punta se movió sin reindexar | sin respuesta, con ambos commits | `novus-rag update` o `sync` |
+| La punta se movió sin reindexar | respuesta desde el commit indexado, con aviso y ambos commits (`[mcp] stale_policy`) | `novus-rag update` o `sync` |
 
 Un `git push` confirmado dispara una actualización automática en segundo plano mediante el hook instalado; registra el avance en `.novus-reindex.log` y se pausa con un mensaje claro si el disco no puede sostener una reescritura. Tras cada escritura el indexador poda las versiones antiguas de LanceDB, así que las actualizaciones repetidas no acumulan fragmentos.
 

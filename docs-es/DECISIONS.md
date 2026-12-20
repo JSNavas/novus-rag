@@ -24,8 +24,10 @@ se movió, el índice es fiel.
 
 - **Se acabaron las negativas falsas.** Editar, aunque sea mucho, no apaga el RAG.
 - **Es más barato**: una llamada a git en vez de hasta 200 `open()` + md5.
-- **Las negativas que quedan son reales**: el tip se movió (merge, pull, commit) y no se reindexó.
-  Es el único caso en que una respuesta podría mandarte a un `path:line` que ya no existe.
+- **Un tip movido avisa**: el tip se movió (merge, pull, commit) y no se reindexó. Por defecto
+  (`[mcp] stale_policy = "warn"`) el RAG responde desde el commit indexado con un aviso que muestra
+  ambos commits; `refuse` mantiene la negativa anterior. Es el caso en que una respuesta podría
+  mandarte a un `path:line` que ya no existe.
 
 Los cambios sin commitear no se ignoran, se **degradan a aviso**: la respuesta trae la lista de
 ficheros que tienes tocados, para que el agente los relea antes de editar. Los índices viejos sin la
@@ -164,8 +166,9 @@ Qué hace hoy la respuesta, en orden:
    reintento, así que un cuerpo entregado podía llevar al lado su propio `Lanzar: ...`. Se recorta
    solo la cláusula falsa; un `Lanzar:` de un hueco real no se toca.
 4. Si el reintento falla, la marca dice `[CUERPO NO RECUPERADO]`, no `NO INDEXADO`: son dos estados
-   distintos y el agente actúa distinto en cada uno ("no indexado" significa ir al filesystem, "no
-   recuperado" significa volver a preguntar).
+   distintos y el agente actúa distinto en cada uno ("no indexado" solo se afirma tras comprobar el
+   índice y trae la query exacta para lanzarla antes de caer al filesystem; "no recuperado"
+   significa volver a preguntar).
 
 Las tablas de tipos y los motivos siguen siendo prosa del LLM y no se pueden verificar, así que la
 sección lo dice en una línea: si contradicen al literal, manda el literal.

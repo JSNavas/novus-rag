@@ -115,16 +115,21 @@ Las guías de más de una semana se borran.
 **Modo literal para un conjunto de edición conocido.** `search_novus_knowledge(..., literal=True)`
 con rutas de fichero explícitas devuelve su texto literal indexado en una sola respuesta y **no
 llama al resumidor**: un bloque de contexto pequeño en lugar de varias lecturas de fichero que el
-agente conservaría en su contexto. Nunca inventa contenido; sin rutas explícitas lo dice, y las
-preguntas abiertas siguen usando la búsqueda normal.
+agente conservaría en su contexto. Una consulta literal de símbolo (`body of X`,
+`show me the snippet of X`) también se resuelve sin ruta: entrega primero el cuerpo declarante y como
+mucho un bloque extra marcado como contexto adicional; si la respuesta se recorta, incluye el comando
+exacto de continuación (misma consulta, siguiente offset, bloques y bytes restantes). Nunca inventa
+contenido; una consulta literal sin ruta ni símbolo identificable lo dice, y las preguntas abiertas
+siguen usando la búsqueda normal.
 
 **La frescura literal se verifica por sello de commit.** Para el proyecto cuya rama se eligió
 comparando con el cwd, el `commit_sha` de las filas se compara con el HEAD de esa rama con el mismo
 `git rev-parse` que usa el modo normal: no se lee ningún fichero ni se llama al modelo. Si coincide,
-emite `✅ FRESCURA VERIFICADA` con el sha corto; si no, rechaza con
-`⛔ [FRESCURA RECHAZADA — La rama se movió]` y ambos commits, y esas filas no deben usarse como
-evidencia. Los proyectos sin HEAD comparable (un proyecto foráneo, o una rama de otro worktree)
-conservan una nota breve y neutra: `⚠️ [FRESCURA NO VERIFICABLE — literal del índice]`.
+emite `✅ FRESCURA VERIFICADA` con el sha corto. Si no coincide, manda `[mcp] stale_policy`: `warn`
+(por defecto) responde con las filas indexadas y un aviso que muestra ambos commits, mientras que
+`refuse` rechaza con `⛔ [FRESCURA RECHAZADA — La rama se movió]` y ambos commits, y esas filas no
+deben usarse como evidencia. Los proyectos sin HEAD comparable (un proyecto foráneo, o una rama de
+otro worktree) conservan una nota breve y neutra: `⚠️ [FRESCURA NO VERIFICABLE — literal del índice]`.
 
 **Un solo estado por cuerpo.** Un cuerpo de código se declara incluido (cuerpo literal entregado),
 recortado (solo firma, con una query `Lanzar:` exacta), recuperado por nombre exacto o ausente, con

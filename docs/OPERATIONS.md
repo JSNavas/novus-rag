@@ -105,21 +105,22 @@ From then on the hook recognizes the project.
      which branch it describes;
    - on the indexed branch with uncommitted changes, with the ✅ *"FRESH RAG"* badge plus the list
      of files you touched, so the agent re-reads them before editing.
-   You do not need to index your branch. The RAG only refuses if the project has **no** indexed
-   branch at all.
+   You do not need to index your branch. By default, the RAG only refuses if the project has **no**
+   indexed branch at all.
 2. **You merge into `main`** (or `git pull`): the hook fires, takes an atomic lock in
    `.git/novus-reindex.lock`, runs `novus-rag update` in the background and logs
    to `$repo/.novus-reindex.log`.
 3. **If the hook fails** (no network, no key): the index's `commit_sha` no longer matches
-   `git rev-parse main`, and then — and only then — the RAG **refuses to answer** and shows
-   `abc12345 → def67890` with the command that fixes it.
+   `git rev-parse main`. By default (`[mcp] stale_policy = "warn"`) the RAG still answers from
+   the indexed commit, showing `abc12345 → def67890` and the command that fixes it; set
+   `stale_policy = "refuse"` to keep the old behaviour of not answering.
 
 ### When to run each command by hand
 
 | Situation | Command |
 |---|---|
 | Merge into the indexed branch | **nothing** — the hook |
-| The hook failed and the RAG refuses | `novus-rag sync` |
+| The hook failed (index behind the branch) | `novus-rag sync` |
 | You committed straight to the indexed branch | `novus-rag update` (or `sync` if you moved files) |
 | You want continuous freshness while editing | `novus-rag watch` (optional) |
 | You changed the extractor of ONE language (e.g. PHP) | `novus-rag relang php` from the project folder: reprocesses only those indexed files (156 PHP files in ~7 min vs ~86 min for a full sync). Never touches the graph or conventions |

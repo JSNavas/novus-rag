@@ -1,5 +1,21 @@
 # Changelog
 
+## [11.9.249] — 2026-12-20
+
+A guide and retrieval release: the planner receives the edit set it needs, the RAG keeps answering when the model or the branch fails, and the indexer no longer drops source modules under runtime-sounding directory names.
+
+- Cross-project discovery: `analyze_implementation_task` called without `projects` now follows the existing relations from the starting indexed service to its consumers in other folders and reports the bounded impact of the connected project; unrelated projects are not pulled in. Hermetic tests with two connected projects in different folders and one unrelated.
+- Compact delivery by default with an explicit `full=True`: one bounded package per task (files/lines, operations, rules, propagation) with caps, dedupe and collapsed notices; the complete guide stays available on request and the MCP API is unchanged.
+- The plan's edit set is the union of every evidence source: resolver top candidates per project, cross-project candidates, signature DTOs/types, sibling tests and direct collaborators (outgoing imports and reverse importers), with per-project quotas, module coherence and a noise filter so a related project keeps slots instead of being crowded out.
+- Resolver: rare task-token coverage is IDF-weighted and compounded, with a general ES→EN business glossary (rejection, approval, cancellation, payment, balance...) so a Spanish request reaches the English identifiers, a general `-ción`→`-tion` morphology, and filler inflections (`pudo`, `saber`, `eso`...) dropped from the task terms.
+- The guide leads with an immediate-action block (symbol and exact route) only when that route has literal backing; otherwise it lists up to three candidates and asks for a literal confirmation. Documentation, Swagger and test layers are never the main symbol unless the task names them, and the action block cites the plan's effective symbol.
+- Server-side exploration budget: `search_novus_knowledge` is capped per MCP process (`[mcp] exploration_budget`, default 12, `0` disables it) and, past the cap, returns a short "edit now and validate" message instead of searching; `analyze_implementation_task`, `analyze_feature`, `review_change` and literal mode are never blocked.
+- Freshness policy: when the indexed branch moved, the RAG answers from the indexed commit with a warning that shows both commits instead of refusing (`[mcp] stale_policy`, `warn` by default; `refuse` keeps the previous behaviour).
+- Graceful degradation: a model failure in a project falls back to that project's literal map with an explicit notice instead of "Error Crítico en modo Turbo".
+- Literal symbol queries (`body of X`, `show me the snippet of X`) deliver the declaring body first and at most one extra block marked as additional context; capped answers include the exact continuation command (same query, next offset, remaining blocks and bytes).
+- Honest gaps: before declaring a symbol absent, the index is checked; "not indexed" and "not retrieved in this answer" are distinct messages, the latter with the exact query to fetch it.
+- Indexer: directories named `log`, `logs`, `tmp` or `temp` are no longer ignored when they contain source code (the pack and the indexer share the rule), so a module such as `src/shared/services/log/enums/` reaches the index; a real runtime directory is still excluded.
+
 ## [11.9.248] — 2026-12-17
 
 A stabilization release: the project map an agent receives is fresher, more

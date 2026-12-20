@@ -153,9 +153,23 @@ GLOSSARY_ES_EN.update({
     "duplicar": ["duplicate", "copy"], "restaurar": ["restore"], "borrar": ["delete", "remove"],
     "eliminar": ["delete", "remove"], "vaciar": ["empty", "clear"], "masivo": ["bulk"], "masiva": ["bulk"],
 })
+# General business/CRUD vocabulary ES->EN (any project, any file): rejection, approval,
+# cancellation, creation/update/deletion and common finance terms. `crear` and `actualizar`
+# are already `_STOP`, and existing keys are merged, never duplicated.
+for _k, _v in {
+    "rechazo": ["reject", "rejected", "rejection"], "rechazar": ["reject", "rejected", "rejection"],
+    "rechazado": ["reject", "rejected", "rejection"],
+    "aprobacion": ["approve", "approved", "approval"], "aprobar": ["approve", "approved", "approval"],
+    "aprobado": ["approve", "approved", "approval"],
+    "cancelacion": ["cancel", "cancelled", "canceled"], "cancelado": ["cancel", "cancelled", "canceled"],
+    "creacion": ["create"], "actualizacion": ["update"], "eliminacion": ["delete", "remove"],
+    "pagar": ["payment", "pay"], "sucursal": ["branch"], "prestamo": ["loan"],
+    "transferencia": ["transfer"],
+}.items():
+    GLOSSARY_ES_EN[_k] = list(dict.fromkeys(GLOSSARY_ES_EN.get(_k, []) + _v))
 GLOSSARY_ES_EN["proveedor"] = list(dict.fromkeys(GLOSSARY_ES_EN.get("proveedor", []) + ["supplier", "provider", "vendor"]))
 
-_STOP = {"el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "a", "en", "y", "o", "que", "con", "sin", "por", "para", "se", "su", "sus", "lo", "es", "son", "the", "of", "to", "and", "or", "in", "on", "for", "with", "from", "by", "is", "are", "be", "this", "that", "it", "as", "at", "an", "agregar", "anadir", "crear", "actualizar", "permitir", "cambiar", "nuevo", "nueva", "nuevos", "nuevas", "hacer", "debe", "deberia", "puede", "poder", "solo", "cada", "todo", "toda", "todos", "donde", "cuando", "como", "mas", "menos", "ya", "hoy", "otro", "otros", "otra", "queda", "quedan", "mal", "bien", "aunque", "veces", "vez", "siempre", "nunca", "algo", "antes", "ahora", "hacia", "hacian", "hace", "hacen", "hizo", "compararlo", "comparar", "compara", "comparacion", "comparalo", "diferencia", "diferencias", "versus", "frente", "cual", "cuales", "asi", "manera", "desde", "hasta", "entre", "sobre", "tal", "caso", "ejemplo", "ie", "etc", "no", "si", "ni", "muy", "mismo", "misma", "solos", "sola", "mismos", "este", "esta", "estos", "estas", "ese", "esa", "esos", "esas", "aqui", "alli", "ahi", "tambien", "contrarrestar", "automaticamente", "automatico", "partir", "dentro", "fuera", "segun", "mientras", "luego", "tener", "tiene", "tienen", "tenga", "tengan", "deben", "deberan", "deberian", "haber", "hay", "ser", "sea", "sean", "estar", "estan", "esten", "despues", "usar", "usando", "necesita", "necesitan", "add", "create", "update", "change", "new", "make", "allow", "should", "must"}
+_STOP = {"el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "a", "en", "y", "o", "que", "con", "sin", "por", "para", "se", "su", "sus", "lo", "es", "son", "the", "of", "to", "and", "or", "in", "on", "for", "with", "from", "by", "is", "are", "be", "this", "that", "it", "as", "at", "an", "agregar", "anadir", "crear", "actualizar", "permitir", "cambiar", "nuevo", "nueva", "nuevos", "nuevas", "hacer", "debe", "deberia", "puede", "poder", "solo", "cada", "todo", "toda", "todos", "donde", "cuando", "como", "mas", "menos", "ya", "hoy", "otro", "otros", "otra", "queda", "quedan", "mal", "bien", "aunque", "veces", "vez", "siempre", "nunca", "algo", "antes", "ahora", "hacia", "hacian", "hace", "hacen", "hizo", "compararlo", "comparar", "compara", "comparacion", "comparalo", "diferencia", "diferencias", "versus", "frente", "cual", "cuales", "asi", "manera", "desde", "hasta", "entre", "sobre", "tal", "caso", "ejemplo", "ie", "etc", "no", "si", "ni", "muy", "mismo", "misma", "solos", "sola", "mismos", "este", "esta", "estos", "estas", "ese", "esa", "esos", "esas", "aqui", "alli", "ahi", "tambien", "contrarrestar", "automaticamente", "automatico", "partir", "dentro", "fuera", "segun", "mientras", "luego", "tener", "tiene", "tienen", "tenga", "tengan", "deben", "deberan", "deberian", "haber", "hay", "ser", "sea", "sean", "estar", "estan", "esten", "despues", "usar", "usando", "necesita", "necesitan", "pudo", "pudieron", "saber", "sabia", "eso", "vuelva", "vuelve", "volver", "pasar", "add", "create", "update", "change", "new", "make", "allow", "should", "must"}
 
 # Task verbs that do not identify a domain: they weigh little against the nouns.
 _GENERIC_VERBS = {"calcular", "conectar", "modificar",
@@ -273,6 +287,12 @@ def terminos(task: str) -> dict[str, list[str]]:
         variantes.update(GLOSSARY_ES_EN.get(base, []))
         if base.endswith("s") and base[:-1] in GLOSSARY_ES_EN:
             variantes.update(GLOSSARY_ES_EN[base[:-1]])
+        # General ES→EN morphology of -ción/-ciones: transaccion -> transaction,
+        # configuraciones -> configurations (no per-word dictionary entry needed).
+        if base.endswith("ciones") and len(base) > 7:
+            variantes.add(base[:-6] + "tions")
+        elif base.endswith("cion") and len(base) > 5:
+            variantes.add(base[:-4] + "tion")
         if re.search(r"[a-z][A-Z]|_", tok):  # identificador literal en la tarea
             variantes.update(_partes(tok))
             variantes.add(tok)
@@ -606,7 +626,31 @@ def _layer(path: str) -> str:
         return ""
 
 
-def _score(tokens: set[str], texto_ruta: str, terms: dict[str, list[str]]) -> tuple[float, list[str]]:
+def _coverage_factor(hits: set[str], peso_cov: dict[str, float]) -> float:
+    """Multiplier for covering distinct task concepts, weighting rare ones more.
+
+    `cov` sums the squared rarity ratio of each covered concept (1 for a single
+    concept), so it grows with both breadth and rarity. Up to two concepts it
+    keeps the original linear weight; beyond that, extra breadth/rarity
+    compounds cubically so it dominates a high base score from repetition.
+    """
+    if not hits:
+        return 1.0
+    pesos = [peso_cov.get(b) or 1.0 for b in hits]
+    min_w = min(pesos)
+    cov = sum((w / min_w) ** 2 for w in pesos)
+    if cov <= 1:
+        return 1.0
+    base = 1 + 0.25 * (cov - 1)
+    if cov <= 2:
+        return base
+    # Past two concepts, extra breadth/rarity compounds cubically instead of
+    # adding a small linear bonus that a high base score can overwhelm.
+    return base * (cov / 2) ** 3
+
+
+def _score(tokens: set[str], texto_ruta: str, terms: dict[str, list[str]],
+           weights: dict[str, float] | None = None) -> tuple[float, list[str]]:
     score, hits = 0.0, []
     junto = re.sub(r"[^a-z]", "", texto_ruta.lower())
     for base, variantes in terms.items():
@@ -620,6 +664,8 @@ def _score(tokens: set[str], texto_ruta: str, terms: dict[str, list[str]]) -> tu
             elif len(v) >= 5 and v in texto_ruta:
                 mejor = max(mejor, 1.5)
         if mejor:
+            if weights:
+                mejor *= weights.get(base) or 1.0
             score += mejor * (0.4 if base in _GENERIC_VERBS else 1.0)
             hits.append(base)
     return score, hits
@@ -768,12 +814,39 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
         d = load_state(table, p)
         if not d or d.get("vacio"):
             continue
+        # What the task names is usually INSIDE the code, not in the name:
+        # `'clause_increase'` in stealPlayer, `isInjured` in EditPlayerDto. Each chunk
+        # is scored by the terms it contains, weighted by rarity (IDF):
+        # `clause` weighs more than `tournament`, which shows up in half the project.
+        import math
+        cuerpos = d["codigo"]
+        n_ch = len(cuerpos) or 1
+        toks_ch = []
+        for c in cuerpos:
+            b = c["body"]
+            tk = {x.lower() for x in re.findall(r"[A-Za-z]{3,}", b)}
+            for ident in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", b):
+                tk.update(_partes(ident))
+                tk.update(x for x in ident.lower().split("_") if len(x) > 2)
+            toks_ch.append(tk)
+        idf = {}
+        peso = {}
+        peso_cov = {}
+        for base, variantes in terms.items():
+            df = sum(1 for tk in toks_ch if any(v in tk for v in variantes))
+            idf[base] = 1.0 if df == 0 else 1.0 + math.log10(n_ch / df)
+            peso[base] = 0.0 if df == 0 else idf[base]
+            if base in _GENERIC_VERBS:
+                peso[base] *= 0.4
+            # Only terms present in less than half the code carry rarity into
+            # coverage; common terms keep the equal-weight count behaviour.
+            peso_cov[base] = idf[base] if df and df * 2 < n_ch else 1.0
         cands = []
         for m in d["metodos"]:
             toks = set(_partes(m["name"])) | set(_partes(m["cls"]))
             ruta_txt = m["path"].lower()
             toks |= set(re.split(r"[/._\-]", ruta_txt))
-            sc, hits = _score(toks, ruta_txt + " " + m["name"].lower(), terms)
+            sc, hits = _score(toks, ruta_txt + " " + m["name"].lower(), terms, idf)
             if sc <= 0:
                 continue
             capa = _layer(m["path"])
@@ -792,27 +865,6 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                                     " ".join(b["tables"]), terms)
                     sc += 0.5 * sc2
             cands.append({"score": round(sc, 2), "project": p, **m, "hits": hits, "capa": capa})
-        # What the task names is usually INSIDE the code, not in the name:
-        # `'clause_increase'` in stealPlayer, `isInjured` in EditPlayerDto. Each chunk
-        # is scored by the terms it contains, weighted by rarity (IDF):
-        # `clause` weighs more than `tournament`, which shows up in half the project.
-        import math
-        cuerpos = d["codigo"]
-        n_ch = len(cuerpos) or 1
-        toks_ch = []
-        for c in cuerpos:
-            b = c["body"]
-            tk = {x.lower() for x in re.findall(r"[A-Za-z]{3,}", b)}
-            for ident in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", b):
-                tk.update(_partes(ident))
-                tk.update(x for x in ident.lower().split("_") if len(x) > 2)
-            toks_ch.append(tk)
-        peso = {}
-        for base, variantes in terms.items():
-            df = sum(1 for tk in toks_ch if any(v in tk for v in variantes))
-            peso[base] = 0.0 if df == 0 else 1.0 + math.log10(n_ch / df)
-            if base in _GENERIC_VERBS:
-                peso[base] *= 0.4
         idx = {(c["name"], c["path"]): c for c in cands}
         rx_sym = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|static|async|abstract)\s+)*"
                             r"(?:class\s+(\w+)|(?:function\s+)?([a-zA-Z_]\w*)\s*(?:=\s*(?:async\s*)?\(|\())", re.MULTILINE)
@@ -863,12 +915,14 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
             if len(en_ruta) >= 2:
                 c["score"] = round(c["score"] * (1 + 0.25 * len(en_ruta)), 2)
                 c["hits"] = sorted(set(c["hits"]) | en_ruta)
-        # Coverage: whoever gathers MORE task concepts wins over one that repeats only one
-        # ("calcular rankings": recalculateAllRanks covers calculate+ranking; createTeam only rank).
+        # Coverage: whoever gathers MORE distinct task concepts wins over one that repeats
+        # only one ("calcular rankings": recalculateAllRanks covers calculate+ranking;
+        # createTeam only rank). Each covered concept weighs by its IDF; rare concepts
+        # contribute more than common ones, without changing equal-weight scoring.
         for c in cands:
-            n_hits = len(set(c.get("hits") or []))
-            if n_hits > 1:
-                c["score"] = round(c["score"] * (1 + 0.25 * (n_hits - 1)), 2)
+            factor = _coverage_factor(set(c.get("hits") or []), peso_cov)
+            if factor > 1:
+                c["score"] = round(c["score"] * factor, 2)
         # Task phrase stuck in one identifier: "Venta Presente" -> validateSalePresentNetwork.
         # Two concepts together in the NAME weigh more than ten loose ones in the body
         # (TransactionFiltersType lists all franchises but is not the validation).
@@ -1889,6 +1943,214 @@ _EXPIRY_CALL = re.compile(
 )
 
 
+# ── Rule A: structural selection of a resource's write operations ──────────
+# The read/write values are the glossary CRUD values (novus_glossary.py),
+# describing ACTS. A task never seeds this selection with its own CRUD words:
+# tokens come only from the task + the existing glossary, and the indexed table
+# catalog is never added to them. Ordering is a separate structural key: it
+# never enters `_score` and adds no bonus, synonym, weight or cap.
+_OPS_READ = frozenset({"query", "list", "get", "fetch", "find", "show", "filter", "sort", "search", "read"})
+_OPS_WRITE = frozenset({"create", "edit", "delete", "send", "register", "manage", "handle",
+                        "process", "generate", "assign", "upload", "approve", "reject", "cancel", "sync"})
+_OPS_SQL_WRITE = frozenset({"insert", "update", "delete", "save", "upsert", "create", "remove"})
+
+
+def _op_module_stem(path: str) -> str:
+    return path.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+
+
+def _op_singular(table: str) -> str:
+    return table.lower().rstrip("s")
+
+
+def _op_tokens(task: str) -> set[str]:
+    """Tokens from the task + the existing glossary only; never the table catalog."""
+    raw = set(re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ_]{4,}", _strip_accents(task).lower()))
+    for variants in terminos(task).values():
+        raw |= {v for v in variants if len(v) >= 4 and v not in _STOP}
+    return raw
+
+
+def _op_crud_values(task: str) -> set[str]:
+    values = set()
+    for base, variants in terminos(task).items():
+        values.add(base)
+        values |= set(variants)
+    return {v.lower() for v in values}
+
+
+def _op_read_only(task: str) -> bool:
+    """A task naming only read acts promotes no write operation."""
+    values = _op_crud_values(task) | _op_tokens(task)
+    return bool(values & _OPS_READ) and not bool(values & _OPS_WRITE)
+
+
+def _op_write_ops(data: dict) -> set[str]:
+    """Write verbs derived from the index's SQL evidence, not from task words."""
+    found: set[str] = set()
+    for row in data.get("bd", []):
+        if row["kind"] != "DB_IMPACT" or not row.get("tables"):
+            continue
+        raw = (row.get("raw") or "").lower()
+        if re.search(r"create table|alter table|drop table", raw):
+            continue
+        if not re.search(r"insert|update|delete|save|upsert", raw):
+            continue
+        for tok in re.split(r"[,|\s\[\]]+", (row.get("ops") or "").lower()):
+            if tok in _OPS_SQL_WRITE:
+                found.add(tok)
+    return found
+
+
+def _op_primary_table(row: dict) -> str:
+    return row["tables"][0] if row.get("tables") else ""
+
+
+def _op_explicit_modules(task: str, data: dict) -> set[str]:
+    """An explicit file (with extension) or exact PascalCase symbol fixes a module."""
+    low = _strip_accents(task).lower()
+    stems: set[str] = set()
+    for chunk in data.get("codigo", []):
+        rel = chunk["path"].replace("\\", "/").rsplit("/", 1)[-1]
+        if len(rel) >= 5 and re.search(re.escape(rel.lower()), low):
+            stems.add(rel.rsplit(".", 1)[0])
+    for sym in re.findall(r"\b([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+)\b", task):
+        for method in data.get("metodos", []):
+            if method.get("name") == sym:
+                stems.add(_op_module_stem(method["path"]))
+    return stems
+
+
+def _op_choose_resource(task: str, data: dict) -> tuple[str | None, str | None, str]:
+    """(table, module|None, mode); table None means ambiguous — promote nothing."""
+    explicit = _op_explicit_modules(task, data)
+    if explicit:
+        stems = sorted(explicit)
+        if len(stems) != 1:
+            return None, None, "explicit-ambiguous"
+        module = stems[0]
+        counts: dict[str, int] = {}
+        for row in data.get("bd", []):
+            if row["kind"] != "DB_IMPACT" or not _op_primary_table(row):
+                continue
+            if _op_module_stem(row["path"]) == module:
+                table = _op_singular(_op_primary_table(row))
+                counts[table] = counts.get(table, 0) + 1
+        if not counts:
+            return None, module, "explicit-no-primary-table"
+        top = max(counts.values())
+        winners = sorted(t for t, n in counts.items() if n == top)
+        if len(winners) != 1:
+            return None, module, "explicit-ambiguous-primary"
+        return winners[0], module, "explicit"
+    tokens = _op_tokens(task)
+    low = _strip_accents(task).lower()
+    counts = {}
+    for row in data.get("bd", []):
+        if row["kind"] != "DB_IMPACT" or not _op_primary_table(row):
+            continue
+        table = _op_singular(_op_primary_table(row))
+        # Exact singular/plural only: "notebooks" must not match "note".
+        if any(v == table or v == table + "s" or table == v + "s" for v in tokens):
+            counts[table] = counts.get(table, 0) + 1
+    if not counts:
+        return None, None, "none"
+    top = max(counts.values())
+    winners = sorted(t for t, n in counts.items() if n == top)
+    if len(winners) > 1:
+        def position(table: str) -> int:
+            hits = [low.find(x) for x in (table, table + "s") if low.find(x) >= 0]
+            return min(hits) if hits else 10 ** 6
+        winners.sort(key=position)
+        if position(winners[0]) == position(winners[1]):
+            return None, None, "ambiguous"
+    table = winners[0]
+    modules = sorted({_op_module_stem(row["path"]) for row in data.get("bd", [])
+                      if row["kind"] == "DB_IMPACT" and _op_singular(_op_primary_table(row)) == table})
+    return table, (modules[0] if len(modules) == 1 else None), "dominant"
+
+
+def _op_eligible(data: dict, table: str | None, module: str | None) -> list[dict]:
+    writes = _op_write_ops(data)
+    handlers = {h for r in data.get("rutas", []) for h in r.get("handlers", [])
+                if h not in ("res", "async", "next")}
+    found: list[dict] = []
+    declared = {(m["name"], m["path"]): m.get("cls", "") for m in data.get("metodos", [])}
+    for row in data.get("bd", []):
+        if row["kind"] != "DB_IMPACT" or not _op_primary_table(row):
+            continue
+        if _op_singular(_op_primary_table(row)) != table:
+            continue
+        if module and _op_module_stem(row["path"]) != module:
+            continue
+        # Only a method that is a handler of an existing route qualifies:
+        # an unrouted write (notes.repo.ts.update:107) stays out — union with
+        # every DB_IMPACT row would over-promote. No weights, no new cap.
+        if row["method"] not in handlers:
+            continue
+        ops = {t for t in re.split(r"[,|\s\[\]]+", (row.get("ops") or "").lower()) if t in writes}
+        if not ops:
+            continue
+        path = row["path"].replace("\\", "/").lower()
+        if path.startswith("src/client/") or path.endswith((".tsx", ".vue", ".jsx")):
+            continue
+        line, body = definicion(data, row["method"], row["path"])
+        cls = declared.get((row["method"], row["path"]), "")
+        if not line and (row["method"], row["path"]) not in declared:
+            continue
+        found.append({"method": row["method"], "path": row["path"], "cls": cls,
+                      "ops": sorted(ops), "tables": row["tables"], "line": line, "body": body})
+    return found
+
+
+def _op_order(ops: list[dict], task: str) -> list[dict]:
+    """Structural key (token matches in method/path, then path, then method)."""
+    tokens = _op_tokens(task)
+
+    def key(op: dict) -> tuple[int, str, str]:
+        hits = sum(1 for x in re.findall(r"[A-Za-z]{4,}", op["method"] + " " + op["path"].lower())
+                   if x.lower() in tokens)
+        return (-hits, op["path"], op["method"])
+
+    return sorted(ops, key=key)
+
+
+def _structural_operations(data: dict, task: str) -> list[dict]:
+    """Rule A operations, ordered; empty when read-only or ambiguous.
+
+    The resource and its verbs come from the index, never from ticket CRUD
+    words. This is a separate structural ranking: `_score` is untouched.
+    """
+    if _op_read_only(task):
+        return []
+    table, module, _mode = _op_choose_resource(task, data)
+    if not table:
+        return []
+    return _op_order(_op_eligible(data, table, module), task)
+
+
+def _structural_operation_evidence(project: str, data: dict, task: str,
+                                   ops: list[dict] | None = None) -> list[str]:
+    """Emit Rule A operations in `_operation_evidence`'s format.
+
+    Promoted operations are emitted as `Cuerpo completo:` pointers. The first
+    two recoverable ones also take the existing `cuerpos[:2]` literal-body
+    slots in `sections()`, so the guide's change points are the writes, not a
+    component that only renders them. No new cap, no change to `_score`.
+    """
+    entries: list[str] = []
+    for op in (ops if ops is not None else _structural_operations(data, task)):
+        ref = f"{op['path']}:{op['line']}" if op["line"] else op["path"]
+        qualified = f"{op['cls']}.{op['method']}" if op["cls"] else op["method"]
+        detail = "; ".join(f"{verb} → {', '.join(op['tables'])}" for verb in op["ops"])
+        if op["body"]:
+            detail += " · Cuerpo completo: " + _body_query(project, qualified, op["path"])
+        else:
+            detail += " · **[CUERPO NO INDEXADO]** · Lanzar: " + _body_query(project, qualified, op["path"])
+        entries.append(f"- `{project}` · `{qualified}` · `{ref}` {detail}".rstrip())
+    return entries
+
+
 def _operation_evidence(res: dict, data: dict, task: str = "") -> list[str]:
     entries, expirations, expiry_inputs = [], [], []
     for project in res["orden"]:
@@ -1910,7 +2172,10 @@ def _operation_evidence(res: dict, data: dict, task: str = "") -> list[str]:
         for route in routes:
             entries.append(f"- `{project}` · `{route['verb']} {route['route']}` "
                            f"→ `{', '.join(dict.fromkeys(route['handlers']))}` · `{route['path']}:{route['line']}`")
-        seen = set()
+        # Rule A: a structural ranking separate from the lexical one below.
+        structural = _structural_operations(indexed, task)
+        entries.extend(_structural_operation_evidence(project, indexed, task, structural))
+        seen = {(op["method"], op["path"]) for op in structural}
         for c in matches:
             name, path = c["name"], c["path"]
             if (name, path) in seen or not re.fullmatch(r"\w+", name) or name == c.get("cls"):
@@ -2166,7 +2431,26 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
 
     # 5. The task against the code (H11) and literal bodies (H4/H10)
     cuerpos = []
+    # Rule A: when the ticket names a resource, its write points are the
+    # change points. They take the existing `cuerpos[:2]` slots first; a
+    # component that only renders them no longer displaces them.
+    structural = _structural_operations(datos.get(primary) or {}, task) if primary in datos else []
+    structural_keys: set[tuple[str, str]] = set()
+    body_slots = 0
+    for op in structural:
+        if body_slots >= 2:
+            break
+        ln, body = definicion(datos[primary], op["method"], op["path"])
+        if not (ln and body):
+            continue
+        structural_keys.add((op["method"], op["path"]))
+        cuerpos.append((f"{op['path']}:{ln}", body,
+                        {"project": primary, "name": op["method"],
+                         "path": op["path"], "score": 0}))
+        body_slots += 1
     for c in claves[:3]:
+        if (c["name"], c["path"]) in structural_keys:
+            continue
         ln, body = definicion(datos[c["project"]], c["name"], c["path"])
         if ln and body:
             cuerpos.append((f"{c['path']}:{ln}", body, c))

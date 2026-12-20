@@ -25,9 +25,10 @@ did not move, the index is faithful.
 
 - **No more false refusals.** Editing, even a lot, does not switch the RAG off.
 - **It is cheaper**: one git call instead of up to 200 `open()` + md5.
-- **The refusals that remain are real**: the tip moved (merge, pull, commit) and re-indexing did not
-  happen. That is the only case where an answer could send you to a `path:line` that no longer
-  exists.
+- **A moved tip gets a warning**: the tip moved (merge, pull, commit) and re-indexing did not
+  happen. By default (`[mcp] stale_policy = "warn"`) the RAG answers from the indexed commit with a
+  warning that shows both commits; `refuse` keeps the old refusal. That is the case where an answer
+  could send you to a `path:line` that no longer exists.
 
 Uncommitted edits are not ignored, they are **downgraded to a warning**: the answer comes with the
 list of files you have touched, so the agent re-reads them before editing. Old indexes without the
@@ -164,7 +165,8 @@ What the answer does today, in order:
    a delivered body could carry its own `Run: ...` next to it. Only the false clause is trimmed; a
    `Run:` for a real gap is left alone.
 4. If the retry fails, the marker says `[BODY NOT RECOVERED]`, not `NOT INDEXED`: two different
-   states, and the agent acts differently on each ("not indexed" means go to the filesystem, "not
+   states, and the agent acts differently on each ("not indexed" is only claimed after checking the
+   index and comes with the exact query to run before falling back to the filesystem; "not
    recovered" means ask again).
 
 Type tables and reasons are still LLM prose and cannot be verified, so the section says so in one

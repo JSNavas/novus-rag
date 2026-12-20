@@ -7,6 +7,7 @@ worktree=feat/p10-limpiar-filtros, two commits ahead).
 """
 import subprocess
 
+import novus_config
 import novus_mcp as M
 
 
@@ -82,7 +83,29 @@ def test_still_warns_when_the_indexed_branch_moved(tmp_path, monkeypatch):
     (root / "a.ts").write_text("v2\n")
     git(root, "add", "-A")
     git(root, "commit", "-qm", "second")
+    current = git(root, "rev-parse", "HEAD")
     monkeypatch.chdir(root)
+    monkeypatch.setattr(novus_config, "output_language", lambda: "es")
+    monkeypatch.setenv("NOVUS_STALE_POLICY", "warn")
     monkeypatch.setattr(M, "_get_table", lambda: _Query(rows_for("proj", "main", sha)))
     out = M._guide_freshness("proj")
-    assert "Índice por detrás" in out and "main" in out
+    assert out.startswith("⚠️ [Índice en ")
+    assert sha[:8] in out and current[:8] in out
+    assert "la rama main está en" in out
+    assert "Índice por detrás" not in out
+
+
+def test_refuse_policy_keeps_the_index_behind_warning(tmp_path, monkeypatch):
+    root, sha = repo(tmp_path)
+    (root / "a.ts").write_text("v2\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "second")
+    current = git(root, "rev-parse", "HEAD")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(novus_config, "output_language", lambda: "es")
+    monkeypatch.setenv("NOVUS_STALE_POLICY", "refuse")
+    monkeypatch.setattr(M, "_get_table", lambda: _Query(rows_for("proj", "main", sha)))
+    out = M._guide_freshness("proj")
+    assert "Índice por detrás" in out
+    assert sha[:8] in out and current[:8] in out
+    assert "main" in out

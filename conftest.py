@@ -14,6 +14,7 @@ import asyncio
 import importlib.util
 import inspect
 import os
+import sys
 
 import pytest
 
@@ -39,6 +40,11 @@ def _recargar_config_tras_cada_test():
     fallar a tests posteriores por orden de ejecución. Al terminar cada test se
     recarga con el entorno ya restaurado por monkeypatch.
     """
+    # The exploration budget is MCP process state: every test starts with the
+    # counter at zero so it never depends on execution order.
+    _mcp = sys.modules.get("novus_mcp")
+    if _mcp is not None and hasattr(_mcp, "_reset_exploration_budget"):
+        _mcp._reset_exploration_budget()
     yield
     import novus_config
     novus_config.load_state.cache_clear()

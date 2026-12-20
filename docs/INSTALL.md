@@ -287,12 +287,20 @@ provider = "opencode"    # OpenCode Gemini 3072d (default)
 
 [mcp]
 # query_timeout = 600   # OPT-IN deadline; absent means the model has no deadline
+# stale_policy = "warn"    # warn: answer from the indexed commit with a warning; refuse: do not answer
+# exploration_budget = 12 # search_novus_knowledge calls per MCP process; 0 disables the cap
 ```
 
 No time budget is imposed on a model response. If you want one, set `query_timeout` above or
 `primary_timeout` under `[llm]`; both are opt-in and honour `NOVUS_RAG_QUERY_TIMEOUT` /
 `NOVUS_LLM_PRIMARY_TIMEOUT` in the environment. Provider and client limits are documented in
 `docs/TIMEOUTS.md`.
+
+`stale_policy` decides what happens when the indexed branch moved: `warn` (default) answers
+from the indexed commit and shows both commits; `refuse` keeps the previous behaviour of not
+answering. `exploration_budget` caps `search_novus_knowledge` per MCP process
+(`NOVUS_EXPLORATION_BUDGET`, `0` disables it); `analyze_implementation_task`, `analyze_feature`,
+`review_change` and literal mode are never capped.
 
 The same values as environment variables (they win over the file): `NOVUS_EMBED_MODEL`,
 `NOVUS_EMBED_BASE_URL`, `NOVUS_EMBED_DIM` and `NOVUS_EMBED_API_KEY` (for local Ollama any text

@@ -36,6 +36,88 @@ def test_service_beats_controller_and_test():
     assert top[2] == "joinPrivateTournament"
 
 
+SWAGGER_CTX = """## 📦 SNIPPETS
+`src/modules/api/v1/manage/swagger/withdrawal-update-status.decorator.ts:90` `WithdrawalRejectSwagger`
+```ts
+function WithdrawalRejectSwagger() {
+  return applyDecorators(ApiOperation({ summary: 'Rechazar retiros' }));
+}
+```
+`src/modules/withdrawals/manage/withdrawals-status.service.ts:42` `rejectWithdrawal`
+```ts
+async rejectWithdrawal(id) {
+  throw new NotFoundException('INVALID_ID');
+}
+```
+"""
+
+
+def test_swagger_decorator_is_not_the_main_symbol_unless_task_names_swagger():
+    cands = [
+        (90, "src/modules/api/v1/manage/swagger/withdrawal-update-status.decorator.ts:90",
+         "WithdrawalRejectSwagger"),
+        (50, "src/modules/withdrawals/manage/withdrawals-status.service.ts:42",
+         "rejectWithdrawal"),
+    ]
+    out = ip.plantilla("al rechazar un retiro no queda registrado el motivo", "ms",
+                       SWAGGER_CTX, "", [], "", "", "", candidatos=cands)
+    assert "**2. Símbolo principal a editar:** `rejectWithdrawal`" in out
+    for task in ("documentar el swagger del rechazo",
+                 "actualizar la documentación del rechazo",
+                 "revisar docs del rechazo",
+                 "añadir un test del rechazo"):
+        out_doc_task = ip.plantilla(task, "ms", SWAGGER_CTX, "", [], "", "", "",
+                                    candidatos=cands)
+        assert "**2. Símbolo principal a editar:** `WithdrawalRejectSwagger`" in out_doc_task
+    only_docs = [(90, cands[0][1], cands[0][2]),
+                 (50, "src/withdrawals.test.ts:3", "rejectWithdrawal")]
+    out_docs = ip.plantilla("al rechazar un retiro no queda registrado el motivo", "ms", "",
+                            "", [], "", "", "", candidatos=only_docs)
+    assert "**2. Símbolo principal a editar:** `WithdrawalRejectSwagger`" in out_docs
+
+
+def test_doc_test_layer_paths():
+    assert ip.is_doc_test_layer_path("src/swagger/reject.decorator.ts")
+    assert ip.is_doc_test_layer_path("docs/reject.md")
+    assert ip.is_doc_test_layer_path("src/reject.spec.ts")
+    assert ip.is_doc_test_layer_path("src/reject.test.ts")
+    assert ip.is_doc_test_layer_path("test/reject.ts")
+    assert ip.is_doc_test_layer_path("config/routes.json")
+    assert not ip.is_doc_test_layer_path("src/withdrawals/reject.service.ts")
+
+
+def test_section3_drops_swagger_path_in_favor_of_code():
+    cands = [
+        (90, "src/modules/api/v1/manage/swagger/reject.decorator.ts:1", "RejectSwagger"),
+        (80, "src/modules/withdrawals/reject.service.ts:2", "rejectWithdrawal"),
+    ]
+    file_candidates = [
+        (70, "src/modules/api/v1/manage/swagger/reject.decorator.ts:1", "RejectSwagger"),
+        (60, "src/modules/api/v1/manage/controllers/reject.controller.ts:3", "reject"),
+    ]
+    out = ip.plantilla("al rechazar un retiro no queda registrado el motivo", "ms", "",
+                       "", [], "", "", "", candidatos=cands,
+                       file_candidates=file_candidates)
+    assert _section3_paths(out) == [
+        "src/modules/withdrawals/reject.service.ts",
+        "src/modules/api/v1/manage/controllers/reject.controller.ts",
+    ]
+
+
+def test_related_code_precedes_support_only_primary_routes():
+    cands = [(50, "src/orders/order.service.ts:1", "handleOrder")]
+    file_candidates = [
+        (0, "src/orders/order.dto.ts:1", "OrderDto"),
+        (0, "src/orders/extra.dto.ts:1", "ExtraDto"),
+        (40, "web/src/OrderView.vue:1", "OrderView.vue"),
+    ]
+    out = ip.plantilla("orders", "orders-api", "", "", [], "", "", "",
+                       related=["web"], candidatos=cands,
+                       file_candidates=file_candidates)
+    paths = _section3_paths(out)
+    assert paths.index("web/src/OrderView.vue") < paths.index("src/orders/order.dto.ts")
+
+
 SAMPLE_CTX = """## 📦 SNIPPETS
 `apps/api/src/sample/sample-domain.service.ts:329` `lineOf`
 ```ts
@@ -88,6 +170,49 @@ def test_template_has_nine_points_and_the_layer():
     assert out.index("`orders-cache-api`") < out.index("`orders` — el cambio principal")
 
 
+def _section3_paths(out):
+    section = out.split("**3. Archivos a modificar:**", 1)[1]
+    section = section.split("**4. Archivos a crear:**", 1)[0]
+    return [line.split("`")[1] for line in section.splitlines()
+            if line.strip().startswith("- `")]
+
+
+def test_section3_reserves_quota_for_related_projects():
+    cands = [(50 - i, f"src/orders/order{i}.service.ts:{i + 1}",
+              f"handleOrder{i}") for i in range(10)]
+    file_candidates = [
+        (95, "web/src/views/OrderView.vue:1", "OrderView.vue"),
+        (94, "web/src/api/orders.ts:1", "orders.ts"),
+        (93, "web/src/api/extra.ts:1", "extra.ts"),
+        (92, "gateway/config/routes.json:1", "routes.json"),
+        (91, "gateway/config/extra.json:1", "extra.json"),
+    ]
+    out = ip.plantilla("orders", "orders-api", "", "", [], "", "", "",
+                       related=["web", "gateway"], candidatos=cands,
+                       file_candidates=file_candidates)
+    paths = _section3_paths(out)
+    assert len(paths) == 10
+    assert len(set(paths)) == 10
+    assert any(path.startswith("web/") for path in paths)
+    assert any(path.startswith("gateway/") for path in paths)
+    assert paths[:6] == [f"src/orders/order{i}.service.ts" for i in range(6)]
+    assert paths[6:8] == ["web/src/views/OrderView.vue", "web/src/api/orders.ts"]
+    assert paths[8:] == ["gateway/config/routes.json", "gateway/config/extra.json"]
+
+
+def test_section3_without_related_keeps_old_order():
+    cands = [(50 - i, f"src/orders/order{i}.service.ts:{i + 1}",
+              f"handleOrder{i}") for i in range(10)]
+    file_candidates = [
+        (95, "web/src/views/OrderView.vue:1", "OrderView.vue"),
+        (92, "gateway/config/routes.json:1", "routes.json"),
+    ]
+    out = ip.plantilla("orders", "orders-api", "", "", [], "", "", "",
+                       candidatos=cands, file_candidates=file_candidates)
+    paths = _section3_paths(out)
+    assert paths == [f"src/orders/order{i}.service.ts" for i in range(10)]
+
+
 def test_without_evidence_it_does_not_invent():
     out = ip.plantilla("algo inexistente", "p", "", "x", [], "", "", "")
     assert "NO_DATA" in out and "Probablemente sí" in out
@@ -102,7 +227,8 @@ def test_ambiguity_is_declared():
 
 def test_tool_is_registered_and_helpers_are_not():
     import novus_mcp as n
-    src = open(n.__file__).read()
+    with open(n.__file__) as source:
+        src = source.read()
     i = src.index("async def analyze_implementation_task(")
     assert "@mcp.tool(" in src[i - 160:i]
     j = src.index("def _normalize_ip_path(")

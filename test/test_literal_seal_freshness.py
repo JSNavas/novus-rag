@@ -148,10 +148,11 @@ def test_moved_branch_is_rejected_with_both_commits(monkeypatch, tmp_path):
     git_calls, model_calls = _install(
         monkeypatch, [_row("a.ts", project, branch, SHA)], MOVED, branch=branch)
     monkeypatch.chdir(root)
+    monkeypatch.setenv("NOVUS_STALE_POLICY", "refuse")
 
     out = _ask([project])
 
-    # A moved branch is a real refusal: no literal rows are delivered at all.
+    # With stale_policy=refuse a moved branch is a real refusal: no rows.
     assert M._REFUSAL_MARK in out
     assert "La rama se movió desde el indexado" in out
     assert SHA[:8] in out and MOVED[:8] in out
@@ -159,6 +160,57 @@ def test_moved_branch_is_rejected_with_both_commits(monkeypatch, tmp_path):
     assert "NOVUS RAG LITERAL" not in out
     assert M._LITERAL_VERIFIED_MARK not in out
     assert M._LITERAL_MOVED_MARK not in out
+    assert git_calls == [(["rev-parse", branch], os.getcwd())]
+    assert model_calls == []
+
+
+@pytest.mark.parametrize("policy", ["warn", "not-a-policy"])
+def test_moved_branch_warns_and_answers_with_both_commits(monkeypatch, tmp_path,
+                                                          policy):
+    root = str(tmp_path / "proy")
+    branch = _make_repo(root)
+    project = os.path.basename(root)
+    git_calls, model_calls = _install(
+        monkeypatch, [_row("a.ts", project, branch, SHA)], MOVED, branch=branch)
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("NOVUS_STALE_POLICY", policy)
+
+    out = _ask([project])
+
+    # warn (and any invalid value) answers with the indexed rows and prepends
+    # the warning naming both commits and the branch.
+    assert out.startswith("⚠️ [Índice en ")
+    assert f"Índice en {SHA[:8]}; la rama {branch} está en {MOVED[:8]}." in out
+    assert "Respondo con lo indexado: si vas a editar, relee los ficheros " \
+           "afectados o lanza novus-rag update.]" in out
+    assert M._REFUSAL_MARK not in out
+    assert M._LITERAL_MOVED_MARK not in out
+    assert f"### {project}/a.ts (code)" in out
+    assert "CODE:a.ts" in out
+    assert "NOVUS RAG LITERAL" in out
+    assert git_calls == [(["rev-parse", branch], os.getcwd())]
+    assert model_calls == []
+
+
+def test_moved_branch_warning_in_english(monkeypatch, tmp_path):
+    root = str(tmp_path / "proy")
+    branch = _make_repo(root)
+    project = os.path.basename(root)
+    git_calls, model_calls = _install(
+        monkeypatch, [_row("a.ts", project, branch, SHA)], MOVED, branch=branch)
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("NOVUS_STALE_POLICY", "warn")
+    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
+
+    out = _ask([project])
+
+    assert out.startswith("⚠️ [Index at ")
+    assert f"Index at {SHA[:8]}; branch {branch} is at {MOVED[:8]}." in out
+    assert "run novus-rag update.]" in out
+    assert "Índice en" not in out
+    assert M._REFUSAL_MARK not in out
+    assert f"### {project}/a.ts (code)" in out
+    assert "CODE:a.ts" in out
     assert git_calls == [(["rev-parse", branch], os.getcwd())]
     assert model_calls == []
 

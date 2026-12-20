@@ -11,7 +11,8 @@ Code, OpenCode…).
 
 1. **Le das a tu agente una tarea o una pregunta** ("planifica esto", "¿cómo añadimos…?").
 2. **Consulta al RAG.** `analyze_implementation_task(task, role="planner")` devuelve la guía
-   completa, más las reglas del planificador y tu configuración `[executors]`.
+   (compacta por defecto; `full=True` para la guía completa), más las reglas del planificador y tu
+   configuración `[executors]`.
    Si un método de dominio ya implementa la tarea, la respuesta es el símbolo, su evidencia literal
    y la pregunta *«¿es esto lo que querías o algo adicional?»* en vez de la guía: enséñasela al
    usuario y espera.
@@ -89,7 +90,7 @@ Cualquier agente en cualquier cliente recibe los mismos pasos.
 | | Planificador | Ejecutor |
 |---|---|---|
 | Quién | pregunta o pide un plan | recibe una tarea concreta para implementar, o un ticket |
-| Guía | la guía completa de la tarea | la guía completa de su subtarea (de la caché) |
+| Guía | la guía de la tarea (compacta por defecto; `full=True` da la completa) | la guía de su subtarea (de la caché) |
 | Reglas | plan, aprobación y `register_plan`; con subagentes, lanzar, relanzar e integrar; sin subagentes, ejecutar él cada subtarea | hacer su parte, commit en su rama, nunca lanzar agentes |
 
 El rol se pasa con `role=`; si no, el RAG lo deduce del texto. Una pregunta o un plan es un

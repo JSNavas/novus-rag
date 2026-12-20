@@ -327,7 +327,7 @@ en una nota al pie. Esta es la tabla de marcas y qué hacer con cada una.
 | ⚠️ **[FRESCURA NO VERIFICABLE — literal del índice]** | Ese literal no tiene procedencia verificable de HEAD. | No es evidencia del HEAD actual; relee `path:line` antes de editar. |
 | ✅ **RAG FRESCO + ✏️ ficheros** | El índice está al día; lo que cambió es tu copia **sin commitear**. | Releer SOLO esos ficheros antes de editarlos. |
 | 🌿 **OTRA RAMA** | Estás en una rama distinta de la indexada. La respuesta describe la indexada y es fiel a ella. | Usarla como referencia. No hace falta indexar tu rama. |
-| ⛔ **No hay respuesta** | El tip de la rama se movió (merge/pull/commit) y la reindexación no llegó. | `novus-rag sync` si fue un merge, `novus-rag update` si solo ficheros. **No** es permiso para ir al filesystem. |
+| ⛔ **No hay respuesta** (con `stale_policy = "refuse"`) | El tip de la rama se movió (merge/pull/commit) y la reindexación no llegó. Por defecto (`warn`) el RAG responde desde el commit indexado con un aviso que muestra ambos commits. | `novus-rag sync` si fue un merge, `novus-rag update` si solo ficheros. **No** es permiso para ir al filesystem. |
 | ⚠️ **[DESMENTIDO POR EL ÍNDICE]** | Una sección declaró ausente algo que el índice **sí** tiene. Cada subquery ve su propio contexto; la macro las pega. | Ignorar el GAP: la marca dice dónde está la prueba. |
 | ⚠️ **[FIRMA INCOMPLETA]** | La firma publicada (chunk `contract`) no coincide con el cuerpo real (chunk `code`). | Usar la firma de la marca, no la de la superficie. |
 | ⚠️ **[CÓDIGO DEL MODELO, NO DEL ÍNDICE]** | Ese bloque **no** lleva puntero a 📎 CUERPOS LITERALES: lo escribió el LLM. | **No copiarlo.** Pedirlo con la query que la propia marca da. |

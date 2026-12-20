@@ -159,6 +159,7 @@ def test_homonymous_repos_refuse_on_seal_mismatch(monkeypatch, tmp_path):
     calls, _ = _install(monkeypatch, [_row("a.ts", project, branch_b, sha_b)],
                         branch=branch_b)
     monkeypatch.chdir(first)
+    monkeypatch.setenv("NOVUS_STALE_POLICY", "refuse")
 
     out = _ask([project])
 

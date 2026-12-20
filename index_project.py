@@ -6845,6 +6845,32 @@ def _build_dir_is_source(path: str) -> bool:
         return False
 
 
+# Runtime-sounding names that can also be real source modules
+# (`src/shared/services/log/enums/...`). The on-disk content decides, just as
+# it does for `build/`.
+_AMBIGUOUS_RUNTIME_DIRS = frozenset({"log", "logs", "tmp", "temp"})
+
+
+def _runtime_dir_is_source(path: str) -> bool:
+    """True when `path` traverses a runtime-named dir that holds source code.
+
+    `log`/`logs`/`tmp`/`temp` are excluded as runtime artifacts, but a source
+    module may legitimately use those names. Only a directory without code
+    sources is an artifact.
+    """
+    parts = path.replace("\\", "/").split("/")
+    for idx, part in enumerate(parts[:-1]):
+        if part not in _AMBIGUOUS_RUNTIME_DIRS:
+            continue
+        root = "/".join(parts[:idx + 1])
+        try:
+            if _pack._dir_has_code_source(root):
+                return True
+        except AttributeError:
+            return False
+    return False
+
+
 def should_ignore(path):
     # Service workers live in `public/` but are code, not static assets. This
     # check runs BEFORE `**/public/**` so their bodies reach the index.
@@ -6855,6 +6881,13 @@ def should_ignore(path):
         # `**/build/**` and the `build` entry must not match. Anything else
         # (node_modules, tests, dotdirs…) still applies.
         path = "/".join(p for p in path.replace("\\", "/").split("/") if p != "build")
+    if _runtime_dir_is_source(path):
+        # Same rule for runtime-named directories that are source modules:
+        # strip only directory segments, never a file named `log`/`tmp`.
+        parts = path.replace("\\", "/").split("/")
+        last = len(parts) - 1
+        path = "/".join(p for i, p in enumerate(parts)
+                        if i == last or p not in _AMBIGUOUS_RUNTIME_DIRS)
     for _pat in _MASTER_IGNORE:
         if fnmatch.fnmatch(path, _pat) or fnmatch.fnmatch(path, _pat.lstrip("*/")):
             return True
@@ -6986,20 +7019,37 @@ _TEST_WALK_SKIP_DIRS = set(VENDORED_DIRS) | {
 }
 
 
-def _test_path_ok(path: str) -> bool:
-    """False when any DIRECTORY segment is vendored or build output."""
+def _test_path_ok(path: str, root: str = ".") -> bool:
+    """False when any DIRECTORY segment is vendored or build output.
+
+    A runtime-named directory (`log`, `tmp`…) that holds source code is a
+    source module, so a spec under it is a real test.
+    """
     parts = path.replace("\\", "/").split("/")
-    return not any(p in _TEST_WALK_SKIP_DIRS or _VENV_DIR_RE.match(p)
-                   or (p.startswith(".") and p not in (".", ".."))
-                   for p in parts[:-1])
+    for idx, p in enumerate(parts[:-1]):
+        if p in _TEST_WALK_SKIP_DIRS:
+            if p in _AMBIGUOUS_RUNTIME_DIRS:
+                rel_dir = "/".join(parts[:idx + 1])
+                if _pack._dir_has_code_source(os.path.join(root, rel_dir)):
+                    continue
+            return False
+        if _VENV_DIR_RE.match(p) or (p.startswith(".") and p not in (".", "..")):
+            return False
+    return True
 
 
-def _prune_test_walk_dirs(dirs: list[str]) -> list[str]:
+def _prune_test_walk_dirs(dirs: list[str], parent: str = "") -> list[str]:
     vendored = _vendored_dependencies()
-    return [d for d in dirs
-            if d not in _TEST_WALK_SKIP_DIRS
-            and d not in vendored
-            and not _VENV_DIR_RE.match(d)]
+    kept = []
+    for d in dirs:
+        if d in vendored or _VENV_DIR_RE.match(d):
+            continue
+        if d in _TEST_WALK_SKIP_DIRS:
+            if d in _AMBIGUOUS_RUNTIME_DIRS and _pack._dir_has_code_source(os.path.join(parent, d)):
+                kept.append(d)
+            continue
+        kept.append(d)
+    return kept
 
 
 def collect_test_files(root: str = ".", only: set[str] | None = None) -> list[tuple[str, str]]:
@@ -7013,11 +7063,11 @@ def collect_test_files(root: str = ".", only: set[str] | None = None) -> list[tu
     wanted = {os.path.normpath(p) for p in only} if only is not None else None
     found: list[tuple[str, str]] = []
     for dirpath, dirs, files in os.walk(root):
-        dirs[:] = _prune_test_walk_dirs(dirs)
+        dirs[:] = _prune_test_walk_dirs(dirs, dirpath)
         for fname in files:
             full = os.path.join(dirpath, fname)
             rel = os.path.normpath(os.path.relpath(full, root))
-            if not is_test_file(rel) or not _test_path_ok(rel):
+            if not is_test_file(rel) or not _test_path_ok(rel, root):
                 continue
             if wanted is not None and rel not in wanted:
                 continue

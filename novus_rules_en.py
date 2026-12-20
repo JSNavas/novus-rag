@@ -158,6 +158,9 @@ RIGHT:      delegate "implement X" to a subagent that calls novus_rag_contract()
 FORBIDDEN:  asking a subagent to "search the RAG" without it loading the contract
 
 ### STEP 0: PICK THE RIGHT TOOL
+The MCP tools are already documented in this contract: do NOT probe the catalog with search to discover names or signatures before calling them; call the right tool directly.
+Batch all independent RAG queries into a single turn (e.g. several searches at once with Promise.allSettled): every extra turn is a round trip with the model. In an implementation task, do not list projects before analyze_implementation_task: the server does the cross-project discovery.
+⏱️ Exploration budget: after analyze_implementation_task do not chain RAG queries: at most 3 more before you start editing. If it is still unclear, edit the most likely place and validate with review_change.
 
 #### 🧭 analyze_implementation_task(task, projects) — a real ticket
 Takes the ticket text as written (any language, no method names needed) and returns, literally
@@ -466,6 +469,8 @@ HARD RULES:
   `@phpstan-ignore-line`, `# type: ignore`. Fix the real cause (check the contract/snippet in
   the RAG).
 - ✅ In the final summary, list every edited file with its review_change result.
+- 🚫 Do not repeat review_change on paths already reviewed: if nothing changed since the last review, reuse its result. Group all paths of the same project into a single call.
+- 🚫 Do not close on a single symptom: if the request describes several symptoms or several projects are involved, cover each one or declare why it does not apply. If a symptom is not explained by the RAG plan, search the other projects of the workspace too before finishing.
 
 ### STEP 4.5: CODE STYLE (HARD RULES)
 - 🚫 No `any` in TypeScript. `unknown` only at justified I/O boundaries with immediate narrowing.

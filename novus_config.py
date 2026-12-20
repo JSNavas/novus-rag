@@ -91,7 +91,14 @@ DEFAULTS = {
             "query_timeout": None,
             # Days after which the answer recommends `novus-rag sync` even when
             # the branch did not move. Env NOVUS_RAG_AGE_WARN_DAYS wins.
-            "age_warn_days": 3},
+            "age_warn_days": 3,
+            # Server-side cap on search_novus_knowledge calls per MCP process.
+            # 0 disables it. Env NOVUS_EXPLORATION_BUDGET wins.
+            "exploration_budget": 12,
+            # What to do when the indexed branch tip moved: "warn" answers with
+            # the indexed data and a short warning naming both commits;
+            # "refuse" keeps the old rejection. Env NOVUS_STALE_POLICY wins.
+            "stale_policy": "warn"},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
     # Which parts of the Novus workflow are active. Missing keys mean enabled:
@@ -306,6 +313,8 @@ _ENV_MAP = {
     ("embeddings", "base_url"): "NOVUS_EMBED_BASE_URL",  # e.g. Ollama http://localhost:11434/v1
     ("embeddings", "dim"): "NOVUS_EMBED_DIM",
     ("mcp", "query_timeout"): "NOVUS_RAG_QUERY_TIMEOUT",
+    ("mcp", "exploration_budget"): "NOVUS_EXPLORATION_BUDGET",
+    ("mcp", "stale_policy"): "NOVUS_STALE_POLICY",
     ("llm", "summarizer_model"): "NOVUS_SUMMARIZER_MODEL",   # OpenRouter path only
 }
 # KEYS never go in config.toml: they live in the environment or in ~/.novus-rag/.env.
@@ -358,6 +367,34 @@ def apply_environment() -> None:
 # ── Transport, workspace and language ────────────────────────────────────────
 def mcp_transport() -> str:
     return str(field_value("mcp", "transport", "NOVUS_MCP_TRANSPORT") or "stdio")
+
+
+def exploration_budget() -> int:
+    """Maximum search_novus_knowledge calls per MCP process; 0 = unlimited.
+
+    Environment NOVUS_EXPLORATION_BUDGET wins over [mcp] exploration_budget.
+    Invalid values fall back to the default instead of disabling the cap.
+    """
+    default = int(DEFAULTS["mcp"]["exploration_budget"])
+    raw = field_value("mcp", "exploration_budget", "NOVUS_EXPLORATION_BUDGET")
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 else default
+
+
+def stale_policy() -> str:
+    """How to answer when the indexed branch tip moved: "warn" or "refuse".
+
+    Environment NOVUS_STALE_POLICY wins over [mcp] stale_policy. Any value other
+    than "warn" or "refuse" falls back to "warn".
+    """
+    raw = field_value("mcp", "stale_policy", "NOVUS_STALE_POLICY")
+    value = str(raw or "").strip().lower()
+    return value if value in ("warn", "refuse") else "warn"
 
 
 def query_timeout() -> float | None:

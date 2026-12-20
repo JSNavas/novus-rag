@@ -423,3 +423,112 @@ def test_inferred_site_signal_is_not_a_task_quote(isolated_cache):
     assert "se declara «Payments API»" in es                  # evidence/roles kept
     en = i18n.traducir(es, "en")
     assert "- Selection signals: **la tarea lo nombra como sitio del cambio**" in en
+
+
+def test_rare_task_token_coverage_beats_repeated_common_token(isolated_cache, monkeypatch):
+    """A symbol covering a rare task token wins over one repeating only common ones.
+
+    Models the demo task: the Davivienda transactions handler repeats only the
+    common concept while TransactionSiteService also covers the rare `site`.
+    Hermetic index rows: no DB, network or LLM.
+    """
+    monkeypatch.setattr(tr, "_ALIAS_CACHE", {})
+    task = ("En el site de transaccion del backoffice falta el documento del cliente "
+            "y su tipo de documento. Arreglalo.")
+    rows = []
+
+    def add(path, kind, text):
+        rows.append({"project": "demo", "path": path, "type": kind, "text": text,
+                     "branch": "main", "indexed_at": "2026-01-01"})
+
+    # Two files mentioning `site` keep the dynamic alias from borrowing `transaction`.
+    for name in ("SiteAlphaService", "SiteBetaService"):
+        path = f"src/Service/{name}.php"
+        add(path, "code", f"FILE: {path} (Line 1)\n<?php\n// site\nclass {name} {{ public $site; }}")
+
+    handler = "src/MessageHandler/Davivienda/GenerateDaviviendaTransactionsFileHandler.php"
+    add(handler, "contract", f"CONTRACT: __invoke() : void [{handler}]")
+    for i in range(15):
+        add(handler, "code", f"FILE: {handler} (Line {1 + i * 20})\n<?php\n"
+                             "// transaccion documento\n"
+                             f"public function __invoke() {{ return {i}; }}")
+
+    service = "src/Service/TransactionSiteService.php"
+    add(service, "contract", f"CONTRACT: processSite() : void [{service}]")
+    add(service, "code", f"FILE: {service} (Line 1)\n<?php\n// transaccion site\n"
+                         "class TransactionSiteService { public function processSite() { return 1; } }")
+
+    # Make the common concepts frequent in the project; `site` stays rare.
+    for i in range(30):
+        path = f"src/MessageHandler/Davivienda/TransactionBatch{i:03d}Handler.php"
+        add(path, "code", f"FILE: {path} (Line 1)\n<?php\n// transaccion documento\n"
+                          f"class TransactionBatch{i:03d}Handler {{ public $transaction; public $document; }}")
+
+    res = tr.resolve_symbol(_IndexRows(rows), ["demo"], task)
+    cands = res["por_project"]["demo"]["cands"]
+    paths = [c["path"] for c in cands]
+    assert paths[0] == service
+    assert paths.index(service) < paths.index(handler)
+    svc_hits = {h for c in cands if c["path"] == service for h in c["hits"]}
+    handler_hits = {h for c in cands if c["path"] == handler for h in c["hits"]}
+    assert {"site", "transaccion"} <= svc_hits
+    assert "site" not in handler_hits
+
+
+def test_high_base_two_concepts_loses_to_four_distinct_rare_concepts(isolated_cache, monkeypatch):
+    """The real demo shape: a handler accumulates a high base score by repeating
+    two concepts, while the service has a low base but covers four distinct concepts
+    (including rarer ones). Coverage must put the service ahead. Hermetic rows only:
+    no DB, network, LLM or real index.
+    """
+    monkeypatch.setattr(tr, "_ALIAS_CACHE", {})
+    task = ("En el site de transaccion del backoffice falta el documento del cliente "
+            "y su tipo de documento. Arreglalo.")
+    rows = []
+
+    def add(path, kind, text):
+        rows.append({"project": "demo", "path": path, "type": kind, "text": text,
+                     "branch": "main", "indexed_at": "2026-01-01"})
+
+    handler = "src/MessageHandler/Davivienda/GenerateClientSiteHandler.php"
+    add(handler, "contract", f"CONTRACT: __invoke() : void [{handler}]")
+    for i in range(60):
+        add(handler, "code", f"FILE: {handler} (Line {1 + i * 20})\n<?php\n"
+                             "// cliente site\n"
+                             f"public function __invoke() {{ return {i}; }}")
+
+    service = "src/Service/SiteClientDocumentService.php"
+    add(service, "contract", f"CONTRACT: checkClientDocument() : void [{service}]")
+    add(service, "code", f"FILE: {service} (Line 1)\n<?php\n// cliente site documento tipo\n"
+                         "class SiteClientDocumentService { public function checkClientDocument() "
+                         "{ return 1; } }")
+
+    # Common filler makes `cliente` frequent; `site`, `documento` and `tipo` stay rare.
+    for i in range(600):
+        path = f"src/Filler/Filler{i:03d}.php"
+        add(path, "code", f"FILE: {path} (Line 1)\n<?php\n"
+                          f"class Filler{i:03d} {{ public $cliente; }}")
+
+    res = tr.resolve_symbol(_IndexRows(rows), ["demo"], task)
+    cands = res["por_project"]["demo"]["cands"]
+    paths = [c["path"] for c in cands]
+    assert paths[0] == service
+    assert paths.index(service) < paths.index(handler)
+    handler_c = next(c for c in cands if c["path"] == handler)
+    service_c = next(c for c in cands if c["path"] == service)
+    assert set(handler_c["hits"]) == {"cliente", "site"}
+    assert set(service_c["hits"]) == {"cliente", "documento", "site", "tipo"}
+
+
+def test_filler_verbs_do_not_become_concepts():
+    t = tr.terminos("Un operador rechazo un retiro y despues no se pudo saber por que. "
+                    "Que eso no vuelva a pasar.")
+    assert {"pudo", "pudieron", "saber", "sabia", "eso", "vuelva", "vuelve",
+            "volver", "pasar"}.isdisjoint(t)
+    assert "rechazo" in t and "retiro" in t
+
+
+def test_general_business_glossary_maps_rejection_and_withdrawal():
+    t = tr.terminos("rechazo un retiro")
+    variantes = {v for vs in t.values() for v in vs}
+    assert {"reject", "withdrawal"} <= variantes

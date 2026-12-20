@@ -74,6 +74,9 @@ _ARTIFACTS = {
 
 _CODE_SOURCE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php",
                      ".go", ".rs", ".vue", ".svelte", ".java", ".kt")
+# Runtime-sounding names that can also be real source modules
+# (`src/shared/services/log/enums/...`). The on-disk content decides.
+_AMBIGUOUS_RUNTIME_DIRS = ("log", "logs", "tmp", "temp")
 # JS/TS extensions the indexer parses (index_project.LANG_MAP). Kept local:
 # index_project imports novus_pack, so importing it here would be circular, and
 # _CODE_SOURCE_EXTS is broader (.py/.php/.go/...) and misses .mts/.cts.
@@ -143,6 +146,22 @@ def _dir_has_code_source(path: str) -> bool:
         found = False
     _SOURCE_DIR_CACHE[key] = found
     return found
+
+
+def _strip_source_runtime_dirs(rel: str, root: str, is_dir: bool = False) -> str:
+    """`rel` without directory segments that are source despite a runtime-like
+    name. Used only for ignore-glob matching; includes and gitignore keep the
+    real path."""
+    parts = rel.split("/")
+    last = len(parts) if is_dir else len(parts) - 1
+    out = []
+    for i, part in enumerate(parts):
+        if i < last and part in _AMBIGUOUS_RUNTIME_DIRS:
+            rel_dir = "/".join(parts[:i + 1])
+            if _dir_has_code_source(os.path.join(root, rel_dir)):
+                continue
+        out.append(part)
+    return "/".join(out)
 
 
 def ignore_list(proyecto_dir: str | None = None) -> list[str]:
@@ -835,8 +854,9 @@ def pack_files(raiz: str = ".", log=None) -> list:
             rel = (rel_dir + "/" + d) if rel_dir else d
             # ignore check for dir
             ignored_dir = False
+            rel_ignore = _strip_source_runtime_dirs(rel, root, is_dir=True)
             for pat in ig_list:
-                if _match_glob(rel, pat):
+                if _match_glob(rel_ignore, pat):
                     ignored_dir = True
                     break
             if not ignored_dir and _gitignore_ignored(rel, gitignores, True):
@@ -858,8 +878,9 @@ def pack_files(raiz: str = ".", log=None) -> list:
                 continue
             # ignore globs
             ignored = False
+            rel_ignore = _strip_source_runtime_dirs(rel_posix, root)
             for pat in ig_list:
-                if _match_glob(rel_posix, pat):
+                if _match_glob(rel_ignore, pat):
                     ignored = True
                     break
             if ignored and not is_service_worker(rel_posix):

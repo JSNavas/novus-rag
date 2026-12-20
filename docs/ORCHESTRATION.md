@@ -10,8 +10,9 @@ Code, OpenCode…).
 ## The flow
 
 1. **You give your agent a task or a question** ("plan this", "how do we add…").
-2. **It asks the RAG.** `analyze_implementation_task(task, role="planner")` returns the full guide,
-   plus the planner's rules and your `[executors]` configuration.
+2. **It asks the RAG.** `analyze_implementation_task(task, role="planner")` returns the guide
+   (compact by default; `full=True` for the complete guide), plus the planner's rules and your
+   `[executors]` configuration.
    If a domain method already implements the task, the answer is the symbol, its literal evidence
    and the question *"is this what you wanted or something additional?"* instead of the guide: show
    it to the user and wait.
@@ -87,7 +88,7 @@ closing. Any agent on any client gets the same steps.
 | | Planner | Executor |
 |---|---|---|
 | Who | asks a question or for a plan | gets a concrete task to implement, or a ticket |
-| Guide | the full guide of the task | the full guide of its subtask (from the cache) |
+| Guide | the task guide (compact by default; `full=True` gives the complete one) | its subtask guide (from the cache) |
 | Rules | plan, approval and `register_plan`; with sub-agents, launch, relaunch and integrate; without them, run each subtask itself | do its part, commit on its branch, never launch agents |
 
 The role is passed as `role=`; without it, the RAG infers it from the text. A question or a plan

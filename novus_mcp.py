@@ -759,6 +759,74 @@ def _failure_notice(prefix: str, *, evidence_retained: bool = False) -> str:
             "No evidence was generated; try a more specific query.")
 
 
+_MODEL_MAP_FALLBACK_WARNING = (
+    "⚠️ [modo mapa: el modelo no respondió para este proyecto; "
+    "evidencia literal del índice]"
+)
+
+
+def _is_model_fallback_candidate(text: object) -> bool:
+    """True when a project answer is a model/semantic failure worth degrading.
+
+    Only failure notices are matched: a healthy answer, a timeout marker or an
+    honest NO_DATA must keep its existing behaviour. The map fallback runs only
+    if the index has literal rows for this project.
+    """
+    if not isinstance(text, str):
+        return False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("⚠️ Error Crítico en modo Turbo"):
+            return True
+        if stripped.startswith((
+            "⚠️ Summarizer sin LLM",
+            "⚠️ Error Summarizer",
+            "⚠️ Summarizer timeout",
+            "⚠️ Summarizer ocupado",
+        )):
+            return True
+    return False
+
+
+async def _literal_map_fallback(query: str, project: str) -> str:
+    """Per-project map/literal answer without any model call.
+
+    Reuses the same indexed rows and `path:line` rendering as
+    `analyze_feature(mode="map")`: zero `llm.complete` calls, zero invented
+    prose. Returns "" when the project has no readable indexed rows, so the
+    caller keeps its original honest failure notice.
+    """
+    if not project:
+        return ""
+    branch = None
+    try:
+        branch = await _latest_branch(project)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — no branch means the fallback cannot read rows
+        branch = None
+    if not branch:
+        try:
+            if project == os.path.basename(os.getcwd()):
+                branch = _get_current_branch()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — fallback stays honest without a branch
+            branch = None
+    try:
+        subqueries = [(name, "") for name in _ANALYZE_LITERAL_TYPES]
+        max_bytes = max(4000, int(_TOPE_ANALYZE) - 2000)
+        bundle, n_rows = await _analyze_literal_bundle(
+            query, project, branch, subqueries, max_bytes=max_bytes)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — unreadable index means no fallback rows
+        return ""
+    if not bundle or not n_rows:
+        return ""
+    return f"{_MODEL_MAP_FALLBACK_WARNING}\n\n{bundle}"
+
+
 def _language_directive() -> str:
     """
     The pipeline recognizes the headers (### …) and the Spanish markers; the PROSE comes out in the
@@ -1278,7 +1346,8 @@ _CONV_KEYWORDS = {"convention", "conventions", "naming", "stack", "inyeccion",
 _NEGACION_MARCAS = ("NO_DATA", "no aparece", "no existe", "ausente",
                     "no hay firma", "firma no disponible", "sin firma",
                     "no hay chunk", "ningún chunk", "ningun chunk",
-                    "no se muestra", "no está indexado", "no esta indexado")
+                    "no se muestra", "no está indexado", "no esta indexado",
+                    "ni firma ni cuerpo")
 
 
 def _simbolos_de_superficie(contratos: list[dict]) -> dict[str, str]:
@@ -3082,6 +3151,35 @@ def _check_stale_files(results: list, project_root: str) -> list[str]:
 # recognizes to refuse once instead of rendering the rejection as a section.
 _REFUSAL_MARK = "⛔ NOVUS RAG no puede responder desde este índice."
 
+_STALE_WARNING_PREFIXES = ("⚠️ [Índice en ", "⚠️ [Index at ")
+
+
+def _stale_branch_policy() -> str:
+    """Configured policy for a moved indexed branch: "warn" (default) or "refuse"."""
+    return novus_config.stale_policy()
+
+
+def _branch_moved_warning(motivo_commit: tuple[str, str] | None,
+                          branch: str | None) -> str:
+    """Short warning used when stale_policy='warn' and the branch tip moved.
+
+    Both commits are always visible: the indexed one and the current branch tip.
+    """
+    if not motivo_commit:
+        return ""
+    indexado, actual = motivo_commit
+    branch_label = branch or "?"
+    if _language_output() == "en":
+        return (
+            f"⚠️ [Index at {indexado[:8]}; branch {branch_label} is at "
+            f"{actual[:8]}. Answering from the indexed snapshot: if you are "
+            "going to edit, re-read the affected files or run "
+            "novus-rag update.]")
+    return (
+        f"⚠️ [Índice en {indexado[:8]}; la rama {branch_label} está en "
+        f"{actual[:8]}. Respondo con lo indexado: si vas a editar, relee los "
+        "ficheros afectados o lanza novus-rag update.]")
+
 
 def _refuse_stale_answer(stale: list[str], unchecked: list[str],
                          query: str, motivo_commit: tuple[str, str] | None = None) -> str:
@@ -4145,9 +4243,12 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
         rendered = render_architecture(query, rows, map_only=map_only)
         if rendered:
             stale = _branch_moved(rows, os.getcwd(), branch, os.path.basename(os.getcwd()))
+            _stale_prefix = ""
             if stale:
-                return _refuse_stale_answer([], [], query, stale)
-            return _header + _fresh_all + rendered
+                if _stale_branch_policy() == "refuse":
+                    return _refuse_stale_answer([], [], query, stale)
+                _stale_prefix = _branch_moved_warning(stale, branch) + "\n\n"
+            return _stale_prefix + _header + _fresh_all + rendered
         return None
     if intent == 'deps':
         target = cls or symbol
@@ -4156,9 +4257,12 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
             if callers:
                 stale = _branch_moved(rows, os.getcwd(), branch,
                                        os.path.basename(os.getcwd()))
+                _stale_prefix = ""
                 if stale:
-                    return _refuse_stale_answer([], [], query, stale)
-                return _header + _fresh_all + callers
+                    if _stale_branch_policy() == "refuse":
+                        return _refuse_stale_answer([], [], query, stale)
+                    _stale_prefix = _branch_moved_warning(stale, branch) + "\n\n"
+                return _stale_prefix + _header + _fresh_all + callers
             query_text = f'who calls {target}'
             return (_header + _fresh_all +
                     '### 🔗 DEPENDENCIAS\n\n'
@@ -4179,9 +4283,12 @@ async def _exact_symbol_answer(query, intent, table, project, branch, map_only=F
         return _header + _fresh_all + 'NO_DATA: no se encontró la identidad exacta solicitada en los contratos; especifica clase y archivo.'
     selected = [r for r in rows if r['path'] in paths]
     stale = _branch_moved(selected, os.getcwd(), branch, os.path.basename(os.getcwd()))
+    _stale_prefix = ""
     if stale:
-        return _refuse_stale_answer([], [], query, stale)
-    header = _header + _freshness_badge(
+        if _stale_branch_policy() == "refuse":
+            return _refuse_stale_answer([], [], query, stale)
+        _stale_prefix = _branch_moved_warning(stale, branch) + "\n\n"
+    header = _stale_prefix + _header + _freshness_badge(
         [r.get('indexed_at', '') for r in selected], project=project, branch=branch,
         commit_sha=_first_commit(selected))
     if len(paths) > 1 and intent != 'urls':
@@ -4411,6 +4518,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
 
     """
     _pool_limit = _resolve_candidate_pool(candidates, depth)
+    _fallback_project = next(
+        (str(p).strip() for p in (projects or [])
+         if p and str(p).strip()),
+        os.path.basename(os.getcwd()),
+    )
     if trace is not None:
         trace.setdefault("intent", intent or "auto")
         trace.setdefault("top_k", _pool_limit)
@@ -4622,6 +4734,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # Conventions fast path only in single (each project has its
         # own conventions; in multi it goes through the normal flow).
         _conv_doc = ""
+        _fast_stale_warning = ""
         if _is_conventions_query:
             conv_table = _get_table()
             base_where_conv = f"project = '{current_project}' AND branch = '{_resolved_branch}'"
@@ -4632,8 +4745,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 _motivo_conv = await loop.run_in_executor(
                     None, _branch_moved, conv_results, os.getcwd(), cwd_branch,
                     cwd_project)
+                _warn_conv = ""
                 if _motivo_conv:
-                    return _refuse_stale_answer([], [], query, _motivo_conv)
+                    if _stale_branch_policy() == "refuse":
+                        return _refuse_stale_answer([], [], query, _motivo_conv)
+                    _warn_conv = _branch_moved_warning(
+                        _motivo_conv, cwd_branch) + "\n\n"
                 conv_text = conv_results[0].get('text', '') + await loop.run_in_executor(
                     None, _name_block, current_project)
                 if suppress_conventions_fastpath:
@@ -4649,6 +4766,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     # emitted literally at the end, while the section itself is written by the
                     # summarizer over the feature's code.
                     _conv_doc = conv_text
+                    _fast_stale_warning = _warn_conv
                 else:
                     cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit_conv else ""
                     fresh_badge = _freshness_badge(
@@ -4665,7 +4783,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                     # V11.9.123 — the cache badge goes AFTER the header: before
                     # it was prepended and pushed the attribution out of the head
                     # of the contract (test_multi_project).
-                    return (f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS FAST | project={current_project} | branch={_resolved_branch}]\n"
+                    return (_warn_conv +
+                            f"🚀 [NOVUS RAG {NOVUS_VER} - CONVENTIONS FAST | project={current_project} | branch={_resolved_branch}]\n"
                             f"{cache_badge}{fresh_badge}{_aviso_conv}✅ [Sin summarizer — conventions retornadas directamente]\n\n{conv_text}")
             elif not suppress_conventions_fastpath:
                 # No conventions chunk. Letting the summarizer improvise a
@@ -4720,15 +4839,20 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 _motivo_br = await loop.run_in_executor(
                     None, _branch_moved, br_results, os.getcwd(), cwd_branch,
                     cwd_project)
+                _warn_br = ""
                 if _motivo_br:
-                    return _refuse_stale_answer([], [], query, _motivo_br)
+                    if _stale_branch_policy() == "refuse":
+                        return _refuse_stale_answer([], [], query, _motivo_br)
+                    _warn_br = _branch_moved_warning(
+                        _motivo_br, cwd_branch) + "\n\n"
                 cache_badge = "⚡ [Embed Cache HIT — 0ms · $0]\n" if embed_cache_hit_br else ""
                 fresh_badge = _freshness_badge(
                     [r.get('indexed_at', '') for r in br_results],
                     project=current_project, branch=_resolved_branch,
                     commit_sha=_first_commit(br_results))
                 br_text = "\n\n---\n\n".join(_business_fast_section(r) for r in br_results)
-                return (f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
+                return (_warn_br +
+                        f"🚀 [NOVUS RAG {NOVUS_VER} - BUSINESS RULES | project={current_project} | branch={_resolved_branch}]\n"
                         f"{cache_badge}{fresh_badge}✅ [Sin summarizer — texto exacto de los docs de negocio ({len(br_results)} secciones, L2<{_BR_DISTANCE_THRESHOLD})]\n\n"
                         f"### 🧠 BUSINESS RULES\n\n{br_text}\n\n{_state_business_scope()}")
             else:
@@ -5993,7 +6117,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             None, _validate_answer_files,
             [r for r, _ in scored_results], project_root, cwd_project,
             cwd_branch)
-        if _stale_files or _unchecked_files:
+        _stale_warning = _fast_stale_warning
+        if _motivo_commit and _stale_branch_policy() == "warn":
+            if not _stale_warning:
+                _stale_warning = _branch_moved_warning(
+                    _motivo_commit, cwd_branch) + "\n\n"
+        elif _stale_files or _unchecked_files:
             return _refuse_stale_answer(_stale_files, _unchecked_files, query,
                                         _motivo_commit)
         _extractive_mixed = (_is_extractive_mixed_query(
@@ -6851,7 +6980,7 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # declaring what is missing. The conventions catalog and business
         # rules go last and count toward the cap, but are not trimmed: they
         # are the whole pillar or nothing.
-        _fijo = (f"🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | "
+        _fijo = (f"{_stale_warning}🚀 [NOVUS RAG {NOVUS_VER} - TITAN TURBO | "
                  f"type={type_label} | {_scope_header}]{stale_badge}"
                  f"{conflict_badge}\n{cache_badge}{summary}{_graph_block}{_cuerpos_block}")
         _cola = f"{_conv_block}{_business_block}"
@@ -6888,6 +7017,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # never reaches the answer or the log. Keep only the class and a safe
         # kind; no cause is inferred and no partial evidence is fabricated.
         _mcp_log(f"SEARCH_CRITICAL {_safe_failure_signature(e)}")
+        _fallback = await _literal_map_fallback(query, _fallback_project)
+        if _fallback:
+            _mcp_log(f"SEARCH_MAP_FALLBACK project={_fallback_project}")
+            return _fallback
         return _failure_notice("Error Crítico en modo Turbo")
 
 _RE_NO_BODY_TAG = re.compile(r"\[CUERPO NO INDEXADO\](?!\s*—\s*Lanzar)")
@@ -7066,6 +7199,7 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: float
         with a strict intent). Each block stays ~2-3KB.
 
     """
+    _failed = False
     try:
         result = await _await_model(
             _search_novus_knowledge_inner(
@@ -7078,12 +7212,19 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: float
     except asyncio.TimeoutError:
         result = (f"⚠️ [TIMEOUT {novus_deadlines.label(timeout)}] "
                   f"subquery a '{project}'")
+    except asyncio.CancelledError:
+        raise
     except Exception as e:
+        _failed = True
         result = f"⚠️ Error en '{project}': {e}"
     else:
         _sem_note = _semantic_partial_note(project)
         if _sem_note:
             result = _con_nota(_sem_note, result)
+    if _failed or _is_model_fallback_candidate(result):
+        _fallback = await _literal_map_fallback(query, project)
+        if _fallback:
+            result = _fallback
     # Freshness badges stay in the answer: STALE, OTRA RAMA and age are real
     # alerts the caller must see. Claims are removed only from the copy written
     # to cache, after the guard has inspected the original multi payload.
@@ -7778,6 +7919,40 @@ def _search_timeout() -> float | None:
         return None
 
 
+# Calls to search_novus_knowledge in this MCP process. The server enforces the
+# exploration budget because the prompt-only rule was not enough on huge repos.
+_EXPLORATION_SEARCH_COUNT = 0
+
+
+def _exploration_budget() -> int:
+    """Configured exploration budget; 0 means unlimited."""
+    try:
+        return int(novus_config.exploration_budget())
+    except (AttributeError, TypeError, ValueError, OSError):
+        return int(novus_config.DEFAULTS.get("mcp", {}).get(
+            "exploration_budget", 12))
+
+
+def _reset_exploration_budget() -> None:
+    """Reset the per-process search counter (used by tests)."""
+    global _EXPLORATION_SEARCH_COUNT
+    _EXPLORATION_SEARCH_COUNT = 0
+
+
+def _exploration_budget_message(count: int) -> str:
+    if _language_output() == "es":
+        return (
+            f"⏱️ Presupuesto de exploración agotado ({count} consultas). "
+            "Edita ya con lo que tienes y valida con review_change; "
+            "analyze_implementation_task no está limitado."
+        )
+    return (
+        f"⏱️ Exploration budget exhausted ({count} queries). "
+        "Start editing with what you have and validate with review_change; "
+        "analyze_implementation_task is not limited."
+    )
+
+
 async def _indexed_project_names() -> list[str]:
     """Indexed project names, without launching any content search.
 
@@ -7824,6 +7999,12 @@ def _unknown_project_message(project: str, indexed: list[str]) -> str:
 
 
 _LITERAL_MAX_BODIES_PER_PATH = 40
+# F3: a literal answer is bounded BY DEFAULT. The previous behavior returned
+# every cited row in one answer (measured 26 KB for 20 files), which the agent
+# then re-paid by re-reading files. The default budget keeps the first useful
+# blocks; continuation is explicit with `offset`/`limit`, and `full=True`
+# (or a larger `max_bytes`) still delivers everything.
+_LITERAL_DEFAULT_MAX_BYTES = 16_000
 # Literal mode selects code/contract rows. A cited path can also be indexed as
 # a documentation chunk (`docs/facturacion.md` arrives as `business_rule`, not
 # as a code body). When the exact path has NO code/contract row, fall back to
@@ -7858,6 +8039,13 @@ _LITERAL_AMBIGUOUS_STEM_MARK = "⚠️ [NOVUS RAG LITERAL — STEM AMBIGUO, NO I
 # a path: it must not become a second `wanted` entry that dumps the file twice.
 _LITERAL_SNIPPET_RE = re.compile(
     r"(?i)\b(?:snippet|body|code)\s+of\s+(.+?)\s+in\s+", re.DOTALL)
+# A symbol-only request ("body of targetSymbol", "show me the snippet of
+# targetSymbol", "cuerpo de targetSymbol") has no cited path and no " in ".
+# The name is one identifier (optionally qualified as file.py.symbol or quoted).
+_LITERAL_SYMBOL_QUERY_RE = re.compile(
+    r"(?i)\b(?:(?:snippet|body|code)\s+of|cuerpo\s+de)\s+"
+    r"(?P<name>`[^`]+`|\"[^\"]+\"|'[^']+'|"
+    r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)")
 # A contract declares the name right after `CONTRACT:` (optionally preceded by
 # its kind). Anchoring at the start avoids promoting a `dedupe(items)` mention
 # in a return type, while keeping EVERY indexed contract format as a valid
@@ -7930,12 +8118,25 @@ def _literal_query_parts(query: str) -> tuple[str, str | None]:
     """Split a literal query into (text with paths only, named symbol)."""
     text = query or ""
     match = _LITERAL_SNIPPET_RE.search(text)
+    if match:
+        name = match.group(1).strip().strip("`\"'").rsplit(".", 1)[-1]
+        if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
+            return text, None
+        paths_text = text[:match.start(1)] + " " + text[match.end(1):]
+        return paths_text, name
+    match = _LITERAL_SYMBOL_QUERY_RE.search(text)
     if not match:
         return text, None
-    name = match.group(1).strip().strip("`\"'").rsplit(".", 1)[-1]
-    if not re.fullmatch(r"[A-Za-z_$][\w$]*", name):
+    raw = match.group("name").strip()
+    if len(raw) >= 2 and raw[0] in "`\"'" and raw[-1] == raw[0]:
+        raw = raw[1:-1]
+    name = raw.rsplit(".", 1)[-1]
+    if (not name
+            or name.lower() in (_LITERAL_DECLARATION_STOPWORDS
+                                | {"body", "code", "cuerpo", "snippet"})
+            or not re.fullmatch(r"[A-Za-z_$][\w$]*", name)):
         return text, None
-    paths_text = text[:match.start(1)] + " " + text[match.end(1):]
+    paths_text = text[:match.start()] + " " + text[match.end():]
     return paths_text, name
 
 
@@ -7965,6 +8166,178 @@ def _row_declares_symbol(row: dict, symbol: str, path: str) -> bool:
         match = _RE_CONTRACT_DECL.match(text)
         return bool(match and match.group(1) == symbol)
     return is_editable_declaration(text, symbol, path)
+
+
+_NO_INCLUIDO_PLANTILLA = (
+    "NO INCLUIDO en esta respuesta (sí está en el índice). "
+    "Pídelo: search_novus_knowledge('body of {symbol}', projects=['{project}'])"
+)
+
+
+def _symbol_no_incluido_notice(symbol: str, project: str) -> str:
+    """Exact notice for an indexed symbol that was not retrieved in this answer."""
+    return _NO_INCLUIDO_PLANTILLA.format(symbol=symbol, project=project)
+
+
+def _symbol_declared_in_rows(rows: list[dict], symbol: str,
+                             project: str = "") -> bool:
+    """True when a CONTRACT or CODE row really DECLARES `symbol`.
+
+    A mere mention (call, prose) does not count: contracts are checked with the
+    declaration regex and code with the declaration matcher, skipping the
+    `[parte k/N]` marker so split chunks still resolve.
+    """
+    names = [symbol]
+    if "." in symbol:
+        names.append(symbol.rsplit(".", 1)[-1])
+    names = [n for n in dict.fromkeys(names) if n]
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        if project and row.get("project") and row.get("project") != project:
+            continue
+        _type = str(row.get("type") or "").strip().lower()
+        if _type and _type not in ("contract", "code"):
+            continue
+        _raw = str(row.get("text") or "")
+        if _type == "contract" or _raw.lstrip().startswith("CONTRACT:"):
+            _txt = _raw.strip()
+            if _txt.startswith("FILE:"):
+                _txt = _txt.split("\n", 1)[1] if "\n" in _txt else ""
+            _m = _RE_CONTRACT_DECL.match(_txt)
+            if _m and _m.group(1) in names:
+                return True
+            continue
+        _path = str(row.get("path") or "")
+        _body = _split_chunk(_raw)[1]
+        _clean = "\n".join(
+            _ln for _ln in _body.split("\n")
+            if _ln.strip() and not _RE_PART_MARK.match(_ln.strip()))
+        for _name in names:
+            if _clean and is_editable_declaration(_clean, _name, _path):
+                return True
+    return False
+
+
+def _index_declares_symbol(project: str, symbol: str) -> bool:
+    """Real literal index query (no LLM) for a declaration of `symbol`.
+
+    Returns True only when the project's index has a CONTRACT or CODE row that
+    declares the exact name. Any query error is treated as "not confirmed" so
+    the caller keeps its honest absence message instead of inventing presence.
+    """
+    if not project or not symbol or "'" in project:
+        return False
+    _name = symbol.rsplit(".", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z_$][\w$]*", _name):
+        return False
+    try:
+        table = _get_table()
+    except Exception:  # noqa: BLE001 - unreadable index cannot confirm presence
+        return False
+    _proj = project.replace("'", "''")
+    _where = (f"project = '{_proj}' AND type IN ('contract', 'code') "
+              f"AND text LIKE '%{_name}%'")
+    rows: list[dict] = []
+    try:
+        _q = (table.search().where(_where).limit(200)
+              .select(["path", "text", "type", "project"]))
+        try:
+            rows = _q.to_list()
+        except (AttributeError, TypeError):
+            rows = _q.to_arrow().to_pylist()
+    except Exception as _e:  # noqa: BLE001 - absence stays unconfirmed on failure
+        print(f"⚠️ [Index symbol check] failed: {_e}")
+        return False
+    return _symbol_declared_in_rows(rows, symbol, project)
+
+
+async def _index_has_declared_symbol(project: str, symbol: str) -> bool:
+    try:
+        return await asyncio.get_running_loop().run_in_executor(
+            None, _index_declares_symbol, project, symbol)
+    except Exception:  # noqa: BLE001 - absence stays unconfirmed on failure
+        return False
+
+
+async def _replace_unretrieved_gaps(text_value: str,
+                                    default_project: str = "") -> str:
+    """Rewrite resolver `[CUERPO NO INDEXADO]` claims proven by the index.
+
+    The resolver marks a symbol absent when its own definition scan missed the
+    body (for example a split `[parte 1/N]` CODE chunk). Before keeping that
+    claim, the index is queried literally for a CONTRACT/CODE row declaring the
+    symbol: if it exists, the answer says it is not included here and gives the
+    exact query; if not, the original absence message stays untouched.
+    """
+    if not text_value:
+        return text_value
+    _has_claim = ("CUERPO NO INDEXADO" in text_value
+                  or re.search(r"NI\s+FIRMA\s+NI\s+CUERPO", text_value,
+                               re.IGNORECASE))
+    if not _has_claim:
+        return text_value
+    cache: dict[tuple[str, str], bool] = {}
+    out: list[str] = []
+    for line in text_value.split("\n"):
+        if ("CUERPO NO INDEXADO" not in line
+                and not re.search(r"NI\s+FIRMA\s+NI\s+CUERPO", line,
+                                  re.IGNORECASE)):
+            out.append(line)
+            continue
+        m = re.match(r"^-\s+`([^`]+)`\s+·\s+`([^`]+)`", line)
+        project = (m.group(1) if m else "") or default_project
+        symbol = m.group(2) if m else ""
+        if not symbol:
+            m_body = re.search(r"body of ([A-Za-z_$][\w$]*)", line)
+            symbol = m_body.group(1) if m_body else ""
+        if not symbol:
+            for _bt in re.findall(r"`([^`]+)`", line):
+                _cand = _bt.strip().split("(", 1)[0].strip()
+                if re.fullmatch(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*",
+                                _cand) and _cand.lower() not in {
+                        "gap", "no_data", "concatenar"}:
+                    symbol = _cand
+                    break
+        if not project:
+            m_proj = re.search(r"projects=\[[\"']([^\"']+)[\"']\]", line)
+            project = m_proj.group(1) if m_proj else ""
+        if not symbol or not project:
+            out.append(line)
+            continue
+        key = (project, symbol)
+        if key not in cache:
+            cache[key] = await _index_has_declared_symbol(project, symbol)
+        if not cache[key]:
+            out.append(line)
+            continue
+        notice = _symbol_no_incluido_notice(symbol, project)
+        new_line = line
+        if "[CUERPO NO INDEXADO]" in line:
+            new_line = re.sub(
+                r"\*\*\[CUERPO NO INDEXADO\]\*\*\s*(?:·\s*Lanzar:\s*.*)?$",
+                lambda _m, _n=notice: _n, line)
+            if new_line == line:
+                new_line = re.sub(
+                    r"\[CUERPO NO INDEXADO\][^\n]*$",
+                    lambda _m, _n=notice: _n, line)
+        if new_line == line and "CUERPO NO INDEXADO" in line:
+            new_line = re.sub(
+                r"\[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge\("
+                r"\"body of " + re.escape(symbol) + r"[^\n]*?\)\]",
+                lambda _m, _n=f"[{notice}]": _n, line)
+        if new_line == line and re.search(
+                r"NI\s+FIRMA\s+NI\s+CUERPO\s+DISPONIBLES", line,
+                re.IGNORECASE):
+            new_line = re.sub(
+                r"NI\s+FIRMA\s+NI\s+CUERPO\s+DISPONIBLES",
+                lambda _m, _n=notice: _n, line, flags=re.IGNORECASE)
+        if new_line == line and "CUERPO NO INDEXADO" in line:
+            new_line = re.sub(
+                r"\[CUERPO NO INDEXADO\][^\n]*",
+                lambda _m, _n=notice: _n, line)
+        out.append(new_line)
+    return "\n".join(out)
 
 
 def _literal_rows_for_path(rows: list[dict], name: str, exact: bool) -> list[dict]:
@@ -8003,7 +8376,7 @@ def _strip_literal_triggers(text: str) -> str:
     camelCase symbol whose name contains a synthesis word.
     """
     for pattern in (_LITERAL_PATH_RE, _ROUTE_QUERY_RE, _SYMBOL_QUERY_RE,
-                    _LITERAL_DECLARATION_RE):
+                    _LITERAL_DECLARATION_RE, _LITERAL_SYMBOL_QUERY_RE):
         text = pattern.sub(" ", text)
     return text
 
@@ -8024,7 +8397,8 @@ def _should_literal(query: str, type_filter: str | None) -> bool:
     if not (_literal_declaration_symbol(text)
             or _ROUTE_QUERY_RE.search(text)
             or _SYMBOL_QUERY_RE.search(text)
-            or _LITERAL_PATH_RE.findall(text)):
+            or _LITERAL_PATH_RE.findall(text)
+            or _literal_query_parts(text)[1]):
         return False
     # A synthesis verb asks for an ANSWER, not for raw indexed rows. Apply the
     # same gate to every literal trigger: routes and camelCase symbols used to
@@ -8173,14 +8547,17 @@ def _literal_freshness_notice(rows_by_project: dict[str, list[dict]],
                    if english else
                    "El sello de las filas coincide con el HEAD de la rama; no se leyó ningún fichero."))
         elif kind == "moved" and isinstance(detail, tuple):
-            indexado, actual = detail
-            lines.append(
-                f"{_LITERAL_MOVED_MARK}: `{project}` "
-                f"{'on' if english else 'en'} `{branch}` — "
-                f"La rama se movió desde el indexado: {indexado[:8]} → {actual[:8]}. "
-                + ("The index no longer describes this branch; these rows are rejected."
-                   if english else
-                   "El índice ya no describe esta rama; estas filas se rechazan."))
+            if _stale_branch_policy() == "warn":
+                lines.append(_branch_moved_warning(detail, branch))
+            else:
+                indexado, actual = detail
+                lines.append(
+                    f"{_LITERAL_MOVED_MARK}: `{project}` "
+                    f"{'on' if english else 'en'} `{branch}` — "
+                    f"La rama se movió desde el indexado: {indexado[:8]} → {actual[:8]}. "
+                    + ("The index no longer describes this branch; these rows are rejected."
+                       if english else
+                       "El índice ya no describe esta rama; estas filas se rechazan."))
         else:
             foreign.append(project)
     if foreign:
@@ -8334,8 +8711,54 @@ def _literal_ambiguous_stem_notice(tokens: list[str],
     return "\n".join(lines)
 
 
+def _literal_continuation_command(query: str,
+                                   projects_for_cmd: list[str] | None,
+                                   next_offset: int) -> str:
+    """Exact copy-pasteable call to fetch the next literal block page."""
+    args = [json.dumps(query or "", ensure_ascii=False)]
+    if projects_for_cmd:
+        args.append("projects=" + json.dumps(projects_for_cmd, ensure_ascii=False))
+    args.append(f"offset={next_offset}")
+    return f"search_novus_knowledge({', '.join(args)})"
+
+
+def _literal_continuation_note(*, english: bool, query: str,
+                               projects_for_cmd: list[str] | None,
+                               offset_int: int, delivered: int,
+                               total_blocks: int, next_offset: int,
+                               delivered_bytes: int,
+                               total_bytes_est: int) -> str:
+    """Continuation note with exact query/offset, bytes and remaining blocks."""
+    remaining = max(0, total_blocks - next_offset)
+    command = _literal_continuation_command(
+        query, projects_for_cmd, next_offset)
+    if english:
+        return (
+            f"♻️ [NOVUS RAG LITERAL — CONTINUATION] Delivered {delivered}/"
+            f"{total_blocks} blocks from offset={offset_int}; next block is "
+            f"offset={next_offset}. delivered bytes: {delivered_bytes} B of "
+            f"~{total_bytes_est} B estimated; remaining blocks: {remaining}. "
+            f"Ask for the rest with the SAME query: `{command}` (or limit=N), "
+            "or the complete package with `full=True` / `max_bytes=<larger>`. "
+            "Do not re-query blocks already delivered."
+        )
+    return (
+        f"♻️ [NOVUS RAG LITERAL — CONTINUACIÓN] Entregados {delivered}/"
+        f"{total_blocks} bloques desde offset={offset_int}; el siguiente es "
+        f"offset={next_offset}. bytes entregados: {delivered_bytes} B de "
+        f"~{total_bytes_est} B estimados; quedan {remaining} bloque(s). "
+        f"Pide el resto con la MISMA query: `{command}` (o limit=N), o el "
+        "paquete completo con `full=True` / `max_bytes=<mayor>`. No vuelvas a "
+        "pedir bloques ya entregados."
+    )
+
+
 async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
-                                   max_bytes: int | None = None) -> str:
+                                   max_bytes: int | None = None,
+                                   offset: int = 0,
+                                   limit: int | None = None,
+                                   full: bool = False,
+                                   _outer_cap: int | None = None) -> str:
     """Return indexed literal rows for explicit paths, with NO model call.
 
     This is the context-saving path proven in the controlled A/B: when the
@@ -8343,9 +8766,11 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     making the agent open each file and keep useless reads in its context.
     Nothing is inferred: only literal indexed text is returned. Without a named
     symbol every indexed row of the path is delivered; with one, only the body
-    that declares it. The outer tool cap bounds the final answer. Do not trade
-    evidence away for a smaller context: the point is that the agent needs no
-    file reads.
+    that declares it. Delivery is bounded by default (``_LITERAL_DEFAULT_MAX_BYTES``)
+    and paginated per block with ``offset``/``limit``; ``full=True`` or an
+    explicit ``max_bytes`` restores complete delivery. The outer tool cap bounds
+    the final answer. Do not trade evidence away for a smaller context: the point
+    is that the agent needs no file reads.
     """
     paths_text, named_symbol = _literal_query_parts(query)
     cited_symbol = named_symbol
@@ -8364,16 +8789,20 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
         decl_symbol = None
     if decl_symbol and not named_symbol:
         named_symbol = decl_symbol
-    if not wanted and not routes and not symbols and not decl_symbol:
+    if (not wanted and not routes and not symbols and not decl_symbol
+            and not named_symbol):
         return ("⚠️ [NOVUS RAG LITERAL] Sin ruta explícita en la query. "
                 "Escribe `path/to/file.ts` (o varios) para traer cuerpo literal "
                 "sin resumidor; para preguntas abiertas usa la búsqueda normal.")
     if isinstance(projects, str):
         targets = [p.strip() for p in projects.split(",") if p.strip()]
+        projects_for_cmd = targets or None
     elif isinstance(projects, (list, tuple)):
         targets = [str(p).strip() for p in projects if str(p).strip()]
+        projects_for_cmd = targets or None
     else:
         targets = [os.path.basename(os.getcwd())]
+        projects_for_cmd = None
     # One path can be cited for several projects (A/core/api.py and
     # B/core/api.py normalize to the same path). Keep EVERY owner: a single
     # owner per path silently dropped the second citation. `None` means a bare
@@ -8474,7 +8903,72 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
         owner_by_path = {cited: {owner}}
         exact_paths = {cited}
         exact_projects = {cited: {owner}}
-    if not wanted and symbols:
+    explicit_symbol_groups: list[tuple[str, str, list[dict]]] | None = None
+    if named_symbol and not wanted and not routes:
+        # Symbol-only query ("body of X", "show me the snippet of X",
+        # "cuerpo de X") without a cited path: the body that declares X goes
+        # FIRST via select_body_candidate; every non-declaring file is
+        # discarded except at most one block, explicitly marked as extra
+        # context. Without a declaration nothing is invented.
+        all_rows: list[tuple[str, dict]] = [
+            (project, row)
+            for project, rows in rows_by_project.items()
+            for row in rows
+            if row.get("type") in ("code", "contract")
+        ]
+        chosen = select_body_candidate(
+            named_symbol, [row for _, row in all_rows], query=query)
+        if chosen is None:
+            declared_rows = [
+                (project, row) for project, row in all_rows
+                if _row_declares_symbol(
+                    row, named_symbol, str(row.get("path") or ""))
+            ]
+            if declared_rows:
+                declared_rows.sort(
+                    key=lambda item: -len(str(item[1].get("text") or "")))
+                row = declared_rows[0][1]
+                chosen = {"path": str(row.get("path") or ""),
+                          "text": str(row.get("text") or "")}
+            else:
+                chosen = None
+        if chosen is None:
+            return _literal_declaration_gap_notice(named_symbol, omitted)
+        primary_project = ""
+        primary_row: dict | None = None
+        for project, row in all_rows:
+            if (str(row.get("path") or "") == chosen["path"]
+                    and str(row.get("text") or "") == chosen["text"]):
+                primary_project = project
+                primary_row = dict(row)
+                break
+        if primary_row is None:
+            return _literal_declaration_gap_notice(named_symbol, omitted)
+        primary_row["_literal_symbol_body"] = True
+        chosen_path = str(primary_row.get("path") or "")
+        extra_project = ""
+        extra_row: dict | None = None
+        token = re.compile(
+            rf"(?<![\w$]){re.escape(named_symbol)}(?![\w$])")
+        for project, row in all_rows:
+            path = str(row.get("path") or "")
+            if path == chosen_path:
+                continue
+            text = str(row.get("text") or "")
+            if not token.search(text):
+                continue
+            if _row_declares_symbol(row, named_symbol, path):
+                continue
+            extra_project = project
+            extra_row = dict(row)
+            extra_row["_literal_context_extra"] = True
+            break
+        explicit_symbol_groups = [
+            (primary_project, chosen_path, [primary_row])]
+        if extra_row is not None:
+            explicit_symbol_groups.append((
+                extra_project, str(extra_row.get("path") or ""), [extra_row]))
+    if not wanted and symbols and explicit_symbol_groups is None:
         # Resolve named camelCase symbols to the files that carry them.
         for rows in rows_by_project.values():
             ranked: dict[str, int] = {}
@@ -8504,7 +8998,7 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
                 if path not in wanted:
                     wanted.append(path)
                     owner_by_path[path] = {None}
-    if not wanted and routes:
+    if not wanted and routes and explicit_symbol_groups is None:
         # Resolve the named route to indexed files: a segment in the path
         # (e.g. "parlay") plus the leaf in the body (e.g. "tick").
         segments = [s for r in routes for s in r.split('/')[:-1] if len(s) > 2]
@@ -8561,17 +9055,20 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     # Round-robin across (project, path) so one verbose project cannot spend
     # the whole byte budget before the other project's files are seen.
     groups: list[tuple[str, str, list[dict]]] = []
-    for project, rows in rows_by_project.items():
-        for name in wanted:
-            owners = owner_by_path.get(name, {None})
-            if None not in owners and project not in owners:
-                continue
-            exact = name in exact_paths or project in exact_projects.get(name, ())
-            matching = _literal_rows_for_path(rows, name, exact)
-            if matching:
-                groups.append((project, name,
-                               _select_literal_rows(matching, named_symbol,
-                                                    name)))
+    if explicit_symbol_groups is not None:
+        groups = explicit_symbol_groups
+    else:
+        for project, rows in rows_by_project.items():
+            for name in wanted:
+                owners = owner_by_path.get(name, {None})
+                if None not in owners and project not in owners:
+                    continue
+                exact = name in exact_paths or project in exact_projects.get(name, ())
+                matching = _literal_rows_for_path(rows, name, exact)
+                if matching:
+                    groups.append((project, name,
+                                   _select_literal_rows(matching, named_symbol,
+                                                        name)))
     # A cited path can be a doc indexed as `business_rule` (or
     # `documentation`/`conventions`) instead of a code body. Re-query ONLY the
     # cited paths that produced no group, and ONLY those doc-shaped types, so
@@ -8615,55 +9112,115 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
             selected = _select_literal_doc_rows(matching, named_symbol)
             if selected:
                 groups.append((project, name, selected))
-    blocks: list[str] = []
-    used = 0
-    # The RAG's advantage is delivering the complete evidence in one answer.
-    # Do NOT shrink it to a couple of rows for speed: only the explicit paths
-    # bound the work, and the outer tool cap bounds the delivered response.
-    emitted: set[tuple[str, int]] = set()
+    # Build EVERY candidate block first so pagination (offset/limit) and the
+    # default byte budget are deterministic and no evidence disappears in the
+    # middle of a truncated answer.
+    candidates: list[tuple[str, str, dict]] = []
     declarations_found = False
     for project, name, rows in groups:
         for row in rows:
-            if named_symbol and _row_declares_symbol(row, named_symbol, name):
+            if named_symbol and (_row_declares_symbol(row, named_symbol, name)
+                                 or row.get("_literal_symbol_body")):
                 declarations_found = True
-            rid = (project, id(row))
-            if rid in emitted:
-                continue
-            text = str(row.get("text") or "")
-            cite = name
-            if row.get("type") in _LITERAL_DOC_FALLBACK_TYPES:
-                # Doc chunks carry their real line in the indexed text when the
-                # index stores one. Never invent a line for a chunk that has
-                # none (business_rule sections are stored without one).
-                _line_match = re.search(r"\(Line\s+(\d+)\)", text)
-                if _line_match:
-                    cite = f"{name}:{_line_match.group(1)}"
-            # The rows were selected by `branch = ...`: name that branch on the
-            # block itself. Without it a query issued from main silently shows
-            # code from the most recently indexed feature branch. It is the
-            # indexed selection, not a claim about the repo in front of us —
-            # the freshness notice below keeps provenance unverified.
-            block = (f"### {project}/{cite} ({row.get('type', '')}) "
-                     f"🌿 rama indexada: {branch_by_project[project]}\n{text}")
-            size = len(block.encode("utf-8"))
-            if max_bytes is not None and used + size > max_bytes:
+            candidates.append((project, name, row))
+
+    # Deduplicate by CONTENT identity (project, path, type, text), not by
+    # Python object id: the same indexed row can arrive from two paths as two
+    # distinct dict objects. Distinct bodies of the same file are preserved.
+    unique: list[tuple[str, str]] = []  # (content key, rendered block)
+    seen_content: set[tuple[str, str, str, str]] = set()
+    for project, name, row in candidates:
+        text = str(row.get("text") or "")
+        row_type = str(row.get("type") or "")
+        path = str(row.get("path") or name)
+        content_key = (project, path, row_type, text)
+        if content_key in seen_content:
+            continue
+        seen_content.add(content_key)
+        cite = name
+        if row.get("type") in _LITERAL_DOC_FALLBACK_TYPES:
+            # Doc chunks carry their real line in the indexed text when the
+            # index stores one. Never invent a line for a chunk that has none
+            # (business_rule sections are stored without one).
+            _line_match = re.search(r"\(Line\s+(\d+)\)", text)
+            if _line_match:
+                cite = f"{name}:{_line_match.group(1)}"
+        # The rows were selected by `branch = ...`: name that branch on the
+        # block itself. Without it a query issued from main silently shows
+        # code from the most recently indexed feature branch. It is the
+        # indexed selection, not a claim about the repo in front of us —
+        # the freshness notice below keeps provenance unverified.
+        extra_mark = (" — contexto adicional"
+                      if row.get("_literal_context_extra") else "")
+        block = (f"### {project}/{cite} ({row_type}){extra_mark} "
+                 f"🌿 rama indexada: {branch_by_project[project]}\n{text}")
+        unique.append((text, block))
+    total_blocks = len(unique)
+    block_sizes = [len(block.encode("utf-8")) for _text, block in unique]
+    total_bytes_est = sum(block_sizes)
+
+    try:
+        offset_int = max(0, int(offset or 0))
+    except (TypeError, ValueError):
+        offset_int = 0
+    try:
+        limit_int = int(limit) if limit is not None else None
+    except (TypeError, ValueError):
+        limit_int = None
+    if limit_int is not None and limit_int <= 0:
+        limit_int = None
+    explicit_budget = max_bytes is not None
+    budget = None if full else (
+        max_bytes if max_bytes is not None else _LITERAL_DEFAULT_MAX_BYTES)
+
+    blocks: list[str] = []
+    used = 0
+    next_offset: int | None = None
+    if offset_int < total_blocks:
+        for index in range(offset_int, total_blocks):
+            if limit_int is not None and len(blocks) >= limit_int:
+                next_offset = index
+                break
+            block = unique[index][1]
+            size = block_sizes[index]
+            if budget is not None and used + size > budget:
                 # The declaration IS indexed: truncation must not be reported
-                # as an absence. Keep it for another group, never claim it is
-                # missing below.
-                continue
+                # as an absence. Keep it for the continuation, never claim it
+                # is missing below. A single body larger than the default
+                # budget is still delivered whole (the outer cap bounds it).
+                if (not blocks and not explicit_budget
+                        and size <= _TOPE_ANALYZE):
+                    blocks.append(block)
+                    used += size
+                    next_offset = index + 1 if index + 1 < total_blocks else None
+                    break
+                next_offset = index
+                break
             blocks.append(block)
-            emitted.add(rid)
             used += size
+            next_offset = index + 1 if index + 1 < total_blocks else None
+        else:
+            next_offset = None
+
     omission = _literal_omission_notice(list(dict.fromkeys(omitted)))
     stem_notice = _literal_ambiguous_stem_notice(
         bare_stem_tokens, ambiguous_candidates, ambiguous_omitted)
     omissions = "\n\n".join(n for n in (omission, stem_notice) if n)
+    english = _language_output() == "en"
     if not blocks:
         # No rows were selected. If a project's branch could not be resolved,
         # or a bare stem named a possible indexed file, say so: claiming "no
         # indexed rows" here would invent an absence we never checked, and
         # silently dropping the candidate would hide a useful explicit path.
         # These notices are also the whole answer, so they stay inside the cap.
+        if total_blocks and offset_int >= total_blocks:
+            beyond = (
+                f"⚠️ [NOVUS RAG LITERAL] offset={offset_int} is past the "
+                f"{total_blocks} indexed block(s); there is nothing more to deliver."
+                if english else
+                f"⚠️ [NOVUS RAG LITERAL] offset={offset_int} está más allá de "
+                f"los {total_blocks} bloque(s) indexado(s); no hay más evidencia que entregar.")
+            return "\n\n".join(n for n in (omissions, beyond) if n)
         if omissions:
             return omissions
         if named_symbol:
@@ -8674,6 +9231,22 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
             return (f"⚠️ [NOVUS RAG LITERAL] Ningún cuerpo indexado declara "
                     f"`{named_symbol}` en las rutas indicadas; no se inventa contenido. "
                     "Pide la ruta sin el símbolo para ver el archivo completo.")
+        if total_blocks:
+            base = (
+                f"⚠️ [NOVUS RAG LITERAL] There are {total_blocks} indexed "
+                "block(s) that do not fit in the response limit; ask for fewer "
+                "paths, raise `max_bytes`, or use `full=True`."
+                if english else
+                f"⚠️ [NOVUS RAG LITERAL] Hay {total_blocks} bloque(s) indexado(s) "
+                "que no caben en el límite de respuesta; pide menos rutas, sube "
+                "`max_bytes` o usa `full=True`.")
+            note = _literal_continuation_note(
+                english=english, query=query,
+                projects_for_cmd=projects_for_cmd, offset_int=offset_int,
+                delivered=0, total_blocks=total_blocks,
+                next_offset=offset_int, delivered_bytes=0,
+                total_bytes_est=total_bytes_est)
+            return base + "\n\n" + note
         return ("⚠️ [NOVUS RAG LITERAL] No hay filas indexadas para esas rutas "
                 "en los proyectos indicados; no se inventa contenido.")
     # Literal mode skips the summarizer, not the honesty gate. Branch selection
@@ -8683,23 +9256,76 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     # a matching seal is verified, a moved branch is REFUSED (no rows are
     # returned), and foreign projects keep a brief neutral note.
     project_root = os.getcwd()
-    moved = _literal_moved_detail(rows_by_project, cwd_selected, project_root,
-                                  branch_by_project)
-    if moved:
-        # Same refusal as the summarized path: text alone saying "rejected"
-        # while still delivering the rows would be a false green.
-        return _refuse_stale_answer([], [], query, moved)
+    if _stale_branch_policy() == "refuse":
+        moved = _literal_moved_detail(rows_by_project, cwd_selected, project_root,
+                                      branch_by_project)
+        if moved:
+            # Same refusal as the summarized path: text alone saying "rejected"
+            # while still delivering the rows would be a false green.
+            return _refuse_stale_answer([], [], query, moved)
     notice = _literal_freshness_notice(
         rows_by_project, cwd_selected,
         project_root=project_root, branch_by_project=branch_by_project)
-    header = ("🚀 [NOVUS RAG LITERAL | sin resumidor | "
-              f"{len(blocks)} bloques]\n\n")
-    # Both notices go before the blocks: the cap trims from the end, so the
-    # incomplete selection is reported even when the payload is capped.
-    notices = "\n\n".join(n for n in (omissions, notice) if n)
-    if notices:
-        return notices + "\n\n" + header + "\n\n".join(blocks)
-    return header + "\n\n".join(blocks)
+
+    def _continuation_for(kept: list[str], nxt: int | None) -> str:
+        if not (total_blocks and kept and nxt is not None):
+            return ""
+        delivered_bytes = sum(len(b.encode("utf-8")) for b in kept)
+        return _literal_continuation_note(
+            english=english, query=query,
+            projects_for_cmd=projects_for_cmd, offset_int=offset_int,
+            delivered=len(kept), total_blocks=total_blocks, next_offset=nxt,
+            delivered_bytes=delivered_bytes,
+            total_bytes_est=total_bytes_est)
+
+    def _render(kept: list[str], nxt: int | None) -> str:
+        continuation = _continuation_for(kept, nxt)
+        header = ("🚀 [NOVUS RAG LITERAL | sin resumidor | "
+                  + (f"{len(kept)}/{total_blocks} bloques]"
+                     if nxt is not None and len(kept) < total_blocks
+                     else f"{len(kept)} bloques]")
+                  + "\n\n")
+        # Notices go before the blocks: the cap trims from the end, so the
+        # incomplete selection and the continuation are reported even when the
+        # payload is capped.
+        notices = "\n\n".join(n for n in (omissions, notice, continuation) if n)
+        if notices:
+            return notices + "\n\n" + header + "\n\n".join(kept)
+        return header + "\n\n".join(kept)
+
+    rendered = _render(blocks, next_offset)
+    if _outer_cap is not None:
+        # The outer tool cap (40 KB on the wire) must cut at BLOCK boundaries,
+        # never in the middle of the payload: drop trailing blocks until the
+        # whole answer fits and rebuild the continuation for the real cut.
+        cap = max(1, int(_outer_cap))
+        while blocks and _utf8_len(rendered) > cap:
+            blocks.pop()
+            next_offset = offset_int + len(blocks)
+            rendered = _render(blocks, next_offset)
+        if not blocks and total_blocks:
+            if english:
+                warning = (
+                    "⚠️ [NOVUS RAG LITERAL] The first indexed block does not "
+                    "fit in the response limit; ask for fewer paths, raise "
+                    "`max_bytes`, or use `full=True`."
+                )
+            else:
+                warning = (
+                    "⚠️ [NOVUS RAG LITERAL] El primer bloque indexado no cabe "
+                    "en el límite de respuesta; pide menos rutas, sube "
+                    "`max_bytes` o usa `full=True`."
+                )
+            note = _literal_continuation_note(
+                english=english, query=query,
+                projects_for_cmd=projects_for_cmd, offset_int=offset_int,
+                delivered=0, total_blocks=total_blocks,
+                next_offset=offset_int, delivered_bytes=0,
+                total_bytes_est=total_bytes_est)
+            rendered = warning + "\n\n" + note
+            if _utf8_len(rendered) > cap:
+                rendered = _cap_tool_response(rendered, cap)
+    return rendered
 
 
 @mcp.tool(annotations=_hints(False, True, open_world=True))
@@ -8710,7 +9336,11 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
                                  projects: list[str] | str | None = None,
                                  candidates: int | None = None,
                                  depth: str = "normal",
-                                 literal: bool | None = None):
+                                 literal: bool | None = None,
+                                 max_bytes: int | None = None,
+                                 offset: int = 0,
+                                 limit: int | None = None,
+                                 full: bool = False):
     """
     Search the NOVUS RAG. THIS is the tool to understand the code: do NOT use
     Read/grep/find to explore, map flows or find where something lives — the RAG
@@ -8761,12 +9391,19 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
       call: one small answer instead of several file reads in the context.
       Prefer `literal=True` when the file or symbol is already known: it skips
       the model entirely (~1 s vs ~2 min median for a summarized query).
+    - literal delivery: bounded by default (~16 KB, blocks in indexed order and
+      deduplicated by content). When the answer says `CONTINUACIÓN`/`CONTINUATION`,
+      repeat the SAME query with `offset=<next>` (or `limit=N`) to get the rest
+      without re-fetching delivered blocks. `full=True` or a larger `max_bytes`
+      returns the complete set. `offset` starts at a block (0-based), `limit`
+      bounds blocks delivered per call; `max_bytes` is the per-answer byte budget.
 
     Side effects: it records local usage/latency counters in `~/.novus-rag` and
     may refresh a query cache there. No use of the filesystem to answer: the
     evidence always comes from the index, and nothing is sent to third parties
     beyond your configured model/embedding provider.
     """
+    global _EXPLORATION_SEARCH_COUNT
     _proj = None
     if isinstance(projects, str):
         _proj = projects.split(",")[0].strip() if projects.strip() else None
@@ -8774,12 +9411,27 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
         _proj = projects[0]
     if not _proj:
         _proj = os.path.basename(os.getcwd())
-    _record_telemetry("search_novus_knowledge", _proj)
     if literal is None:
         literal = _should_literal(query, type_filter)
+    # Every call counts, including blocked ones, so an agent cannot loop.
+    # Literal mode is never blocked.
+    _EXPLORATION_SEARCH_COUNT += 1
+    if not literal:
+        _budget = _exploration_budget()
+        if _budget > 0 and _EXPLORATION_SEARCH_COUNT > _budget:
+            _mcp_log(
+                f"BUDGET search_novus_knowledge blocked "
+                f"count={_EXPLORATION_SEARCH_COUNT} budget={_budget}"
+            )
+            return _exploration_budget_message(_EXPLORATION_SEARCH_COUNT)
+    _record_telemetry("search_novus_knowledge", _proj)
     if literal:
         try:
-            answer = await _literal_evidence_answer(query, projects)
+            answer = await _literal_evidence_answer(
+                query, projects, max_bytes=max_bytes, offset=offset,
+                limit=limit, full=full,
+                _outer_cap=max(1, _TOPE_ANALYZE
+                               - _utf8_len(TOOL_DIRECTIVE) - 64))
         except asyncio.CancelledError:
             # The caller gave up; a cancellation is not an index failure. The
             # summarized path re-raises it for the same reason.
@@ -9112,6 +9764,11 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         # titled section and future reads look consistent even when the
         # model on the active route omits the header.
         result = _normalize_section(result, _intent)
+        if _is_model_fallback_candidate(result):
+            _fallback = await _literal_map_fallback(query, _single_proj)
+            if _fallback:
+                _mcp_log(f"MAP_FALLBACK query='{_q_short}' project={_single_proj}")
+                result = _fallback
         _dt = time.perf_counter() - _t0
         _hdr = result.split("\n")[0][:90] if result else "(vacío)"
         _mcp_log(f"DONE  query='{_q_short}' dt={_dt:.1f}s len={len(result)} hdr='{_hdr}'")
@@ -9141,6 +9798,10 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     except Exception as e:
         _dt = time.perf_counter() - _t0
         _mcp_log(f"ERROR query='{_q_short}' dt={_dt:.1f}s exc={_safe_failure_signature(e)}")
+        _fallback = await _literal_map_fallback(query, _single_proj)
+        if _fallback:
+            _mcp_log(f"MAP_FALLBACK query='{_q_short}' project={_single_proj}")
+            return _con_nota(_nota_intent, _fallback)
         return _failure_notice("Error Crítico")
 
 
@@ -10633,6 +11294,7 @@ _RE_AUSENCIA = re.compile(
     # passed clean while "no aparece" was marked. An unmarked false GAP makes
     # the agent reimplement what already exists.
     r"sin (?:ocurrencias|s[ií]mbolo|cuerpo|datos)\b|"
+    r"ni firma ni cuerpo|"
     r"no encontrad|no disponible|sin resultados",
     re.IGNORECASE)
 
@@ -15400,6 +16062,73 @@ async def _tests_to_update(project: str, branch: str | None,
                                   feature=feature)
 
 
+async def _literal_code_chunks(
+    project: str,
+    paths: list[str],
+    *,
+    max_paths: int = 12,
+) -> dict[str, list[tuple[int | str, str]]]:
+    """Indexed code chunks grouped by path, ordered by their real `FILE:` line.
+
+    Shared by the matrix appendix and the plan's edit-set bodies so both reuse
+    the same branch/table lookup and chunk splitter. Paths with no indexed body
+    are absent from the returned dict (the caller decides how to declare that).
+    """
+    if not paths:
+        return {}
+    loop = asyncio.get_running_loop()
+    table = _get_table()
+    _br = await _latest_branch(project)
+    if not _br:
+        return {}
+    wanted = list(dict.fromkeys(p for p in paths if p))[:max_paths]
+    if not wanted:
+        return {}
+    safe_project = (project or "").replace("'", "''")
+    safe_branch = (_br or "").replace("'", "''")
+    _in = ", ".join("'" + p.replace("'", "''") + "'" for p in wanted)
+    try:
+        def _fetch():
+            query = (table.search()
+                     .where(f"project = '{safe_project}' AND branch = '{safe_branch}' AND "
+                            f"type = 'code' AND path IN ({_in})")
+                     .select(["path", "text"]).limit(0))
+            try:
+                return query.to_arrow().to_pylist()
+            except AttributeError:
+                return query.to_list()
+
+        rows = await loop.run_in_executor(None, _fetch)
+    except Exception as _e:
+        print(f"⚠️ [Literal bodies] failed: {_e}")
+        return {}
+    if not rows:
+        return {}
+    _por_path: dict[str, list[dict]] = {}
+    wanted_set = set(wanted)
+    for r in rows:
+        path = r.get("path", "")
+        if path not in wanted_set:
+            continue
+        # A fake table in tests may ignore `where`; keep the branch/project/type
+        # selection honest even then.
+        if r.get("type") and r.get("type") != "code":
+            continue
+        if r.get("project") and r.get("project") != project:
+            continue
+        if r.get("branch") and r.get("branch") != _br:
+            continue
+        _por_path.setdefault(path, []).append(r)
+    chunks: dict[str, list[tuple[int | str, str]]] = {}
+    for p in wanted:
+        trozos = sorted((_split_chunk(r.get("text") or "") for r in _por_path.get(p, [])),
+                        key=lambda t: t[0] if isinstance(t[0], int) else 10**9)
+        kept = [(_ln, _txt) for _ln, _txt in trozos if _txt]
+        if kept:
+            chunks[p] = kept
+    return chunks
+
+
 async def _literal_bodies(project: str, paths: list[str],
                              presupuesto: int = 6000) -> str:
     """LITERAL code bodies of the files named by the TECHNICAL MATRIX
@@ -15413,29 +16142,9 @@ async def _literal_bodies(project: str, paths: list[str],
     """
     if not paths:
         return ""
-    loop = asyncio.get_running_loop()
-    table = _get_table()
-    _br = await _latest_branch(project)
-    if not _br:
+    _por_path = await _literal_code_chunks(project, paths, max_paths=6)
+    if not _por_path:
         return ""
-    try:
-        _in = ", ".join("'" + p.replace("'", "''") + "'" for p in paths[:6])
-
-        def _fetch():
-            return (table.search()
-                    .where(f"project = '{project}' AND branch = '{_br}' AND "
-                           f"type = 'code' AND path IN ({_in})")
-                    .select(["path", "text"]).limit(0).to_arrow().to_pylist())
-
-        rows = await loop.run_in_executor(None, _fetch)
-    except Exception as _e:
-        print(f"⚠️ [Literal bodies] failed: {_e}")
-        return ""
-    if not rows:
-        return ""
-    _por_path: dict[str, list[dict]] = {}
-    for r in rows:
-        _por_path.setdefault(r.get("path", ""), []).append(r)
     _out, _gastado = [], 0
     # The budget trim is DECLARED. Before, `continue` swallowed the
     # body without a trace, and a matrix file without a body and without
@@ -15443,8 +16152,7 @@ async def _literal_bodies(project: str, paths: list[str],
     # does not know there is something to ask for, and ends up at `sed -n 1,80p`.
     _fuera: list[str] = []
     for p in paths:
-        _trozos = sorted((_split_chunk(r.get("text") or "") for r in _por_path.get(p, [])),
-                         key=lambda t: t[0] if isinstance(t[0], int) else 10**9)
+        _trozos = _por_path.get(p, [])
         for _ln, _txt in _trozos:
             if not _txt:
                 continue
@@ -15473,6 +16181,1094 @@ async def _literal_bodies(project: str, paths: list[str],
             + "\n\n".join(_out) + _cola)
 
 
+_EDIT_SET_BODIES_HEADING = "## 📄 Cuerpos del set de edición (literales del índice)"
+_EDIT_SET_BODIES_FILE_CAP = 6_000
+_EDIT_SET_BODIES_PRIORITY_FILE_CAP = 24_000
+_EDIT_SET_BODIES_TOTAL_CAP = 48_000
+_EDIT_SET_BODIES_CONTINUATION = (
+    "_… recortado por tope de fichero o de sección; pide el resto con "
+    "search_novus_knowledge literal sobre la ruta._"
+)
+
+_EDIT_SET_COLLABORATOR_FILES = 3
+_EDIT_SET_IMPORTER_FILES = 5
+_EDIT_SET_COLLABORATOR_CAP = 5
+_SOURCE_EXTENSIONS = (
+    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".py",
+)
+_IMPORT_SPEC_RE = re.compile(
+    r"""(?m)^\s*import\s*['"]([^'"\n]+)['"]"""
+    r"""|^\s*(?:import|export)\s+(?:type\s+)?[^'";]{0,600}?\bfrom\s*['"]([^'"\n]+)['"]"""
+)
+
+
+def _route_owner_path(
+    route: str,
+    primary: str,
+    projects: list[str],
+) -> tuple[str, str]:
+    """Owner project and project-relative path for a plan route."""
+    for candidate in projects:
+        prefix = candidate + "/"
+        if route.startswith(prefix):
+            return candidate, route[len(prefix):]
+    return primary, route
+
+
+def _extract_import_specifiers(text: str) -> list[str]:
+    """Import/export-from specifiers in source order, deduplicated."""
+    specs: list[str] = []
+    seen: set[str] = set()
+    for match in _IMPORT_SPEC_RE.finditer(text or ""):
+        spec = (match.group(1) or match.group(2) or "").strip()
+        if not spec or spec in seen:
+            continue
+        seen.add(spec)
+        specs.append(spec)
+    return specs
+
+
+def _read_source_import_specifiers(root: str, rel_path: str) -> list[str]:
+    """Import specifiers from the local workspace file header.
+
+    The indexed literal chunks of a file can start at its first declaration
+    and omit the import header. Reading that header is deterministic and local:
+    no index retrieval and no model call.
+    """
+    try:
+        abs_path = os.path.normpath(os.path.join(root, rel_path))
+        inside = os.path.relpath(abs_path, root).replace(os.sep, "/")
+    except (OSError, ValueError):
+        return []
+    if not inside or inside == ".." or inside.startswith("../") or os.path.isabs(inside):
+        return []
+    try:
+        with open(abs_path, "r", encoding="utf-8", errors="ignore") as fh:
+            head = fh.read(65536)
+    except OSError:
+        return []
+    return _extract_import_specifiers(head)
+
+
+def _project_workspace_root(project: str, primary: str) -> str | None:
+    """Local workspace directory for `project` (cwd/git root and siblings)."""
+    cwd = os.getcwd()
+    if os.path.basename(os.path.abspath(cwd)) == project:
+        return cwd
+    if project == primary:
+        try:
+            top = _git_out(["rev-parse", "--show-toplevel"], cwd)
+        except Exception:  # noqa: BLE001 — git absence is not fatal
+            top = None
+        if top and os.path.isdir(top):
+            return top
+        return cwd if os.path.isdir(cwd) else None
+    primary_root = _project_workspace_root(primary, primary)
+    if primary_root:
+        sibling = os.path.join(os.path.dirname(primary_root), project)
+        if os.path.isdir(sibling):
+            return sibling
+    fallback = os.path.join(os.path.dirname(cwd), project)
+    return fallback if os.path.isdir(fallback) else None
+
+
+def _import_alias_config(root: str | None, source_rel: str) -> tuple[str | None, dict]:
+    """(baseUrl dir, paths) from the tsconfig governing `source_rel`."""
+    if not root:
+        return None, {}
+    config = _tsconfig_para(os.path.join(root, source_rel), root)
+    if not config:
+        default = os.path.join(root, "tsconfig.json")
+        config = default if os.path.isfile(default) else None
+    if not config:
+        return None, {}
+    options = _tsconfig_options(config)
+    paths = options.get("paths")
+    if not isinstance(paths, dict):
+        paths = {}
+    base_url = options.get("baseUrl") or "."
+    base_dir = os.path.normpath(os.path.join(os.path.dirname(config), str(base_url)))
+    return base_dir, paths
+
+
+def _resolve_alias_bases(spec: str, base_dir: str | None, paths: dict) -> list[str]:
+    if not base_dir:
+        return []
+    bases: list[str] = []
+    matched = False
+    if isinstance(paths, dict):
+        for pattern, targets in paths.items():
+            if not isinstance(pattern, str) or not isinstance(targets, list):
+                continue
+            wildcard = ""
+            if "*" in pattern:
+                pre, post = pattern.split("*", 1)
+                if not (spec.startswith(pre) and spec.endswith(post)
+                        and len(spec) >= len(pre) + len(post)):
+                    continue
+                wildcard = spec[len(pre):len(spec) - len(post) if post else len(spec)]
+            elif spec != pattern:
+                continue
+            matched = True
+            for target in targets:
+                if not isinstance(target, str):
+                    continue
+                resolved = target.replace("*", wildcard)
+                base = os.path.normpath(os.path.join(base_dir, resolved))
+                if base not in bases:
+                    bases.append(base)
+    if not matched:
+        base = os.path.normpath(os.path.join(base_dir, spec))
+        if base not in bases:
+            bases.append(base)
+    return bases
+
+
+def _relative_import_bases(spec: str, source_rel: str) -> list[str]:
+    joined = os.path.normpath(
+        os.path.join(os.path.dirname(source_rel), spec)).replace(os.sep, "/")
+    if not joined or joined == ".." or joined.startswith("../"):
+        return []
+    return [joined]
+
+
+def _import_path_variants(base_rel: str) -> list[str]:
+    base = re.sub(r"^\./+", "", (base_rel or "").replace("\\", "/"))
+    if not base or base == ".." or base.startswith("../"):
+        return []
+    variants: list[str] = []
+
+    def _add(value: str) -> None:
+        if value and value not in variants:
+            variants.append(value)
+
+    if base.endswith((".js", ".jsx", ".mjs", ".cjs")):
+        stem = base.rsplit(".", 1)[0]
+        for ext in _SOURCE_EXTENSIONS:
+            _add(stem + ext)
+    elif base.endswith(_SOURCE_EXTENSIONS):
+        _add(base)
+    else:
+        for ext in _SOURCE_EXTENSIONS:
+            _add(base + ext)
+    for ext in _SOURCE_EXTENSIONS:
+        _add(base + "/index" + ext)
+    _add(base)
+    return variants
+
+
+def _resolve_import_base_rels(
+    spec: str,
+    source_rel: str,
+    root: str | None,
+    base_dir: str | None,
+    alias_paths: dict,
+) -> list[str]:
+    """Project-relative base paths an import specifier resolves to."""
+    spec = (spec or "").strip()
+    if not spec:
+        return []
+    is_relative = spec.startswith(".")
+    if is_relative:
+        bases = _relative_import_bases(spec, source_rel)
+    else:
+        bases = _resolve_alias_bases(spec, base_dir, alias_paths)
+    resolved: list[str] = []
+    for base in bases:
+        if is_relative:
+            base_rel = base.replace("\\", "/")
+        elif root:
+            try:
+                rel = os.path.relpath(base, root).replace(os.sep, "/")
+            except ValueError:
+                continue
+            if not rel or rel == ".." or rel.startswith("../") or os.path.isabs(rel):
+                continue
+            base_rel = rel
+        else:
+            base_rel = base.replace("\\", "/")
+            if not base_rel or base_rel == ".." or base_rel.startswith("../"):
+                continue
+        if base_rel not in resolved:
+            resolved.append(base_rel)
+    return resolved
+
+
+def _workspace_file_variant(root: str | None, variants: list[str]) -> str | None:
+    if not root:
+        return None
+    for rel in variants:
+        abs_path = os.path.normpath(os.path.join(root, rel))
+        try:
+            inside = os.path.relpath(abs_path, root).replace(os.sep, "/")
+        except ValueError:
+            continue
+        if not inside or inside == ".." or inside.startswith("../") or os.path.isabs(inside):
+            continue
+        if os.path.isfile(abs_path):
+            return inside
+    return None
+
+
+async def _indexed_paths_present(project: str, paths: set[str]) -> set[str]:
+    """Paths with at least one indexed row for `project` (latest branch)."""
+    wanted = {p for p in paths if p}
+    if not wanted:
+        return set()
+    try:
+        loop = asyncio.get_running_loop()
+        table = _get_table()
+        branch = await _latest_branch(project)
+        safe_project = (project or "").replace("'", "''")
+        safe_branch = (branch or "").replace("'", "''")
+        ordered = sorted(wanted)
+        present: set[str] = set()
+        for start in range(0, len(ordered), 200):
+            chunk = ordered[start:start + 200]
+            _in = ", ".join("'" + p.replace("'", "''") + "'" for p in chunk)
+
+            def _fetch(_in: str = _in) -> list[dict]:
+                where = f"project = '{safe_project}' AND path IN ({_in})"
+                if branch:
+                    where += f" AND branch = '{safe_branch}'"
+                query = (table.search().where(where)
+                         .select(["path", "project", "branch", "type"]).limit(0))
+                try:
+                    return query.to_arrow().to_pylist()
+                except AttributeError:
+                    return query.to_list()
+
+            rows = await loop.run_in_executor(None, _fetch)
+            for row in rows or []:
+                path = row.get("path") or ""
+                if path not in wanted:
+                    continue
+                if row.get("project") and row.get("project") != project:
+                    continue
+                if branch and row.get("branch") and row.get("branch") != branch:
+                    continue
+                present.add(path)
+        return present
+    except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+        _mcp_log(f"EDIT_SET_COLLABORATORS_INDEX_SKIP project={project} error={_e}")
+        return set()
+
+
+async def _indexed_import_matches(
+    owner: str,
+    targets: list[str],
+    root: str | None,
+    *,
+    include_target_paths: bool = False,
+) -> tuple[list[str], dict[str, set[str]]]:
+    """Indexed files of `owner` whose imports resolve to one of `targets`.
+
+    Returns the discovery order and a path -> matched targets map. Only code
+    chunks whose text contains a target basename are fetched; every candidate
+    import is resolved through the same relative/alias resolver as the outgoing
+    expansion before counting. With `include_target_paths`, files that are
+    themselves targets can also appear as importers (used for centrality);
+    self-imports are still ignored.
+    """
+    use_targets = [t for t in targets if t]
+    if not use_targets:
+        return [], {}
+    basenames: list[str] = []
+    for target in use_targets:
+        basename = os.path.splitext(os.path.basename(target))[0]
+        if basename and basename not in basenames:
+            basenames.append(basename)
+    if not basenames:
+        return [], {}
+    try:
+        loop = asyncio.get_running_loop()
+        table = _get_table()
+        branch = await _latest_branch(owner)
+        safe_owner = owner.replace("'", "''")
+        safe_branch = (branch or "").replace("'", "''")
+        likes = " OR ".join(
+            "text LIKE '%" + b.replace("'", "") + "%'" for b in basenames)
+        where = f"project = '{safe_owner}' AND type = 'code' AND ({likes})"
+        if branch:
+            where += f" AND branch = '{safe_branch}'"
+
+        def _fetch() -> list[dict]:
+            query = (table.search().where(where)
+                     .select(["path", "text", "project", "branch", "type"])
+                     .limit(2000))
+            try:
+                return query.to_arrow().to_pylist()
+            except AttributeError:
+                return query.to_list()
+
+        rows = await loop.run_in_executor(None, _fetch)
+    except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+        _mcp_log(f"EDIT_SET_IMPORTERS_INDEX_SKIP project={owner} error={_e}")
+        return [], {}
+    target_set = set(use_targets)
+    matched: dict[str, set[str]] = {}
+    order: list[str] = []
+
+    def _record(path: str, specs: list[str]) -> None:
+        if not specs:
+            return
+        base_dir = None
+        alias_paths: dict = {}
+        alias_loaded = False
+        for spec in specs:
+            if not any(basename in spec for basename in basenames):
+                continue
+            if not alias_loaded:
+                base_dir, alias_paths = _import_alias_config(root, path)
+                alias_loaded = True
+            for base_rel in _resolve_import_base_rels(
+                    spec, path, root, base_dir, alias_paths):
+                hits = target_set.intersection(_import_path_variants(base_rel))
+                if include_target_paths:
+                    hits = {hit for hit in hits if hit != path}
+                if not hits:
+                    continue
+                if path not in matched:
+                    matched[path] = set()
+                    order.append(path)
+                matched[path].update(hits)
+
+    for row in rows or []:
+        if row.get("project") and row.get("project") != owner:
+            continue
+        if branch and row.get("branch") and row.get("branch") != branch:
+            continue
+        if row.get("type") and row.get("type") != "code":
+            continue
+        path = row.get("path") or ""
+        if not path or (path in target_set and not include_target_paths):
+            continue
+        _record(path, _extract_import_specifiers(row.get("text") or ""))
+
+    # Indexed code chunks can start at the first declaration and omit the
+    # import header; read the local workspace header of indexed files as the
+    # same deterministic fallback used by the outgoing expansion.
+    if root:
+        try:
+            def _fetch_paths() -> list[dict]:
+                where_paths = f"project = '{safe_owner}'"
+                if branch:
+                    where_paths += f" AND branch = '{safe_branch}'"
+                query = (table.search().where(where_paths)
+                         .select(["path", "project", "branch", "type"])
+                         .limit(5000))
+                try:
+                    return query.to_arrow().to_pylist()
+                except AttributeError:
+                    return query.to_list()
+
+            path_rows = await loop.run_in_executor(None, _fetch_paths)
+        except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+            _mcp_log(f"EDIT_SET_IMPORTERS_PATHS_SKIP project={owner} error={_e}")
+            path_rows = []
+        checked: set[str] = set()
+        for row in path_rows or []:
+            if row.get("project") and row.get("project") != owner:
+                continue
+            if branch and row.get("branch") and row.get("branch") != branch:
+                continue
+            if row.get("type") and row.get("type") != "code":
+                continue
+            path = row.get("path") or ""
+            if (not path or path in matched or path in checked
+                    or (path in target_set and not include_target_paths)):
+                continue
+            checked.add(path)
+            _record(path, _read_source_import_specifiers(root, path))
+    return order, matched
+
+
+async def _indexed_reverse_importers(
+    owner: str,
+    targets: list[str],
+    root: str | None,
+) -> list[tuple[str, int]]:
+    """Indexed importers of `targets`, ordered by most targets imported first."""
+    use_targets = [t for t in targets if t]
+    order, matched = await _indexed_import_matches(owner, use_targets, root)
+    target_rank = {target: idx for idx, target in enumerate(use_targets)}
+    ranked = sorted(
+        order,
+        key=lambda path: (
+            -len(matched.get(path) or ()),
+            min((target_rank.get(t, len(use_targets))
+                 for t in (matched.get(path) or ())), default=len(use_targets)),
+            path,
+        ),
+    )
+    return [(path, len(matched.get(path) or ())) for path in ranked]
+
+
+async def _indexed_reverse_importer_counts(
+    owner: str,
+    targets: list[str],
+    root: str | None,
+) -> dict[str, int]:
+    """Number of distinct indexed files of `owner` importing each target."""
+    use_targets = [t for t in targets if t]
+    if not use_targets:
+        return {}
+    _order, matched = await _indexed_import_matches(
+        owner, use_targets, root, include_target_paths=True)
+    counts = {target: 0 for target in use_targets}
+    for hits in matched.values():
+        for target in hits:
+            if target in counts:
+                counts[target] += 1
+    return counts
+
+
+async def update_set_collaborator_routes(
+    primary: str,
+    edit_paths: list[str],
+    edit_entries: list[tuple[str, list[tuple[str, str]]]],
+    existing_routes: list[str] | None = None,
+    related_projects: list[str] | None = None,
+) -> list[str]:
+    """Up to 5 direct collaborator routes around edit-set files.
+
+    Outgoing: imports come from the literal indexed chunks already fetched for
+    the edit set; when a chunk omits the import header, the local workspace
+    header is used as a deterministic fallback (no index search, no model
+    call). Outgoing candidates are ranked by a cheap centrality: the number of
+    indexed files of the same project that import the resolved route (the same
+    reverse-importer resolver, bounded to the outgoing candidate routes), ties
+    keeping the current order. Incoming: indexed files of the same project that
+    import any of the first 5 edit-set routes are found through code chunks
+    mentioning the target basename and validated with the same relative/alias
+    resolver. Importers are prioritized by how many edit-set routes they
+    import. Candidates are accepted only when the resolved path exists in the
+    project's index (or as the resolved file in the project's local workspace,
+    for indexed docs that name a path the code index omitted). Only the first
+    3 edit-set routes are expanded outgoing (domain/logic files first); no
+    duplicates of existing routes and the combined total stays capped at 5.
+    The outgoing-first interleave reserves up to 3 slots for outgoing and 2 for
+    incoming when both directions have candidates; leftovers go to the other
+    side. A central outgoing route can therefore displace a less-central
+    outgoing route and the incoming slot a third importer would have held.
+    """
+    import implementation_plan as _ip
+
+    projects = [primary] + [p for p in (related_projects or []) if p and p != primary]
+    roots = {project: _project_workspace_root(project, primary) for project in projects}
+    entries_by_route = {route: blocks for route, blocks in (edit_entries or [])}
+    existing_keys: set[tuple[str, str]] = set()
+    for route in existing_routes or []:
+        owner, index_path = _route_owner_path(route, primary, projects)
+        existing_keys.add((owner, index_path))
+
+    unique_edit: list[str] = []
+    seen_edit: set[str] = set()
+    for route in edit_paths or []:
+        if route and route not in seen_edit:
+            seen_edit.add(route)
+            unique_edit.append(route)
+
+    def _is_domain(route: str) -> bool:
+        _owner, index_path = _route_owner_path(route, primary, projects)
+        return _ip.route_layer(index_path) == getattr(_ip, "DOMINIO", "dominio/aplicación (lógica de negocio)")
+
+    selected_routes = sorted(
+        enumerate(unique_edit),
+        key=lambda pair: (0 if _is_domain(pair[1]) else 1, pair[0]),
+    )[: _EDIT_SET_COLLABORATOR_FILES]
+    selected_edit_paths = [route for _idx, route in sorted(selected_routes)
+                           if _is_domain(route)] + [
+        route for _idx, route in sorted(selected_routes) if not _is_domain(route)]
+
+    candidates: list[dict] = []
+    seen_raw: set[tuple[str, str]] = set()
+    for route in selected_edit_paths:
+        owner, index_path = _route_owner_path(route, primary, projects)
+        blocks = entries_by_route.get(route)
+        if blocks is None:
+            for candidate_route, candidate_blocks in entries_by_route.items():
+                c_owner, c_path = _route_owner_path(candidate_route, primary, projects)
+                if c_owner == owner and c_path == index_path:
+                    blocks = candidate_blocks
+                    break
+        chunk_text = "\n".join(body for _, body in (blocks or []) if body)
+        specs = _extract_import_specifiers(chunk_text)
+        root = roots.get(owner)
+        if not specs and root:
+            specs = _read_source_import_specifiers(root, index_path)
+        if not specs:
+            continue
+        base_dir, alias_paths = _import_alias_config(root, index_path)
+        source_dir = os.path.dirname(index_path).rstrip("/") + "/"
+        cross: list[dict] = []
+        same: list[dict] = []
+        for spec in specs:
+            for base_rel in _resolve_import_base_rels(
+                    spec, index_path, root, base_dir, alias_paths):
+                key = (owner, base_rel)
+                if key in seen_raw or key in existing_keys:
+                    continue
+                variants = _import_path_variants(base_rel)
+                if not variants:
+                    continue
+                seen_raw.add(key)
+                entry = {
+                    "owner": owner,
+                    "variants": variants,
+                    "resolved": None,
+                }
+                if source_dir and not base_rel.startswith(source_dir):
+                    cross.append(entry)
+                else:
+                    same.append(entry)
+        candidates.extend(cross + same)
+
+    outgoing: list[tuple[str, str]] = []
+    if candidates:
+        pending: dict[str, set[str]] = {}
+        for candidate in candidates:
+            pending.setdefault(candidate["owner"], set()).update(candidate["variants"])
+        indexed_by_owner: dict[str, set[str]] = {}
+        for owner, variants in pending.items():
+            indexed_by_owner[owner] = await _indexed_paths_present(owner, variants)
+        for candidate in candidates:
+            present = indexed_by_owner.get(candidate["owner"]) or set()
+            for variant in candidate["variants"]:
+                if variant in present:
+                    candidate["resolved"] = variant
+                    break
+            if not candidate["resolved"]:
+                workspace = _workspace_file_variant(
+                    roots.get(candidate["owner"]), candidate["variants"])
+                if workspace:
+                    candidate["resolved"] = workspace
+            path = candidate.get("resolved")
+            if path:
+                outgoing.append((candidate["owner"], path))
+
+    # Centrality: how many indexed files of the owner import each resolved
+    # outgoing route. Stable sort keeps the current import order on ties.
+    if outgoing:
+        outgoing_by_owner: dict[str, list[str]] = {}
+        for owner, path in outgoing:
+            owner_paths = outgoing_by_owner.setdefault(owner, [])
+            if path not in owner_paths:
+                owner_paths.append(path)
+        centrality: dict[tuple[str, str], int] = {}
+        for owner, owner_paths in outgoing_by_owner.items():
+            counts = await _indexed_reverse_importer_counts(
+                owner, owner_paths, roots.get(owner))
+            for path in owner_paths:
+                centrality[(owner, path)] = counts.get(path, 0)
+        outgoing = sorted(
+            outgoing, key=lambda key: -centrality.get(key, 0))
+
+    # Reverse edge: files of the same project that import an edit-set route.
+    # Domain/logic routes go first, like the outgoing expansion, up to 5.
+    reverse_routes = (
+        [route for route in unique_edit if _is_domain(route)]
+        + [route for route in unique_edit if not _is_domain(route)]
+    )[:_EDIT_SET_IMPORTER_FILES]
+    targets_by_owner: dict[str, list[str]] = {}
+    for route in reverse_routes:
+        owner, index_path = _route_owner_path(route, primary, projects)
+        targets_by_owner.setdefault(owner, [])
+        if index_path and index_path not in targets_by_owner[owner]:
+            targets_by_owner[owner].append(index_path)
+    ranked_incoming: list[tuple[int, int, str, str]] = []
+    order_idx = 0
+    for owner, targets in targets_by_owner.items():
+        importers = await _indexed_reverse_importers(
+            owner, targets, roots.get(owner))
+        for path, count in importers:
+            ranked_incoming.append((-count, order_idx, owner, path))
+            order_idx += 1
+    ranked_incoming.sort()
+    incoming = [(owner, path) for _neg, _idx, owner, path in ranked_incoming]
+
+    chosen: list[tuple[str, str]] = []
+    seen_keys = set(existing_keys)
+    seen_chosen: set[tuple[str, str]] = set()
+    # Outgoing-first interleave: up to 3 outgoing and 2 incoming slots when
+    # both sides have candidates, with leftovers filling from the other side.
+    # Central outgoing routes stay in the first visible positions together
+    # with the top incoming importer.
+    merged: list[tuple[str, str]] = []
+    for index in range(max(len(incoming), len(outgoing))):
+        if index < len(outgoing):
+            merged.append(outgoing[index])
+        if index < len(incoming):
+            merged.append(incoming[index])
+    for key in merged:
+        if not key[1] or key in seen_keys or key in seen_chosen:
+            continue
+        seen_chosen.add(key)
+        chosen.append(key)
+        if len(chosen) >= _EDIT_SET_COLLABORATOR_CAP:
+            break
+    return [
+        path if owner == primary else f"{owner}/{path}"
+        for owner, path in chosen
+    ]
+
+
+_PLAN_MAIN_SYMBOL_RE = re.compile(
+    r"(?m)^\*\*2\. (?:Símbolo principal a editar|Main symbol to edit):\*\*\s*"
+    r"[`'\"](?P<symbol>[^`'\"\n]+)[`'\"]"
+    r"(?:\s+(?:en|in)\s+[`'\"](?P<path>[^`'\"\n]+)[`'\"])?"
+)
+
+
+def _symbol_leaf(value) -> str | None:
+    symbol = str(value or "").strip()
+    return symbol.split(".")[-1] if symbol else None
+
+
+def update_plan_main(plan: str) -> tuple[str | None, str | None]:
+    """Effective main symbol and path from point 2 of the rendered plan."""
+    match = _PLAN_MAIN_SYMBOL_RE.search(plan or "")
+    if not match:
+        return None, None
+    return _symbol_leaf(match.group("symbol")), match.group("path")
+
+
+def _pick_candidate_symbol(cands, task: str) -> tuple[str | None, bool]:
+    """First positive candidate preferring code over doc/test, and whether it is code."""
+    try:
+        import implementation_plan as _ip
+    except ImportError:
+        return None, False
+    relevant = [c for c in (cands or []) if c and c[0] > 0]
+    if not relevant:
+        return None, False
+    code = [
+        c for c in relevant
+        if not _ip.is_doc_test_layer_path(c[1].rsplit(":", 1)[0])
+    ]
+    if code:
+        return _symbol_leaf(code[0][2]), True
+    if _ip.task_mentions_doc_layer(task):
+        return _symbol_leaf(relevant[0][2]), True
+    return _symbol_leaf(relevant[0][2]), False
+
+
+def _effective_action_symbol(plan: str, task: str, cands, file_cands=None) -> str | None:
+    """Symbol cited by the immediate-action block: the plan's effective main symbol."""
+    try:
+        import implementation_plan as _ip
+    except ImportError:
+        _ip = None
+    symbol, path = update_plan_main(plan)
+    if symbol:
+        is_doc = bool(
+            _ip and path and not _ip.task_mentions_doc_layer(task)
+            and _ip.is_doc_test_layer_path(path.rsplit(":", 1)[0]))
+        if not is_doc:
+            return symbol
+    fallback, is_code = _pick_candidate_symbol(cands, task)
+    if fallback and (is_code or not symbol):
+        return fallback
+    if symbol and _ip:
+        ranked = sorted(
+            (c for c in (file_cands or [])
+             if c and c[0] > 0
+             and not _ip.is_doc_test_layer_path(c[1].rsplit(":", 1)[0])),
+            key=lambda c: c[0], reverse=True)
+        if ranked:
+            return _symbol_leaf(ranked[0][2])
+        return None
+    return fallback
+
+
+def _plan_edit_paths(plan: str) -> list[str]:
+    """Paths listed by point 3 of the plan, in order, capped at 10."""
+    match = re.search(
+        r"(?ms)^\*\*3\. (?:Archivos a modificar|Files to modify):\*\*\s*\n(.*?)(?=^\*\*4\.|\Z)",
+        plan or "",
+    )
+    if not match:
+        return []
+    paths: list[str] = []
+    for line in match.group(1).splitlines():
+        item = re.match(r"^\s*-\s+`([^`]+)`", line)
+        if not item:
+            continue
+        path = item.group(1).strip()
+        if path and path not in paths:
+            paths.append(path)
+    return paths[:10]
+
+
+def _plan_routes_before_render(
+    primary: str,
+    cands: list[tuple[int, str, str]],
+    feature_context: str,
+    related_projects: list[str] | None,
+    file_candidates: list[tuple[int, str, str]] | None,
+) -> list[str]:
+    """Point-3 routes as `implementation_plan.plantilla` will resolve them.
+
+    Uses the same candidate filter and `_plan_file_paths` quota so the
+    collaborator expansion reads exactly the edit set already resolved by the
+    guide, before the final render appends the collaborators.
+    """
+    import implementation_plan as _ip
+
+    observed: dict[tuple[str, str], bool] = {}
+    for match in _ip._SNIPPET_RE.finditer(feature_context or ""):
+        path, line, tail, body = match.groups()
+        named = re.search(r"`([A-Za-z_$][\w$.]*)`", tail)
+        if named:
+            symbol = named.group(1)
+            observed[(f"{path}:{line}", symbol)] = _ip.is_edit_symbol(
+                symbol, body, path)
+    usable = [
+        candidate for candidate in cands
+        if _ip._declarable_name(candidate[2])
+        and observed.get((candidate[1], candidate[2]), True)
+    ]
+    relevant = [candidate for candidate in usable if candidate[0] > 0]
+    return _ip._plan_file_paths(
+        primary, relevant, related_projects, file_candidates)
+
+
+_ACTION_BLOCK_MAX_BYTES = 600
+
+
+_ACTION_LITERAL_PATH_RE = re.compile(
+    r"(?<![\w./-])"
+    r"((?:[\w.@-]+/)*[\w.@-]+\.(?:php|py|ts|tsx|js|jsx|mjs|cjs|vue|rb|java|kt|go|"
+    r"rs|cs|sql|yml|yaml|json|xml|html|htm|css|scss|md|twig|sh|toml|ini))"
+    r"(?::\d+)?(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def _route_key(path: str, primary: str) -> str:
+    """Project-relative key: accepts 'src/x' and 'project/src/x' alike."""
+    value = (path or "").replace("\\", "/").strip()
+    value = re.sub(r"^\./+", "", value)
+    value = re.sub(r":\d+$", "", value)
+    return value.removeprefix(f"{primary}/")
+
+
+def _literal_task_routes(text: str, primary: str) -> list[str]:
+    """Routes mentioned by the literal matches already present in the guide."""
+    routes: list[str] = []
+    seen: set[str] = set()
+    for match in _ACTION_LITERAL_PATH_RE.finditer(text or ""):
+        raw = re.sub(r"^\./+", "", match.group(1).replace("\\", "/"))
+        key = _route_key(raw, primary)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        routes.append(raw)
+    return routes
+
+
+def _immediate_action_block(primary: str, symbol: str | None,
+                            edit_paths: list[str],
+                            literal_text: str = "") -> str:
+    """Short 'edit now' lead only when the first edit route has literal backing."""
+    if not symbol or not edit_paths:
+        return ""
+    spanish = str(novus_config.output_language() or "en").lower() == "es"
+    main_path = edit_paths[0]
+    if not main_path.startswith(primary + "/"):
+        main_path = f"{primary}/{main_path}"
+    literal_routes = _literal_task_routes(literal_text, primary)
+    if _route_key(edit_paths[0], primary) not in {
+            _route_key(route, primary) for route in literal_routes}:
+        candidates: list[str] = []
+        seen: set[str] = set()
+        for route in literal_routes:
+            key = _route_key(route, primary)
+            if key and key not in seen:
+                seen.add(key)
+                candidates.append(route)
+        for route in edit_paths:
+            key = _route_key(route, primary)
+            if key and key not in seen:
+                seen.add(key)
+                candidates.append(route if route.startswith(primary + "/")
+                                 else f"{primary}/{route}")
+        candidates = candidates[:3] or [main_path]
+
+        def _render_confirm(routes: list[str]) -> str:
+            joined = ", ".join(routes)
+            if spanish:
+                return (
+                    "▶️ **Acción inmediata:** confirma primero el punto de edición "
+                    "con una lectura literal. Candidatos: "
+                    f"{joined}. No sigas explorando con búsquedas semánticas."
+                )
+            return (
+                "▶️ **Immediate action:** confirm the edit point first with a "
+                "literal read. Candidates: "
+                f"{joined}. Stop exploring with semantic searches."
+            )
+
+        while len(candidates) > 1:
+            block = _render_confirm(candidates)
+            if len(block.encode("utf-8")) <= _ACTION_BLOCK_MAX_BYTES:
+                return block
+            candidates = candidates[:-1]
+        candidate = candidates[0]
+        room = _ACTION_BLOCK_MAX_BYTES - len(
+            _render_confirm([""]).encode("utf-8"))
+        candidate = _byte_prefix(candidate, max(0, room))
+        block = _render_confirm([candidate])
+        if len(block.encode("utf-8")) > _ACTION_BLOCK_MAX_BYTES:
+            block = _byte_prefix(block, _ACTION_BLOCK_MAX_BYTES - 3).rstrip() + "…"
+        return block
+
+    def _render(symbol_value: str, path_value: str,
+                routes: list[str]) -> str:
+        joined = ", ".join(routes)
+        if spanish:
+            return (
+                f"▶️ **Acción inmediata:** empieza a editar ya '{symbol_value}' en "
+                f"'{path_value}'. Set de edición: {joined}. No sigas explorando: "
+                "el resto del paquete (impacto, tests, cuerpos) está abajo."
+            )
+        return (
+            f"▶️ **Immediate action:** start editing now '{symbol_value}' in "
+            f"'{path_value}'. Edit set: {joined}. Stop exploring: the rest of the "
+            "package (impact, tests, bodies) is below."
+        )
+
+    routes = list(edit_paths[:5])
+    while routes:
+        block = _render(symbol, main_path, routes)
+        if len(block.encode("utf-8")) <= _ACTION_BLOCK_MAX_BYTES:
+            return block
+        routes.pop()
+    block = _render(
+        _byte_prefix(symbol, 80), _byte_prefix(main_path, 160),
+        [_byte_prefix(edit_paths[0], 160)])
+    if len(block.encode("utf-8")) > _ACTION_BLOCK_MAX_BYTES:
+        block = _byte_prefix(block, _ACTION_BLOCK_MAX_BYTES - 3).rstrip() + "…"
+    return block
+
+
+def _guide_fenced_bodies(text: str) -> set[str]:
+    """Literal fence bodies already delivered in the guide (dedupe key)."""
+    return {
+        body.strip()
+        for body in re.findall(r"```[^\n]*\n(.*?)\n?```", text or "", re.DOTALL)
+        if body.strip()
+    }
+
+
+def _byte_prefix(text: str, max_bytes: int) -> str:
+    """Largest prefix of `text` fitting `max_bytes` UTF-8 bytes."""
+    if max_bytes <= 0:
+        return ""
+    if len(text.encode("utf-8")) <= max_bytes:
+        return text
+    return text[:_byte_fit_chars(text, max_bytes)]
+
+
+def _body_prefix_by_lines(body: str, max_bytes: int) -> str:
+    """Line-boundary prefix of a literal body within `max_bytes` UTF-8 bytes."""
+    if len(body.encode("utf-8")) <= max_bytes:
+        return body
+    if max_bytes <= 0:
+        return ""
+    lines = body.splitlines(keepends=True)
+    kept: list[str] = []
+    used = 0
+    for line in lines:
+        size = len(line.encode("utf-8"))
+        if used + size <= max_bytes:
+            kept.append(line)
+            used += size
+            continue
+        if not kept:
+            kept.append(_byte_prefix(line, max_bytes))
+        break
+    return "".join(kept).rstrip("\n")
+
+
+def _build_edit_set_bodies_section(
+    entries: list[tuple[str, list[tuple[str, str]]]],
+    existing_text: str = "",
+    *,
+    priority_files: int = 0,
+    priority_file_cap: int = _EDIT_SET_BODIES_PRIORITY_FILE_CAP,
+    per_file_cap: int = _EDIT_SET_BODIES_FILE_CAP,
+    total_cap: int = _EDIT_SET_BODIES_TOTAL_CAP,
+) -> str:
+    """Bounded literal bodies for the plan's edit set (max 10 paths).
+
+    `entries` is [(route_as_printed_in_plan, [(header_path_line, body), ...])],
+    ordered by priority. The first `priority_files` entries (point 3 routes) use
+    `priority_file_cap` (24 KB by default); the remaining support entries
+    (signature DTOs/types and tests) use `per_file_cap` (6 KB). The whole
+    section never exceeds `total_cap` (48 KB): priority routes consume their
+    budget first and support routes use what remains. Every block keeps its
+    real indexed `path:line` header. Bodies already present in `existing_text`
+    are not repeated. If a file or the whole section is trimmed, the
+    continuation note states the cut and the literal query for the rest; no
+    content is invented. With an empty edit set the section is empty (not
+    emitted).
+    """
+    if not entries:
+        return ""
+    note = _EDIT_SET_BODIES_CONTINUATION
+    note_bytes = len(note.encode("utf-8"))
+    # Reserve room for the global continuation note; per-file cuts also fit
+    # inside their own cap. A section that never trims stays <= total_cap too.
+    content_budget = max(0, total_cap - note_bytes - 2)
+    seen = _guide_fenced_bodies(existing_text)
+    heading = _EDIT_SET_BODIES_HEADING
+    parts = [heading]
+    used = len(heading.encode("utf-8"))
+
+    def _add_piece(piece: str) -> bool:
+        nonlocal used
+        extra = 2 + len(piece.encode("utf-8"))
+        if used + extra > content_budget:
+            return False
+        parts.append(piece)
+        used += extra
+        return True
+
+    trimmed = False
+    for index, (route, blocks) in enumerate(entries[:10]):
+        clean_blocks: list[tuple[str, str, str]] = []
+        route_keys: set[str] = set()
+        has_body = False
+        for ref, body in blocks or []:
+            body_text = (body or "").strip()
+            if not body_text:
+                continue
+            has_body = True
+            key = body_text
+            if key in seen or key in route_keys:
+                continue
+            route_keys.add(key)
+            clean_blocks.append((ref, body_text, key))
+        if not has_body:
+            piece = f"- NO_DATA para {route}"
+            if not _add_piece(piece):
+                trimmed = True
+                break
+            continue
+        if not clean_blocks:
+            piece = f"- `{route}` — cuerpo ya entregado arriba (sin repetir)"
+            if not _add_piece(piece):
+                trimmed = True
+                break
+            continue
+
+        # Route budget: priority routes get a larger per-file cap, support
+        # routes keep the smaller one; the section total still rules.
+        route_file_cap = (
+            priority_file_cap if index < priority_files else per_file_cap)
+        remaining_total = content_budget - used - 2
+        route_budget = min(route_file_cap, max(0, remaining_total))
+        block_pieces = [f"`{ref}`\n```\n{body}\n```" for ref, body, _ in clean_blocks]
+        full_route = "\n\n".join(block_pieces)
+        if len(full_route.encode("utf-8")) <= route_budget:
+            for _ref, _body, key in clean_blocks:
+                seen.add(key)
+            if not _add_piece(full_route):
+                trimmed = True
+                break
+            continue
+
+        # Trim at block/line boundaries, keeping the continuation note inside
+        # the per-file budget.
+        trimmed = True
+        pieces: list[str] = []
+        emitted_keys: list[str] = []
+        budget_for_blocks = max(0, route_budget - note_bytes - 2)
+        block_used = 0
+        for ref, body, key in clean_blocks:
+            header = f"`{ref}`\n```\n"
+            suffix = "\n```"
+            overhead = len((header + suffix).encode("utf-8"))
+            sep = 2 if pieces else 0
+            available_body = budget_for_blocks - block_used - sep - overhead
+            full_body_bytes = len(body.encode("utf-8"))
+            if available_body <= 0:
+                break
+            if full_body_bytes <= available_body:
+                pieces.append(header + body + suffix)
+                block_used += sep + overhead + full_body_bytes
+                emitted_keys.append(key)
+                continue
+            prefix = _body_prefix_by_lines(body, available_body)
+            if prefix:
+                pieces.append(header + prefix + suffix)
+                block_used += sep + overhead + len(prefix.encode("utf-8"))
+                emitted_keys.append(key)
+            break
+        for key in emitted_keys:
+            seen.add(key)
+        route_parts = pieces + [note]
+        route_text = "\n\n".join(route_parts)
+        if len(route_text.encode("utf-8")) > route_budget:
+            # Not even a truncated block plus the note fits: leave only the note.
+            route_text = note
+        if not _add_piece(route_text):
+            break
+
+    if trimmed and note not in "\n\n".join(parts):
+        if used + 2 + note_bytes <= total_cap:
+            parts.append(note)
+    return "\n\n".join(parts) if len(parts) > 1 else ""
+
+
+async def _build_edit_set_literal_entries(
+    primary: str,
+    routes: list[str],
+    related_projects: list[str] | None = None,
+) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Indexed code chunks per route of the plan's edit set (point 3 + support).
+
+    A cross-project candidate may be printed as `<project>/<path>`; resolve the
+    owning project and query its indexed branch, while keeping the route as the
+    plan wrote it for NO_DATA/dedupe reporting. Each block header is the real
+    indexed `path:line` (never the plan's prefixed label and never an invented
+    line).
+    """
+    projects = [primary] + [p for p in (related_projects or []) if p and p != primary]
+    assignments: list[tuple[str, str, str]] = []
+    for route in routes[:10]:
+        owner = primary
+        index_path = route
+        for candidate in projects:
+            prefix = candidate + "/"
+            if route.startswith(prefix):
+                owner = candidate
+                index_path = route[len(prefix):]
+                break
+        assignments.append((route, owner, index_path))
+    grouped: dict[str, list[str]] = {}
+    for _route, owner, index_path in assignments:
+        grouped.setdefault(owner, []).append(index_path)
+    chunks_by_owner: dict[str, dict[str, list[tuple[int | str, str]]]] = {}
+    for owner, index_paths in grouped.items():
+        try:
+            chunks_by_owner[owner] = await _literal_code_chunks(
+                owner, index_paths, max_paths=10)
+        except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+            _mcp_log(f"EDIT_SET_BODIES_SKIP project={owner} error={_e}")
+            chunks_by_owner[owner] = {}
+    entries: list[tuple[str, list[tuple[str, str]]]] = []
+    for route, owner, index_path in assignments:
+        route_chunks = (chunks_by_owner.get(owner) or {}).get(index_path) or []
+        blocks = [
+            (f"{index_path}:{line}", body)
+            for line, body in route_chunks
+        ]
+        entries.append((route, blocks))
+    return entries
+
+
 def _strip_subquery_envelope(text: str) -> str:
     """Removes the MCP version header each subquery emits on its
         own (`🚀 [NOVUS RAG V11.9.41 - ... ]`). In the macro we want ONE single
@@ -15483,8 +17279,9 @@ def _strip_subquery_envelope(text: str) -> str:
         return text
     lines = text.split("\n")
     # Skip MCP header lines (starting with 🚀, ✅, ⚡, ⚙️) up to
-    # the first line of real content.
-    skip_prefixes = ("🚀 [", "✅ [", "⚡ [", "⚙️ ")
+    # the first line of real content. A stale-branch warning is hoisted once by
+    # the macro, so it is dropped here instead of becoming section prose.
+    skip_prefixes = ("🚀 [", "✅ [", "⚡ [", "⚙️ ") + _STALE_WARNING_PREFIXES
     i = 0
     while i < len(lines) and (lines[i].startswith(skip_prefixes) or lines[i].strip() == ""):
         i += 1
@@ -15497,7 +17294,9 @@ _RE_CODIGO_MODELO = re.compile(
     r"(?m)^⚠️ \*\*\[CÓDIGO DEL MODELO[^\n]*\n(?:[^\n]*\n)??```[^\n]*\n.*?^```[^\n]*\n?", re.S)
 
 
-def _compact_implementation_context(feature_context: str) -> str:
+def _compact_implementation_context(feature_context: str,
+                                    *,
+                                    compact: bool = True) -> str:
     """The feature context, sized for an implementation guide:
 
         - without body appendices (the plan already cites `ruta:línea`);
@@ -15505,6 +17304,8 @@ def _compact_implementation_context(feature_context: str) -> str:
         - each subsection capped, and the total as well, DECLARING what was trimmed.
           Measured 26-nov (B6): FLUJO and MATRIZ TÉCNICA added up to 76 KB and the guide
           reached 102 KB, more than double what the client accepts.
+        - `compact=False` (explicit `full=True` guide) keeps the omitted sections
+          and returns the complete context within the outer tool cap.
 
     """
     duplicate_sections = (
@@ -15526,20 +17327,22 @@ def _compact_implementation_context(feature_context: str) -> str:
     partes = re.split(r"(?m)^(?=#{2,3} )", feature_context)
     output_value = []
     for parte in partes:
-        if len(parte) > _IMPLEMENTATION_SUBSECTION_CAP:
+        if compact and len(parte) > _IMPLEMENTATION_SUBSECTION_CAP:
             cab = parte.split("\n", 1)[0].strip()
             _nota = (f"\n_… sección `{cab}` recortada para la guía "
-                     f"({len(parte) // 1000} KB). Entera con `analyze_feature` "
-                     "sobre la misma tarea._\n")
+                     f"({len(parte) // 1000} KB). Entera con "
+                     "`analyze_implementation_task(..., full=True)` sobre la "
+                     "misma tarea._\n")
             _corte = _safe_cut_index(parte, _IMPLEMENTATION_SUBSECTION_CAP
                                      - len(_nota))
             _omitidos = _omitted_fence_notes(parte, _corte)
             parte = parte[:_corte].rstrip() + _nota + _omitidos
         output_value.append(parte)
     out = "".join(output_value)
-    if len(out) > _IMPLEMENTATION_CONTEXT_CAP:
+    if compact and len(out) > _IMPLEMENTATION_CONTEXT_CAP:
         _nota_total = ("\n\n_… resto del contexto de feature recortado para la "
-                       "guía; entero con `analyze_feature`._\n")
+                       "guía; entero con `analyze_implementation_task(..., "
+                       "full=True)`._\n")
         _corte = _safe_cut_index(out, _IMPLEMENTATION_CONTEXT_CAP
                                  - len(_nota_total))
         _omitidos = _omitted_fence_notes(out, _corte)
@@ -15770,6 +17573,245 @@ def _compact_cross_project_section(
             "\n\n_… sección compactada por presupuesto; pide un endpoint concreto._"
         )
     return compacted
+
+
+# ── F3: compact delivery, dedup and bounded pagination ────────────────────
+# Default delivery of `analyze_implementation_task` is a single, relevant
+# package. Explicit `full=True` restores the previous uncapped assembly.
+_COMPACT_GUIDE_SECTIONS_CAP = 8_000
+_COMPACT_GUIDE_FEATURE_CAP = 5_000
+_COMPACT_GUIDE_IMPACT_CAP = 3_000
+_COMPACT_GUIDE_CONSUMERS_CAP = 4_000
+_COMPACT_GUIDE_AUX_CAP = 1_500
+_COMPACT_GUIDE_MEMORY_CAP = 4_000
+_COMPACT_GUIDE_TOTAL_CAP = 34_000
+
+_FRESHNESS_NOTICE_LINE_RE = re.compile(
+    r"^(?:✅ FRESCURA VERIFICADA|"
+    r"⚠️ \[(?:FRESCURA|Frescura|ÍNDICE|Índice|Index|SELECCIÓN LITERAL|"
+    r"NOVUS RAG LITERAL|Multi-project freshness)|"
+    r"⛔ \[FRESCURA|"
+    r"♻️ \[NOVUS RAG LITERAL|"
+    r"🚀 \[(?:NOVUS RAG LITERAL|ANALYZE_FEATURE)|"
+    r"⚡ \[Guía desde caché)")
+
+
+def _dedupe_repeated_blocks(text: str) -> str:
+    """Collapse exact duplicate blocks and repeated notice lines in ONE answer.
+
+    A block is a markdown heading (`##`/`###`) plus its body up to the next
+    heading of the same set. Only blocks with identical heading AND body are
+    dropped; distinct bodies of the same file are preserved. Freshness and
+    literal-header lines repeated inside the same response keep their first
+    occurrence; other responses are untouched (no process-wide state).
+    """
+    if not text:
+        return text
+    # Pass 1: repeated freshness/literal notices keep their first occurrence.
+    seen_notices: set[str] = set()
+    out_lines: list[str] = []
+    lines = text.splitlines(keepends=True)
+    in_fence = False
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _FENCE_LINE.match(line):
+            in_fence = not in_fence
+            out_lines.append(line)
+            i += 1
+            continue
+        stripped = line.strip()
+        if not in_fence and _FRESHNESS_NOTICE_LINE_RE.match(stripped):
+            # A notice may be a paragraph with indented continuation lines.
+            j = i + 1
+            while j < len(lines) and lines[j][:1] in (" ", "\t"):
+                j += 1
+            notice = "".join(lines[i:j]).strip()
+            if notice in seen_notices:
+                i = j
+                if i < len(lines) and not lines[i].strip():
+                    i += 1
+                continue
+            seen_notices.add(notice)
+            out_lines.extend(lines[i:j])
+            i = j
+            continue
+        out_lines.append(line)
+        i += 1
+    result = "".join(out_lines)
+    # Pass 2: identical heading + body blocks collapse. A notice already kept
+    # inside a dropped duplicate block is emitted after its heading so it is
+    # never lost just because the block around it repeated.
+    blocks: list[tuple[str | None, str]] = []
+    current: list[str] = []
+    heading: str | None = None
+    in_fence = False
+    for line in result.splitlines(keepends=True):
+        if _FENCE_LINE.match(line):
+            in_fence = not in_fence
+        if not in_fence and re.match(r"^#{2,3} ", line):
+            if current:
+                blocks.append((heading, "".join(current)))
+            current = [line]
+            heading = line.strip()
+            continue
+        current.append(line)
+    if current:
+        blocks.append((heading, "".join(current)))
+    seen_blocks: set[tuple[str, str]] = set()
+    kept: list[str] = []
+    for block_heading, block in blocks:
+        if block_heading is None:
+            kept.append(block)
+            continue
+        core: list[str] = []
+        notices: list[str] = []
+        block_lines = block.splitlines(keepends=True)
+        fence = False
+        k = 0
+        while k < len(block_lines):
+            line = block_lines[k]
+            if _FENCE_LINE.match(line):
+                fence = not fence
+            if not fence and _FRESHNESS_NOTICE_LINE_RE.match(line.strip()):
+                j = k + 1
+                while j < len(block_lines) and block_lines[j][:1] in (" ", "\t"):
+                    j += 1
+                notices.append("".join(block_lines[k:j]))
+                k = j
+                continue
+            core.append(line)
+            k += 1
+        key = (block_heading, "".join(core).strip())
+        if key in seen_blocks:
+            if notices:
+                kept.append("\n".join(n.rstrip("\n") for n in notices) + "\n\n")
+            continue
+        seen_blocks.add(key)
+        kept.append(block)
+    return "".join(kept)
+
+
+def _compact_text_budget(text: str, limit: int, note: str) -> str:
+    """Cut `text` at a safe boundary <= `limit` and declare the omission."""
+    if len(text) <= limit:
+        return text
+    cut = _safe_cut_index(text, max(1, limit - len(note)))
+    if cut <= 0:
+        return note.strip()
+    return text[:cut].rstrip() + note + _omitted_fence_notes(text, cut)
+
+
+def _compact_bounded_part(text: str, limit: int, label: str) -> str:
+    """Bound one auxiliary section in compact delivery, with an explicit note."""
+    if len(text) <= limit:
+        return text
+    note = (f"\n\n_… {label} acotado para la entrega compacta; el paquete "
+            "completo con `analyze_implementation_task(..., full=True)`._\n")
+    return _compact_text_budget(text, limit, note)
+
+
+def _split_top_sections(text: str) -> list[str]:
+    """Split a guide into `## ` sections without cutting inside code fences."""
+    sections: list[str] = []
+    current: list[str] = []
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        if _FENCE_LINE.match(line):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            if current:
+                sections.append("".join(current))
+            current = [line]
+            continue
+        current.append(line)
+    if current:
+        sections.append("".join(current))
+    return sections
+
+
+def _compact_guide_sections(text: str,
+                            limit: int = _COMPACT_GUIDE_SECTIONS_CAP) -> str:
+    """Collapse duplicates and bound resolver sections by importance.
+
+    One giant section must not crowd out literal bodies, project rules or the
+    rejected-route provenance warning. Small sections are kept whole; the
+    remaining budget is shared by weight. Order is preserved and every cut is
+    declared with the explicit `full=True` path.
+    """
+    text = _dedupe_repeated_blocks(text)
+    if len(text) <= limit:
+        return text
+    note = ("\n\n_… secciones acotadas para la entrega compacta; el paquete "
+            "completo con `analyze_implementation_task(..., full=True)`._\n")
+    sections = _split_top_sections(text)
+    if not sections:
+        return _compact_text_budget(text, limit, note)
+
+    def _weight(section: str) -> float:
+        head = section.splitlines()[0].lower() if section.splitlines() else ""
+        if re.search(r"no recuperad|aviso|procedencia", head):
+            return 4.0
+        if "cuerpos literales" in head or "puntos de edición" in head:
+            return 3.0
+        if "reglas de" in head or "cómo nombrar" in head:
+            return 2.0
+        return 1.0
+
+    weights = [_weight(s) for s in sections]
+    lengths = [len(s) for s in sections]
+    budget = max(0.0, float(limit - len(note)))
+    alloc = [0] * len(sections)
+    remaining = set(range(len(sections)))
+    while remaining:
+        weight_sum = sum(weights[i] for i in remaining)
+        if weight_sum <= 0:
+            break
+        progressed = False
+        for i in sorted(remaining):
+            share = budget * weights[i] / weight_sum
+            if lengths[i] <= share:
+                alloc[i] = lengths[i]
+                budget -= lengths[i]
+                remaining.remove(i)
+                progressed = True
+        if progressed:
+            continue
+        for i in remaining:
+            alloc[i] = int(budget * weights[i] / weight_sum)
+        break
+
+    out: list[str] = []
+    trimmed = False
+    for section, size in zip(sections, alloc):
+        if size >= len(section):
+            out.append(section.rstrip("\n"))
+        else:
+            trimmed = True
+            out.append(_compact_text_budget(section, max(1, size), "").rstrip("\n"))
+    result = "\n\n".join(piece for piece in out if piece).rstrip()
+    return result + note if trimmed else result
+
+
+def _compact_guide_feature_context(feature_context: str, sections: str,
+                                   limit: int = _COMPACT_GUIDE_FEATURE_CAP) -> str:
+    """Drop duplicate literal bodies already delivered and bound feature prose."""
+    feature_context = _dedupe_repeated_blocks(feature_context)
+    seen_bodies = set(re.findall(r"```[^\n]*\n(.*?)\n?```", sections or "", re.DOTALL))
+    if seen_bodies:
+        parts = re.split(r"(?m)^(?=#{2,3} )", feature_context)
+        kept: list[str] = []
+        for part in parts:
+            bodies = re.findall(r"```[^\n]*\n(.*?)\n?```", part, re.DOTALL)
+            if bodies and all(body and body in seen_bodies for body in bodies):
+                continue
+            kept.append(part)
+        feature_context = "".join(kept)
+    if len(feature_context) > limit:
+        note = ("\n\n_… contexto de feature acotado para la entrega compacta; "
+                "el paquete completo con `analyze_implementation_task(..., full=True)`._\n")
+        feature_context = _compact_text_budget(feature_context, limit, note)
+    return feature_context
 
 
 _RE_CROSS_CALL_FULL = re.compile(
@@ -16263,20 +18305,144 @@ async def _cross_project_file_candidates(
     return "\n".join(notes), candidates
 
 
+_CROSS_DISCOVERY_MAX_PROJECTS = 4
+_CROSS_DISCOVERED: ContextVar[tuple[str, ...]] = ContextVar(
+    "novus_cross_discovered_projects", default=())
+
+
+def _cross_project_tokens(name: str) -> frozenset:
+    return frozenset(t for t in re.split(r"[-_\s.]+", (name or "").lower()) if t)
+
+
+def _cross_destination_project(destination: str, projects: set[str]) -> str | None:
+    """Indexed project named by an indexed `TO <service>` destination."""
+    tokens = _cross_project_tokens(destination)
+    if not tokens:
+        return None
+    for candidate in sorted(projects):
+        candidate_tokens = _cross_project_tokens(candidate)
+        if (tokens == candidate_tokens
+                or (candidate_tokens <= tokens and len(tokens - candidate_tokens) <= 1)
+                or (tokens <= candidate_tokens and len(candidate_tokens - tokens) <= 1)):
+            return candidate
+    return None
+
+
+def _cross_path_suffixes(path: str) -> list[str]:
+    if not path.startswith("/") or path == "/":
+        return [path]
+    out: list[str] = []
+    start = 0
+    while True:
+        out.append(path[start:])
+        nxt = path.find("/", start + 1)
+        if nxt == -1:
+            break
+        start = nxt
+    return out
+
+
+async def _discover_related_projects(
+    project: str,
+    indexed_projects: set[str] | None = None,
+) -> list[str]:
+    """Indexed projects with a direct HTTP call/route edge to `project`.
+
+    Evidence only: a `cross_call` in one project whose verb and normalized
+    route match a `ROUTES:` contract of another, or an explicit indexed
+    destination naming the other project. A project is never returned because
+    of its name or because it merely exists in the index.
+    """
+    if not re.fullmatch(r"[\w.\-]{1,120}", project or ""):
+        return []
+    allowed = set(indexed_projects) if indexed_projects is not None else None
+    loop = asyncio.get_running_loop()
+    try:
+        table = _get_table()
+
+        def _fetch(where: str):
+            return (table.search().where(where).limit(200000)
+                    .select(["project", "text"]).to_list())
+
+        call_rows = await loop.run_in_executor(
+            None, _fetch, "type = 'cross_call'")
+        route_rows = await loop.run_in_executor(
+            None, _fetch, "type = 'contract' AND text LIKE 'ROUTES:%'")
+    except Exception:  # noqa: BLE001 - no readable index means no evidence
+        return []
+
+    def _keep(name: str) -> bool:
+        return bool(name) and (allowed is None or name in allowed)
+
+    route_exact: dict[tuple[str, str], set[str]] = {}
+    route_suffix: dict[tuple[str, str], set[str]] = {}
+    for row in route_rows:
+        owner = row.get("project") or ""
+        if not _keep(owner):
+            continue
+        for verb, path, _file, _line in _RE_ROUTE_LOCATED.findall(
+                row.get("text") or ""):
+            normalized = _normalize_cross_path(path)
+            if normalized == "/":
+                continue
+            verb = verb.upper()
+            route_exact.setdefault((verb, normalized), set()).add(owner)
+            for suffix in _cross_path_suffixes(normalized):
+                route_suffix.setdefault((verb, suffix), set()).add(owner)
+
+    def _route_owners(verb: str, path: str) -> set[str]:
+        owners: set[str] = set()
+        for candidate_verb in {verb, "ALL"}:
+            owners |= route_exact.get((candidate_verb, path), set())
+            for suffix in _cross_path_suffixes(path):
+                owners |= route_exact.get((candidate_verb, suffix), set())
+            owners |= route_suffix.get((candidate_verb, path), set())
+        return owners
+
+    owners_seen = {
+        row.get("project") for row in call_rows + route_rows if row.get("project")
+    }
+    universe = allowed if allowed is not None else owners_seen
+    related: set[str] = set()
+    for row in call_rows:
+        owner = row.get("project") or ""
+        if not _keep(owner):
+            continue
+        match = _RE_CROSS_CALL_FULL.search(row.get("text") or "")
+        if not match:
+            continue
+        verb, path, _caller, destination, _location = match.groups()
+        route_owners = _route_owners(verb.upper(), _normalize_cross_path(path))
+        if owner == project:
+            related.update(other for other in route_owners if other != project)
+            if destination:
+                target = _cross_destination_project(destination, universe)
+                if target and target != project:
+                    related.add(target)
+        elif project in route_owners or (
+            destination and _cross_destination_project(destination, {project}) == project
+        ):
+            related.add(owner)
+    related.discard(project)
+    return sorted(related)[:_CROSS_DISCOVERY_MAX_PROJECTS]
+
+
 async def _implementation_cross_project_context(
     project: str,
     task: str,
     requested_projects: list[str] | None = None,
 ) -> str:
     """Find direct indexed HTTP relationships for a project without guessing."""
+    _CROSS_DISCOVERED.set(())
     catalog = await list_indexed_projects()
     indexed_projects = set(re.findall(r"(?m)^\s*-\s+(.+?)\s+\[", catalog))
     if requested_projects:
         candidates = list(dict.fromkeys(requested_projects))
     else:
-        candidates = sorted(indexed_projects)
+        candidates = await _discover_related_projects(project, indexed_projects)
 
     related: list[str] = []
+    confirmed: list[str] = []
     broad_relationship_query = re.search(
         r"\b(connect(?:ion|ions|ed)?|communicat(?:e|ion|ions)|flow|architecture|"
         r"microservices?|ecosystem|integrations?|proyectos|conectan|comunican|"
@@ -16285,12 +18451,6 @@ async def _implementation_cross_project_context(
         re.IGNORECASE,
     )
     focus_query = None if broad_relationship_query else task
-    direct_calls = await _build_cross_project_section(
-        [project],
-        focus_query=focus_query,
-    )
-    if direct_calls and f"📂 {project}:" in direct_calls:
-        related.append(_compact_cross_project_section(direct_calls))
 
     for candidate in candidates:
         if candidate == project:
@@ -16318,8 +18478,13 @@ async def _implementation_cross_project_context(
         )
         if has_edge:
             related.append(_compact_cross_project_section(section))
+            confirmed.append(candidate)
         if len(related) >= 4 or sum(map(len, related)) >= 18000:
             break
+
+    _CROSS_DISCOVERED.set(tuple(
+        name for name in dict.fromkeys(confirmed) if name != project
+    ))
 
     if related:
         result = "\n\n".join(related)
@@ -16424,31 +18589,99 @@ def _containing_method(project: str, ref: str) -> str | None:
 
 
 
+def _signature_types(primary: str, symbol: str) -> list[str]:
+    """Type names (DTOs, interfaces, models) in the indexed signature of `symbol`.
+
+    Shared by `_shared_contracts` (display) and `_shared_contract_paths`
+    (edit-set support files) so both extract the same names from the same
+    contract rows, without an LLM and without changing retrieval.
+    """
+    if not re.fullmatch(r"[A-Za-z_$][\w$]{2,80}", symbol or ""):
+        return []
+    safe_project = (primary or "").replace("'", "''")
+    t = _get_table()
+    signatures = (
+        t.search().where(
+            f"project = '{safe_project}' AND type = 'contract' "
+            f"AND text LIKE 'CONTRACT: Method {symbol}(%'")
+        .limit(5).select(["text", "project", "type"]).to_list())
+    tipos: list[str] = []
+    for f in signatures:
+        txt = f.get("text", "") or ""
+        # A fake table in tests may ignore `where`; keep the selection honest.
+        if f.get("project") and f.get("project") != primary:
+            continue
+        if f.get("type") and f.get("type") != "contract":
+            continue
+        if not txt.startswith("CONTRACT: Method "):
+            continue
+        for tp in re.findall(
+            r"\b([A-Z][A-Za-z0-9]{3,}(?:Dto|DTO|Interface|Request|Response|"
+            r"Payload|Params|Data|Model|Entity|Schema))\b", txt):
+            if tp not in tipos:
+                tipos.append(tp)
+    return tipos[:6]
+
+
 def _shared_contracts(primary: str, symbol: str) -> list[str]:
     """Types in the signature of `symbol` (DTOs, interfaces) and which other
         indexed projects contain the SAME type name. Name match: inferred
         confidence, not proof that it is the same file.
 
     """
-    if not re.fullmatch(r"[A-Za-z_$][\w$]{2,80}", symbol or ""):
+    tipos = _signature_types(primary, symbol)
+    if not tipos:
         return []
     t = _get_table()
-    signatures = (t.search().where(f"project = '{primary}' AND type = 'contract' AND text LIKE 'CONTRACT: Method {symbol}(%'")
-              .limit(5).select(["text"]).to_list())
-    tipos = []
-    for f in signatures:
-        for tp in re.findall(r"\b([A-Z][A-Za-z0-9]{3,}(?:Dto|DTO|Interface|Request|Response|Payload|Params|Data|Model|Entity|Schema))\b", f["text"]):
-            if tp not in tipos:
-                tipos.append(tp)
+    safe_project = (primary or "").replace("'", "''")
     out = []
-    for tp in tipos[:6]:
+    for tp in tipos:
         otros = sorted({r["project"] for r in t.search().where(
-            f"project != '{primary}' AND type = 'contract' AND text LIKE '%{tp}%'").limit(50)
+            f"project != '{safe_project}' AND type = 'contract' AND text LIKE '%{tp}%'").limit(50)
             .select(["project"]).to_list()})
         out.append(f"`{tp}`" + (f" — también aparece en: {', '.join(f'`{o}`' for o in otros)} "
                                 "(confianza: inferida por nombre; revisar que siga compatible)"
                                 if otros else " — solo en este proyecto"))
     return out
+
+
+def _shared_contract_paths(primary: str, symbol: str) -> list[str]:
+    """Indexed declaration paths for the DTOs/types in `symbol`'s signature.
+
+    Reuses `_signature_types` for extraction and `_simbolos_y_firmas` (the same
+    symbol->path mapping behind "CONTRACT indexado en `path`") for resolution.
+    Only an indexed declaration resolves a path: without one, nothing is added.
+    """
+    tipos = _signature_types(primary, symbol)
+    if not tipos:
+        return []
+    safe_project = (primary or "").replace("'", "''")
+    t = _get_table()
+    paths: list[str] = []
+    for tp in tipos:
+        rows = (
+            t.search().where(
+                f"project = '{safe_project}' AND type = 'contract' "
+                f"AND text LIKE '%{tp}%'")
+            .limit(50).select(["path", "text", "project", "type"]).to_list())
+        rows = [
+            r for r in rows
+            if r.get("path")
+            and (not r.get("project") or r.get("project") == primary)
+            and (not r.get("type") or r.get("type") == "contract")
+        ]
+        path = (_simbolos_y_firmas(rows).get(tp) or ("", ""))[0]
+        if not path:
+            # Declaration kinds not covered by _simbolos_y_firmas (Type/Class)
+            # still resolve through the existing declaration regex, never a guess.
+            for r in rows:
+                match = _RE_CONTRACT_DECL.match(r.get("text") or "")
+                if match and match.group(1) == tp:
+                    path = r["path"]
+                    break
+        if path and path not in paths:
+            paths.append(path)
+    return paths
 
 
 
@@ -17095,6 +19328,7 @@ async def analyze_implementation_task(
     task: str,
     projects: list[str] | str | None = None,
     role: str | None = None,
+    full: bool = False,
 ) -> str:
     """From a real task (ticket text, any language, no method names needed) to the change.
 
@@ -17105,6 +19339,12 @@ async def analyze_implementation_task(
     current schema, code vs config vs infra, the literal bodies to change, the
     project's rules measured by majority and a 9-point plan.
 
+    By default the answer is a compact single package: the relevant literal
+    bodies, edit points, rules, related projects and plan, deduplicated and
+    bounded so the agent does not re-read or re-query code already delivered.
+    The complete guide without the compact-delivery caps is available
+    explicitly with `full=True` (the outer tool cap still applies).
+
     Args:
         task: the task text as written (pass it verbatim: the same text returns the cached guide).
         role: "planner" or "executor". Without it, inferred from the text: a question or a request
@@ -17112,6 +19352,9 @@ async def analyze_implementation_task(
             executor. The guide is the same for both; the role only adds its orchestration rules.
         projects: optional list of indexed projects involved. With two projects and
             a comparison question, returns a per-project comparison instead of a plan.
+        full: default False (compact delivery). True returns the complete guide
+            sections and feature context without the compact-delivery caps
+            (explicit opt-in, additive; the outer tool cap still applies).
     """
     if not task or not task.strip():
         return "⚠️ Indica la tarea concreta que quieres implementar."
@@ -17158,6 +19401,10 @@ async def analyze_implementation_task(
         # whose main symbol came from an incidental mention. Give it its own key
         # so a cold build produces the no-symbol context, never that stale symbol.
         _clave_guia += ":documentary"
+    if full:
+        # Compact and complete deliveries are different packages: never serve
+        # one from the other's cache entry.
+        _clave_guia += ":full"
     _hit = _read_guide_cache(_clave_guia)
     if _hit:
         # The planner already asked this exact question on this exact index: every agent that
@@ -17169,11 +19416,13 @@ async def analyze_implementation_task(
             _por_f = []
         _mem_txt = _memory_text + (("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
                                     + "\n".join(dict.fromkeys(_por_f)) + "\n\n") if _por_f else "")
-        return (_role_notice(task, role) + _guide_freshness(primary)
-                + _freshness_multi_notice(_projects_guia) + _build_guide(
+        _respuesta = (_role_notice(task, role) + _guide_freshness(primary)
+                      + _freshness_multi_notice(_projects_guia) + _build_guide(
             _hit["cuerpo"], _hit["estado"], _mem_txt,
-            "⚡ [Guía desde caché: la misma consulta y el mismo índice que la anterior; 0 llamadas al LLM]\n\n"
+            "⚡ [Guía desde caché: la misma consulta y el mismo índice que la anterior; 0 llamadas al LLM]\n\n",
+            compact=not full,
         )) + _role_policy(task, role)
+        return _dedupe_repeated_blocks(_respuesta) if not full else _respuesta
     # The same guide already being built (register_plan warms each subtask's guide while the
     # planner launches the sub-agents): wait for it instead of computing it twice. A sub-agent
     # started a second build of its own guide and waited 49 s for what was 10 s away.
@@ -17192,7 +19441,7 @@ async def analyze_implementation_task(
         except asyncio.CancelledError:
             raise
         if _read_guide_cache(_clave_guia):
-            return await analyze_implementation_task(task, projects, role)
+            return await analyze_implementation_task(task, projects, role, full=full)
     _fut_build = _GUIA_EN_CURSO[_clave_guia] = asyncio.get_running_loop().create_future()
     try:
         _rutas_guia: list[str] = []
@@ -17216,6 +19465,7 @@ async def analyze_implementation_task(
                     None, _tr.sections, _get_table(), _res, primary, valid_projects or [primary], task)
         except Exception as _e:
             _secciones = f"_⚠️ Resolución de la tarea contra el índice incompleta: {_e}_\n"
+        _secciones = await _replace_unretrieved_gaps(_secciones, primary)
 
         # COMPARISON question ("how was it done before in X vs how it is done now in Y"):
         # it is not an implementation task. A "main symbol to edit" and a 9-step
@@ -17224,6 +19474,8 @@ async def analyze_implementation_task(
         if "## ⚖️ Comparación entre proyectos" in (_secciones or ""):
             _corte = _secciones.find("## 🎯 Proyectos a tocar")
             _body = _secciones[:_corte] if _corte > 0 else _secciones
+            if not full:
+                _body = _compact_guide_sections(_body)
             # No guide was built: wake anyone waiting on our future (the
             # `finally` below drops the registry entry).
             if not _fut_build.done():
@@ -17241,7 +19493,14 @@ async def analyze_implementation_task(
                 task,
                 projects=[primary] if valid_projects else None,
             )
-        feature_context = _compact_implementation_context(feature_context)
+        feature_context = await _replace_unretrieved_gaps(
+            feature_context, primary)
+        if not full:
+            # Collapse duplicate blocks BEFORE the size caps so repeated
+            # content never crowds out unique literal evidence.
+            feature_context = _dedupe_repeated_blocks(feature_context)
+        feature_context = _compact_implementation_context(
+            feature_context, compact=not full)
         if _secciones:
             # H2/H3/H6/H8: with the literal sections above, all that remains of analyze_feature are
             # its LITERAL blocks (tables/DDL, routes, surface, edit points).
@@ -17270,10 +19529,10 @@ async def analyze_implementation_task(
             _keep = _filtrados
             feature_context = ("_De `analyze_feature` solo se conservan sus bloques literales; la prosa del "
                                "modelo se omite (lo verificado va arriba)._\n\n" + "".join(_keep)) if _keep else ""
-        if _secciones and len(feature_context) > 12000:
+        if not full and _secciones and len(feature_context) > 12000:
             _nota_ctx = ("\n\n_… contexto de feature recortado: lo "
                          "esencial está arriba, literal; entero con "
-                         "`analyze_feature`._\n")
+                         "`analyze_implementation_task(..., full=True)`._\n")
             _corte = _safe_cut_index(feature_context, 12000 - len(_nota_ctx))
             _omitidos_ctx = _omitted_fence_notes(feature_context, _corte)
             feature_context = (feature_context[:_corte].rstrip() + _nota_ctx
@@ -17288,11 +19547,20 @@ async def analyze_implementation_task(
                          "(ver el punto 8 del plan).")
         test_plan = _implementation_test_plan(feature_context)
         reuse_notes = _implementation_reuse_notes(feature_context)
+        _CROSS_DISCOVERED.set(())
         project_impact = await _implementation_cross_project_context(
             primary,
             task,
             related_projects,
         )
+        _discovered_related = [
+            name for name in _CROSS_DISCOVERED.get() if name != primary
+        ]
+        if _discovered_related:
+            related_projects = list(dict.fromkeys(
+                (related_projects or []) + _discovered_related))
+            _projects_guia = list(dict.fromkeys(
+                _projects_guia + _discovered_related))
         # Two-hop chain for a 3-project product: the primary may be the backend, but
         # the frontend reaches it through the gateway. `_implementation_cross_project_context`
         # covers primary<->consumer; this adds the pairs that do not involve the primary,
@@ -17349,6 +19617,7 @@ async def analyze_implementation_task(
         _cross_note, _cross_cands = await _cross_project_file_candidates(
             primary, related_projects, task, project_impact)
         consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
+        _sym = None
         if _cands:
             _sym = _cands[0][2].split(".")[-1]
             _clase = re.sub(r"\.\w+$", "", os.path.basename(_cands[0][1].rsplit(":", 1)[0]))
@@ -17436,6 +19705,31 @@ async def analyze_implementation_task(
             _rules = _tr.conventions_por_mayoria(_tr.load_state(_get_table(), primary)) or None
         except Exception:
             _rules = None
+        _compact_pack = not full
+        # Compact delivery: keep every useful section, but deduplicate blocks
+        # and bound the heavy ones. The raw values stay available for the
+        # deterministic checks (plan, provenance, cache routes) above/below.
+        _secciones_entrega = (
+            _compact_guide_sections(_secciones) if _compact_pack else _secciones)
+        _impacto_entrega = (
+            _compact_cross_project_section(
+                project_impact, max_chars=_COMPACT_GUIDE_IMPACT_CAP)
+            if _compact_pack else project_impact)
+        _consumers_entrega = (
+            _compact_bounded_part(consumers, _COMPACT_GUIDE_CONSUMERS_CAP,
+                                  "consumidores")
+            if _compact_pack else consumers)
+        _reuse_entrega = (
+            _compact_bounded_part(reuse_notes, _COMPACT_GUIDE_AUX_CAP,
+                                  "reutilización")
+            if _compact_pack else reuse_notes)
+        _test_plan_entrega = (
+            _compact_bounded_part(test_plan, _COMPACT_GUIDE_AUX_CAP,
+                                  "casos de prueba")
+            if _compact_pack else test_plan)
+        _support_paths_evid: list[str] | None = None
+        _support_only_routes: set[str] = set()
+        _file_cands: list[tuple[int, str, str]] = []
         if _is_strategy_request(task, _rol):
             plan = ("## 🗺️ Contexto para el plan\n\n"
                     "La solicitud es estratégica; revisa la evidencia y los pendientes "
@@ -17450,11 +19744,90 @@ async def analyze_implementation_task(
                     "documental, no un método de código mencionado de pasada. "
                     "No se selecciona un símbolo de edición.")
         else:
-            plan = _ip.plantilla(task, primary, feature_context, consumers, test_paths,
-                                 reuse_notes, test_plan, project_impact,
+            # Point 3 is the union of every evidence source, not only config +
+            # cross-project: resolver top candidates per project, signature
+            # contracts and sibling tests. Existing per-project quota still applies.
+            _file_cands = list(_cfg) + list(_cross_cands)
+            _file_routes = {re.sub(r":\d+$", "", c[1]) for c in _file_cands}
+
+            def _add_file_candidate(score, ref, symbol):
+                route = re.sub(r":\d+$", "", ref)
+                if route and route not in _file_routes:
+                    _file_routes.add(route)
+                    _file_cands.append((score, ref, symbol))
+                    return route
+                return None
+
+            for _proj in (valid_projects or [primary]):
+                _pp = ((_res or {}).get("por_project") or {}).get(_proj) or {}
+                _proj_cands = list(_pp.get("cands") or [])
+                if _proj != primary and _proj_cands:
+                    # Module coherence with the best evidence: candidates under a
+                    # directory segment (>=4 chars) of the project's top-1 come
+                    # first, keeping score order inside each group.
+                    _top_segs = {
+                        _seg for _seg in str(_proj_cands[0].get("path") or "").split("/")[:-1]
+                        if len(_seg) >= 4}
+                    if _top_segs:
+                        _proj_cands = sorted(
+                            _proj_cands,
+                            key=lambda _c: 0 if _top_segs & set(
+                                str(_c.get("path") or "").split("/")) else 1)
+                for _c in _proj_cands[:5]:
+                    _cpath = str(_c.get("path") or "")
+                    if not _cpath:
+                        continue
+                    # In a related project, one matching word is noise (a shared
+                    # Header or a generic router); the task's files cover >= 2.
+                    if _proj != primary and len(_c.get("hits") or []) < 2:
+                        continue
+                    _cref = _cpath if _proj == primary else f"{_proj}/{_cpath}"
+                    _add_file_candidate(_c.get("score") or 0,
+                                        f"{_cref}:{_c.get('line') or 1}",
+                                        str(_c.get("name") or ""))
+            _support_paths_evid = []
+            if _sym:
+                try:
+                    _support_paths_evid = await asyncio.get_running_loop().run_in_executor(
+                        None, _shared_contract_paths, primary, _sym)
+                except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+                    _mcp_log(f"EDIT_SET_SUPPORT_SKIP symbol={_sym} error={_e}")
+                    _support_paths_evid = []
+            for _sp in (_support_paths_evid or []):
+                _spref = _sp if re.search(r":\d+$", _sp) else f"{_sp}:1"
+                _sroute = _add_file_candidate(0, _spref, os.path.basename(_sp))
+                if _sroute:
+                    _support_only_routes.add(_sroute)
+            for _tp in (test_paths or []):
+                _tpref = _tp if re.search(r":\d+$", _tp) else f"{_tp}:1"
+                _troute = _add_file_candidate(0, _tpref, os.path.basename(_tp))
+                if _troute:
+                    _support_only_routes.add(_troute)
+            _pre_edit_entries: list[tuple[str, list[tuple[str, str]]]] = []
+            try:
+                _pre_routes = _plan_routes_before_render(
+                    primary,
+                    _cands or _ip.update_candidates(feature_context, task),
+                    feature_context, related_projects, _file_cands)
+                if _pre_routes:
+                    _pre_edit_entries = await _build_edit_set_literal_entries(
+                        primary, _pre_routes, related_projects)
+                    _collaborators = await update_set_collaborator_routes(
+                        primary, _pre_routes, _pre_edit_entries,
+                        existing_routes=list(_file_routes) + list(_pre_routes),
+                        related_projects=related_projects)
+                    for _collab in _collaborators:
+                        _add_file_candidate(
+                            0, f"{_collab}:1", os.path.basename(_collab))
+            except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+                _mcp_log(f"EDIT_SET_COLLABORATORS_SKIP project={primary} error={_e}")
+            plan = _ip.plantilla(task, primary, feature_context,
+                                 _consumers_entrega, test_paths,
+                                 _reuse_entrega, _test_plan_entrega,
+                                 _impacto_entrega,
                                  related_projects, candidatos=_cands, reglas=_rules, evidencia=_evid,
                                  impact_tecnico="## ⚙️" in (_secciones or ""),
-                                 file_candidates=_cfg + _cross_cands,
+                                 file_candidates=_file_cands,
                                   test_evidence_context=_secciones or "")
 
         status = "LISTO PARA EMPEZAR"
@@ -17487,7 +19860,30 @@ async def analyze_implementation_task(
         if _by_file:
             _memory_text += ("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
                              + "\n".join(dict.fromkeys(_by_file)) + "\n\n")
+        _feature_entrega = (
+            _compact_guide_feature_context(feature_context, _secciones_entrega)
+            if _compact_pack else feature_context)
+        _occurrence_entrega = (
+            _compact_bounded_part(_occurrence_notes, _COMPACT_GUIDE_AUX_CAP,
+                                  "ocurrencias")
+            if _compact_pack else _occurrence_notes)
+        _historia_entrega = (
+            _compact_bounded_part(_historia_txt, _COMPACT_GUIDE_AUX_CAP,
+                                  "historial")
+            if _compact_pack else _historia_txt)
+        _literal_tests_entrega = (
+            _compact_bounded_part(literal_tests, _COMPACT_GUIDE_AUX_CAP,
+                                  "tests localizados")
+            if _compact_pack else literal_tests)
+        _edit_paths = _plan_edit_paths(plan)
+        _action_sym = _effective_action_symbol(
+            plan, task, _cands, _file_cands)
+        _action_block = _immediate_action_block(
+            primary, _action_sym, _edit_paths,
+            literal_text=_secciones or feature_context or "")
+        _action_lead = f"{_action_block}\n\n" if _action_block else ""
         _body = (
+            f"{_action_lead}"
             f"# Guía de implementación — {primary}\n\n"
             f"**Tarea:** {task}\n\n"
             "<<NOVUS_MEMORIA>>"
@@ -17495,30 +19891,113 @@ async def analyze_implementation_task(
             "**Preparación:** <<NOVUS_ESTADO>>. Usa solo las referencias literales del "
             "reporte; los bloques de modelo no son código fuente.\n\n"
             f"{_cross_note}\n\n"
-            f"{_secciones}\n"
-            f"{_occurrence_notes}\n\n"
-            f"{_historia_txt}"
+            f"{_secciones_entrega}\n"
+            f"{_occurrence_entrega}\n\n"
+            f"{_historia_entrega}"
             f"{plan}\n"
             "## Relaciones e impacto entre proyectos\n\n"
-            f"{project_impact}\n\n"
+            f"{_impacto_entrega}\n\n"
             "## Contexto de feature\n\n"
-            f"{feature_context}\n\n"
+            f"{_feature_entrega}\n\n"
             "## Tests existentes localizados\n\n"
-            f"{literal_tests}\n\n"
+            f"{_literal_tests_entrega}\n\n"
             "## Reutilización y colaboradores existentes\n\n"
-            f"{reuse_notes}\n\n"
+            f"{_reuse_entrega}\n\n"
             "## Casos de prueba sugeridos desde el código literal\n\n"
-            f"{test_plan}\n\n"
-            f"{_implementation_gap_queries(primary)}"
+            f"{_test_plan_entrega}\n\n"
+            f"{_implementation_gap_queries(primary, include_full_note=_compact_pack)}"
         )
+        _edit_section = ""
+        if _edit_paths:
+            _support_dto_paths: list[str] = []
+            if _sym:
+                if _support_paths_evid is not None:
+                    _support_dto_paths = list(_support_paths_evid)
+                else:
+                    try:
+                        _support_dto_paths = await asyncio.get_running_loop().run_in_executor(
+                            None, _shared_contract_paths, primary, _sym)
+                    except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+                        _mcp_log(f"EDIT_SET_SUPPORT_SKIP symbol={_sym} error={_e}")
+                        _support_dto_paths = []
+            # Priority: point 3, then signature DTOs/types, then tests. Point 3
+            # stays first and no support route repeats one already listed.
+            # Routes added to point 3 only from support evidence (b/c) keep the
+            # support body cap; routes that were already edit points stay priority.
+            _priority_edit_paths = [
+                p for p in _edit_paths if p not in _support_only_routes]
+            _edit_routes = list(dict.fromkeys(
+                _priority_edit_paths + _edit_paths
+                + _support_dto_paths + list(test_paths or [])))
+            try:
+                if _pre_edit_entries:
+                    _pre_edit_map = dict(_pre_edit_entries)
+                    _final_routes = _edit_routes[:10]
+                    _missing_routes = [
+                        route for route in _final_routes
+                        if route not in _pre_edit_map]
+                    _missing_entries = (
+                        await _build_edit_set_literal_entries(
+                            primary, _missing_routes, related_projects)
+                        if _missing_routes else [])
+                    _missing_map = dict(_missing_entries)
+                    _edit_entries = [
+                        (route, _pre_edit_map[route]
+                         if route in _pre_edit_map
+                         else _missing_map.get(route, []))
+                        for route in _final_routes]
+                else:
+                    _edit_entries = await _build_edit_set_literal_entries(
+                        primary, _edit_routes, related_projects)
+            except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+                _mcp_log(f"EDIT_SET_BODIES_SKIP project={primary} error={_e}")
+                _edit_entries = []
+            if _edit_entries:
+                # Dedupe against everything already delivered by the guide.
+                # Point 3 routes come first in `_edit_routes`; give them the
+                # larger per-file cap while support routes keep 6 KB.
+                # Compact delivery keeps its 34 KB promise: leave an 8 KB
+                # floor for the rest of the guide instead of letting the
+                # bodies section alone overflow it. Full delivery uses the
+                # section's own 48 KB cap.
+                _edit_total_cap = (
+                    max(0, _COMPACT_GUIDE_TOTAL_CAP - 20_000) if _compact_pack
+                    else _EDIT_SET_BODIES_TOTAL_CAP)
+                _edit_section = _build_edit_set_bodies_section(
+                    _edit_entries, _body, priority_files=len(_priority_edit_paths),
+                    total_cap=_edit_total_cap)
+        if _compact_pack:
+            _nota_body = (
+                "\n\n_… guía acotada para la entrega compacta; el paquete "
+                "completo con `analyze_implementation_task(..., full=True)`._\n")
+            if _edit_section:
+                # Reserve room for the edit-set bodies so compact delivery
+                # keeps them whole instead of cutting them at the end.
+                _body_limit = max(
+                    1, _COMPACT_GUIDE_TOTAL_CAP - len(_edit_section) - 2)
+                if len(_body) > _body_limit:
+                    _body = _compact_text_budget(_body, _body_limit,
+                                                 _nota_body)
+                _body = _body.rstrip() + "\n\n" + _edit_section
+            elif len(_body) > _COMPACT_GUIDE_TOTAL_CAP:
+                _body = _compact_text_budget(_body, _COMPACT_GUIDE_TOTAL_CAP,
+                                             _nota_body)
+        elif _edit_section:
+            _body = _body.rstrip() + "\n\n" + _edit_section
+        if _compact_pack:
+            _body = _dedupe_repeated_blocks(_body)
         _save_guide_cache(_clave_guia, {"cuerpo": _body, "estado": status, "rutas": _rutas_guia})
         # Publish success so waiters can take the cached guide. `finally` drops
         # the registration even if that happens before this return.
         if not _fut_build.done():
             _fut_build.set_result(True)
-        return (_role_notice(task, role) + _guide_freshness(primary)
-                + _freshness_multi_notice(_projects_guia)
-                + _build_guide(_body, status, _memory_text) + _role_policy(task, role))
+        _respuesta = (_role_notice(task, role) + _guide_freshness(primary)
+                      + _freshness_multi_notice(_projects_guia)
+                      + _build_guide(_body, status, _memory_text,
+                                     compact=_compact_pack)
+                      + _role_policy(task, role))
+        return (_dedupe_repeated_blocks(_respuesta)
+                if _compact_pack else _respuesta)
     finally:
         # A cancelled or unhandled build must not strand waiters or the registry:
         # they wake with a failed build and retry in their own task (no cache).
@@ -17541,8 +20020,10 @@ _GUIDE_CACHE_FIELDS = ("cuerpo", "estado", "rutas")
 # Route handlers from `task_resolver.load_state` feed candidate scores and the
 # endpoint evidence a guide asserts; reading only the ``->`` suffix changes
 # those words for route tasks, so a guide cached under the old parser must
-# miss. No public NOVUS_VER bump, no purge, no model call, no reindex.
-_GUIDE_SEMANTICS_REVISION = "routes-handler-parse-v1"
+# miss. F3 adds compact default delivery with a separate `:full` key: old
+# uncapped entries must miss so they are not served as compact. No public
+# NOVUS_VER bump, no purge, no model call, no reindex.
+_GUIDE_SEMANTICS_REVISION = "routes-handler-parse-v1-compact-v1-edit-set-bodies-v3-edit-set-collaborators-v1-action-first-v1-action-crosscheck-v1"
 
 
 def _guide_cache_key(task: str, projects: list[str]) -> str:
@@ -17712,20 +20193,29 @@ def _guide_freshness(project: str) -> str:
                 "tocar y lanza `novus-rag update` si necesitas el mapa completo de esa rama.]\n\n")
     if not movio:
         return ""
+    if _stale_branch_policy() == "warn":
+        return _branch_moved_warning(movio, branch_value) + "\n\n"
     return (f"⚠️ [Índice por detrás: `{project}` está indexado en `{movio[0][:8]}` y la rama `{branch_value}` ya está "
             f"en `{movio[1][:8]}`. Si acaba de entrar un merge, se está reindexando en segundo plano. Relee "
             "los ficheros que vayas a tocar antes de editarlos, o espera a que termine `novus-rag update`.]\n\n")
 
 
-def _implementation_gap_queries(project: str) -> str:
-    return (
+def _implementation_gap_queries(project: str,
+                                include_full_note: bool = True) -> str:
+    out = (
         "## Verificación antes de editar\n\n"
-        "Si aparece **[CUERPO NO INDEXADO]**, ejecuta la consulta indicada y lee el rango "
-        "`path:line` confirmado en el fichero antes de editar.\n\n"
+        "Los cuerpos literales ya incluidos en este paquete son la evidencia para editar: "
+        "no vuelvas a buscarlos ni a releer esos `path:line` en el filesystem. "
+        "Si aparece **[CUERPO NO INDEXADO]**, pide solo el cuerpo que falta con la consulta "
+        "indicada (no repitas consultas de lo ya entregado).\n\n"
         "Si faltan convenciones de pruebas, consulta "
         f'`search_novus_knowledge("project test conventions Jest integration", '
         f'type_filter="conventions", projects=[{json.dumps(project)}])`.'
     )
+    if include_full_note:
+        out += ("\n\nPara el paquete completo sin recortes, repite la misma tarea "
+                "con `analyze_implementation_task(..., full=True)`.")
+    return out
 
 
 # One cap for every tool response. It used to be 16 KB here and 40 KB in
@@ -18109,11 +20599,25 @@ def _compact_recovery_manifest(omitted: str) -> str:
             + "\n".join(items[:40]))
 
 
-def _build_guide(body_value: str, state_value: str, memory: str, cache: str = "") -> str:
-    """The memory is always fresh: a task may have been postponed or closed since."""
-    if "⛔" in memory or "✅ **" in memory or "🚫" in memory:
+def _build_guide(body_value: str, state_value: str, memory: str,
+                 cache: str = "", *, compact: bool = False) -> str:
+    """The memory is always fresh: a task may have been postponed or closed since.
+
+    In compact delivery the memory inserted into the guide is bounded and the
+    repeated blocks/notices inside the answer are collapsed before the cap.
+    """
+    memory_requires_confirmation = (
+        "⛔" in memory or "✅ **" in memory or "🚫" in memory)
+    if compact and len(memory) > _COMPACT_GUIDE_MEMORY_CAP:
+        _nota = ("\n_… memoria del proyecto recortada en la entrega compacta "
+                 f"({len(memory)} chars); consulta la memoria completa si "
+                 "necesitas el detalle._\n")
+        memory = _compact_text_budget(memory, _COMPACT_GUIDE_MEMORY_CAP, _nota)
+    if memory_requires_confirmation:
         state_value = "⛔ CONFIRMAR CON EL USUARIO ANTES DE EMPEZAR (ver la memoria del proyecto) — " + state_value
     text_value = body_value.replace("<<NOVUS_MEMORIA>>", memory, 1).replace("<<NOVUS_ESTADO>>", state_value, 1)
+    if compact:
+        text_value = _dedupe_repeated_blocks(text_value)
     return _compact_mcp_answer(cache + text_value)
 
 
@@ -19829,9 +22333,17 @@ async def analyze_feature(feature_name: str,
         # bring data (conventions, which goes through fast-path). A report half
         # denial half content is worse than a clean denial, because the
         # agent keeps the part it did read.
+        _stale_notice = ""
         for _intent_name, _raw, _trace in results:
-            if (_raw or "").lstrip().startswith(_REFUSAL_MARK):
+            _raw_text = _raw or ""
+            if _raw_text.lstrip().startswith(_REFUSAL_MARK):
                 return _raw
+            if not _stale_notice:
+                for _line in _raw_text.splitlines():
+                    _stripped = _line.strip()
+                    if _stripped.startswith(_STALE_WARNING_PREFIXES):
+                        _stale_notice = _stripped
+                        break
 
         # Build the unified report in the pipeline's logical order:
         # business → conventions → architecture → deps → snippets.
@@ -20539,12 +23051,25 @@ async def analyze_feature(feature_name: str,
                         f"código en 📎 CUERPOS LITERALES]"),
                     _text)
             else:
-                # It was not in the context AND a query by name does not find it:
-                # now it really is a gap of the index, and it is said so.
-                _text = _text.replace(
-                    f"[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge(\"body of {_s}",
-                    f"[CUERPO NO RECUPERADO (reintento por nombre fallido) — "
-                    f"Lanzar: search_novus_knowledge(\"body of {_s}")
+                # It was not in the context AND the rescue did not bring it.
+                # Before calling it absent from the index, query the index
+                # literally for a CONTRACT/CODE row that DECLARES it: split
+                # `[parte 1/N]` chunks or contracts can exist even when the
+                # rescue by name missed them. If it exists, say it is only not
+                # included in this answer; if not, keep the honest gap marker.
+                _presente = await _index_has_declared_symbol(_project_hint, _s)
+                if _presente:
+                    _aviso = _symbol_no_incluido_notice(_s, _project_hint)
+                    _text = re.sub(
+                        r"\[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge\(\"body of "
+                        + re.escape(_s) + r"[^\n]*?\)\]",
+                        lambda _m, _a=_aviso: f"[{_a}]",
+                        _text)
+                else:
+                    _text = _text.replace(
+                        f"[CUERPO NO INDEXADO — Lanzar: search_novus_knowledge(\"body of {_s}",
+                        f"[CUERPO NO RECUPERADO (reintento por nombre fallido) — "
+                        f"Lanzar: search_novus_knowledge(\"body of {_s}")
 
         # P45 — a `_cuerpo no incluido` marker whose body the index HAS is
         # replaced by the same pointer as any other literal. The generic
@@ -21011,8 +23536,9 @@ async def analyze_feature(feature_name: str,
         if _cross_projects:
             _cross_block = await _analyze_cross_project_calls(
                 _cross_projects, feature_name, _tests_focus)
+        _stale_prefix = f"{_stale_notice}\n\n" if _stale_notice else ""
         _respuesta_final = (
-            f"🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}"
+            f"{_stale_prefix}🎯 [ANALYZE_FEATURE {NOVUS_VER} | project={_project_hint}"
             f"{_cab_idx} | "
             f"feature='{feature_name}' | "
             f"mode={_mode} ({'caro' if _mode == 'full' else 'rápido'}) | "

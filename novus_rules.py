@@ -213,6 +213,9 @@ BIEN:       delegar "implementa X" a un subagente que llame a novus_rag_contract
 PROHIBIDO:  pedirle a un subagente "busca en el RAG" sin que cargue el contrato
 
 ### PASO 0: ELIGE LA HERRAMIENTA
+Las tools del MCP ya están documentadas en este contrato: NO sondees el catálogo con search para descubrir nombres o firmas antes de llamarlas; llama directamente a la tool que toca.
+Agrupa en un solo turno todas las consultas RAG independientes (p. ej. varias búsquedas a la vez con Promise.allSettled): cada turno de más es una ida y vuelta con el modelo. En una tarea de implementación no listes proyectos antes de analyze_implementation_task: el descubrimiento cross-project lo hace el servidor.
+⏱️ Presupuesto de exploración: tras analyze_implementation_task no encadenes consultas RAG: máximo 3 consultas más antes de empezar a editar. Si aun no lo tienes claro, edita lo mas probable y valida con review_change.
 
 #### 🧭 analyze_implementation_task(task, projects) — una tarea real
 Recibe el texto de la tarea tal cual (en cualquier idioma, sin nombres de métodos) y devuelve,
@@ -526,6 +529,8 @@ REGLAS DURAS:
   `@phpstan-ignore-line`, `# type: ignore`. Arregla la causa real (mira el contrato o el snippet
   en el RAG).
 - ✅ En el resumen final, lista cada fichero editado con su resultado de review_change.
+- 🚫 No repitas review_change sobre rutas ya revisadas: si no cambiaste nada desde la última revisión, reutiliza su resultado. Agrupa en una sola llamada todas las rutas que vayas a revisar de un mismo proyecto.
+- 🚫 No cierres con un solo síntoma: si el enunciado describe varios síntomas o varios proyectos están implicados, cubre cada uno o declara por qué no aplica. Si un síntoma no se explica por el plan del RAG, busca también en los demás proyectos del workspace antes de terminar.
 
 ### PASO 4.5: ESTILO DE CÓDIGO (REGLAS DURAS)
 - 🚫 Nada de `any` en TypeScript. `unknown` solo en bordes de E/S justificados y con narrowing

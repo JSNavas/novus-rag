@@ -310,7 +310,7 @@ support is marked in place, not in a footnote.
 | ⚠️ **[FRESHNESS UNVERIFIED — literal from the index]** | That literal row has no verifiable HEAD provenance. | It is not evidence of the current HEAD; re-read `path:line` before editing. |
 | ✅ **FRESH RAG + ✏️ files** | The index is up to date; what changed is your **uncommitted** copy. | Re-read ONLY those files before editing them. |
 | 🌿 **OTHER BRANCH** | You are on a different branch than the indexed one. The answer describes the indexed one faithfully. | Use it as a reference. |
-| ⛔ **No answer** | The branch tip moved (merge/pull/commit) and re-indexing did not happen. | `novus-rag sync` after a merge, `novus-rag update` for file changes. This is **not** permission to go to the filesystem. |
+| ⛔ **No answer** (with `stale_policy = "refuse"`) | The branch tip moved (merge/pull/commit) and re-indexing did not happen. By default (`warn`) the RAG answers from the indexed commit with a warning showing both commits. | `novus-rag sync` after a merge, `novus-rag update` for file changes. This is **not** permission to go to the filesystem. |
 | ⚠️ **[CONTRADICTED BY THE INDEX]** | A section declared missing something the index **does** have. | Ignore the gap: the marker says where the proof is. |
 | ⚠️ **[INCOMPLETE SIGNATURE]** | The published signature (`contract`) does not match the real body (`code`). | Use the marker's signature. |
 | ⚠️ **[MODEL CODE, NOT FROM THE INDEX]** | That block has **no** pointer to 📎 LITERAL BODIES: the LLM wrote it. | **Do not copy it.** Ask for it with the query the marker gives. |

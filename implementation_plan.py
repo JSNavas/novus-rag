@@ -81,6 +81,36 @@ _SNIPPET_RE = re.compile(r"(?m)^`([^`\n]+?):(\d+)`([^\n]*)\n```[^\n]*\n(.*?)^```
 _SYM_RE = re.compile(r"(?:function|def|fn)\s+([A-Za-z_$][\w$]*)|^\s*(?:export\s+)?(?:public\s+|private\s+|"
                      r"protected\s+|static\s+|async\s+)*([A-Za-z_$][\w$]*)\s*[(<]", re.MULTILINE)
 _NOT_SYMBOLS = {"if", "for", "while", "switch", "catch", "return", "constructor"}
+_DOC_TEST_LAYER_RE = re.compile(
+    r"(?i)(?:^|/)(?:swagger|docs?|tests?|__tests__)/|\.(?:spec|test)\.|\.(?:md|json)$")
+_TASK_DOC_MENTION_RE = re.compile(
+    r"(?i)\b(?:swagger|documentaci[oó]n|docs?|test\w*)\b")
+
+
+def is_doc_test_layer_path(path: str) -> bool:
+    """Documentation/Swagger/test path that cannot stand in as the main code symbol."""
+    return bool(_DOC_TEST_LAYER_RE.search((path or "").replace("\\", "/")))
+
+
+def task_mentions_doc_layer(task: str) -> bool:
+    """Explicit request for Swagger/docs/tests keeps those layers eligible."""
+    return bool(_TASK_DOC_MENTION_RE.search(task or ""))
+
+
+def _is_doc_test_edit_candidate(candidate: tuple[int, str, str]) -> bool:
+    """Edit-set candidates hidden by documentation/test paths.
+
+    Support-only (score 0) test/contract routes still belong in the edit set so
+    the agent can update them, and gateway route config JSON is real routing
+    evidence rather than documentation.
+    """
+    route = candidate[1].rsplit(":", 1)[0]
+    if not is_doc_test_layer_path(route):
+        return False
+    if candidate[0] <= 0:
+        return False
+    low = route.replace("\\", "/").lower()
+    return not ("/config/" in low and low.endswith(".json"))
 
 # A file the task names explicitly ("v6Records (SampleView.vue)") is where the
 # change goes. Without this the layer bonus picked the homonymous domain service instead
@@ -347,6 +377,92 @@ def project_order(primary: str, impact: str, related: list[str] | None = None,
     return "\n".join(f"{i}. {t}" for i, t in enumerate(steps, 1))
 
 
+def _plan_file_paths(primary: str, relevant: list[tuple[int, str, str]],
+                     related: list[str] | None,
+                     file_candidates: list[tuple[int, str, str]] | None) -> list[str]:
+    """Section 3 routes with a per-project quota so related projects keep room.
+
+    `relevant` paths belong to the primary project. `file_candidates` comes
+    from `_cfg + _cross_cands`: cross-project entries carry the owner project
+    as a `project/` prefix, primary config entries do not. Without related
+    projects the result is the old deduplicated `relevant + file_candidates`
+    list capped at 10.
+    """
+    related_names: list[str] = []
+    for name in (related or []):
+        if name and name != primary and name not in related_names:
+            related_names.append(name)
+
+    primary_paths: list[str] = []
+    primary_positive: dict[str, bool] = {}
+    related_paths: dict[str, list[str]] = {name: [] for name in related_names}
+
+    def _route(candidate: tuple[int, str, str]) -> str:
+        return candidate[1].rsplit(":", 1)[0]
+
+    def _append_unique(target: list[str], route: str) -> None:
+        if route and route not in target:
+            target.append(route)
+
+    for candidate in relevant:
+        route = _route(candidate)
+        _append_unique(primary_paths, route)
+        if candidate[0] > 0:
+            primary_positive[route] = True
+    for candidate in (file_candidates or []):
+        route = _route(candidate)
+        owner = next((name for name in related_names
+                      if route.startswith(name + "/")), None)
+        if owner:
+            _append_unique(related_paths[owner], route)
+        else:
+            _append_unique(primary_paths, route)
+            if candidate[0] > 0:
+                primary_positive[route] = True
+
+    present = [name for name in related_names if related_paths[name]]
+    # A related project only gets slots if the primary leaves room: reserve 4
+    # for the related set (edit-set evidence is worthless if it never arrives).
+    primary_quota = 6 if present else 10
+    selected: list[str] = []
+
+    def _select(route: str) -> bool:
+        if route and route not in selected and len(selected) < 10:
+            selected.append(route)
+            return True
+        return False
+
+    # With related projects, score-backed primary routes go first; support-only
+    # (score 0) primary routes fill the remaining primary quota after the
+    # related slots instead of displacing their code.
+    for route in primary_paths:
+        if len(selected) >= primary_quota:
+            break
+        if not present or primary_positive.get(route):
+            _select(route)
+
+    # Give every present related project at least one slot before seconds,
+    # while keeping each one capped at two and the total capped at 10.
+    remaining = 10 - len(selected)
+    allocation = {name: 0 for name in present}
+    # Round-robin up to 4 per related project: the first slots went to whatever
+    # scored highest in one file (a service), leaving the route/action files out.
+    for _ in range(4):
+        for name in present:
+            if remaining > 0 and len(related_paths[name]) > allocation[name]:
+                allocation[name] += 1
+                remaining -= 1
+    for name in present:
+        for route in related_paths[name][:allocation[name]]:
+            _select(route)
+
+    for route in primary_paths:
+        if len(selected) >= 10:
+            break
+        _select(route)
+    return selected
+
+
 def plantilla(task: str, primary: str, feature_context: str, consumers: str,
               test_paths: list[str], reuse: str, test_plan: str, impact: str,
               related: list[str] | None = None,
@@ -370,6 +486,24 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
     cands = [c for c in cands if _declarable_name(c[2])
              and observed.get((c[1], c[2]), True)]
     relevant = [c for c in cands if c[0] > 0]
+    file_candidates = list(file_candidates or [])
+    path_relevant = relevant
+    if not task_mentions_doc_layer(task):
+        code_relevant = [c for c in relevant
+                         if not is_doc_test_layer_path(c[1].rsplit(":", 1)[0])]
+        if code_relevant:
+            relevant = code_relevant
+        # The edit-set/path selection follows the same preference whenever
+        # there is code to prefer; when every candidate is a doc/test layer it
+        # keeps the previous order.
+        has_code_alternative = (
+            any(not is_doc_test_layer_path(c[1].rsplit(":", 1)[0]) for c in relevant)
+            or any(not _is_doc_test_edit_candidate(c) for c in file_candidates))
+        if has_code_alternative:
+            path_relevant = [c for c in relevant
+                             if not is_doc_test_layer_path(c[1].rsplit(":", 1)[0])]
+            file_candidates = [
+                c for c in file_candidates if not _is_doc_test_edit_candidate(c)]
     if relevant:
         top = relevant[0]
         main = f"`{top[2]}` en `{top[1]}` — capa: {route_layer(top[1].rsplit(':', 1)[0])}"
@@ -384,8 +518,7 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
                      "configuración nueva." if "## ⚙️" in feature_context or impact_tecnico else
                      "NO_DATA: ningún snippet literal coincide con la tarea. Lanzar "
                      f"`analyze_feature(\"<NombreExacto>\", projects=[\"{primary}\"])`.")
-    paths = list(dict.fromkeys(c[1].rsplit(":", 1)[0]
-                               for c in relevant + (file_candidates or [])))[:10]
+    paths = _plan_file_paths(primary, path_relevant, related, file_candidates)
     modify = "\n".join(f"- `{r}` — {route_layer(r)}" for r in paths) or "- NO_DATA."
     create = ("- Ninguno obligatorio: el símbolo principal ya existe. Un endpoint/DTO/test nuevo va junto a "
              "sus homólogos de la lista anterior." if relevant else

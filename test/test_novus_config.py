@@ -9,7 +9,8 @@ def _cfg(monkeypatch, tmp_path, user_toml="", project_toml=None):
     (tmp_path / "home" / "config.toml").write_text(user_toml)
     for v in ("NOVUS_RAG_DB", "NOVUS_EMBED_PROVIDER", "NOVUS_EMBED_BASE_URL",
               "NOVUS_EMBED_MODEL", "NOVUS_EMBED_DIM", "NOVUS_EMBED_API_KEY",
-              "NOVUS_WORKSPACE", "NOVUS_MCP_TRANSPORT", "NOVUS_OUTPUT_LANGUAGE"):
+              "NOVUS_WORKSPACE", "NOVUS_MCP_TRANSPORT", "NOVUS_OUTPUT_LANGUAGE",
+              "NOVUS_STALE_POLICY"):
         monkeypatch.delenv(v, raising=False)
     import novus_config
     c = importlib.reload(novus_config)
@@ -69,6 +70,24 @@ def test_everything_in_english_by_default(monkeypatch, tmp_path):
     import i18n
     assert c.output_language() == "en"
     assert i18n.cli("🧹 [Novus-Clean] Iniciando purga de artefactos locales...") == "🧹 [Novus-Clean] Purging local artifacts..."
+
+
+def test_stale_policy_default_env_and_invalid(monkeypatch, tmp_path):
+    c, _ = _cfg(monkeypatch, tmp_path)
+    assert c.stale_policy() == "warn"
+    monkeypatch.setenv("NOVUS_STALE_POLICY", "refuse")
+    assert c.stale_policy() == "refuse"
+    monkeypatch.setenv("NOVUS_STALE_POLICY", " REFUSE ")
+    assert c.stale_policy() == "refuse"
+    monkeypatch.setenv("NOVUS_STALE_POLICY", "not-a-policy")
+    assert c.stale_policy() == "warn"
+
+
+def test_stale_policy_from_config_file(monkeypatch, tmp_path):
+    c, _ = _cfg(monkeypatch, tmp_path, '[mcp]\nstale_policy = "refuse"\n')
+    assert c.stale_policy() == "refuse"
+    c, _ = _cfg(monkeypatch, tmp_path, '[mcp]\nstale_policy = "bogus"\n')
+    assert c.stale_policy() == "warn"
 
 
 def test_private_client_home_does_not_fork_storage_or_memory(monkeypatch, tmp_path):

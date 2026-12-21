@@ -261,7 +261,7 @@ files = "src/*"                              # glob opcional
 
 `novus-rag init` pregunta qué comprobaciones quitar; Enter las deja todas.
 
-### Gratis (por defecto): OpenCode + embeddings locales
+### Por defecto: OpenCode + embeddings locales
 
 El RAG llama a OpenCode directamente con tus claves `OPENCODE_API_KEY_N`, y los embeddings corren en
 local con Ollama. No hace falta clave de OpenRouter. **De dónde salen las claves:** en OpenCode,
@@ -292,6 +292,27 @@ provider = "opencode"    # OpenCode Gemini 3072d (por defecto)
 # stale_policy = "warn"    # warn: responde desde el commit indexado con aviso; refuse: no responde
 # exploration_budget = 12 # llamadas a search_novus_knowledge por proceso MCP; 0 desactiva el tope
 ```
+
+### Embeddings locales (sin cuota de OpenCode)
+
+Los embeddings pueden correr en tu máquina con Ollama en vez del endpoint de
+OpenCode (Gemini). Con `bge-m3` el índice es totalmente local y no gasta cuota de
+OpenCode:
+
+```bash
+ollama pull bge-m3             # 1024d, ~1.2 GB
+ollama pull nomic-embed-text   # 768d, ~274 MB (alternativa más ligera)
+novus-rag config set embeddings.provider nomic-local
+novus-rag config set embeddings.model bge-m3
+novus-rag config set embeddings.dim 1024
+```
+
+Medido sobre un conjunto auditado de 50 preguntas, `bge-m3` recupera mejor que
+`nomic-embed-text`: hit@5 0.80 vs 0.54, recall@5 0.631 vs 0.396 y MRR 0.623 vs
+0.461. Indexar un proyecto de 3.265 chunks tardó 1.212 s con `bge-m3` en Ollama y
+852 s con el endpoint alojado de Gemini (~42 % más lento), sin gastar cuota de
+OpenCode. Cambiar el modelo de embeddings obliga a reindexar: cada modelo tiene
+su propio directorio de índice y los vectores no son intercambiables.
 
 No se impone ningún presupuesto de tiempo a la respuesta del modelo. Si quieres uno, define
 `query_timeout` arriba o `primary_timeout` bajo `[llm]`; ambos son opcionales y respetan

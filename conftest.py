@@ -11,10 +11,13 @@
 Aqui se dan los fixtures y se convierte "devolvio errores" en un fallo.
 """
 import asyncio
+import atexit
 import importlib.util
 import inspect
 import os
+import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -24,6 +27,15 @@ os.environ.setdefault("NOVUS_NO_EXTRAS", "1")
 # has no user config, so pin the default before any test imports i18n; tests
 # that exercise English still switch the language explicitly.
 os.environ.setdefault("NOVUS_OUTPUT_LANGUAGE", "es")
+
+# novus_config applies ~/.novus-rag/config.toml to os.environ on import, so the
+# suite must isolate the user's home and keys BEFORE any test module imports it.
+_ISOLATED_HOME = tempfile.mkdtemp(prefix="novus-rag-test-home-")
+atexit.register(shutil.rmtree, _ISOLATED_HOME, ignore_errors=True)
+os.environ["NOVUS_HOME"] = _ISOLATED_HOME
+for _name in list(os.environ):
+    if _name.startswith(("NOVUS_EMBED_", "NOVUS_ACCOUNT", "OPENCODE_API_KEY")):
+        del os.environ[_name]
 
 _SCRIPTS = {"test_mcp_health", "test_chunk_integrity"}
 # Proyecto indexado contra el que corren los tests de integración. Sin él, esos tests se saltan:
@@ -50,6 +62,22 @@ def _recargar_config_tras_cada_test():
     novus_config.load_state.cache_clear()
     importlib.reload(novus_config)
     novus_config.load_state.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _aislar_config_usuario(_recargar_config_tras_cada_test, monkeypatch, tmp_path):
+    """Cada test arranca con un NOVUS_HOME vacío y sin claves/overrides del host.
+
+    Depende de `_recargar_config_tras_cada_test` para que el monkeypatch se
+    deshaga ANTES de la recarga final de novus_config.
+    """
+    home = tmp_path / ".novus-rag"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("NOVUS_HOME", str(home))
+    for name in list(os.environ):
+        if name.startswith(("NOVUS_EMBED_", "NOVUS_ACCOUNT", "OPENCODE_API_KEY")):
+            monkeypatch.delenv(name, raising=False)
+    yield
 
 
 @pytest.fixture

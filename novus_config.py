@@ -238,16 +238,19 @@ def explicit_value(section: str, key: str, env: str | None = None,
 
 # ── Embeddings and storage ───────────────────────────────────────────────────
 def embed_model() -> str:
-    """Effective embedding model: explicit config/env, or the provider preset."""
-    explicit = field_value("embeddings", "model", "NOVUS_EMBED_MODEL")
-    if explicit:
-        return str(explicit)
+    """Effective embedding model, always via the resolver.
+
+    The DB path must follow the model that will actually produce vectors
+    (override > explicit config/env > provider preset), never a raw config
+    value that the provider preset could ignore.
+    """
     provider = str(field_value("embeddings", "provider", "NOVUS_EMBED_PROVIDER") or "")
     try:
         import novus_embeddings
         return novus_embeddings.resolve(provider or None).model
     except (ImportError, AttributeError, OSError, ValueError):
-        return "nomic-embed-text"
+        explicit = field_value("embeddings", "model", "NOVUS_EMBED_MODEL")
+        return str(explicit) if explicit else "nomic-embed-text"
 
 
 def embed_slug() -> str:

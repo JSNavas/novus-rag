@@ -65,7 +65,7 @@ def test_env_overrides_preset(monkeypatch):
     assert cfg.dim == 1536
 
 
-def test_provider_preset_wins_over_stale_config(monkeypatch):
+def test_explicit_model_beats_preset_but_base_url_stays_preset(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv("NOVUS_EMBED_PROVIDER", "opencode")
     monkeypatch.setenv("NOVUS_EMBED_BASE_URL", "http://localhost:11434/v1")
@@ -73,8 +73,8 @@ def test_provider_preset_wins_over_stale_config(monkeypatch):
     monkeypatch.setenv("NOVUS_EMBED_DIM", "768")
     cfg = emb.resolve()
     assert cfg.base_url == "https://opencode.ai/zen/v1"
-    assert cfg.model == "opencode-go/gemini-embedding-2"
-    assert cfg.dim == 3072
+    assert cfg.model == "nomic-embed-text"
+    assert cfg.dim == 768
 
 
 def test_provider_explicit_overrides(monkeypatch):
@@ -85,6 +85,18 @@ def test_provider_explicit_overrides(monkeypatch):
     cfg = emb.resolve()
     assert cfg.model == "opencode-go/text-embedding-3-small"
     assert cfg.dim == 1536
+
+
+def test_override_beats_explicit_config_model(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("NOVUS_EMBED_PROVIDER", "nomic-local")
+    monkeypatch.setenv("NOVUS_EMBED_MODEL", "bge-m3")
+    monkeypatch.setenv("NOVUS_EMBED_DIM", "1024")
+    monkeypatch.setenv("NOVUS_EMBED_MODEL_OVERRIDE", "nomic-embed-text")
+    monkeypatch.setenv("NOVUS_EMBED_DIM_OVERRIDE", "768")
+    cfg = emb.resolve()
+    assert cfg.model == "nomic-embed-text"
+    assert cfg.dim == 768
 
 
 def test_preflight_accepts_opencode_preset(monkeypatch):

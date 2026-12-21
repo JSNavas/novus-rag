@@ -68,6 +68,7 @@ misma calidad**, y la revisión los mantiene dentro de los patrones del proyecto
 
 ## Resultado 3: qué ejecutor (notes-app, todos con RAG)
 
+> ⏳ Las filas históricas se conservan como registro: los modelos free marcados abajo fueron retirados y la cadena actual es solo de pago.
 | Modelo (OpenCode Go) | Emoji (crear + renombrar) | Prioridad | Aplazada | Coste de las 3 tareas |
 |---|---|---|---|---|
 | **beam-free** | ✅ | ✅ | ✅ se detiene | **0 $** |
@@ -106,6 +107,7 @@ La tarea fue un registro de actividad, y en `notes-app` no existía nada parecid
 - un endpoint paginado montado detrás de la autenticación;
 - en el cliente, una API, una vista nueva y su entrada en la navegación.
 
+> ⏳ Las filas históricas se conservan como registro: los modelos free marcados abajo fueron retirados y la cadena actual es solo de pago.
 | Modelo (con RAG) | Ficheros | 5 acciones | Aislado por usuario | Tiempo | Coste |
 |---|---|---|---|---|---|
 | beam-free | 11 | ✅ | ✅ | 428 s | 0 $ |
@@ -129,6 +131,7 @@ en los modelos. GLM es rápido pero el más caro; mimo es el de pago más barato
 Los siete hicieron bien todas las tareas, así que el orden lo deciden el coste (gratis antes que de
 pago) y luego la rapidez y lo ajustado del alcance.
 
+> ⏳ Las filas históricas se conservan como registro: los modelos free marcados abajo fueron retirados y la cadena actual es solo de pago.
 | Pos. | Modelo | Calidad (4 tareas) | Tiempo (registro de actividad) | Coste (registro de actividad) | Nota |
 |---|---|---|---|---|---|
 | 1 | **beam-free** | ✅ todas | 428 s | **0 $** | el mejor: gratis y rápido |
@@ -154,6 +157,7 @@ precedente que ya existe, SQL correcto, deja fuera las notas de la papelera, rut
 botón con confirmación, subtareas para subagentes y pide la aprobación. El coste sale de sus tokens
 y la lista de precios del proveedor.
 
+> ⏳ Las filas históricas se conservan como registro: los modelos free marcados abajo fueron retirados y la cadena actual es solo de pago.
 | Modelo | Tiempo | Coste | Calidad | Llamadas al RAG | Notas |
 |---|---|---|---|---|---|
 | **glm-5.3-flash** | **44 s** | 0,009 $ | 8/8 | 3 | 8/8 en las dos pasadas |
@@ -181,6 +185,7 @@ Primera corrida real tras los arreglos del ensayo: planificador **glm-5.3-flash*
 *"fecha límite en las tareas de una nota"* en el proyecto demo — migración, PATCH en el servidor y control en
 el cliente — planificada en 2 subtareas.
 
+> ⏳ Las filas históricas se conservan como registro: los modelos free marcados abajo fueron retirados y la cadena actual es solo de pago.
 | Qué | Resultado |
 |---|---|
 | El encargo llevaba el modelo | el planificador lanzó el subagente con el **primer** modelo de la cadena **leído del encargo** (el prompt nunca mencionó modelos) |
@@ -205,6 +210,7 @@ en una cuenta, con el RAG y el mismo prompt. `Req` son los turnos del asistente 
 `Coste/tarea` usa los tokens que registró OpenCode y los precios publicados, con la caché al 10% del
 input; las dos columnas de caché son los dos patrones de OpenCode (poca y mucha caché).
 
+> ⏳ Las filas históricas se conservan como registro: los modelos free marcados abajo fueron retirados y la cadena actual es solo de pago.
 | Modelo | Tiempo | Req | Poca caché | Mucha caché |
 |---|---|---|---|---|
 | claude-haiku-5-5* | 34 s | 10 | $0,0059 | — |

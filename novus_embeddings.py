@@ -127,8 +127,26 @@ def key_candidates(config: EmbeddingConfig) -> list[str]:
     return [config.api_key] if config.api_key else []
 
 
+def _first_explicit(*values):
+    """Pure precedence helper: first non-empty value, else None."""
+    for value in values:
+        if value is not None and str(value).strip() != "":
+            return value
+    return None
+
+
 def resolve(provider: str | None = None) -> EmbeddingConfig:
-    """Resolve the effective embedding configuration (env wins over preset)."""
+    """Resolve the effective embedding configuration.
+
+    Precedence: NOVUS_EMBED_*_OVERRIDE > explicit config/env model/dim >
+    provider preset. Importing novus_config applies config.toml to the
+    environment on first import, so a direct ``resolve()`` sees the configured
+    provider/model/dim without duplicating the file loader here.
+    """
+    try:
+        import novus_config  # noqa: F401  (applies config.toml to env on import)
+    except (ImportError, AttributeError, OSError, ValueError):
+        pass
     env_base = os.getenv("NOVUS_EMBED_BASE_URL", "").strip()
     explicit = (provider or os.getenv("NOVUS_EMBED_PROVIDER", "").strip())
     if explicit:
@@ -145,16 +163,23 @@ def resolve(provider: str | None = None) -> EmbeddingConfig:
         preset = EmbeddingConfig(provider=name, base_url=env_base,
                                  model=os.getenv("NOVUS_EMBED_MODEL", "nomic-embed-text"),
                                  dim=int(os.getenv("NOVUS_EMBED_DIM", "768")))
+    configured_model = os.getenv("NOVUS_EMBED_MODEL", "").strip()
+    configured_dim = os.getenv("NOVUS_EMBED_DIM", "").strip()
+    model = _first_explicit(
+        os.getenv("NOVUS_EMBED_MODEL_OVERRIDE", "").strip(),
+        configured_model,
+        preset.model,
+    )
+    dim = int(_first_explicit(
+        os.getenv("NOVUS_EMBED_DIM_OVERRIDE", "").strip(),
+        configured_dim,
+        preset.dim,
+    ))
     if explicit and explicit in PRESETS:
-        # A named provider owns base/model/dim. Advanced users can still
-        # override each field explicitly without mixing a stale config value.
+        # A named provider owns the base URL; model/dim can still be explicit.
         base_url = os.getenv("NOVUS_EMBED_BASE_URL_OVERRIDE") or preset.base_url
-        model = os.getenv("NOVUS_EMBED_MODEL_OVERRIDE") or preset.model
-        dim = int(os.getenv("NOVUS_EMBED_DIM_OVERRIDE") or preset.dim)
     else:
         base_url = env_base or preset.base_url
-        model = os.getenv("NOVUS_EMBED_MODEL") or preset.model
-        dim = int(os.getenv("NOVUS_EMBED_DIM") or preset.dim)
     api_key = os.getenv("NOVUS_EMBED_API_KEY")
     if name == "opencode":
         # A pinned account wins over the explicit env key; key_candidates()/clients()

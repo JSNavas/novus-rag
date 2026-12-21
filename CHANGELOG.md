@@ -1,5 +1,15 @@
 # Changelog
 
+## [11.9.250] — 2026-12-21
+
+Local embeddings and indexing robustness, plus documentation corrections.
+
+- Embeddings: an explicitly configured model and dimension now win over the provider preset, and the index directory follows the effective model. Before, `[embeddings] model = "bge-m3"` with `provider = "nomic-local"` still embedded with `nomic-embed-text` (768d) while `status` reported `bge-m3`, so vectors could be written into another model's directory.
+- `bge-m3` (Ollama) documented in INSTALL EN/ES as the free local option: no OpenCode quota, measured better retrieval than `nomic-embed-text` (hit@5 0.80 vs 0.54, recall@5 0.631 vs 0.396, MRR 0.623 vs 0.461 on an audited 50-question set) and ~42% slower indexing than the hosted Gemini endpoint (1,212 s vs 852 s for a 3,265-chunk project). Changing the embedding model requires a full reindex.
+- Indexer: a text the embedding model rejects as too long is retried truncated and then skipped with a warning instead of aborting the whole sync. A single oversized chunk used to fail the entire project with `413 the input length exceeds the context length`.
+- Tests are isolated from the user's real `~/.novus-rag/config.toml` and API keys, so the suite no longer depends on a machine's local configuration.
+- Docs EN/ES: the tool count is fourteen everywhere (README and ARCHITECTURE); the misleading "Free (default)" heading is now "Default: OpenCode + local embeddings"; `GOOD_FIRST_ISSUES` points contributors at `extractors/<stack>.py` instead of the legacy `STACK_*` aliases; the historical free-model tables in BENCHMARK are marked as retired.
+
 ## [11.9.249] — 2026-12-20
 
 A guide and retrieval release: the planner receives the edit set it needs, the RAG keeps answering when the model or the branch fails, and the indexer no longer drops source modules under runtime-sounding directory names.

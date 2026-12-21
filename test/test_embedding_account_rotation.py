@@ -12,14 +12,19 @@ import novus_mcp
 import provider_errors
 
 
-def _isolate(monkeypatch):
-    monkeypatch.delenv("NOVUS_EMBED_API_KEY", raising=False)
+def _isolate(monkeypatch, tmp_path):
+    for name in list(os.environ):
+        if name.startswith(("NOVUS_EMBED_", "NOVUS_ACCOUNT", "OPENCODE_API_KEY")):
+            monkeypatch.delenv(name, raising=False)
+    home = tmp_path / ".novus-rag"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("NOVUS_HOME", str(home))
     monkeypatch.setattr(novus_config, "secrets", dict)
     monkeypatch.setattr(novus_config, "load_state", lambda *a, **k: {})
 
 
-def test_pinned_client_ignores_explicit_embed_key(monkeypatch):
-    _isolate(monkeypatch)
+def test_pinned_client_ignores_explicit_embed_key(monkeypatch, tmp_path):
+    _isolate(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_config, "load_state",
                         lambda *a, **k: {"accounts": {"mode": "pinned", "account": "4"}})
     monkeypatch.setenv("OPENCODE_API_KEY_4", "key-4")
@@ -29,15 +34,15 @@ def test_pinned_client_ignores_explicit_embed_key(monkeypatch):
     assert clients[0].api_key == "key-4"
 
 
-def test_auto_clients_are_in_account_order(monkeypatch):
-    _isolate(monkeypatch)
+def test_auto_clients_are_in_account_order(monkeypatch, tmp_path):
+    _isolate(monkeypatch, tmp_path)
     monkeypatch.setenv("OPENCODE_API_KEY_2", "key-2")
     monkeypatch.setenv("OPENCODE_API_KEY_4", "key-4")
     assert [c.api_key for c in emb.clients()] == ["key-2", "key-4"]
 
 
-def test_quota_cooldown_skips_account_in_the_next_call(monkeypatch):
-    _isolate(monkeypatch)
+def test_quota_cooldown_skips_account_in_the_next_call(monkeypatch, tmp_path):
+    _isolate(monkeypatch, tmp_path)
     monkeypatch.setattr(emb, "_dead_until", {})
     monkeypatch.setenv("OPENCODE_API_KEY_1", "key-1")
     monkeypatch.setenv("OPENCODE_API_KEY_2", "key-2")
@@ -49,8 +54,8 @@ def test_quota_cooldown_skips_account_in_the_next_call(monkeypatch):
     assert [c.api_key for c in emb.clients()] == ["key-1", "key-2"]
 
 
-def test_query_embedding_rotates_on_quota(monkeypatch):
-    _isolate(monkeypatch)
+def test_query_embedding_rotates_on_quota(monkeypatch, tmp_path):
+    _isolate(monkeypatch, tmp_path)
     dim = novus_mcp._MCP_EMBED.dim
     calls = []
 

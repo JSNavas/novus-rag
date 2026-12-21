@@ -66,6 +66,7 @@ the review keeps them inside the project's patterns.
 
 ## Result 3: which executor (notes-app, all with RAG)
 
+> ⏳ Historical rows are kept as a record: the free models marked below were retired and the current chain is paid-only.
 | Model (OpenCode Go) | Emoji (create + rename) | Priority | Postponed | Cost of the 3 tasks |
 |---|---|---|---|---|
 | **beam-free** | ✅ | ✅ | ✅ stops | **$0** |
@@ -98,6 +99,7 @@ The task was an activity log, and nothing like it existed in `notes-app`. It ask
 - a paginated endpoint mounted behind authentication;
 - on the client, an API, a new view and its entry in the navigation.
 
+> ⏳ Historical rows are kept as a record: the free models marked below were retired and the current chain is paid-only.
 | Model (with RAG) | Files | 5 actions | Per-user isolation | Time | Cost |
 |---|---|---|---|---|---|
 | beam-free | 11 | ✅ | ✅ | 428 s | $0 |
@@ -121,6 +123,7 @@ the most expensive; mimo is the cheapest paid model but slow.
 All seven did every task right, so the order comes from cost (free before paid), then speed and how
 well they kept to scope.
 
+> ⏳ Historical rows are kept as a record: the free models marked below were retired and the current chain is paid-only.
 | # | Model | Quality (4 tasks) | Time (activity log) | Cost (activity log) | Note |
 |---|---|---|---|---|---|
 | 1 | **beam-free** | ✅ all | 428 s | **$0** | the best: free and fast |
@@ -145,6 +148,7 @@ up to the moment it asks for approval. Quality is 8 points: finds the existing p
 SQL, leaves trashed notes out, route, client API, button with confirmation, subtasks for
 sub-agents, asks for approval. Cost from its tokens and the provider's price list.
 
+> ⏳ Historical rows are kept as a record: the free models marked below were retired and the current chain is paid-only.
 | Model | Time | Cost | Quality | RAG calls | Notes |
 |---|---|---|---|---|---|
 | **glm-5.3-flash** | **44 s** | $0.009 | 8/8 | 3 | 8/8 in both runs |
@@ -171,6 +175,7 @@ stay first, but given an open task it implemented without asking, so it was not 
 First real run after the rehearsal's fixes: planner **glm-5.3-flash** on T3, task *"due date on
 note tasks"* in the notes-app demo — migration, server PATCH and client control — planned into 2 subtasks.
 
+> ⏳ Historical rows are kept as a record: the free models marked below were retired and the current chain is paid-only.
 | What | Result |
 |---|---|
 | The brief carried the model | the planner launched the sub-agent with the chain's first model **read from the brief** (the prompt never mentioned models) |
@@ -194,6 +199,7 @@ account, with the RAG and the same prompt. `Req` is the assistant turns of the r
 uses the tokens OpenCode recorded and the published prices, with cache reads at 10% of input; the
 two cache columns are OpenCode's two patterns (little and heavy cache).
 
+> ⏳ Historical rows are kept as a record: the free models marked below were retired and the current chain is paid-only.
 | Model | Time | Req | Little cache | Heavy cache |
 |---|---|---|---|---|
 | claude-haiku-5-5* | 34 s | 10 | $0.0059 | — |

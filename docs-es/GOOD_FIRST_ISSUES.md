@@ -26,7 +26,7 @@ Contexto. `detect_stack()` en `index_project.py` y `detectar_stack()` en `novus_
 Ficheros a tocar (3):
 
 1. `novus_pack.py` - añade una rama `fastapi` a `detectar_stack()` (detecta `fastapi` en `requirements.txt` / `pyproject.toml`) y una rama de plantilla en `_plantilla()` (incluye `app/**/*`, `routers/**/*`, `schemas/**/*`, `models/**/*`).
-2. `index_project.py` - añade una rama `fastapi` a `detect_stack()`; añade entradas a `STACK_GRAPH_PROMPTS`, `STACK_CONVENTIONS_PROMPTS` y `STACK_CONVENTIONS_FILES` (`.py`).
+2. `index_project.py` - añade una rama `fastapi` a `detect_stack()`; añade entradas a `the stack extractor`, `the stack extractor` y `the extractor's file list` (`.py`).
 3. `docs/STACKS.md` y `docs-es/STACKS.md` - mueve FastAPI de "Indexed" a su propia fila describiendo lo que sabe el nuevo extractor (path operations, Pydantic, `Depends`).
 
 Criterios de aceptación:
@@ -66,7 +66,7 @@ Contexto. `detect_stack()` devuelve `"nextjs"` para cualquier proyecto Next.js, 
 Ficheros a tocar (3):
 
 1. `novus_pack.py` - afina `detectar_stack()` para devolver `"nextjs-app"` cuando exista `app/` con `layout.tsx`/`page.tsx`; si no, mantiene `"nextjs"` (Pages Router). Añade una rama de plantilla `app/` en `_plantilla()`.
-2. `index_project.py` - añade una rama `"nextjs-app"` a `detect_stack()`; añade una entrada dedicada en `STACK_CONVENTIONS_PROMPTS` que cubra route handlers, server components, ficheros `loading`/`error`/`not-found` y la frontera `use client`; añádela a `STACK_CONVENTIONS_FILES` (`.tsx`, `.ts`).
+2. `index_project.py` - añade una rama `"nextjs-app"` a `detect_stack()`; añade una entrada dedicada en `the stack extractor` que cubra route handlers, server components, ficheros `loading`/`error`/`not-found` y la frontera `use client`; añádela a `the extractor's file list` (`.tsx`, `.ts`).
 3. `docs/STACKS.md` y `docs-es/STACKS.md` - divide la fila de Next.js en "Pages Router" y "App Router".
 
 Criterios de aceptación:
@@ -85,7 +85,7 @@ Contexto. Go no está en `LANG_MAP` (`.go` nunca se parsea con AST) y no hay det
 
 Ficheros a tocar (3):
 
-1. `index_project.py` - añade `'.go': 'go'` a `LANG_MAP`; añade una entrada `"go"` a `STACK_GRAPH_PROMPTS` y `STACK_CONVENTIONS_PROMPTS` (layout de paquetes, `gin.Default()`, `r.GET/POST`, firma de handler `func(c *gin.Context)`); añade `"go": ['.go']` a `STACK_CONVENTIONS_FILES`.
+1. `index_project.py` - añade `'.go': 'go'` a `LANG_MAP`; añade una entrada `"go"` a `the stack extractor` y `the stack extractor` (layout de paquetes, `gin.Default()`, `r.GET/POST`, firma de handler `func(c *gin.Context)`); añade `"go": ['.go']` a `the extractor's file list`.
 2. `novus_pack.py` - detecta Go por `go.mod` en `detectar_stack()` (devuelve `"go"`) y añade una rama de plantilla en `_plantilla()` (incluye `*.go`, `go.mod`, `go.sum`).
 3. `docs/STACKS.md` y `docs-es/STACKS.md` - añade Go/Gin a "Indexed, not yet validated".
 
@@ -122,11 +122,11 @@ Criterios de aceptación:
 
 Etiquetas: good first issue, conventions, frontend
 
-Contexto. `STACK_CONVENTIONS_PROMPTS` y `STACK_GRAPH_PROMPTS` tienen entradas para React, Remix y React Router, pero Vue, Svelte y Nuxt caen al prompt genérico, así que sus chunks de convenciones tienen poca señal. `STACK_CONVENTIONS_FILES` tampoco tiene entradas para ellos.
+Contexto. `the stack extractor` y `the stack extractor` tienen entradas para React, Remix y React Router, pero Vue, Svelte y Nuxt caen al prompt genérico, así que sus chunks de convenciones tienen poca señal. `the extractor's file list` tampoco tiene entradas para ellos.
 
 Ficheros a tocar (3):
 
-1. `index_project.py` - añade entradas `"vue"`, `"svelte"`, `"sveltekit"` y `"nuxt"` a `STACK_GRAPH_PROMPTS`, `STACK_CONVENTIONS_PROMPTS` (convenciones de componente/composable/store, SFC `script setup`, runes, `+page.svelte`, composables en `server/`) y `STACK_CONVENTIONS_FILES`.
+1. `index_project.py` - añade entradas `"vue"`, `"svelte"`, `"sveltekit"` y `"nuxt"` a `the stack extractor`, `the stack extractor` (convenciones de componente/composable/store, SFC `script setup`, runes, `+page.svelte`, composables en `server/`) y `the extractor's file list`.
 2. `docs/STACKS.md` y `docs-es/STACKS.md` - describe lo que capturan ahora las convenciones de cada stack frontend.
 3. `README.md` - mantén sincronizada la lista de stacks "Validated / Indexed".
 
@@ -145,7 +145,7 @@ Contexto. Rust (`.rs`) ya está en `LANG_MAP` y se parsea con AST, y `detect_sta
 
 Ficheros a tocar (3):
 
-1. `index_project.py` - añade una rama de `Cargo.toml` a `detect_stack()` que devuelva `"rust"`; añade entradas `"rust"` a `STACK_GRAPH_PROMPTS` y `STACK_CONVENTIONS_PROMPTS` (layout crate/módulo, traits, bloques `impl`, manejo de errores con `Result`/`?`).
+1. `index_project.py` - añade una rama de `Cargo.toml` a `detect_stack()` que devuelva `"rust"`; añade entradas `"rust"` a `the stack extractor` y `the stack extractor` (layout crate/módulo, traits, bloques `impl`, manejo de errores con `Result`/`?`).
 2. `novus_pack.py` - detecta Rust por `Cargo.toml` en `detectar_stack()` y añade una rama de plantilla en `_plantilla()` (incluye `src/**/*`, `Cargo.toml`; `Cargo.lock` se ignora por defecto).
 3. `docs/STACKS.md` y `docs-es/STACKS.md` - añade Rust a "Indexed, not yet validated".
 
@@ -161,11 +161,11 @@ Criterios de aceptación:
 
 Etiquetas: good first issue, conventions, node
 
-Contexto. Express y Fastify se detectan como stacks (`"express"`, `"fastify"`) por ambos detectores, pero ninguno tiene entrada en `STACK_CONVENTIONS_PROMPTS` ni `STACK_GRAPH_PROMPTS`, así que caen a los prompts genéricos/Node y se pierden convenciones de middleware, registro de rutas y validación (`zod`/`joi`).
+Contexto. Express y Fastify se detectan como stacks (`"express"`, `"fastify"`) por ambos detectores, pero ninguno tiene entrada en `the stack extractor` ni `the stack extractor`, así que caen a los prompts genéricos/Node y se pierden convenciones de middleware, registro de rutas y validación (`zod`/`joi`).
 
 Ficheros a tocar (3):
 
-1. `index_project.py` - añade entradas `"express"` y `"fastify"` a `STACK_GRAPH_PROMPTS` y `STACK_CONVENTIONS_PROMPTS` (cadena de middleware, montaje de router, librería de validación, error handler).
+1. `index_project.py` - añade entradas `"express"` y `"fastify"` a `the stack extractor` y `the stack extractor` (cadena de middleware, montaje de router, librería de validación, error handler).
 2. `docs/STACKS.md` y `docs-es/STACKS.md` - describe las nuevas convenciones capturadas para cada uno.
 3. `README.md` - mantén sincronizada la redacción de los stacks soportados.
 

@@ -10,8 +10,9 @@ import novus_embeddings
 
 
 def _clean(monkeypatch, home: Path):
-    monkeypatch.delenv("NOVUS_ACCOUNT", raising=False)
-    monkeypatch.delenv("NOVUS_ACCOUNT_MODE", raising=False)
+    for name in list(os.environ):
+        if name.startswith(("NOVUS_EMBED_", "NOVUS_ACCOUNT", "OPENCODE_API_KEY")):
+            monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("NOVUS_HOME", str(home))
     novus_config.load_state.cache_clear()
     monkeypatch.setattr(novus_config, "load_state", lambda *a, **k: {})

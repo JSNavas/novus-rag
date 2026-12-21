@@ -187,6 +187,11 @@ _MARKDOWN_EXTS = (".md", ".mdx", ".markdown", ".rst", ".txt")
 # of characters long (standalone-validators.ts: 190,588 on one line).
 # 20,000 chars are ~6-7k tokens for dense code, with margin below 8192.
 _MAX_EMBED_CHARS = 20_000
+# Before dropping a text the model rejects as too long, retry it truncated:
+# first to half its length (capped at a safe char bound), then halving down to
+# a minimum that is still worth embedding.
+_EMBED_TRUNCATE_MAX_CHARS = 6_000
+_EMBED_TRUNCATE_MIN_CHARS = 128
 # SQL migrations are schema, not prose or methods. They are split by
 # STATEMENT (with their real line) and feed db_impact with the tables they
 # touch. Before, they fell into the blind 3000-char fallback with
@@ -1758,7 +1763,7 @@ class BatchEmbedder:
         self._failure = None
         self._failure_until = 0.0
 
-    async def embed(self, text: str) -> list[float]:
+    async def embed(self, text: str) -> list[float] | None:
         cached = _embed_cache.get(text)
         if cached is not None:
             self._stats_cache_hits += 1
@@ -1819,12 +1824,32 @@ class BatchEmbedder:
             await self._dispatch(batch[:half])
             await self._dispatch(batch[half:])
             return
-        # Single-item batch: the culprit is isolated and only it is lost.
+        # Single-item batch: the culprit is isolated. A content failure means
+        # the text itself is too long, not that the provider is down: retry
+        # deterministically with a shorter prefix before giving up, so one
+        # oversized chunk does not lose the whole file.
         text, fut = batch[0]
+        candidate_len = min(len(text) // 2, _EMBED_TRUNCATE_MAX_CHARS)
+        while candidate_len >= _EMBED_TRUNCATE_MIN_CHARS:
+            truncated = text[:candidate_len]
+            trunc_failure = await self._try_batch([(truncated, fut)])
+            if trunc_failure is None:
+                print(f"    ⚠️ [Embeddings] text of {len(text)} chars truncated to "
+                      f"{len(truncated)} chars to fit the model limit.")
+                return
+            if failure_kind(trunc_failure) != "content":
+                if not fut.done():
+                    fut.set_exception(trunc_failure)
+                return
+            failure = trunc_failure
+            candidate_len //= 2
+        # Still too long even at the minimum: omit only this text. Resolve the
+        # future with None instead of raising so the rest of the file/project
+        # continues; callers skip it rather than inventing a zero vector.
         print(f"    ⚠️ [Embeddings] text of {len(text)} chars dropped "
               f"({type(failure).__name__}): {str(failure)[:120]}")
         if not fut.done():
-            fut.set_exception(failure)
+            fut.set_result(None)
 
     async def _try_batch(self, batch: list[tuple[str, asyncio.Future]]):
         """Rotate accounts on quota/auth; retry a transient rate limit once."""
@@ -1901,7 +1926,7 @@ class BatchEmbedder:
 
 embedder = BatchEmbedder()
 
-async def get_embedding_async(text: str) -> list[float]:
+async def get_embedding_async(text: str) -> list[float] | None:
     """Public wrapper — batches embeddings via BatchEmbedder."""
     return await embedder.embed(text)
 
@@ -2195,6 +2220,10 @@ async def index_graph_semantically(project_name, table, branch, stack="generic",
         arch_text = _render(stable_ids[comm_id], signature, members_enriched,
                             deps_str, modules_in_comm, summary)
         vector = await get_embedding_async(arch_text)
+        if vector is None:
+            print(f"    ⚠️ [Graph-Intelligence] Community {comm_id} skipped: "
+                  "embedding omitted for long text.")
+            return
         arch_records.append(CodeIndex(
             vector=vector, text=arch_text, path="graph.json",
             project=project_name, branch=branch, type="architecture", indexed_at=now_iso,
@@ -2730,8 +2759,9 @@ async def index_business_rules(
                 raise failure
         ok = 0
         for text, vec in zip(sections, results):
-            if isinstance(vec, Exception):
-                print(f"        ⚠️ Section skipped, embedding error ({type(vec).__name__}): "
+            if isinstance(vec, Exception) or vec is None:
+                reason = type(vec).__name__ if isinstance(vec, Exception) else "embedding omitted"
+                print(f"        ⚠️ Section skipped, embedding error ({reason}): "
                       f"{text.split(chr(10), 1)[0][:120]}")
                 continue
             records_sink.append(CodeIndex(
@@ -6636,6 +6666,10 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
                     vectors = await asyncio.gather(
                         *[get_embedding_async(t) for t, _ in embed_tasks])
                 for (text, ttype), vec in zip(embed_tasks, vectors):
+                    if vec is None:
+                        # Omitted by the embedder (even truncated it was too
+                        # long): skip this chunk without inventing a vector.
+                        continue
                     data_batch.append(CodeIndex(
                         vector=vec, text=text, path=path,
                         project=project_name, branch=branch, type=ttype, indexed_at=now_iso,
@@ -7984,6 +8018,10 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
             f"CONVENTIONS: Patrones del proyecto {project_name}\n{_text_c}")
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         vector = await get_embedding_async(conventions_text)
+        if vector is None:
+            print("    ⚠️ [Conventions] embedding omitted for long text; chunk not indexed.")
+            _CONVENTIONS_FAILURE.append("embedding omitted for long text")
+            return []
         record = CodeIndex(
             vector=vector, text=conventions_text, path="project-conventions",
             project=project_name, branch=branch, type="conventions",

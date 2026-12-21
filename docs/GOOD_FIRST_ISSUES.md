@@ -26,7 +26,7 @@ Context. detect_stack() in index_project.py and detectar_stack() in novus_pack.p
 Files to touch (3):
 
 1. novus_pack.py - add a fastapi branch to detectar_stack() (detect fastapi in requirements.txt / pyproject.toml) and a template branch in _plantilla() (include app/**/*, routers/**/*, schemas/**/*, models/**/*).
-2. index_project.py - add a fastapi branch to detect_stack(); add entries to STACK_GRAPH_PROMPTS, STACK_CONVENTIONS_PROMPTS and STACK_CONVENTIONS_FILES (.py).
+2. index_project.py - add a fastapi branch to detect_stack(); add entries to the stack extractor (`extractors/<stack>.py`, see note) (.py).
 3. docs/STACKS.md - move FastAPI from "Indexed" to its own row describing what the new extractor knows (path operations, Pydantic, Depends).
 
 Acceptance criteria:
@@ -66,7 +66,7 @@ Context. detect_stack() returns "nextjs" for every Next.js project, and the conv
 Files to touch (3):
 
 1. novus_pack.py - refine detectar_stack() to return "nextjs-app" when app/ exists with a layout.tsx/page.tsx, else keep "nextjs" (Pages Router). Add an app/ template branch in _plantilla().
-2. index_project.py - add a "nextjs-app" branch to detect_stack(); add a dedicated STACK_CONVENTIONS_PROMPTS entry covering route handlers, server components, loading/error/not-found files and the use client boundary; add it to STACK_CONVENTIONS_FILES (.tsx, .ts).
+2. index_project.py - add a "nextjs-app" branch to detect_stack(); add a dedicated the stack extractor entry covering route handlers, server components, loading/error/not-found files and the use client boundary; add it to the extractor's file list (.tsx, .ts).
 3. docs/STACKS.md - split the Next.js row into "Pages Router" and "App Router".
 
 Acceptance criteria:
@@ -85,7 +85,7 @@ Context. Go is not in LANG_MAP (.go is never parsed with an AST) and there is no
 
 Files to touch (3):
 
-1. index_project.py - add '.go': 'go' to LANG_MAP; add a "go" entry to STACK_GRAPH_PROMPTS and STACK_CONVENTIONS_PROMPTS (package layout, gin.Default(), r.GET/POST, handler signature func(c *gin.Context)); add "go": ['.go'] to STACK_CONVENTIONS_FILES.
+1. index_project.py - add '.go': 'go' to LANG_MAP; add a "go" entry to the stack extractor (`extractors/<stack>.py`, see note) (package layout, gin.Default(), r.GET/POST, handler signature func(c *gin.Context)); add "go": ['.go'] to the extractor's file list.
 2. novus_pack.py - detect Go via go.mod in detectar_stack() (return "go") and add a template branch in _plantilla() (include *.go, go.mod, go.sum).
 3. docs/STACKS.md - add Go/Gin to "Indexed, not yet validated".
 
@@ -122,11 +122,11 @@ Acceptance criteria:
 
 Labels: good first issue, conventions, frontend
 
-Context. STACK_CONVENTIONS_PROMPTS and STACK_GRAPH_PROMPTS have entries for React, Remix and React Router, but Vue, Svelte and Nuxt fall back to the generic prompt, so their conventions chunks are low-signal. STACK_CONVENTIONS_FILES also lacks entries for them.
+Context. the stack extractor (`extractors/<stack>.py`, see note) have entries for React, Remix and React Router, but Vue, Svelte and Nuxt fall back to the generic prompt, so their conventions chunks are low-signal. the extractor's file list also lacks entries for them.
 
 Files to touch (3):
 
-1. index_project.py - add "vue", "svelte", "sveltekit" and "nuxt" entries to STACK_GRAPH_PROMPTS, STACK_CONVENTIONS_PROMPTS (component/composable/store conventions, SFC script setup, runes, +page.svelte, composables in server/) and STACK_CONVENTIONS_FILES.
+1. index_project.py - add "vue", "svelte", "sveltekit" and "nuxt" entries to the stack extractor, the stack extractor (component/composable/store conventions, SFC script setup, runes, +page.svelte, composables in server/) and the extractor's file list.
 2. docs/STACKS.md - describe what each frontend stack's conventions now capture.
 3. README.md - keep the "Validated / Indexed" stack list in sync.
 
@@ -145,7 +145,7 @@ Context. Rust (.rs) is already in LANG_MAP and parsed with an AST, and detect_st
 
 Files to touch (3):
 
-1. index_project.py - add a Cargo.toml branch to detect_stack() returning "rust"; add "rust" entries to STACK_GRAPH_PROMPTS and STACK_CONVENTIONS_PROMPTS (crate/module layout, traits, impl blocks, error handling with Result/?).
+1. index_project.py - add a Cargo.toml branch to detect_stack() returning "rust"; add "rust" entries to the stack extractor (`extractors/<stack>.py`, see note) (crate/module layout, traits, impl blocks, error handling with Result/?).
 2. novus_pack.py - detect Rust via Cargo.toml in detectar_stack() and add a template branch in _plantilla() (include src/**/*, Cargo.toml, Cargo.lock is ignored by default).
 3. docs/STACKS.md - add Rust to "Indexed, not yet validated".
 
@@ -161,11 +161,11 @@ Acceptance criteria:
 
 Labels: good first issue, conventions, node
 
-Context. Express and Fastify are detected as stacks ("express", "fastify") by both detectors, but neither has an entry in STACK_CONVENTIONS_PROMPTS or STACK_GRAPH_PROMPTS, so they fall back to the generic/Node prompts and miss middleware, route registration and validation (zod/joi) conventions.
+Context. Express and Fastify are detected as stacks ("express", "fastify") by both detectors, but neither has an entry in the stack extractor (`extractors/<stack>.py`, see note), so they fall back to the generic/Node prompts and miss middleware, route registration and validation (zod/joi) conventions.
 
 Files to touch (3):
 
-1. index_project.py - add "express" and "fastify" entries to STACK_GRAPH_PROMPTS and STACK_CONVENTIONS_PROMPTS (middleware chain, router mounting, validation library, error handler).
+1. index_project.py - add "express" and "fastify" entries to the stack extractor (`extractors/<stack>.py`, see note) (middleware chain, router mounting, validation library, error handler).
 2. docs/STACKS.md - describe the new conventions captured for each.
 3. README.md - keep the supported-stacks wording in sync.
 

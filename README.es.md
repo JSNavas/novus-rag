@@ -4,7 +4,7 @@
 
 **Mira qué afecta un cambio de código —rutas, llamadores, tablas y reglas— antes de que tu agente de IA edite.**
 
-[![PyPI v11.9.249](https://img.shields.io/badge/pypi-v11.9.249-blue)](https://pypi.org/project/novus-rag/11.9.249/)
+[![PyPI v11.9.249](https://img.shields.io/badge/pypi-v11.9.250-blue)](https://pypi.org/project/novus-rag/11.9.250/)
 [![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
 [![CI publish — tests + release](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
 [![Licencia: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
@@ -235,6 +235,8 @@ Desde un checkout del repositorio, ejecuta `git pull && ./install.sh`. Usa `novu
 
 Un planificador puede dividir una feature en subtareas, cada una con su guía en caché, y entregarlas a subagentes en hilos/copias aisladas con roles, tickets y estilo de commit en el encargo. Los subagentes hacen commit en su rama y nunca mergean a main. Ver [docs-es/ORCHESTRATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ORCHESTRATION.md).
 
+Este workflow y la memoria Engram son **opcionales**: una instalación nueva es un MCP normal con sus tools. Se configuran si los quieres, y `[workflow] mode = "evidence"` desactiva todo el workflow de una vez.
+
 </details>
 
 <details>
@@ -253,7 +255,7 @@ Engram guarda tareas y su estado, aplazamientos, decisiones, convenciones del us
 | [docs-es/STACKS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/STACKS.md) | Stacks y lenguajes soportados |
 | [docs-es/COMMANDS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMMANDS.md) | Referencia de comandos |
 | [docs-es/ARCHITECTURE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ARCHITECTURE.md) | Componentes, tipos de chunk, los seis pilares, pipeline, detección de stack |
-| [docs-es/MCP-TOOLS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/MCP-TOOLS.md) | Las trece tools, modos y catálogo de intents |
+| [docs-es/MCP-TOOLS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/MCP-TOOLS.md) | Las catorce tools, modos y catálogo de intents |
 | [docs-es/ORCHESTRATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ORCHESTRATION.md) | Un planificador y sus subagentes: roles, tickets, la guía en caché |
 | [docs-es/BENCHMARK.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/BENCHMARK.md) | Modelos pequeños como ejecutores, con y sin el RAG |
 | [docs-es/AGENT-CONTRACT.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/AGENT-CONTRACT.md) | El contrato que sigue cada agente, marcas de garantía |

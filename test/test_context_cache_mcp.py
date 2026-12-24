@@ -638,7 +638,6 @@ def test_review_change_rejects_path_escaping_root_by_symlink(monkeypatch, tmp_pa
     outside.write_text("SECRET_ESCAPED_CONTENT\n", encoding="utf-8")
     (root / "link.txt").symlink_to(outside)
     monkeypatch.chdir(root)
-    monkeypatch.setattr(C, "workflow_enabled", lambda *a, **k: True)
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
 
     out = asyncio.run(M.review_change(["link.txt"], project="proj"))

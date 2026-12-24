@@ -31,9 +31,6 @@ TOOLS = (
     "analyze_implementation_task",
     "remember",
     "forget",
-    "register_plan",
-    "update_subtask",
-    "plan_status",
     "project_memory",
     "verify_task",
     "review_change",
@@ -184,7 +181,7 @@ def test_tool_docstrings_are_complete_and_neutral():
     en = _en_docstrings()
     assert set(en) == set(TOOLS)
     assert set(TOOL_DOCS_ES) == set(TOOLS)
-    assert len(en) == 15 and len(TOOL_DOCS_ES) == 15
+    assert len(en) == 12 and len(TOOL_DOCS_ES) == 12
     for name in TOOLS:
         en_doc = en[name]
         es_doc = TOOL_DOCS_ES[name]

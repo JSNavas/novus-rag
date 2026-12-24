@@ -73,7 +73,6 @@ def _install_world(monkeypatch, rows, sections_text, *,
                    defs=None, literal_consumers=None,
                    registered_tests=None, workspace_root=None):
     import novus_memory as MEM
-    import orchestrator as ORQ
     import task_resolver as TR
 
     cache = {}
@@ -125,7 +124,6 @@ def _install_world(monkeypatch, rows, sections_text, *,
     monkeypatch.setattr(M, "_implementation_cross_project_context",
                         lambda *a, **k: _await(""))
 
-    monkeypatch.setattr(ORQ, "rol", lambda task, role=None: role or "executor")
     monkeypatch.setattr(TR, "resolve_symbol", lambda *a, **k: {
         "orden": ["catalog-api"],
         "terms": {"orders": ["orders"]},

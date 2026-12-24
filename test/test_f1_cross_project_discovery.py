@@ -134,7 +134,6 @@ def _catalog(*projects):
 
 def _install_impl_mocks(monkeypatch, rows, catalog, tmp_path):
     import implementation_plan as IP
-    import orchestrator as ORQ
     import task_resolver as TR
 
     monkeypatch.setattr(C, "output_language", lambda: "es")
@@ -157,7 +156,6 @@ def _install_impl_mocks(monkeypatch, rows, catalog, tmp_path):
     monkeypatch.setattr(M, "_definiciones_literales", lambda *a, **k: [])
     monkeypatch.setattr(M, "_literal_consumers", lambda *a, **k: ([], []))
 
-    monkeypatch.setattr(ORQ, "rol", lambda task, role=None: role or "executor")
     monkeypatch.setattr(TR, "resolve_symbol", lambda *a, **k: {
         "orden": [], "por_project": {}})
     monkeypatch.setattr(TR, "sections", lambda *a, **k: "")

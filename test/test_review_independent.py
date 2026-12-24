@@ -30,7 +30,6 @@ def env(tmp_path, monkeypatch):
     (workspace / "a.py").write_text("x = 1\n", encoding="utf-8")
     monkeypatch.chdir(workspace)
     monkeypatch.setattr(novus_config, "output_language", lambda: "es")
-    monkeypatch.setattr(novus_config, "workflow_enabled", lambda *a, **k: True)
     import qa_review
     import task_resolver
 

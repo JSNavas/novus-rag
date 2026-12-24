@@ -63,31 +63,39 @@ def test_evidence_tools_still_work(tmp_path, monkeypatch):
     assert "CONTRACT" in contract or "RAG" in contract
 
 
-def test_workflow_tools_are_disabled_by_config(tmp_path, monkeypatch):
+def test_retired_tools_absent_memory_disabled_review_and_verify_stay_available(
+        tmp_path, monkeypatch):
     _isolated_config(tmp_path, monkeypatch)
     import novus_probes as P
+    import qa_review
+    import task_resolver
 
-    monkeypatch.setattr(P, "PROBES_ROOT", str(tmp_path / "probes"))
-    monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
-    calls = [
-        M.remember("task", "x"),
-        M.forget("task", "x"),
-        M.register_plan("p", "t", []),
-        M.update_subtask("ticket", status="done"),
-        M.plan_status("p"),
-        M.review_change(["src/a.ts"]),
-    ]
-    for coro in calls:
-        out = asyncio.run(coro)
-        assert "disabled" in out, out
-
-    # verify_task remains voluntary even when every workflow toggle is disabled.
     project_root = tmp_path / "proj"
     project_root.mkdir()
     (project_root / "src").mkdir()
     (project_root / "src" / "a.ts").write_text("export const a = 1;\n", encoding="utf-8")
     monkeypatch.chdir(project_root)
+    monkeypatch.setattr(P, "PROBES_ROOT", str(tmp_path / "probes"))
+    monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:x")
+    monkeypatch.setattr(M, "_get_table", lambda: None)
+    monkeypatch.setattr(M, "_changed_lines", lambda *a, **k: {1})
+    monkeypatch.setattr(task_resolver, "revisar", lambda *a, **k: [])
+    monkeypatch.setattr(qa_review, "revisar", lambda *a, **k: [])
+
+    async def _verify(_path):
+        return "[VERIFY_OK]"
+
+    monkeypatch.setattr(M, "verify_file", _verify)
+    for retired in ("register_plan", "update_subtask", "plan_status"):
+        assert not hasattr(M, retired)
+    for coro in (M.remember("task", "x"), M.forget("task", "x"), M.project_memory("proj")):
+        out = asyncio.run(coro)
+        assert "disabled" in out.lower() or "desactiv" in out.lower(), out
+
+    review = asyncio.run(M.review_change(["src/a.ts"], project="proj"))
+    assert "[VERIFY_OK]" in review
+    assert "disabled" not in review.lower() and "desactiv" not in review.lower()
 
     async def _branch(_project):
         return "main"
@@ -107,15 +115,18 @@ def test_workflow_tools_are_disabled_by_config(tmp_path, monkeypatch):
     assert "disabled" not in out and "desactiv" not in out
 
 
-def test_init_extras_do_not_install_hooks_or_memory(tmp_path, monkeypatch):
+def test_init_extras_keep_hooks_and_only_offer_memory_on_optin(tmp_path, monkeypatch):
     _isolated_config(tmp_path, monkeypatch)
     monkeypatch.delenv("NOVUS_NO_EXTRAS", raising=False)
-    calls = []
+    calls, asked = [], []
 
-    def forbidden(*_a, **_k):
-        raise AssertionError("evidence mode must not ask or install extras")
+    def answer(text, default=""):
+        asked.append(text)
+        return "s"
 
-    novus_setup.extras(forbidden, lambda *_a: None, novus_setup.T["en"],
+    novus_setup.extras(answer, lambda *_a: None, novus_setup.T["en"],
                        instalar_hooks=lambda: calls.append("hooks"),
                        instalar_engram=lambda: calls.append("engram"))
-    assert calls == []
+    assert calls == ["hooks"]
+    assert not any("Engram" in q for q in asked)
+    assert cfg.memory_enabled() is False

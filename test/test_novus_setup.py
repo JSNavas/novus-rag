@@ -14,7 +14,7 @@ def _environment(monkeypatch, tmp_path):
 
 def test_assistant_opencode_with_two_accounts_and_gemini(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "2", "1", "1", "", "", "acme", "1"])  # language, provider, #accounts, embeddings=Gemini, mode, sub-agents, ws
+    answers = iter(["en", "1", "2", "1", "", "acme", "n"])  # language, provider, #accounts, embeddings=Gemini, review, ws, hooks
     keys = iter(["K1", "K2"])
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -118,14 +118,12 @@ def test_reconfiguring_with_enter_keeps_everything(monkeypatch, tmp_path):
     assert not any("OTRA base" in s for s in outputs)
 
 
-def test_opencode_executor_profile_is_paid_only():
+def test_opencode_profile_is_paid_only_and_has_no_executors():
     import novus_setup as setup
 
-    assert setup._EXECUTORS["1"] == {
-        "max_parallel": 3,
-        "primary": ["opencode-go/hy4-flash"],
-        "fallback": ["opencode-go/deepseek-v4.1-flash"],
-    }
+    assert not hasattr(setup, "_EXECUTORS")
+    assert setup.cfg.DEFAULTS["llm"]["model"] == "opencode-go/hy4-flash"
+    assert setup.cfg.DEFAULTS["llm"]["fallback_models"] == ["opencode-go/deepseek-v4.1-flash"]
 
 
 def test_warns_when_embeddings_change(monkeypatch, tmp_path):
@@ -210,8 +208,8 @@ def test_non_interactive_wizard_never_enables_memory(monkeypatch, tmp_path):
 
 def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 4 (OpenAI/Codex), via 2 (API key), model (Enter), embeddings 3 (cloud), mode, sub-agents, ws
-    answers = iter(["es", "4", "2", "", "3", "", "", "", "default", "1"])
+    # language, profile 4 (OpenAI/Codex), via 2 (API key), model (Enter), embeddings 3 (cloud), review, ws, hooks
+    answers = iter(["es", "4", "2", "", "3", "", "default", "n"])
     keys = iter(["sk-test"])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -221,13 +219,13 @@ def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_
                                "base_url": "https://api.openai.com/v1"}
     env = cfg.read_env(cfg.ENV_FILE)
     assert env["NOVUS_LLM_API_KEY"] == "sk-test" and env["NOVUS_EMBED_API_KEY"] == "sk-test"
-    assert c["executors"]["primary"] == ["openai/gpt-6-luna"]
+    assert "executors" not in c and "workflow" not in c
 
 
 def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 3 (Claude), via 1 (local endpoint), URL (Enter), model (Enter), embeddings 2 (nomic), mode, sub-agents, ws
-    answers = iter(["en", "3", "1", "", "", "2", "", "", "", "default", "1"])
+    # language, profile 3 (Claude), via 1 (local endpoint), URL (Enter), model (Enter), embeddings 2 (nomic), review, ws, hooks
+    answers = iter(["en", "3", "1", "", "", "2", "", "default", "n"])
     keys = iter([""])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -235,7 +233,7 @@ def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeyp
     assert c["llm"] == {"provider": "endpoint", "base_url": "http://127.0.0.1:4000", "api": "anthropic", "model": "claude-haiku-5-5"}
     assert c["embeddings"]["model"] == "nomic-embed-text"
     assert "NOVUS_LLM_API_KEY" not in cfg.read_env(cfg.ENV_FILE)
-    assert c["executors"]["max_parallel"] == 3
+    assert "executors" not in c and "workflow" not in c
 
 
 def test_any_endpoint_speaking_openai(monkeypatch, tmp_path):
@@ -264,37 +262,22 @@ def test_llm_routes_an_openai_endpoint(monkeypatch):
     assert r.text == "ok" and calls == [("http://127.0.0.1:4000/v1", "m")]
 
 
-def test_mode_without_sub_agents(monkeypatch, tmp_path):
+def test_wizard_has_no_workflow_or_executor_steps(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "1", "1", "2", "", "", "default", "1"])   # ... embeddings, mode 2 (solo), sub-agents, ws
-    keys = iter(["K1"])
-    setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
-                    salida=lambda *a: None, interactivo=True)
-    ex = cfg._load_toml(cfg.USER_CONFIG)["executors"]
-    assert ex["mode"] == "solo" and ex["primary"]          # the chain stays, ready to switch back
-
-
-def test_the_wizard_asks_how_many_sub_agents(monkeypatch, tmp_path):
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "1", "1", "1", "10", "", "default", "1"])   # mode, 10 sub-agents, review, ws
-    setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: "K1",
-                    salida=lambda *a: None, interactivo=True)
-    assert cfg._load_toml(cfg.USER_CONFIG)["executors"]["max_parallel"] == 10
-
-
-def test_wizard_keeps_a_sane_max_parallel(monkeypatch, tmp_path):
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    outputs = []
-    answers = iter(["en", "1", "1", "1", "1", "99", "", "default", "1"])   # 99 is a no: it stays at the default
-    setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: "K1",
-                    salida=outputs.append, interactivo=True)
-    assert cfg._load_toml(cfg.USER_CONFIG)["executors"]["max_parallel"] == 3
-    assert any("99" in s for s in outputs)
+    prompts = []
+    answers = iter(["en", "1", "1", "1", "", "default", "n"])
+    setup.assistant(preguntar=lambda t, d="": prompts.append(t) or next(answers) or d,
+                    secreto=lambda t: "K1", salida=lambda *a: None, interactivo=True)
+    c = cfg._load_toml(cfg.USER_CONFIG)
+    assert "workflow" not in c and "executors" not in c
+    assert not any(s in " ".join(prompts).lower()
+                   for s in ("workflow", "executor", "ejecutor", "sub-agent", "subagente",
+                             "max_parallel", "solo/multi", "evidence"))
 
 
 def test_the_wizard_turns_review_checks_off(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "1", "1", "1", "", "idor, nonsense, debug-leftovers", "default", "1"])
+    answers = iter(["en", "1", "1", "1", "idor, nonsense, debug-leftovers", "default", "n"])
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: "K1",
                     salida=lambda *a: None, interactivo=True)
     assert cfg._load_toml(cfg.USER_CONFIG)["review"]["disable"] == ["idor", "debug-leftovers"]

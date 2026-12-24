@@ -148,7 +148,6 @@ def _catalog(*projects):
 
 def _install_f1_mocks(monkeypatch, rows, catalog):
     import implementation_plan as IP
-    import orchestrator as ORQ
     import task_resolver as TR
 
     monkeypatch.setattr(M, "_get_table", lambda: _F1Table(rows))
@@ -169,7 +168,6 @@ def _install_f1_mocks(monkeypatch, rows, catalog):
     monkeypatch.setattr(M, "_definiciones_literales", lambda *a, **k: [])
     monkeypatch.setattr(M, "_literal_consumers", lambda *a, **k: ([], []))
 
-    monkeypatch.setattr(ORQ, "rol", lambda task, role=None: role or "executor")
     monkeypatch.setattr(TR, "resolve_symbol", lambda *a, **k: {
         "orden": [], "por_project": {}})
     monkeypatch.setattr(TR, "sections", lambda *a, **k: "")
@@ -394,7 +392,6 @@ def test_dedupe_preserves_distinct_fenced_bodies_and_fence_contents():
 def _guide_world(monkeypatch, *, memory=None, impact=None, sections=None):
     import implementation_plan as IP
     import novus_memory as MEM
-    import orchestrator as ORQ
     import task_resolver as TR
 
     cache = {}
@@ -440,7 +437,6 @@ def _guide_world(monkeypatch, *, memory=None, impact=None, sections=None):
     monkeypatch.setattr(M, "_implementation_cross_project_context",
                         lambda *a, **k: _await(impact_text))
 
-    monkeypatch.setattr(ORQ, "rol", lambda task, role=None: role or "executor")
     monkeypatch.setattr(TR, "resolve_symbol", lambda *a, **k: {
         "orden": ["catalog-api"],
         "terms": {"orders": ["orders"]},

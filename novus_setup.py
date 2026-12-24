@@ -46,9 +46,6 @@ T = {
         "proxy_url": "URL del proxy",
         "proxy_model": "Modelo del proxy",
         "emb": "Embeddings:\n  1) OpenCode Gemini 3072d (recomendado; usa tu cuenta de OpenCode)\n  2) Local con Ollama (nomic-embed-text, gratis; requiere Ollama)\n  3) En la nube: text-embedding-3-small{via}\nElige",
-        "mode": "Tareas grandes:\n  1) Con subagentes: el agente principal planifica y reparte el trabajo entre modelos más baratos\n  2) Sin subagentes: el mismo agente planifica y ejecuta\nElige",
-        "max_parallel": "Subagentes a la vez (más de 3-4 con 2 cuentas provoca 429 y esperas)",
-        "max_parallel_invalid": "Número entre 1 y 20; dejo",
         "review": ("Revisión de cada cambio: todas las comprobaciones van activas ({n}; la lista, con "
                    "`novus-rag review-checks`).\nQuitar alguna: escribe sus nombres separados por comas, o Enter para "
                    "dejarlas todas"),
@@ -65,24 +62,6 @@ T = {
         "engram_manual": "ℹ️  Instala Engram a mano y vuelve a lanzar `novus-rag init`: https://github.com/Gentleman-Programming/engram",
         "engram_already": "✅ Engram ya está instalado: memoria del proyecto activa.",
         "emb_change": "⚠️ Cambias de embeddings ({a} → {b}): se usará OTRA base vectorial ({db}). Tus proyectos indexados con {a} no se verán hasta reindexarlos (la base anterior no se borra).",
-        "workflow_mode": "Workflow de Novus:\n  1) Completo (planes, revisiones, sondas, memoria y hooks)\n  2) Elegir qué partes activar\n  3) Solo evidencia (desactiva todo lo anterior)\nElige",
-        "workflow_plans": ("¿Activar planes y subtareas de Novus? (register_plan, update_subtask, "
-                           "plan_status): guarda el plan en la memoria y sigue el estado de cada "
-                           "tarea. Si ya tienes planificador, desactívalo. (S/n)"),
-        "workflow_reviews": ("¿Activar review_change después de editar? Una llamada revisa "
-                             "compilador, patrón de nombres, reglas por mayoría, llamadores y "
-                             "tests sin tocarlos. Si ya tienes revisor, desactívalo. (S/n)"),
-        "workflow_probes": ("¿Activar sondas verify_task? Exigen una prueba que falla antes de "
-                            "editar y pasa antes de cerrar la tarea; sin sonda no se marca done. "
-                            "Si ya tienes gates, desactívalo. (S/n)"),
-        "workflow_memory": ("¿Activar escritura de memoria de Novus? (remember, forget): guarda "
-                            "tareas, decisiones y convenciones entre chats. Si usas otra memoria, "
-                            "desactívalo. (S/n)"),
-        "workflow_off": "ℹ️  Esa parte del workflow queda desactivada; puedes cambiarla con `novus-rag config set workflow.<parte> true`.",
-        "workflow_summary": "Workflow activo: {parts}. Se cambia con `novus-rag config set workflow.<parte> false|true`.",
-        "workflow_tools": ("Partes: planes (register_plan, update_subtask, plan_status), revisiones "
-                           "(review_change), sondas (verify_task), memoria (remember, forget) y "
-                           "hooks de git. Con `mode=evidence` todas quedan fuera."),
     },
     "en": {
         "hola": ("🧠 NOVUS RAG — initial setup (Enter = value in brackets).\n"
@@ -105,9 +84,6 @@ T = {
         "proxy_url": "Proxy URL",
         "proxy_model": "Proxy model",
         "emb": "Embeddings:\n  1) OpenCode Gemini 3072d (recommended; uses your OpenCode account)\n  2) Local with Ollama (nomic-embed-text, free; requires Ollama)\n  3) Cloud: text-embedding-3-small{via}\nChoose",
-        "mode": "Big tasks:\n  1) With sub-agents: the main agent plans and spreads the work across cheaper models\n  2) Without sub-agents: the same agent plans and executes\nChoose",
-        "max_parallel": "Sub-agents at once (beyond 3-4 with 2 accounts you get 429s and waits)",
-        "max_parallel_invalid": "Number between 1 and 20; keeping",
         "review": ("Review of every change: every check is on ({n}; the list, with `novus-rag review-checks`)."
                    "\nTurn some off: type their names separated by commas, or Enter to keep them all"),
         "workspace": "Workspace name (company or group of projects)",
@@ -123,24 +99,6 @@ T = {
         "engram_manual": "ℹ️  Install Engram by hand and run `novus-rag init` again: https://github.com/Gentleman-Programming/engram",
         "engram_already": "✅ Engram is already installed: project memory on.",
         "emb_change": "⚠️ Changing embeddings ({a} → {b}): ANOTHER vector base will be used ({db}). Projects indexed with {a} won't show until reindexed (the old base is not deleted).",
-        "workflow_mode": "Novus workflow:\n  1) Full (plans, reviews, probes, memory and hooks)\n  2) Choose which parts to enable\n  3) Evidence only (all of the above disabled)\nChoose",
-        "workflow_plans": ("Enable Novus plans and subtasks? (register_plan, update_subtask, "
-                           "plan_status): stores the plan in memory and tracks each task's "
-                           "state. Turn it off if you already have a planner. (Y/n)"),
-        "workflow_reviews": ("Enable review_change after edits? One call checks the compiler, "
-                             "naming pattern, majority rules, callers and tests without "
-                             "touching them. Turn it off if you already have a reviewer. (Y/n)"),
-        "workflow_probes": ("Enable verify_task probes? They require a check that fails before "
-                            "editing and passes before closing the task; no probe, no `done`. "
-                            "Turn it off if you already have gates. (Y/n)"),
-        "workflow_memory": ("Enable Novus memory writes? (remember, forget): keeps tasks, "
-                            "decisions and user conventions across chats. Turn it off if you "
-                            "use another memory. (Y/n)"),
-        "workflow_off": "ℹ️  That workflow part is disabled; change it with `novus-rag config set workflow.<part> true`.",
-        "workflow_summary": "Active workflow: {parts}. Change it with `novus-rag config set workflow.<part> false|true`.",
-        "workflow_tools": ("Parts: plans (register_plan, update_subtask, plan_status), reviews "
-                           "(review_change), probes (verify_task), memory (remember, forget) and "
-                           "git hooks. `mode=evidence` turns all of them off."),
     },
 }
 
@@ -209,17 +167,6 @@ def save_secrets(new: dict[str, str]) -> None:
     os.chmod(cfg.ENV_FILE, 0o600)
 
 
-# Generic model names (provider/model), never an account or instance of a client: the planner
-# resolves them to whatever accounts the user has when it launches the sub-agents.
-_EXECUTORS = {
-    "1": {"max_parallel": 3,
-          "primary": ["opencode-go/hy4-flash"],
-          "fallback": ["opencode-go/deepseek-v4.1-flash"]},
-    "3": {"max_parallel": 3, "primary": ["claude/sonnet", "claude/haiku"], "fallback": []},
-    "4": {"max_parallel": 3, "primary": ["openai/gpt-6-luna"], "fallback": []},
-}
-
-
 def _current_profile(p_llm: dict) -> str:
     """The profile an existing configuration corresponds to (Enter keeps it)."""
     if p_llm.get("provider") == "opencode" or not p_llm:
@@ -232,55 +179,6 @@ def _current_profile(p_llm: dict) -> str:
     if "openai.com" in url or p_llm.get("model", "").startswith(("gpt", "o")):
         return "4"
     return "5"
-
-
-def _say_workflow_summary(salida, t, workflow) -> None:
-    parts = [name for name in ("plans", "reviews", "probes", "memory", "hooks")
-             if workflow.get(name, True)] if workflow.get("mode") != "evidence" else []
-    salida(t["workflow_tools"])
-    salida(t["workflow_summary"].format(parts=", ".join(parts) or "-"))
-
-
-def _workflow_choice(preguntar, salida, t, previous, data) -> None:
-    """Choose which parts of the Novus workflow are active.
-
-    An existing explicit choice is kept. With no choice yet, a repo that already
-    has AGENTS.md/CLAUDE.md/.cursorrules defaults to "choose parts"; an empty
-    repo defaults to the full Novus workflow. Nothing here changes behaviour for
-    installs that already have a config.
-    """
-    old = dict(previous.get("workflow") or {})
-    if old:
-        data["workflow"] = old
-        _say_workflow_summary(salida, t, old)
-        return
-    if previous:
-        # An existing install keeps its behaviour: no new question during a
-        # reconfiguration. New users are the ones who choose the workflow.
-        data["workflow"] = cfg.DEFAULTS["workflow"]
-        _say_workflow_summary(salida, t, data["workflow"])
-        return
-    own_workflow = any((Path.cwd() / name).exists()
-                       for name in ("AGENTS.md", "CLAUDE.md", ".cursorrules"))
-    mode = preguntar(t["workflow_mode"], "2" if own_workflow else "1").strip()
-    if mode not in ("1", "2", "3"):
-        mode = "1"
-    if mode == "1":
-        data["workflow"] = cfg.DEFAULTS["workflow"]
-    elif mode == "3":
-        data["workflow"] = {"mode": "evidence", "plans": False, "reviews": False,
-                            "probes": False, "memory": False, "hooks": False}
-    else:
-        data["workflow"] = {
-            "mode": "custom",
-            "plans": _yes(preguntar(t["workflow_plans"], "s")),
-            "reviews": _yes(preguntar(t["workflow_reviews"], "s")),
-            "probes": _yes(preguntar(t["workflow_probes"], "s")),
-            "memory": _yes(preguntar(t["workflow_memory"], "s")),
-            "hooks": _yes(preguntar(t["hooks"], "s")),
-        }
-        salida(t["workflow_off"])
-    _say_workflow_summary(salida, t, data["workflow"])
 
 
 def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interactivo: bool | None = None) -> dict:
@@ -324,6 +222,8 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     # Start from what is there: what the assistant does not ask (exclusions, timeouts,
     # summarizer, storage...) is kept as is.
     data: dict = {k: dict(v) for k, v in previous.items() if isinstance(v, dict)}
+    for _legacy in cfg.LEGACY_SECTIONS:      # retired sections are never written back
+        data.pop(_legacy, None)
     data.setdefault("storage", {}).setdefault("uri", "file://~/.novus_rag_db")
     data.setdefault("output", {})["language"] = lang
     secrets_to_save: dict[str, str] = {}
@@ -424,25 +324,6 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
         db = "~/.novus_rag_db" + ("" if slug == "text-embedding-3-small" else f"_{slug}")
         salida(t["emb_change"].format(a=before, b=after, db=db))
 
-    # Executors for sub-agents: the chain measured for each profile (docs/BENCHMARK.md). Only
-    # written when there is none yet: a chain the user tuned is never overwritten.
-    if "executors" not in previous:
-        data["executors"] = dict(_EXECUTORS.get(llm, {"max_parallel": 3, "primary": [], "fallback": []}))
-    # Multi-agent or not is the user's call; Enter keeps what they had.
-    ex = data.setdefault("executors", dict(previous.get("executors") or {}))
-    previous_mode = "2" if str(ex.get("mode", "")).lower() == "solo" else "1"
-    ex["mode"] = "solo" if preguntar(t["mode"], previous_mode) == "2" else "multi"
-    _mp_previous = int(ex.get("max_parallel") or 3)
-    _mp = preguntar(t["max_parallel"], str(_mp_previous))
-    try:
-        _mp = int(_mp or _mp_previous)
-    except ValueError:
-        _mp = _mp_previous
-    if not 1 <= _mp <= 20:
-        salida(f"⚠️ {t['max_parallel_invalid']} {_mp_previous}. (received: {_mp})")
-        _mp = _mp_previous
-    ex["max_parallel"] = _mp
-
     # Review checks: all on; the user turns off the ones that do not fit (Enter keeps the previous choice).
     import qa_review
     rv = data.setdefault("review", dict(previous.get("review") or {}))
@@ -457,7 +338,6 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
         data.pop("review", None)
 
     data.setdefault("workspace", {})["name"] = preguntar(t["workspace"], (previous.get("workspace") or {}).get("name", "default"))
-    _workflow_choice(preguntar, salida, t, previous, data)
     if not previous:
         data.setdefault("mcp", {}).setdefault("transport", "stdio")
     write_toml(cfg.USER_CONFIG, data)
@@ -485,21 +365,15 @@ def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> N
     import subprocess
     if os.environ.get("NOVUS_NO_EXTRAS") and not (instalar_hooks or instalar_engram):
         return
-    if not cfg.workflow_enabled("hooks"):
-        salida(t["workflow_off"])
-    elif _yes(preguntar(t["hooks"], "s")):
+    if _yes(preguntar(t["hooks"], "s")):
         if instalar_hooks:
             instalar_hooks()
         else:
             import novus_hooks
             novus_hooks.instalar(salida)
     # Engram is opt-in: [memory] enabled = true is the explicit switch. The
-    # legacy [workflow] memory toggle does not activate it, and the installer
-    # never enables it or touches an Engram database on its own.
+    # installer never enables it or touches an Engram database on its own.
     if not cfg.memory_enabled():
-        return
-    if not cfg.workflow_enabled("memory"):
-        salida(t["workflow_off"])
         return
     if shutil.which("engram"):
         salida(t["engram_already"])

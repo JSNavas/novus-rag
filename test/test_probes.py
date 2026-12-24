@@ -201,7 +201,6 @@ def test_run_probe_stops_at_first_failure():
 @pytest.fixture
 def mcp(tmp_path, monkeypatch):
     import novus_mcp as M
-    import orchestrator as O
 
     checkout = tmp_path / "proj"
     checkout.mkdir()
@@ -209,7 +208,6 @@ def mcp(tmp_path, monkeypatch):
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_record_probe_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:2026-12-03")
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: {})
     return M
 
 
@@ -234,7 +232,6 @@ def test_verify_task_first_pass_warns_without_claiming_history(mcp):
     assert "no consta línea base fallida" in out
     assert "no falló antes" not in out  # history was never observed, not disproved
     assert "no afirma cobertura por comprobación ni por tipo" in out
-    assert "El gate permite cerrar" in out
     assert "intento 1." in out
     assert P.load_probe("proj", "P11-F1")["last_result"]["passed"] is True
     assert P.attempts("proj", "P11-F1") == 1
@@ -470,9 +467,6 @@ def test_nonexistent_or_erroring_command_is_a_plain_failed_execution(mcp):
 
 
 def test_verify_task_redefining_checks_resets_a_broken_probe(mcp, monkeypatch):
-    import orchestrator as O
-
-    monkeypatch.setattr(O, "MAX_INTENTOS", 1)
     asyncio.run(mcp.verify_task(
         "P11-R", checks=[_check("command", "exit 1")], project="proj"))
     failed = asyncio.run(mcp.verify_task("P11-R", project="proj"))
@@ -506,8 +500,6 @@ def test_verify_task_runs_the_probe_and_counts_attempts(mcp, monkeypatch):
 
 
 def test_verify_task_failure_never_blocks_and_can_be_rerun(mcp, monkeypatch):
-    import orchestrator as O
-    monkeypatch.setattr(O, "MAX_INTENTOS", 1)
     asyncio.run(mcp.verify_task(
         "P11-A", checks=[_check("command", "exit 1")], project="proj"))
 
@@ -814,9 +806,6 @@ def test_legacy_command_probe_without_workdir_is_blocked(mcp, tmp_path, monkeypa
 
 
 def test_failing_probe_re_executes_without_attempt_block(mcp, monkeypatch):
-    import orchestrator as O
-
-    monkeypatch.setattr(O, "MAX_INTENTOS", 1)
     asyncio.run(mcp.verify_task(
         "P11-D", checks=[_check("command", "exit 1")], project="proj"))
     asyncio.run(mcp.verify_task("P11-D", project="proj"))
@@ -834,106 +823,6 @@ def test_verify_task_without_probe_explains_how_to_create_one(mcp):
     out = asyncio.run(mcp.verify_task("P11-Z", project="proj"))
     assert "no tiene sonda" in out
     assert "checks" in out
-
-
-# ---------------------------------------------------------------- P66: done gate
-
-def _recorded_probe(ticket, passed, project="proj"):
-    P.save_probe(project, P.new_probe(project, ticket, [_check("command", "true")],
-                                     index_version="proj:main:2026-12-03"))
-    P.record_result(project, ticket, {
-        "passed": passed,
-        "blocked": not passed,
-        "evidence": [{"kind": "command", "ok": passed,
-                      "reason": "exit 0" if passed else "exit 1 (expected 0)"}],
-    })
-
-
-def test_update_subtask_done_with_passing_probe(mcp, monkeypatch):
-    import orchestrator as O
-    calls = []
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
-    _recorded_probe("P66-A", True)
-
-    out = asyncio.run(mcp.update_subtask("P66-A", status="done", commit="abc123", project="proj"))
-
-    assert "actualizada" in out
-    assert calls and calls[0][1]["status"] == "done"
-
-
-def test_update_subtask_done_with_failing_probe_is_blocked(mcp, monkeypatch):
-    import orchestrator as O
-    calls = []
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
-    _recorded_probe("P66-B", False)
-
-    out = asyncio.run(mcp.update_subtask("P66-B", status="done", commit="abc123", project="proj"))
-
-    assert "BLOCKED" in out
-    assert "exit 1 (expected 0)" in out
-    assert 'verify_task("P66-B"' in out
-    assert calls == []
-
-
-def test_update_subtask_done_without_probe_needs_a_reason(mcp, monkeypatch):
-    import orchestrator as O
-    calls = []
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
-
-    out = asyncio.run(mcp.update_subtask("P66-C", status="done", commit="abc123", project="proj"))
-
-    assert "BLOCKED" in out
-    assert "sin sonda" in out
-    assert "reason" in out
-    assert calls == []
-
-
-def test_update_subtask_done_without_probe_and_with_reason_is_allowed(mcp, monkeypatch):
-    import orchestrator as O
-    calls = []
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
-
-    out = asyncio.run(mcp.update_subtask("P66-D", status="done", reason="no verifiable",
-                                        project="proj"))
-
-    assert "actualizada" in out
-    assert calls and calls[0][1]["reason"] == "no verifiable"
-
-
-def test_update_subtask_other_statuses_do_not_need_a_probe(mcp, monkeypatch):
-    import orchestrator as O
-    calls = []
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
-
-    out = asyncio.run(mcp.update_subtask("P66-E", status="in_progress", project="proj"))
-
-    assert "actualizada" in out
-    assert calls and calls[0][1]["status"] == "in_progress"
-
-
-def test_update_subtask_accredits_existing_plan_workdir(mcp, monkeypatch):
-    import orchestrator as O
-    calls = []
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
-
-    out = asyncio.run(mcp.update_subtask(
-        "P66-F", status="in_progress", workdir="/checkout/p66", branch="feat/p66",
-        project="proj"))
-
-    assert "actualizada" in out
-    assert calls and calls[0][1]["workdir"] == "/checkout/p66"
-    assert calls[0][1]["branch"] == "feat/p66"
-
-
-def test_update_subtask_does_not_erase_saved_checkout(mcp, monkeypatch):
-    import orchestrator as O
-    calls = []
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: calls.append((a, k)) or {})
-
-    asyncio.run(mcp.update_subtask("P66-G", status="in_progress", project="proj"))
-
-    assert calls and calls[0][1]["workdir"] == ""
-    assert calls[0][1]["branch"] == ""
 
 
 # ---------------------------------------------------------------- P68: telemetry

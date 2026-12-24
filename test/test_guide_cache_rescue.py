@@ -209,14 +209,6 @@ def test_warm_subtask_guides_only_warms_queries(hermetic_env, monkeypatch):
 
     monkeypatch.setattr(m, "analyze_implementation_task", _spy)
 
-    import orchestrator as orchestrator_module
-
-    def _forbidden(*args, **kwargs):
-        raise AssertionError("orchestrator must not be called by guide warming")
-
-    monkeypatch.setattr(orchestrator_module, "register_plan", _forbidden)
-    monkeypatch.setattr(orchestrator_module, "update_index", _forbidden)
-
     queries = ["primera consulta", "segunda consulta"]
 
     async def _scenario():

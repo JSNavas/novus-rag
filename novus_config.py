@@ -107,13 +107,6 @@ DEFAULTS = {
     # Project memory (Engram) is opt-in: disabled unless [memory] enabled = true.
     # Keeping it off means no Engram binary, SQLite database or subprocess is touched.
     "memory": {"enabled": False},
-    # Which parts of the Novus workflow are active. Missing keys mean enabled:
-    # an existing install keeps its behaviour. `mode=evidence` is the opt-in
-    # read-only pilot: only evidence tools, no plans, reviews, probes or memory
-    # writes. Users with their own agent workflow can disable only what they
-    # do not want instead of adopting the whole flow.
-    "workflow": {"mode": "full", "plans": True, "reviews": True,
-                 "probes": True, "memory": True, "hooks": True},
     # Default profile (docs/README/INSTALL): OpenCode Go paid-only. The RAG's own
     # model calls (triage, summaries, subqueries) are latency-sensitive, so the
     # chain is exactly hy4-flash -> deepseek-v4.1-flash, with no free model.
@@ -203,16 +196,24 @@ def account_selection() -> tuple[str, int | None]:
     return "auto", None
 
 
-def workflow_enabled(feature: str, proyecto_dir: str | None = None) -> bool:
-    """Whether one part of the Novus workflow is active.
+# Sections retired from the product. Old configs carrying them still load
+# without error, are ignored and never reactivate any behaviour. Nothing here
+# rewrites the user's files.
+LEGACY_SECTIONS = ("workflow", "executors")
 
-    Missing keys are enabled so an existing configuration keeps its behaviour.
-    `mode = "evidence"` disables every workflow part at once.
+
+def ignored_legacy_sections(proyecto_dir: str | None = None) -> list[str]:
+    """Retired config sections present in the loaded layers, in stable order.
+
+    Read-only: detects retired workflow and executors sections in the user,
+    workspace and project layers (when a project directory is given) without
+    writing or changing the effective configuration.
     """
-    workflow = load_state(proyecto_dir).get("workflow") or {}
-    if workflow.get("mode") == "evidence":
-        return False
-    return bool(workflow.get(feature, True))
+    seen: set[str] = set()
+    for _name, layer in layers(proyecto_dir):
+        if isinstance(layer, dict):
+            seen.update(k for k in LEGACY_SECTIONS if k in layer)
+    return [name for name in LEGACY_SECTIONS if name in seen]
 
 
 def field_value(section: str, key: str, env: str | None = None, proyecto_dir: str | None = None):
@@ -246,8 +247,8 @@ def memory_enabled(proyecto_dir: str | None = None) -> bool:
     """Whether project memory (Engram) is explicitly enabled.
 
     Opt-in only: True when the effective configuration has `[memory] enabled = true`
-    (the exact boolean true). Missing section, false, other types or the old
-    `[workflow] memory = true` do not enable it. Never touches Engram.
+    (the exact boolean true). Missing section, false, other types or a legacy
+    `[workflow] memory = true` (now ignored) do not enable it. Never touches Engram.
     """
     section = load_state(proyecto_dir).get("memory")
     return isinstance(section, dict) and section.get("enabled") is True

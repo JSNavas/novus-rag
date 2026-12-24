@@ -80,6 +80,6 @@ def test_env_and_installed_binary_do_not_enable_memory(monkeypatch, tmp_path):
     try:
         assert novus_config.memory_enabled() is False
         assert novus_config.memory_enabled(proj) is False
-        assert novus_config.workflow_enabled("memory") is True  # legacy flag is not the opt-in
+        assert not hasattr(novus_config, "workflow_enabled")
     finally:
         novus_config.load_state.cache_clear()

@@ -189,7 +189,7 @@ def _record_probe_telemetry(name: str, project, ticket: str | None = None,
     """P68 — local probe_run/probe_block counters with the ticket and outcome detail.
 
     The ticket is optional (a voluntary probe uses its reserved local identifier).
-    Best effort on purpose and independent of the orchestrator: telemetry never
+    Best effort on purpose and independent of any workflow state: telemetry never
     writes project memory and never fails a probe.
     """
     try:
@@ -570,14 +570,6 @@ mcp = FastMCP("Novus-RAG-Engine", instructions=_mcp_instructions())
 # spans of the same dimension would corrupt the measurement. Response bytes and
 # the single persisted sample still work for every tool.
 _LATENCY_CTX: ContextVar = ContextVar("novus_latency", default=None)
-
-
-_WORKFLOW_DISABLED = {
-    "plans": "⚠️ Los planes de Novus están desactivados ([workflow] plans, disabled). Actívalos con `novus-rag config set workflow.plans true`.",
-    "reviews": "⚠️ review_change está desactivado ([workflow] reviews, disabled). Actívalo con `novus-rag config set workflow.reviews true`.",
-    "probes": "⚠️ Las sondas están desactivadas ([workflow] probes, disabled). Actívalas con `novus-rag config set workflow.probes true`.",
-    "memory": "⚠️ La escritura de memoria está desactivada ([workflow] memory, disabled). Actívala con `novus-rag config set workflow.memory true`.",
-}
 
 
 def _memory_disabled_message() -> str:
@@ -7320,8 +7312,7 @@ def _concurrency() -> int:
     """How many public RAG calls run at once in this server.
 
     One process serves every agent of its client. The old limit of 1 came from an early IDE client
-    whose UI hung on fast answers; with a planner and sub-agents it queued all of them (14 planners
-    took ~20 min each instead of 1-6). Default: the sub-agents plus the planner, at least 4.
+    whose UI hung on fast answers; with concurrent calls it queued all of them. Default: 4.
     `server.max_concurrent` or NOVUS_MAX_CONCURRENT override it (1 brings the old behaviour back)."""
     try:
         env = os.environ.get("NOVUS_MAX_CONCURRENT")
@@ -7330,7 +7321,7 @@ def _concurrency() -> int:
         c = _server_cfg()
         if (c.get("server") or {}).get("max_concurrent"):
             return max(1, int(c["server"]["max_concurrent"]))
-        return max(4, int((c.get("executors") or {}).get("max_parallel") or 0) + 1)
+        return 4
     except Exception:
         return 4
 
@@ -19010,7 +19001,7 @@ _DOC_CODE_CHANGE_RX = re.compile(
 
 
 def _is_documentary_request(task: str) -> bool:
-    """Is the planner explicitly declaring documentary work?
+    """Is the request explicitly declaring documentary work?
 
     Only an explicit declaration counts: the assignment is said to be
     documentary. A clause that only says no code change is requested means no
@@ -19060,7 +19051,7 @@ async def _existing_plan_notice(project: str, task: str) -> str | None:
 
     Deterministic and local (one LanceDB query, no LLM): finds docs/*plan|roadmap|propuesta*
     chunks whose PATH shares salient terms with the task, reconstructs the doc by line,
-    and returns path + summary + declared gaps. The planner answers in seconds instead of
+    and returns path + summary + declared gaps. The answer comes in seconds instead of
     spending minutes rediscovering a document that is already indexed.
     """
     if os.getenv("NOVUS_PLAN_PREFLIGHT", "1") == "0":
@@ -19605,8 +19596,8 @@ async def analyze_implementation_task(
         _clave_guia += ":full"
     _hit = _read_guide_cache(_clave_guia)
     if _hit:
-        # The planner already asked this exact question on this exact index: every agent that
-        # repeats it (the sub-agents of the plan) gets the same guide at once, for free.
+        # An agent already asked this exact question on this exact index: every agent that
+        # repeats it gets the same guide at once, for free.
         try:
             if novus_config.memory_enabled():
                 import novus_memory as _mem
@@ -19629,9 +19620,9 @@ async def analyze_implementation_task(
             {"projects": list(_projects_guia), "full": bool(full)},
             _respuesta, projects=_projects_guia)
         return _with_context_id_line(_respuesta, _cid)
-    # The same guide already being built (register_plan warms each subtask's guide while the
-    # planner launches the sub-agents): wait for it instead of computing it twice. A sub-agent
-    # started a second build of its own guide and waited 49 s for what was 10 s away.
+    # The same guide already being built (a warm request prepares guides in the background):
+    # wait for it instead of computing it twice. A second caller started a second build of its
+    # own guide and waited 49 s for what was 10 s away.
     # No deadline on a model-backed guide. Wait for the build in progress (if
     # any) and, if it ended without publishing a guide (it was cancelled or
     # raised), look again for a replacement build another caller may have
@@ -21293,15 +21284,8 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
         and the response reports the clash."""
     if not novus_config.memory_enabled():
         return _memory_disabled_message()
-    if not novus_config.workflow_enabled("memory"):
-        return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
-    if re.match(r"^\s*P\d+(?:-[A-Z]+)?\s*:", title or ""):
-        # Plan tickets belong to register_plan/update_subtask: two planners wrote "P6: ..." with
-        # remember before the user had approved anything, and the next planner read it as a plan.
-        return ("⚠️ No se guardó: los títulos `P<n>:` y `P<n>-X:` son de los planes. Un plan aprobado se "
-                "registra con `register_plan` y avanza con `update_subtask`; uno sin aprobar no se guarda.")
     try:
         ref = await asyncio.get_running_loop().run_in_executor(
             None, lambda: _mem.save(proj, kind, title, detail, status=status or "", plan=plan or "",
@@ -21334,8 +21318,6 @@ async def forget(kind: str, title: str, project: str | None = None) -> str:
         with status="cancelled" to keep the change history."""
     if not novus_config.memory_enabled():
         return _memory_disabled_message()
-    if not novus_config.workflow_enabled("memory"):
-        return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
     try:
@@ -21346,145 +21328,25 @@ async def forget(kind: str, title: str, project: str | None = None) -> str:
             else f"⚠️ No hay nada en la memoria de `{proj}` que se parezca a ({kind}: {title}).")
 
 
-@mcp.tool(annotations=_hints(False))
-@_i18n.in_language
-@_doc_language
-async def register_plan(title: str, task: str, subtasks: list[dict], project: str | None = None) -> str:
-    """Persists a plan and its subtasks in the project's memory when invoked.
-
-    Args:
-        title: plan title.
-        task: task description associated with the plan.
-        subtasks: list of subtask objects with fields title, detail, files,
-            workdir, branch, depends_on and queries. Each subtask receives a ticket
-            (for example P7-A, P7-B) and a brief in the response. Queries are
-            included in the subtask brief and each subtask guide is prepared in
-            the cache.
-        project: optional project name; defaults to the current folder's name.
-
-    Returns:
-        The stored plan with per-subtask tickets and briefs, including the guide
-        call, review command with ticket, commit style and expected return data.
-        Returns a warning when the plans workflow is disabled or validation fails."""
-    if not novus_config.workflow_enabled("plans"):
-        return _WORKFLOW_DISABLED["plans"]
-    import orchestrator as _orq
-    proj = project or os.path.basename(os.getcwd())
-    try:
-        r = await asyncio.get_running_loop().run_in_executor(
-            None, _orq.register_plan, proj, title, task, subtasks)
-    except (ValueError, RuntimeError, KeyError) as e:
-        return f"⚠️ No se registró el plan: {e}"
-    # Warm BOTH the guide question of each subtask and the exact queries the
-    # planner already ran. The sub-agent gets both in its brief: if it copies
-    # them character-for-character, the answer comes from the cache.
-    _calientes = []
-    for _t in r["tickets"]:
-        _calientes.append(_t["query"])
-        for _q in _t.get("queries") or []:
-            if isinstance(_q, dict):
-                _calientes.append(str(_q.get("query") or ""))
-            else:
-                _calientes.append(str(_q))
-    _warm_subtask_guides(proj, [q for q in dict.fromkeys(_calientes) if q])
-    solo = _orq.modo(task)[0] == "solo"
-    partes = [f"🧭 Plan **{r['plan']}** registrado en la memoria de `{proj}`. La guía de cada subtarea "
-              "se está preparando en caché. "
-              + ("Sin subagentes: ejecuta tú cada subtarea en orden, siguiendo su encargo como lista de pasos "
-                 "(sin `workdir`, en tu rama).\n" if solo else "Pasa a cada subagente su encargo tal cual:\n")]
-    for t in r["tickets"]:
-        partes.append(f"## {t['ticket']}: {t['title']}\n\n```text\n{t['brief']}\n```\n")
-    return "\n".join(partes)
-
-
 _WARMING: set[asyncio.Task] = set()
 
 
 def _warm_subtask_guides(project: str, queries: list[str]) -> None:
-    """One guide per subtask, prepared together, so a sub-agent's first call is a cache hit with
+    """One guide per query, prepared together, so a caller's first call is a cache hit with
     the guide of its own part (or waits for the build already running, never starts a second)."""
     async def _single_item(q: str) -> None:
         try:
             await analyze_implementation_task(q, [project])
         except Exception as e:  # a cold guide is slower, never wrong
-            print(f"[register_plan] guide not prepared for {q[:40]!r}: {e}", file=sys.stderr)
+            print(f"[warm_guides] guide not prepared for {q[:40]!r}: {e}", file=sys.stderr)
 
     async def _run() -> None:
-        # All at once: the server answers several calls together, and a sub-agent launched right
-        # after register_plan should not wait behind the guides of the subtasks before it.
+        # All at once: the server answers several calls together, and a caller launched right
+        # after a warm request should not wait behind the guides before it.
         await asyncio.gather(*(_single_item(q) for q in queries))
     task = asyncio.get_running_loop().create_task(_run())
     _WARMING.add(task)
     task.add_done_callback(_WARMING.discard)
-
-
-@mcp.tool(annotations=_hints(False))
-@_i18n.in_language
-@_doc_language
-async def update_subtask(ticket: str, status: str | None = None, thread: str | None = None,
-                         model: str | None = None, commit: str | None = None,
-                         project: str | None = None, reason: str | None = None,
-                         workdir: str | None = None, branch: str | None = None) -> str:
-    """Updates one subtask of a stored plan.
-
-    Args:
-        ticket: subtask ticket identifier (for example P7-A).
-        status: optional new state: pending, in_progress, done, blocked or
-            cancelled.
-        thread: optional execution thread identifier.
-        model: optional model that answered.
-        commit: optional commit hash associated with completion.
-        project: optional project name; defaults to the current folder's name.
-        reason: optional explicit waiver when completion has nothing to change or
-            no probe is configured.
-        workdir: optional checkout directory accrediting a previously registered
-            plan.
-        branch: optional branch accrediting a previously registered checkout.
-
-    Returns:
-        The updated subtask state and recorded metadata. `done` validates the
-        ticket's probe; without a probe, `reason` is recorded as the explicit
-        waiver. Returns a warning when the plans workflow is disabled or the ticket
-        is unknown."""
-    if not novus_config.workflow_enabled("plans"):
-        return _WORKFLOW_DISABLED["plans"]
-    import orchestrator as _orq
-    proj = project or os.path.basename(os.getcwd())
-    if status == "done":
-        blocked = _probe_done_gate(proj, ticket, reason)
-        if blocked:
-            _record_probe_telemetry("probe_block", proj, ticket, False)
-            return blocked
-    try:
-        await asyncio.get_running_loop().run_in_executor(
-            None, lambda: _orq.update_index(proj, ticket, status=status, thread=thread or "",
-                                          model=model or "", commit=commit or "",
-                                          reason=reason or "", workdir=workdir or "",
-                                          branch=branch or ""))
-    except (ValueError, RuntimeError) as e:
-        return f"⚠️ No se actualizó: {e}"
-    return f"🧭 `{ticket}` actualizada" + (f" ({status})" if status else "") + "."
-
-
-@mcp.tool(annotations=_hints(True))
-@_i18n.in_language
-@_doc_language
-async def plan_status(plan: str, project: str | None = None) -> str:
-    """Returns a plan's summary from the project's memory.
-
-    Args:
-        plan: plan title or identifier.
-        project: optional project name; defaults to the current folder's name.
-
-    Returns:
-        Each subtask with its state, model, thread and commit, plus remaining
-        work, or a warning when the plans workflow is disabled or the plan is not
-        found. Index freshness and GAP notes appear when stored data is incomplete."""
-    if not novus_config.workflow_enabled("plans"):
-        return _WORKFLOW_DISABLED["plans"]
-    import orchestrator as _orq
-    proj = project or os.path.basename(os.getcwd())
-    return await asyncio.get_running_loop().run_in_executor(None, _orq.plan_state, proj, plan)
 
 
 @mcp.tool(annotations=_hints(True))
@@ -21648,8 +21510,8 @@ def _probe_is_stale(probe: dict, project: str) -> tuple[bool, str]:
     saved = str(probe.get("index_version") or "")
     current = _probe_index_version(project)
     # Reindexing after a merge must not invalidate a probe that only greps files
-    # on disk: that false stale forced the planner to redefine (and reset) a
-    # working probe, stealing the executor's retry loop.
+    # on disk: that false stale forced the agent to redefine (and reset) a
+    # working probe, stealing the retry loop.
     if not saved or not _probe_index_dependent(probe):
         return False, current
     return (saved != current), current
@@ -21724,9 +21586,9 @@ def _probe_pass_report(probe: dict, evidence: list[dict]) -> str:
     if "approval" in kinds and approval_ok:
         notice += ("\n\nℹ️ La aprobación humana quedó registrada, pero no sustituye la "
                    "comprobación conductual.")
-    notice += ("\n\nℹ️ El gate permite cerrar: `update_subtask(status=\"done\")` no queda "
-               "bloqueado por este aviso. Define la sonda antes de trabajar y confirma "
-               "que falla, o usa una sonda solo de `approval` para un veredicto humano.")
+    notice += ("\n\nℹ️ Este aviso queda registrado como evidencia de la sonda. "
+               "Define la sonda antes de trabajar y confirma que falla, o usa una "
+               "sonda solo de `approval` para un veredicto humano.")
     return notice
 
 
@@ -21745,7 +21607,7 @@ def _probe_outcome(result: dict | None) -> str:
 
 
 def _probe_done_gate(project: str, ticket: str, reason: str | None) -> str:
-    """P66 — the text that blocks `status="done"`, or '' when the probe allows it.
+    """P66 — the text that blocks closing a ticket, or '' when the probe allows it.
 
     A ticket is done only with a passing probe. Without a probe the caller may
     waive it with `reason` (e.g. "no verifiable").
@@ -21864,8 +21726,7 @@ async def verify_task(ticket: str | None = None, checks: list[dict] | dict | Non
 
     `ticket` is optional: when omitted or empty, the probe is stored under the
     reserved local identifier `__voluntary__`, with no plan or ticket required.
-    The probe does not depend on the plans or probes workflow toggles and never
-    reads or writes project memory. The first call with `checks` stores the probe
+    The probe is always available and never reads or writes project memory. The first call with `checks` stores the probe
     and reports that the first run must fail (a probe is not evidence by itself).
     Later calls run it and record the result: `n` counts every execution, passing
     or failing, as information only; a failure is reported as FAIL and never
@@ -22074,8 +21935,6 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         Per-file verification results, naming and rule warnings, security findings
         and documentation consistency warnings. Errors are reported as
         VERIFY_SKIP/VERIFY_ERROR reasons when a verifier is unavailable or fails."""
-    if not novus_config.workflow_enabled("reviews"):
-        return _WORKFLOW_DISABLED["reviews"]
     import task_resolver as _tr
     if isinstance(paths, str):
         paths = [x.strip() for x in paths.split(",") if x.strip()]
@@ -24923,7 +24782,7 @@ def _mcp_cancel_compat() -> None:
     The client sends `tasks/cancel` with only `_meta` when it cancels a long
     tool call. MCP 1.27 declares `taskId` required, so Pydantic rejects the
     message and the exception kills the stdio server mid-session (measured
-    2026-12-04: the process exited while a planner called
+    2026-12-04: the process exited while an agent called
     analyze_implementation_task). Defaulting it to "" lets the server ignore a
     cancel it cannot match instead of dying. Idempotent and version-tolerant:
     on an MCP where the field is already optional it does nothing.

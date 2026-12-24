@@ -525,7 +525,6 @@ def _print_live_coverage(project: str, branch: str, *, live: dict | None = None)
 
 def _print_status() -> None:
     e = cfg.load_state(os.getcwd())
-    ej = e.get("executors") or {}
     def chain(items):
         return ", ".join(items) if items else "—"
     cuentas = sorted({k for k in {**cfg.read_env(cfg.ENV_FILE), **os.environ}
@@ -551,6 +550,9 @@ def _print_status() -> None:
         print(f"  memoria       {'activada' if _memory_enabled_safe() else 'desactivada'} (Engram; [memory] enabled = true)")
     else:
         print(f"  memory        {'enabled' if _memory_enabled_safe() else 'disabled'} (Engram; [memory] enabled = true)")
+    _legacy_msg = _legacy_sections_notice(os.getcwd(), _lang_status)
+    if _legacy_msg:
+        print(f"  {_legacy_msg}")
     print(f"  llm           {os.environ.get('NOVUS_LLM_PROVIDER') or 'openrouter'}: "
           f"{os.environ.get('NOVUS_LLM_MODEL') or '(sin modelo)'}"
           f" → {chain((os.environ.get('NOVUS_LLM_FALLBACK_MODELS') or '').split(','))}")
@@ -558,9 +560,6 @@ def _print_status() -> None:
         print(f"  llm url       {os.environ['NOVUS_LLM_BASE_URL']} (api {os.environ.get('NOVUS_LLM_API', 'anthropic')})")
     if os.environ.get("NOVUS_SUMMARIZER_MODEL"):
         print(f"  summarizer    {os.environ['NOVUS_SUMMARIZER_MODEL']}")
-    print(f"  ejecutores    modo {ej.get('mode', 'solo')}, hasta {ej.get('max_parallel', 0)} a la vez")
-    print(f"  cadena prim.  {chain(ej.get('primary') or [])}")
-    print(f"  cadena resp.  {chain(ej.get('fallback') or [])}")
     import qa_review
     fuera = (e.get("review") or {}).get("disable") or []
     print(f"  review        {'todas activas' if not fuera else 'desactivadas: ' + ', '.join(fuera)} ({len(qa_review.CHECKS)} checks)")
@@ -866,6 +865,30 @@ def _memory_enabled_safe() -> bool:
         return False
 
 
+def _ignored_legacy_sections_safe(project_dir: str | None = None) -> list[str]:
+    """Retired config sections present in the loaded layers (read-only); [] on stubs."""
+    try:
+        fn = getattr(cfg, "ignored_legacy_sections", None)
+        value = fn(project_dir) if callable(fn) else []
+        return [str(x) for x in (value or [])]
+    except Exception:  # noqa: BLE001 - informational only
+        return []
+
+
+def _legacy_sections_notice(project_dir: str | None = None, lang: str | None = None) -> str:
+    """Visible ES/EN notice for ignored legacy sections, or '' when none exist."""
+    sections = _ignored_legacy_sections_safe(project_dir)
+    if not sections:
+        return ""
+    names = ", ".join(f"[{s}]" for s in sections)
+    lang = lang or _output_language_safe()
+    if lang == "es":
+        return (f"⚠️ Secciones obsoletas ignoradas: {names} "
+                "(ya no se usan; puedes eliminarlas de la configuración).")
+    return (f"⚠️ Obsolete sections ignored: {names} "
+            "(no longer used; you can remove them from the config).")
+
+
 def _memory_disabled_cli_message(lang: str | None = None) -> str:
     """Explicit ES/EN notice for `novus-rag memory` when memory is opt-in disabled."""
     lang = lang or _output_language_safe()
@@ -1117,11 +1140,6 @@ fallback_models = ["opencode-go/deepseek-v4.1-flash"]   # paid-only fallback
 # Paid-only chain: hy4-flash -> deepseek-v4.1-flash. No free model in defaults.
 # KEYS never go in this file: environment or ~/.novus-rag/.env.
 
-[executors]                         # sub-agents a planner may run (generic provider/model names)
-max_parallel = 3
-primary  = ["opencode-go/hy4-flash"]
-fallback = ["opencode-go/deepseek-v4.1-flash"]
-
 [mcp]
 transport = "stdio"
 # query_timeout = 600                   # OPT-IN whole-query deadline; absent = no deadline
@@ -1131,6 +1149,9 @@ name = "default"
 
 [output]
 language = "en"                     # "en" | "es"
+
+[memory]
+enabled = false                     # opt-in Engram project memory (remember/forget/project_memory)
 
 [pack]
 ignore_extra = []                   # your own exclusions, on top of the repo defaults
@@ -1271,6 +1292,9 @@ def cmd_config(a) -> int:
                 print(_fh.read())
         else:
             print(f"(no existe {cfg.USER_CONFIG}: `novus-rag init`)")
+        _legacy_notice = _legacy_sections_notice(os.getcwd())
+        if _legacy_notice:
+            print(_legacy_notice)
         return 0
     if a.accion == "get" and a.clave:
         v = novus_setup.config_get(a.clave)
@@ -1773,8 +1797,8 @@ def _probe_gate_findings(raiz: str, proyecto: str, paths: list[str]) -> list[str
         probe = _task_probe(probes, proyecto, title)
         if not probe:
             # A legacy task without a probe must not block every commit that
-            # touches a shared path: closing it is already gated by
-            # update_subtask(done). Warn, do not block.
+            # touches a shared path: closing it is gated when the task is
+            # finished. Warn, do not block.
             findings.append(f"- ⚠️ Tarea abierta sin sonda: '{title}' "
                             "(define una con verify_task)")
             continue
@@ -2185,6 +2209,9 @@ def cmd_doctor(_a=None) -> int:
         _mem_txt = ("Engram memory: enabled" if _memory_enabled_safe()
                     else "Engram memory: disabled ([memory] enabled = true to enable it)")
     print(("✅ " if _memory_enabled_safe() else "ℹ️  ") + _mem_txt)
+    _legacy_notice = _legacy_sections_notice(os.getcwd(), _lang_doc)
+    if _legacy_notice:
+        print(_legacy_notice)
 
     # 8. Skill state per compatible client: read-only and informational (never a failure).
     try:

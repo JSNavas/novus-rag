@@ -372,7 +372,6 @@ def _install_guide_world(monkeypatch):
     """
     import implementation_plan as IP
     import novus_memory as MEM
-    import orchestrator as ORQ
     import task_resolver as TR
 
     cache = {}
@@ -429,7 +428,6 @@ def _install_guide_world(monkeypatch):
                             "      ➜ atiende catalog-api: src/controller.ts:22\n"
                             + ("  evidencia de relación repetida\n" * 200)))
 
-    monkeypatch.setattr(ORQ, "rol", lambda task, role=None: role or "executor")
     monkeypatch.setattr(TR, "resolve_symbol", lambda *a, **k: {
         "orden": ["catalog-api"],
         "terms": {"orders": ["orders", "order"]},

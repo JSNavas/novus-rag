@@ -2,16 +2,18 @@
 
 The fixtures feed REAL `_run_single` output — with the badge `_freshness_badge`
 actually emits — through the real multi path. Only the I/O boundaries (inner
-RAG call, engram read/write, logs, cross-project section) are replaced.
+RAG call, local context cache capture, logs, cross-project section) are replaced.
 """
 import asyncio
 import os
+import re
 import socket
 
 import pytest
 
 import llm
 import novus_config
+import novus_context_cache as cc
 import novus_mcp as M
 
 
@@ -134,22 +136,61 @@ def _run_multi(monkeypatch, tmp_path, *, cached=None, inners=None,
         })
         return inners[idx]
 
-    async def get_cached(loop, tag, ttl):
-        return cached
-
-    async def capture_cache_write(loop, tag, content, project_hint):
-        calls["save"].append((tag, content, project_hint))
-        return save_result
-
     async def cross(valid):
         calls["cross"].append(list(valid))
         return cross_section
 
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", fake_inner)
-    monkeypatch.setattr(M, "_engram_get_cached_map", get_cached)
-    monkeypatch.setattr(M, "_engram_save_map", capture_cache_write)
     monkeypatch.setattr(M, "_build_cross_project_section", cross)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NOVUS_CONTEXT_CACHE_DIR", str(tmp_path / "context-cache"))
+    cc.reset_counters()
+
+    def fake_context_git(args, cwd=None):
+        if args[:2] == ["rev-parse", "--show-toplevel"]:
+            return f"{tmp_path}\n"
+        if args[:2] == ["rev-parse", "--absolute-git-dir"]:
+            return f"{tmp_path / '.git'}\n"
+        if args[:2] == ["rev-parse", "--git-dir"]:
+            return ".git\n"
+        if args[:2] == ["rev-parse", "--abbrev-ref"]:
+            return "main\n"
+        if args[:2] == ["status", "--porcelain"]:
+            return ""
+        return None
+
+    monkeypatch.setattr(M, "_context_git", fake_context_git)
+
+    if cached is not None:
+        _mi, _ = M._resolve_intent(query, "auto")
+        _si = _mi if _mi in {"snippets", "deps", "urls", "tables", "gaps"} else None
+        req = M._search_cache_request(
+            list(projects), query, "auto", mode="multi", intent=_si,
+            candidates=None, depth="normal", full=False)
+        assert req is not None
+        seeded = cc.save_context(
+            query=req["query"],
+            params=req["params"],
+            contract_version=req["contract_version"],
+            config_version=req["config_version"],
+            scope=req["scope"],
+            sections={"answer": {"content": cached, "citations": []}},
+            symbols=None,
+            citations=[],
+        )
+        assert seeded is not None
+
+    real_save_context = cc.save_context
+
+    def capture_cache_write(**kwargs):
+        section = (kwargs.get("sections") or {}).get("answer") or {}
+        calls["save"].append((
+            kwargs.get("query"), section.get("content", ""), kwargs.get("params")))
+        if not save_result:
+            return None
+        return real_save_context(**kwargs)
+
+    monkeypatch.setattr(cc, "save_context", capture_cache_write)
     if public:
         monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
         out = asyncio.run(M.search_novus_knowledge(
@@ -286,8 +327,9 @@ def test_claim_free_payload_is_saved_without_claims(monkeypatch, tmp_path):
     out, calls = _run_multi(monkeypatch, tmp_path,
                             inners=[_LONG_BLOCK, _LONG_BLOCK * 2])
     assert len(calls["save"]) == 1
-    assert "Cacheado en engram" in out
-    _tag, content, _hint = calls["save"][0]
+    assert "Cacheado en caché local" in out
+    assert re.search(r"context_id: ctx_[0-9a-f]{64}", out)
+    _query, content, _params = calls["save"][0]
     assert "PROYECTO: alpha" in content
     assert "PROYECTO: beta" in content
     for marker in _FRESHNESS_MARKERS + ("Frescura multi-proyecto", "💾"):
@@ -374,7 +416,9 @@ def test_cache_hit_skips_subqueries_resave_and_regenerates_notice(monkeypatch, t
     out, calls = _run_multi(monkeypatch, tmp_path, cached=_LONG_BLOCK)
     assert calls["single"] == []
     assert calls["save"] == []
-    assert "CACHED ENGRAM" in out
+    assert "CACHÉ LOCAL" in out
+    assert "ENGRAM" not in out
+    assert re.search(r"context_id: ctx_[0-9a-f]{64}", out)
     assert "Frescura multi-proyecto" in out
     assert "no verificable" in out
 
@@ -386,7 +430,7 @@ def test_cache_hit_keeps_legacy_alerts(monkeypatch, tmp_path):
     out, calls = _run_multi(monkeypatch, tmp_path, cached=legacy)
     assert calls["single"] == []
     assert calls["save"] == []
-    assert "CACHED ENGRAM" in out
+    assert "CACHÉ LOCAL" in out
     for marker in ("STALE", "uno.py", "OTRA RAMA", "Estás en 'feature'"):
         assert marker in out, marker
     assert "Frescura multi-proyecto" in out
@@ -428,9 +472,9 @@ _LEGACY_CLAIM_NOTICE_EN = (
 def _legacy_cached_map(notice):
     """A cached map written before the notice was split out of the payload."""
     return (
-        "🌐 [NOVUS RAG MULTI-PROYECTO 11.9.243 | CACHED ENGRAM | proyectos: alpha, beta]\n"
+        "🌐 [NOVUS RAG MULTI-PROYECTO 11.9.243 | CACHÉ LOCAL | proyectos: alpha, beta]\n"
         + notice
-        + "⚙️ Mapa recuperado de engram (tag=viejo). Sin llamar al RAG.\n"
+        + "⚙️ Mapa recuperado de la caché local. Sin llamar al RAG.\n"
         + "📂 Proyectos: ['alpha', 'beta']\n\n"
         + _LONG_BLOCK
         + "\n" + _STALE_BADGE + "\n" + _OTHER_BRANCH_BADGE
@@ -442,7 +486,7 @@ def test_legacy_hit_drops_the_old_claim_and_regenerates_the_notice(monkeypatch, 
                             cached=_legacy_cached_map(_LEGACY_CLAIM_NOTICE_ES))
     assert calls["single"] == []
     assert calls["save"] == []
-    assert "CACHED ENGRAM" in out
+    assert "CACHÉ LOCAL" in out
     assert "Frescura multi-proyecto no verificable desde el servidor" in out
     assert "verificada solo para" not in out
     assert out.count("Frescura multi-proyecto") == 1
@@ -475,7 +519,7 @@ def test_unidentifiable_legacy_marker_turns_the_hit_into_a_miss(monkeypatch, tmp
     out, calls = _run_multi(monkeypatch, tmp_path,
                             cached=_legacy_cached_map(truncated))
     assert calls["single"] == ["alpha", "beta"]
-    assert "CACHED ENGRAM" not in out
+    assert "CACHÉ LOCAL" not in out
     assert "Frescura multi-proyecto" in out
 
 
@@ -483,7 +527,7 @@ def test_capped_legacy_hit_keeps_the_new_notice_and_loses_the_old_claim(monkeypa
     cached = _legacy_cached_map(_LEGACY_CLAIM_NOTICE_ES).replace(
         _LONG_BLOCK, _LONG_BLOCK * 2)
     out, _calls = _run_multi(monkeypatch, tmp_path, cached=cached, cap=2000)
-    assert "CACHED ENGRAM" in out
+    assert "CACHÉ LOCAL" in out
     assert "verificada solo para" not in out
     assert out.count("Frescura multi-proyecto") == 1
     assert any(note in out for note in ("acotado", "acotada", "omitido"))

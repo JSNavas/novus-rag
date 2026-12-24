@@ -729,6 +729,14 @@ def _drop_row_cache(motivo: str):
     if _lancedb_cache:
         _lancedb_cache.clear()
         _mcp_log(f"[cache] filas descartadas: {motivo}")
+    # The local context cache is keyed by the same index state: dropping rows
+    # must not leave reusable answers from the previous index. Best-effort:
+    # never raises and never touches files outside the context cache directory.
+    try:
+        import novus_context_cache as _cc_rows
+        _cc_rows.invalidate_all(reason=motivo)
+    except Exception:
+        pass
 
 
 def _safe_failure_signature(error: BaseException) -> str:
@@ -7934,6 +7942,121 @@ async def _engram_save_map(loop, tag: str, content: str, project_hint: str) -> b
     return await loop.run_in_executor(None, _save)
 
 
+def _local_cache_label() -> str:
+    """Local cache header label (ES/EN), never naming an external backend."""
+    try:
+        return "LOCAL CACHE" if _language_output() == "en" else "CACHÉ LOCAL"
+    except Exception:
+        return "CACHÉ LOCAL"
+
+
+def _search_cache_request(projects, query, type_filter, *, mode: str,
+                          intent: str | None = None, candidates=None,
+                          depth: str = "normal", full: bool = False,
+                          extra: dict | None = None) -> dict | None:
+    """Deterministic local context-cache request for single/multi searches.
+
+    The context_id depends only on the normalized query, effective parameters,
+    versions, index state and scope (never on generated content). Returns
+    None on any failure so callers can fall back to the normal search path.
+    """
+    try:
+        import novus_context_cache as cc
+
+        proj_list = sorted({
+            str(project).strip()
+            for project in (projects or [])
+            if isinstance(project, str) and project.strip()
+        })
+        if not proj_list:
+            proj_list = [os.path.basename(os.getcwd()) or "unknown"]
+        scope = _context_runtime_scope(proj_list)
+        params = {
+            "tool": "search_novus_knowledge",
+            "mode": str(mode or ""),
+            "type_filter": str(type_filter or ""),
+            "projects": proj_list,
+            "intent": intent,
+            "candidates": candidates,
+            "depth": str(depth or "normal"),
+            "full": bool(full),
+        }
+        if extra:
+            params.update(extra)
+        try:
+            from novus_skill import skill_version
+            contract_version = str(skill_version())
+        except Exception:
+            contract_version = "unknown"
+        config_version = str(NOVUS_VER)
+        context_id = cc.compute_context_id(
+            query=_norm_query(str(query or "")),
+            params=params,
+            contract_version=contract_version,
+            config_version=config_version,
+            scope=scope,
+            sections=["answer"],
+            symbols=None,
+            token_budget=None,
+        )
+        return {
+            "query": _norm_query(str(query or "")),
+            "params": params,
+            "contract_version": contract_version,
+            "config_version": config_version,
+            "scope": scope,
+            "context_id": context_id,
+        }
+    except Exception:
+        return None
+
+
+def _local_cache_get(request: dict | None) -> str | None:
+    """Read the cached answer content; any failure is a miss, never an error."""
+    try:
+        if not request:
+            return None
+        import novus_context_cache as cc
+
+        hit = cc.get_context(
+            request["context_id"],
+            request["scope"],
+            sections=["answer"],
+        )
+        if not isinstance(hit, dict) or hit.get("status") != "hit":
+            return None
+        sections = hit.get("sections") or {}
+        answer = sections.get("answer") or {}
+        content = answer.get("content") if isinstance(answer, dict) else None
+        if isinstance(content, str) and content:
+            return content
+        return None
+    except Exception:
+        return None
+
+
+def _local_cache_save(request: dict | None, content: str) -> str | None:
+    """Save the answer section in the local cache; returns context_id or None."""
+    try:
+        if not request or not isinstance(content, str) or not content:
+            return None
+        import novus_context_cache as cc
+
+        cid = cc.save_context(
+            query=request["query"],
+            params=request["params"],
+            contract_version=request["contract_version"],
+            config_version=request["config_version"],
+            scope=request["scope"],
+            sections={"answer": {"content": content, "citations": []}},
+            symbols=None,
+            citations=[],
+        )
+        return cid if isinstance(cid, str) and cid else None
+    except Exception:
+        return None
+
+
 def _search_timeout() -> float | None:
     """Explicit search deadline per subquery; None = no deadline by default.
 
@@ -9471,9 +9594,6 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         semaphore wraps the whole body without indenting 200 lines.
 
     """
-    _pool_limit = _resolve_candidate_pool(candidates, depth)
-    _pool_tag = ("" if candidates is None and str(depth).lower() != "deep"
-                 else f"-cand-{_pool_limit}")
     _q_short = query[:70].replace("\n", " ")
     _t0 = time.perf_counter()
     # `projects="example-app"` instead of `["example-app"]` is the easiest
@@ -9519,14 +9639,16 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             f"mode={_mode_label} timeout={novus_deadlines.label(_timeout_total)}"
         )
 
-        # === ENGRAM AUTO-CACHE: check BEFORE processing ===
-        # P2.5 — the tag includes a hash of query keywords to avoid
-        # collisions (before, two different queries with the same projects+type
-        # shared a cache and the agent received irrelevant maps).
-        _cache_tag_pre = _engram_cache_tag(_valid, type_filter,
-                                            intent=_sub_intent, query=query) + _pool_tag
-        _loop = asyncio.get_running_loop()
-        _cached = await _engram_get_cached_map(_loop, _cache_tag_pre, _ENGRAM_CACHE_TTL_HOURS)
+        # === LOCAL CONTEXT CACHE: check BEFORE processing ===
+        # Deterministic id from query/params/scope/index; never touches Engram
+        # and never calls models or embeddings.
+        _cache_req = _search_cache_request(
+            _valid, query, type_filter, mode="multi",
+            intent=_sub_intent, candidates=candidates, depth=depth,
+            full=False,
+        )
+        _cache_tag_pre = (_cache_req or {}).get("context_id") or ""
+        _cached = None if not _cache_req else _local_cache_get(_cache_req)
         if _cached:
             # Old entries can still carry the baked-in "verificada solo para
             # ... desde este worktree" claim. Drop only that notice on read;
@@ -9539,7 +9661,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             if _CACHE_HIT_THROTTLE_MS:
                 await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
             _dt = time.perf_counter() - _t0
-            _mcp_log(f"DONE  multi CACHED query='{_q_short}' dt={_dt:.1f}s tag={_cache_tag_pre}")
+            _mcp_log(f"DONE  multi CACHED query='{_q_short}' dt={_dt:.1f}s context_id={_cache_tag_pre}")
             _cached_mode = (f"intent={_sub_intent}" if _sub_intent else "MAPA")
             _cached_tip = (
                 f"💡 Modo intent={_sub_intent}: cada bloque trae SOLO esa sección por proyecto."
@@ -9547,13 +9669,13 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                 "💡 Si necesitas snippets de código, haz una query SINGLE al proyecto correspondiente."
             )
             _cached_answer = (
-                f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | CACHED ENGRAM | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_cached_mode}]\n"
+                f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | {_local_cache_label()} | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_cached_mode}]\n"
                 # The notice is presentation, not cached content: it is rebuilt
                 # from the worktree that receives the map. Per-project alerts
                 # (STALE, OTRA RAMA) still arrive verbatim; only the old baked
                 # global claim was removed on read.
                 + _freshness_multi_notice(_valid)
-                + f"⚙️ Mapa recuperado de engram (tag={_cache_tag_pre}). Sin llamar al RAG.\n"
+                + f"⚙️ Mapa recuperado de la caché local (context_id: {_cache_tag_pre}). Sin llamar al RAG.\n"
                 + f"📂 Proyectos: {_valid}\n\n"
                 + f"{_cached}\n\n"
                 + f"{_cached_tip}"
@@ -9618,7 +9740,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             payload = _cap_multi_project_answer(payload, _valid)
             _cap_trimmed = payload != _uncapped
 
-            # === ENGRAM AUTO-SAVE (non-blocking for the caller) ===
+            # === LOCAL CONTEXT CACHE AUTO-SAVE (non-blocking for the caller) ===
             # Guard the ORIGINAL payload, badges included: a warning (STALE,
             # OTRA RAMA, age) or a failure in any block means no write is
             # attempted. A trimmed map is a skeleton and is not cached either.
@@ -9626,24 +9748,26 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             # save that; the caller's answer keeps every badge and detail.
             _save_attempted = _is_cacheable_multi_payload(payload) and not _cap_trimmed
             _saved = False
+            _saved_cid = None
             if _save_attempted:
                 _cached_payload = _strip_freshness_claims(payload)
-                _saved = await _engram_save_map(
-                    _loop, _cache_tag_pre, _cached_payload,
-                    project_hint=os.path.basename(os.getcwd()),
-                )
+                _saved_cid = _local_cache_save(_cache_req, _cached_payload)
+                _saved = bool(_saved_cid)
             if _saved:
-                _save_note = "✅ Cacheado en engram (próxima query similar lo usará)"
+                _save_note = "✅ Cacheado en caché local (próxima query similar lo usará)"
+                _cache_ref = f"   context_id: {_saved_cid}\n"
             elif _save_attempted:
-                _save_note = "⚠️ Engram save falló (sin caché, próxima query repetirá el multi)"
+                _save_note = "⚠️ Caché local save falló (sin caché, próxima query repetirá el multi)"
+                _cache_ref = ""
             else:
                 # A guard rejection is not a failed save: no write was tried.
                 _save_note = ("ℹ️ No cacheado: respuesta no apta para caché "
                               "(no se intentó guardar; no es un fallo de save)")
+                _cache_ref = ""
             combined = _multi_notice + payload + (
                 f"\n\n═══════════════════════════════════════════════════════\n"
                 f"💾 {_save_note}\n"
-                f"   Tag: {_cache_tag_pre}\n"
+                + _cache_ref +
                 f"═══════════════════════════════════════════════════════"
             )
             combined = _cap_multi_project_answer(combined, _valid)
@@ -9699,30 +9823,6 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
                  f"dt={_dt:.2f}s")
         return _unknown_project_message(_single_proj, _indexed)
 
-    # Stable single tag: project + intent + keyword hash + MCP version.
-    # P2.5 — keyword hash: queries with equivalent keywords (different
-    # order or filler words) share a cache; different keywords → different
-    # tags → no contamination.
-    # P2.13 — `-v-<NOVUS_RAG_VERSION>` suffix. Fixed bug: P2.9 versioned
-    # ONLY the multi cache (`_engram_cache_tag`), but the single cache is
-    # built inline here and was left WITHOUT a version → immune to
-    # invalidation on bump. Symptom: after bumping the version, a single query
-    # still returned the cached result of the old MCP (verified: query for
-    # `updatePaymentType` returned V11.9.13 cached after bump to V11.9.14).
-    _q_hash = _query_keywords_hash(query)
-    # P3.1 — include type_filter in the tag. Before, the tag only discriminated
-    # by intent; two queries with the same intent but different type_filter
-    # (e.g. type_filter="auto" vs explicit type_filter="business_rule")
-    # shared a cache and contaminated each other. "auto" is preserved as a literal
-    # to distinguish it from a concrete resolved type.
-    _tf_tag = type_filter or "auto"
-    # The index state goes into the tag just like on the multi path: without
-    # it a novus-rag sync invalidates nothing and the agent keeps receiving the
-    # answer from the old index (GAPs for chunks that already exist).
-    _idx_tag = _index_stamp([_single_proj]) if _single_proj else ""
-    _single_tag = (f"#single-{_single_proj}-{_intent}-{_tf_tag}-{_q_hash}"
-                   f"{'-idx-' + _idx_tag if _idx_tag else ''}{_pool_tag}"
-                   f"-b-{novus_deadlines.signature()}-v-{NOVUS_VER}")
     _mcp_log(f"INTENT query='{_q_short}' intent={_intent} type={type_filter}"
              + (f" nota={_nota_intent}" if _nota_intent else ""))
 
@@ -9731,22 +9831,25 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     # background continuation runs, and a cached partial answer would keep
     # claiming incompleteness after the index is complete.
     _sem_note = _semantic_partial_note(_single_proj) if _single_proj else ""
-    # AUTO-CACHE check: if the same query+project+type is already in engram
-    # (< 7 days), return instantly.
-    _loop = asyncio.get_running_loop()
-    _cached = (None if _sem_note else
-               await _engram_get_cached_map(_loop, _single_tag, _ENGRAM_CACHE_TTL_HOURS))
+    # LOCAL CONTEXT CACHE check: deterministic id from query/params/scope/index,
+    # no Engram subprocess, no model or embedding call on a hit.
+    _cache_req = _search_cache_request(
+        [_single_proj], query, type_filter, mode="single",
+        intent=_intent, candidates=candidates, depth=depth, full=False,
+    )
+    _single_tag = (_cache_req or {}).get("context_id") or ""
+    _cached = None if _sem_note else _local_cache_get(_cache_req)
     if _cached:
         # P2.6 — throttle: see the multi block above for rationale.
         if _CACHE_HIT_THROTTLE_MS:
             await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
         _dt = time.perf_counter() - _t0
-        _mcp_log(f"DONE  CACHED query='{_q_short}' dt={_dt:.1f}s tag={_single_tag}")
-        # Rebuild answer with a CACHED mark (old cache included:
-        # normalization is applied to what was already stored too)
+        _mcp_log(f"DONE  CACHED query='{_q_short}' dt={_dt:.1f}s context_id={_single_tag}")
+        # Rebuild answer with a local-cache mark (normalization is applied to
+        # what was already stored too).
         return _con_nota(_nota_intent, (
-            f"⚡ [NOVUS RAG SINGLE | CACHED ENGRAM | project={_single_proj} | type={type_filter}]\n"
-            f"⚙️ Respuesta recuperada de engram. Sin llamar al RAG.\n\n"
+            f"⚡ [NOVUS RAG SINGLE | {_local_cache_label()} | project={_single_proj} | type={type_filter}]\n"
+            f"⚙️ Respuesta recuperada de la caché local (context_id: {_single_tag}). Sin llamar al RAG.\n\n"
             f"{_normalize_section(_cached, _intent)}"
         ))
 
@@ -9768,11 +9871,14 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         _dt = time.perf_counter() - _t0
         _hdr = result.split("\n")[0][:90] if result else "(vacío)"
         _mcp_log(f"DONE  query='{_q_short}' dt={_dt:.1f}s len={len(result)} hdr='{_hdr}'")
-        # AUTO-SAVE in engram (P0.2: only useful answers — no errors,
+        # LOCAL CONTEXT CACHE save (P0.2: only useful answers — no errors,
         # NO_DATA, timeouts or unknown-project messages). A partial-coverage
         # answer is not cacheable: it describes a moving index.
+        _saved_cid = None
         if _is_cacheable_response(result) and not _sem_note:
-            await _engram_save_map(_loop, _single_tag, result, project_hint=_single_proj)
+            _saved_cid = _local_cache_save(_cache_req, result)
+        if _saved_cid:
+            result = _with_context_id_line(result, _saved_cid)
         # The language notice goes in the header and is not cached: it asks to repeat the
         # query in the code language, it is not part of the answer.
         _nota_idioma = await _language_search_note(_single_proj, query)
@@ -19322,6 +19428,82 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
     notice, _warning = await _existing_implementation_scan(project, task)
     return notice
 
+@mcp.tool(annotations=_hints(True))
+@_doc_language
+async def get_cached_context(context_id: str,
+                             sections: list[str] | None = None,
+                             symbols: list[str] | None = None,
+                             max_tokens: int | None = None) -> str:
+    """Reads an already stored local context entry by its context_id.
+
+    Returns only stored content and metadata, or a structured CACHE_MISS. It
+    never generates text, calls a model or embeddings, indexes, reads Engram or
+    runs external tools. Filters select stored sections/symbols and max_tokens
+    bounds the complete serialized JSON response.
+
+    Args:
+        context_id: opaque id returned by an analysis tool (`ctx_...`).
+        sections: optional list of stored section names to include.
+        symbols: optional list of stored symbol names to include.
+        max_tokens: optional strict token budget for the whole JSON response.
+
+    Returns:
+        A JSON string with status "hit" and context_id, sections, symbols,
+        content, citations, tokens, truncated, omitted and freshness; or a JSON
+        CACHE_MISS with status, reason, context_id, missing and foundation."""
+    try:
+        import novus_context_cache as cc
+
+        hint = cc.context_scope_hint(context_id)
+        if hint is None:
+            return _cache_miss_json(context_id, "UNKNOWN_CONTEXT")
+        expected_scope = _context_runtime_scope(hint.get("projects") or [])
+
+        if max_tokens is None:
+            result = cc.get_context(
+                context_id, expected_scope,
+                sections=sections, symbols=symbols, max_tokens=None)
+            if result.get("status") == "hit":
+                return _serialize_context_hit(result)
+            return json.dumps(result, ensure_ascii=False, sort_keys=True)
+
+        try:
+            budget_limit = int(max_tokens)
+        except (TypeError, ValueError):
+            return _cache_miss_json(context_id, "BUDGET_TOO_SMALL")
+        if budget_limit < 0:
+            return _cache_miss_json(context_id, "BUDGET_TOO_SMALL")
+
+        budget = budget_limit
+        last_hit = None
+        for _ in range(64):
+            result = cc.get_context(
+                context_id, expected_scope,
+                sections=sections, symbols=symbols, max_tokens=budget)
+            if result.get("status") != "hit":
+                return json.dumps(result, ensure_ascii=False, sort_keys=True)
+            last_hit = result
+            text = _serialize_context_hit(result)
+            if cc.estimate_tokens(text) <= budget_limit:
+                return text
+            excess = cc.estimate_tokens(text) - budget_limit
+            next_budget = budget - max(1, excess)
+            if next_budget < 0:
+                break
+            budget = min(budget - 1, next_budget)
+        missing = []
+        if last_hit is not None:
+            missing = (
+                list((last_hit.get("sections") or {}).keys())
+                + list((last_hit.get("symbols") or {}).keys())
+                + list(last_hit.get("omitted") or [])
+            )
+        return _cache_miss_json(
+            context_id, "BUDGET_TOO_SMALL", missing=missing)
+    except Exception:
+        return _cache_miss_json(context_id, "UNKNOWN_CONTEXT")
+
+
 @mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
@@ -19418,7 +19600,12 @@ async def analyze_implementation_task(
             "⚡ [Guía desde caché: la misma consulta y el mismo índice que la anterior; 0 llamadas al LLM]\n\n",
             compact=not full,
         ))
-        return _dedupe_repeated_blocks(_respuesta) if not full else _respuesta
+        _respuesta = _dedupe_repeated_blocks(_respuesta) if not full else _respuesta
+        _cid = _store_tool_context(
+            "analyze_implementation_task", _norm_query(task),
+            {"projects": list(_projects_guia), "full": bool(full)},
+            _respuesta, projects=_projects_guia)
+        return _with_context_id_line(_respuesta, _cid)
     # The same guide already being built (register_plan warms each subtask's guide while the
     # planner launches the sub-agents): wait for it instead of computing it twice. A sub-agent
     # started a second build of its own guide and waited 49 s for what was 10 s away.
@@ -19476,13 +19663,19 @@ async def analyze_implementation_task(
             # `finally` below drops the registry entry).
             if not _fut_build.done():
                 _fut_build.set_result(False)
-            return (_preflight_evidence
+            _cmp_projects = list(dict.fromkeys(valid_projects or [primary]))
+            _out_cmp = (_preflight_evidence
                     + f"# Comparación — {', '.join(valid_projects or [primary])}\n\n"
                     + f"**Pregunta:** {task}\n\n"
                     + _body.rstrip()
                     + "\n\n_Es una pregunta, no una tarea: no hay plan de implementación. Para el cuerpo completo "
                       "de un método, `search_novus_knowledge(\"show me the snippet of <método> in <fichero>\", "
                       "projects=[\"<proyecto>\"])`._\n")
+            _cid = _store_tool_context(
+                "analyze_implementation_task", _norm_query(task),
+                {"projects": _cmp_projects, "full": bool(full), "kind": "comparison"},
+                _out_cmp, projects=_cmp_projects)
+            return _with_context_id_line(_out_cmp, _cid)
 
         # `analyze_feature` is single-project by design; the explicit cross-project
         # map below adds related services without mixing their code snippets.
@@ -19993,8 +20186,13 @@ async def analyze_implementation_task(
                       + _freshness_multi_notice(_projects_guia)
                       + _build_guide(_body, status, _memory_text,
                                      compact=_compact_pack))
-        return (_dedupe_repeated_blocks(_respuesta)
-                if _compact_pack else _respuesta)
+        _respuesta = (_dedupe_repeated_blocks(_respuesta)
+                      if _compact_pack else _respuesta)
+        _cid = _store_tool_context(
+            "analyze_implementation_task", _norm_query(task),
+            {"projects": list(_projects_guia), "full": bool(full)},
+            _respuesta, projects=_projects_guia)
+        return _with_context_id_line(_respuesta, _cid)
     finally:
         # A cancelled or unhandled build must not strand waiters or the registry:
         # they wake with a failed build and retry in their own task (no cache).
@@ -21723,6 +21921,13 @@ async def review_change(paths: list[str] | str, project: str | None = None,
                 root = _e["workdir"]
         except Exception:
             pass
+    try:
+        import novus_context_cache as _cc_review_paths
+        paths = _cc_review_paths.validate_review_paths(root, paths or [])
+    except ValueError as _e:
+        return f"⚠️ {_e}"
+    except Exception:
+        paths = list(paths or [])
     archivos: dict[str, str] = {}
     missing_items = []
     for pth in paths or []:
@@ -21952,6 +22157,266 @@ def _analyze_cache_get(key: str) -> str | None:
     return _ANALYZE_FEATURE_CACHE.get(key)
 
 
+# ---------------------------------------------------------------------------
+# Local context cache integration helpers (no Engram, no model/embedding calls)
+# ---------------------------------------------------------------------------
+
+
+def _context_git(args: list[str], cwd: str | None = None) -> str | None:
+    """Run a short local git query; any failure returns None (never raises)."""
+    try:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=cwd or os.getcwd(),
+            capture_output=True,
+            text=True,
+            timeout=1.0,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        return proc.stdout
+    except Exception:
+        return None
+
+
+def _context_runtime_scope(projects, *, layer: str = "local",
+                           authorized_worktrees=None) -> dict:
+    """Build a valid local/common scope from current deterministic state.
+
+    Only local metadata is read: index stamps/status, output config, deadline
+    signature, non-secret embedding provider/model, permissions and git state.
+    Memory is a constant marker (never reads Engram), unless
+    ``novus_config.memory_enabled()`` exists and is true.
+    """
+    import getpass
+
+    import novus_context_cache as cc
+
+    proj_list = sorted({
+        str(project).strip()
+        for project in (projects or [])
+        if isinstance(project, str) and project.strip()
+    })
+    indexes: dict[str, dict] = {}
+    for project in proj_list:
+        try:
+            stamp = _index_stamp([project])
+            stamp = str(stamp) if stamp else ""
+        except Exception:
+            stamp = ""
+        if not stamp:
+            indexes[project] = {"stamp": "unavailable", "status": "error"}
+            continue
+        try:
+            partial = bool(_semantic_partial_note(project))
+        except Exception:
+            partial = True
+        indexes[project] = {
+            "stamp": stamp,
+            "status": "partial" if partial else "ok",
+        }
+
+    try:
+        language = str(_language_output())
+    except Exception:
+        language = "unknown"
+    try:
+        deadlines = str(novus_deadlines.signature())
+    except Exception:
+        deadlines = "unknown"
+    config = {
+        "mcp_version": str(NOVUS_VER),
+        "language": language,
+        "deadlines": deadlines,
+    }
+    embed_model = (
+        os.environ.get("NOVUS_EMBED_MODEL")
+        or getattr(_MCP_EMBED, "model", "")
+        or globals().get("EMBED_MODEL", "")
+        or "unknown"
+    )
+    embed_provider = (
+        os.environ.get("NOVUS_EMBED_PROVIDER")
+        or getattr(_MCP_EMBED, "provider", "")
+        or "unknown"
+    )
+    embeddings = {"provider": str(embed_provider), "model": str(embed_model)}
+    permissions = {"scope": layer}
+
+    try:
+        user = (
+            os.environ.get("USER")
+            or os.environ.get("LOGNAME")
+            or getpass.getuser()
+            or "unknown"
+        )
+    except Exception:
+        user = "unknown"
+
+    memory = "disabled"
+    try:
+        memory_enabled = getattr(novus_config, "memory_enabled", None)
+        if callable(memory_enabled) and memory_enabled():
+            memory = "enabled"
+    except Exception:
+        memory = "disabled"
+
+    cwd = os.getcwd()
+    top = _context_git(["rev-parse", "--show-toplevel"])
+    if isinstance(top, str) and top.strip():
+        worktree_root = os.path.realpath(top.strip())
+    else:
+        worktree_root = os.path.realpath(cwd)
+
+    if layer == "common":
+        common = _context_git(["rev-parse", "--git-common-dir"])
+        if isinstance(common, str) and common.strip():
+            raw = common.strip()
+            if not os.path.isabs(raw):
+                raw = os.path.join(worktree_root, raw)
+            repo_id = os.path.realpath(raw)
+        else:
+            repo_id = worktree_root
+        authorized = authorized_worktrees if authorized_worktrees is not None else [worktree_root]
+        return cc.make_common_scope(
+            user=user,
+            repo_id=repo_id,
+            indexes=indexes,
+            worktree_root=worktree_root,
+            authorized_worktrees=authorized,
+            config=config,
+            embeddings=embeddings,
+            permissions=permissions,
+        )
+
+    gitdir_raw = (
+        _context_git(["rev-parse", "--absolute-git-dir"])
+        or _context_git(["rev-parse", "--git-dir"])
+    )
+    if isinstance(gitdir_raw, str) and gitdir_raw.strip():
+        raw = gitdir_raw.strip()
+        if not os.path.isabs(raw):
+            raw = os.path.join(worktree_root, raw)
+        gitdir = os.path.realpath(raw)
+    else:
+        gitdir = os.path.realpath(os.path.join(worktree_root, ".git"))
+
+    branch_raw = _context_git(["rev-parse", "--abbrev-ref", "HEAD"])
+    branch = branch_raw.strip() if isinstance(branch_raw, str) else ""
+    status = _context_git(["status", "--porcelain"])
+    if isinstance(status, str):
+        dirty = "sha256:" + hashlib.sha256(status.encode("utf-8")).hexdigest()
+    else:
+        dirty = "unknown"
+
+    return cc.make_local_scope(
+        user=user,
+        indexes=indexes,
+        worktree_root=worktree_root,
+        gitdir=gitdir,
+        branch=branch,
+        dirty=dirty,
+        memory=memory,
+        config=config,
+        embeddings=embeddings,
+        permissions=permissions,
+    )
+
+
+def _store_tool_context(tool: str, query, params, content: str, *,
+                        projects=None, citations=None,
+                        symbols=None) -> str | None:
+    """Store a reusable answer section in the local context cache.
+
+    Returns the context_id or None when not cacheable (no project, incomplete
+    index, validation/save failure). Never raises and never uses Engram.
+    """
+    try:
+        import novus_context_cache as cc
+
+        proj_list = [
+            p for p in (projects or [])
+            if isinstance(p, str) and p.strip()
+        ]
+        if not proj_list:
+            return None
+        scope = _context_runtime_scope(proj_list)
+        indexes = scope.get("indexes") or {}
+        if not indexes or any(
+            not isinstance(meta, dict) or meta.get("status") != "ok"
+            for meta in indexes.values()
+        ):
+            return None
+        try:
+            from novus_skill import skill_version
+            contract_version = skill_version()
+        except Exception:
+            contract_version = "unknown"
+        params_norm = dict(params or {})
+        params_norm["tool"] = tool
+        cites = [str(c) for c in (citations or [])]
+        sections = {
+            "answer": {
+                "content": content if isinstance(content, str) else str(content),
+                "citations": cites,
+            }
+        }
+        sym = symbols if symbols else None
+        return cc.save_context(
+            query=str(query or ""),
+            params=params_norm,
+            contract_version=contract_version,
+            config_version=str(NOVUS_VER),
+            scope=scope,
+            sections=sections,
+            symbols=sym,
+            citations=cites or None,
+        )
+    except Exception:
+        return None
+
+
+def _with_context_id_line(text: str, context_id: str | None) -> str:
+    """Append the neutral context line without touching the evidence body."""
+    if not context_id:
+        return text
+    return (
+        f"{text}\n\n[Caché local · estado: almacenado] "
+        f"context_id: {context_id}"
+    )
+
+
+def _cache_miss_json(context_id, reason: str, missing=None, foundation=None) -> str:
+    import novus_context_cache as cc
+
+    payload = {
+        "status": "CACHE_MISS",
+        "reason": reason,
+        "context_id": context_id,
+        "missing": list(missing or []),
+        "foundation": foundation or cc.CACHE_MISS_REASONS.get(reason) or "CACHE_MISS",
+    }
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+def _serialize_context_hit(result: dict) -> str:
+    return json.dumps(result, ensure_ascii=False, sort_keys=True)
+
+
+def _store_and_annotate_feature(text: str, feature_name: str, projects,
+                                mode: str, requested) -> str:
+    params = {
+        "projects": list(projects),
+        "mode": str(mode),
+        "sections": sorted(requested) if requested is not None else None,
+    }
+    cid = _store_tool_context(
+        "analyze_feature", _norm_query(feature_name), params, text,
+        projects=projects)
+    return _with_context_id_line(text, cid)
+
+
 def _analyze_cache_put(key: str, text: str) -> None:
     _ANALYZE_FEATURE_CACHE[key] = text
     while len(_ANALYZE_FEATURE_CACHE) > _ANALYZE_FEATURE_CACHE_MAX:
@@ -22133,6 +22598,8 @@ async def analyze_feature(feature_name: str,
 
     _project_hint = _valid[0] if _valid else os.path.basename(os.getcwd())
     _projects_arg = _valid if _valid else None
+    _ctx_feature_projects = list(dict.fromkeys(
+        _cross_projects or [_project_hint]))
 
     # A task may contain an explicit symbol plus many generic constraints.
     # Resolve that identity from the index before expanding it into seven queries.
@@ -22155,7 +22622,8 @@ async def analyze_feature(feature_name: str,
             f"ANALYZE_FEATURE_CACHE hit feature='{_q_short}' "
             f"project={_project_hint} dt={time.perf_counter() - _t0:.2f}s"
         )
-        return _cached
+        return _store_and_annotate_feature(
+            _cached, feature_name, _ctx_feature_projects, _mode, _requested)
 
     if _mode == "map":
         # `map` (barato, default): the SAME sections as `full`, delivered as the
@@ -22188,7 +22656,8 @@ async def analyze_feature(feature_name: str,
             f"dt={_dt_map:.2f}s rows={_n_rows} sections={_n_secs}"
         )
         _analyze_cache_put(_cache_key, _map_answer)
-        return _map_answer
+        return _store_and_annotate_feature(
+            _map_answer, feature_name, _ctx_feature_projects, _mode, _requested)
 
     if _scope_branch:
         from rag_evidence import resolve_feature_scope
@@ -22248,7 +22717,8 @@ async def analyze_feature(feature_name: str,
                 f"dt={time.perf_counter() - _t0:.1f}s reason=idioma "
                 f"code={_idioma_c} query={_idioma_q} subqueries=0"
             )
-            return _corto
+            return _store_and_annotate_feature(
+                _corto, feature_name, _ctx_feature_projects, _mode, _requested)
 
     async with _RAG_GLOBAL_SEM:
         _mcp_log(
@@ -23659,6 +24129,8 @@ async def analyze_feature(feature_name: str,
         # the next call must be able to rebuild it.
         if not sections_fallidas:
             _analyze_cache_put(_cache_key, _final)
+            _final = _store_and_annotate_feature(
+                _final, feature_name, _ctx_feature_projects, _mode, _requested)
         return _final
 
 

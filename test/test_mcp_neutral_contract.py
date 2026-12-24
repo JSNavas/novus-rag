@@ -38,6 +38,7 @@ TOOLS = (
     "verify_task",
     "review_change",
     "analyze_feature",
+    "get_cached_context",
 )
 
 # Reusable forbidden-prose detector. Expanded to catch both the old mandates
@@ -183,7 +184,7 @@ def test_tool_docstrings_are_complete_and_neutral():
     en = _en_docstrings()
     assert set(en) == set(TOOLS)
     assert set(TOOL_DOCS_ES) == set(TOOLS)
-    assert len(en) == 14 and len(TOOL_DOCS_ES) == 14
+    assert len(en) == 15 and len(TOOL_DOCS_ES) == 15
     for name in TOOLS:
         en_doc = en[name]
         es_doc = TOOL_DOCS_ES[name]

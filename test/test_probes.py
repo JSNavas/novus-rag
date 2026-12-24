@@ -203,15 +203,13 @@ def mcp(tmp_path, monkeypatch):
     import novus_mcp as M
     import orchestrator as O
 
-    checkout = tmp_path / "plan-checkout"
+    checkout = tmp_path / "proj"
     checkout.mkdir()
+    monkeypatch.chdir(checkout)
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_record_probe_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:2026-12-03")
     monkeypatch.setattr(O, "update_index", lambda *a, **k: {})
-    # Every ticket here has an explicit workdir in its plan; the tests that
-    # study a missing one replace this entry themselves.
-    monkeypatch.setattr(O, "_input", lambda *a, **k: {"workdir": str(checkout)})
     return M
 
 
@@ -237,7 +235,7 @@ def test_verify_task_first_pass_warns_without_claiming_history(mcp):
     assert "no falló antes" not in out  # history was never observed, not disproved
     assert "no afirma cobertura por comprobación ni por tipo" in out
     assert "El gate permite cerrar" in out
-    assert "intento 1/" in out
+    assert "intento 1." in out
     assert P.load_probe("proj", "P11-F1")["last_result"]["passed"] is True
     assert P.attempts("proj", "P11-F1") == 1
     # Non-breaking: a first-run PASS still satisfies the done gate.
@@ -245,7 +243,7 @@ def test_verify_task_first_pass_warns_without_claiming_history(mcp):
 
 
 def test_verify_task_recorded_failure_then_pass_is_not_certainty(mcp, tmp_path, monkeypatch):
-    checkout = tmp_path / "checkout"
+    checkout = tmp_path / "proj" / "checkout"
     checkout.mkdir()
     monkeypatch.setattr(mcp, "_probe_workdir", lambda *a, **k: str(checkout))
     asyncio.run(mcp.verify_task(
@@ -262,7 +260,7 @@ def test_verify_task_recorded_failure_then_pass_is_not_certainty(mcp, tmp_path, 
     assert "no prueba que el cambio funcionó" in second
     assert "no afirma cobertura por comprobación ni por tipo" in second
     assert "✅ **PASS** —" not in second
-    assert "intento 2/" in second  # n counts every execution, not only failures
+    assert "intento 2." in second  # n counts every execution, not only failures
     assert P.attempts("proj", "P11-F2") == 2
     assert P.load_probe("proj", "P11-F2")["failures"] == 1
     assert mcp._probe_done_gate("proj", "P11-F2", None) == ""  # gate unchanged
@@ -288,7 +286,7 @@ def test_verify_task_pass_then_pass_without_a_failure_still_warns(mcp):
 
     assert "no consta línea base fallida" in out
     assert "✅ **PASS** —" not in out  # a later PASS is not baseline evidence
-    assert "intento 2/" in out  # n counts every execution, not only failures
+    assert "intento 2." in out  # n counts every execution, not only failures
     assert P.attempts("proj", "P11-F4") == 2
     assert P.load_probe("proj", "P11-F4")["failures"] == 0
 
@@ -401,7 +399,8 @@ def test_verify_task_approval_only_needs_real_approval_evidence(mcp, monkeypatch
 
 def test_verify_task_legacy_probe_reports_unknown_history(mcp, tmp_path):
     probe = P.new_probe("proj", "P11-F7", [_check("command", "true")],
-                        index_version="proj:main:2026-12-03", workdir=str(tmp_path))
+                        index_version="proj:main:2026-12-03",
+                        workdir=str(tmp_path / "proj"))
     probe.pop("failures")  # saved before failure tracking existed
     P.save_probe("proj", probe)
     P.record_result("proj", "P11-F7", {"passed": True, "evidence": [
@@ -476,8 +475,9 @@ def test_verify_task_redefining_checks_resets_a_broken_probe(mcp, monkeypatch):
     monkeypatch.setattr(O, "MAX_INTENTOS", 1)
     asyncio.run(mcp.verify_task(
         "P11-R", checks=[_check("command", "exit 1")], project="proj"))
-    asyncio.run(mcp.verify_task("P11-R", project="proj"))
-    assert P.load_probe("proj", "P11-R")["last_result"]["blocked"] is True
+    failed = asyncio.run(mcp.verify_task("P11-R", project="proj"))
+    assert "FAIL" in failed
+    assert P.load_probe("proj", "P11-R")["last_result"]["blocked"] is False
 
     out = asyncio.run(mcp.verify_task(
         "P11-R", checks=[_check("command", "true")], project="proj"))
@@ -505,17 +505,22 @@ def test_verify_task_runs_the_probe_and_counts_attempts(mcp, monkeypatch):
     assert P.load_probe("proj", "P11-A")["last_result"]["passed"] is False
 
 
-def test_verify_task_blocks_over_the_attempt_limit(mcp, monkeypatch):
+def test_verify_task_failure_never_blocks_and_can_be_rerun(mcp, monkeypatch):
     import orchestrator as O
     monkeypatch.setattr(O, "MAX_INTENTOS", 1)
     asyncio.run(mcp.verify_task(
         "P11-A", checks=[_check("command", "exit 1")], project="proj"))
 
-    out = asyncio.run(mcp.verify_task("P11-A", project="proj"))
+    first = asyncio.run(mcp.verify_task("P11-A", project="proj"))
+    second = asyncio.run(mcp.verify_task("P11-A", project="proj"))
 
-    assert "BLOCKED" in out
-    assert "planificador" in out
-    assert P.load_probe("proj", "P11-A")["last_result"]["blocked"] is True
+    assert "FAIL" in first and "FAIL" in second
+    assert "BLOCKED" not in second
+    assert "planificador" not in first
+    assert "planificador" not in second
+    probe = P.load_probe("proj", "P11-A")
+    assert probe["last_result"]["blocked"] is False
+    assert probe["attempts"] == 2
 
 
 def test_verify_task_marks_an_index_probe_stale(mcp, monkeypatch):
@@ -542,77 +547,66 @@ def test_command_probe_survives_a_reindex(mcp, monkeypatch):
     assert P.attempts("proj", "P11-B") == 1
 
 
-def test_verify_task_saves_the_subtask_workdir(mcp, tmp_path, monkeypatch):
-    import orchestrator as O
-
-    monkeypatch.setattr(O, "_input", lambda *a, **k: {"workdir": str(tmp_path)})
+def test_verify_task_saves_the_validated_root_as_workdir(mcp, tmp_path):
     asyncio.run(mcp.verify_task(
         "P11-C", checks=[_check("command", "true")], project="proj"))
 
-    assert P.load_probe("proj", "P11-C")["workdir"] == str(tmp_path)
+    probe = P.load_probe("proj", "P11-C")
+    assert probe["workdir"] == str(tmp_path / "proj")
+    assert probe["workdir_source"] == P.WORKDIR_FROM_PLAN
 
 
-def _assert_command_blocked(mcp, monkeypatch, ticket, cwd, command, marker_path):
-    import orchestrator as O
-
+def _assert_root_rejected_without_running(mcp, monkeypatch, ticket, cwd, command, marker_path):
     monkeypatch.chdir(cwd)
-    monkeypatch.setattr(O, "_input", lambda *a, **k: {})
-    asyncio.run(mcp.verify_task(
+    create = asyncio.run(mcp.verify_task(
         ticket, checks=[_check("command", command)], project="proj"))
+    assert "inválida" in create or "invalid root" in create
     out = asyncio.run(mcp.verify_task(ticket, project="proj"))
-
-    assert "command blocked" in out
-    assert "NOT executed" in out
-    assert P.load_probe("proj", ticket)["workdir"] == ""
+    assert "inválida" in out or "invalid root" in out
+    assert P.load_probe("proj", ticket) is None
     assert not marker_path.exists()
 
 
 def test_command_probe_ignores_a_foreign_repo(mcp, tmp_path, monkeypatch):
-    # The server's own cwd is a different product's checkout.
+    # The cwd is a different product's checkout, not a directory named after the project.
     foreign = _new_git_repo(tmp_path / "other-product")
-    _assert_command_blocked(mcp, monkeypatch, "P11-S1", foreign,
-                            "touch foreign-ran.txt", foreign / "foreign-ran.txt")
+    _assert_root_rejected_without_running(
+        mcp, monkeypatch, "P11-S1", foreign,
+        "touch foreign-ran.txt", foreign / "foreign-ran.txt")
 
 
-def test_command_probe_ignores_a_homonymous_repo(mcp, tmp_path, monkeypatch):
-    # A checkout named after the project is not the project's checkout.
-    homonym = _new_git_repo(tmp_path / "proj")
-    _assert_command_blocked(mcp, monkeypatch, "P11-S2", homonym,
-                            "touch homonym-ran.txt", homonym / "homonym-ran.txt")
-
-
-def test_command_probe_ignores_a_subdirectory_of_a_repo(mcp, tmp_path, monkeypatch):
-    # A git root found from a subdirectory is still the server's checkout.
-    root = _new_git_repo(tmp_path / "proj", commit=True)
+def test_command_probe_requires_a_root_matching_the_project(mcp, tmp_path, monkeypatch):
+    # A subdirectory of a repo does not match the project name: reject instead of guessing.
+    root = _new_git_repo(tmp_path / "repo-root", commit=True)
     nested = root / "nested" / "deep"
     nested.mkdir(parents=True)
-    _assert_command_blocked(mcp, monkeypatch, "P11-S3", nested,
-                            "touch sub-ran.txt", nested / "sub-ran.txt")
+    _assert_root_rejected_without_running(
+        mcp, monkeypatch, "P11-S3", nested,
+        "touch sub-ran.txt", nested / "sub-ran.txt")
     assert not (root / "sub-ran.txt").exists()
 
 
-def test_command_probe_ignores_a_linked_worktree(mcp, tmp_path, monkeypatch):
-    # A worktree named after the thread proves no project identity.
+def test_command_probe_rejects_a_linked_worktree_without_project_name(
+        mcp, tmp_path, monkeypatch):
     origin = _new_git_repo(tmp_path / "origin", commit=True)
     worktree = tmp_path / "t3-thread-checkout"
     subprocess.run(["git", "worktree", "add", "-q", "-b", "agent", str(worktree)],
                    cwd=origin, check=True)
-    _assert_command_blocked(mcp, monkeypatch, "P11-S4", worktree,
-                            "touch worktree-ran.txt", worktree / "worktree-ran.txt")
+    _assert_root_rejected_without_running(
+        mcp, monkeypatch, "P11-S4", worktree,
+        "touch worktree-ran.txt", worktree / "worktree-ran.txt")
 
 
-def test_command_probe_runs_in_the_plans_explicit_workdir(mcp, tmp_path, monkeypatch):
-    import orchestrator as O
-
-    checkout = tmp_path / "t3-thread-checkout"
+def test_command_probe_runs_in_the_validated_explicit_root(mcp, tmp_path, monkeypatch):
+    checkout = tmp_path / "proj" / "t3-thread-checkout"
     checkout.mkdir()
     (checkout / "marker.txt").write_text("AQUI", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(O, "_input", lambda *a, **k: {"workdir": str(checkout)})
+    monkeypatch.chdir(tmp_path / "proj")
 
     asyncio.run(mcp.verify_task(
-        "P11-S5", checks=[_check("command", "cat marker.txt", "AQUI")], project="proj"))
-    out = asyncio.run(mcp.verify_task("P11-S5", project="proj"))
+        "P11-S5", checks=[_check("command", "cat marker.txt", "AQUI")],
+        project="proj", root=str(checkout)))
+    out = asyncio.run(mcp.verify_task("P11-S5", project="proj", root=str(checkout)))
 
     probe = P.load_probe("proj", "P11-S5")
     assert probe["workdir"] == str(checkout)
@@ -689,11 +683,11 @@ def test_non_command_checks_ignore_an_invalid_check_cwd():
 
 
 def test_verify_task_reports_blocked_check_cwd_without_running_it(mcp, tmp_path, monkeypatch):
-    work = tmp_path / "cwd-checkout"
-    work.mkdir()
+    work = tmp_path / "proj"
+    work.mkdir(exist_ok=True)
     server = tmp_path / "server"
     server.mkdir()
-    monkeypatch.chdir(server)
+    monkeypatch.chdir(work)
     probe = P.new_probe("proj", "P11-CWD-E2E",
                         [_check("command", "touch e2e-ran.txt", cwd="gone")],
                         workdir=str(work))
@@ -708,8 +702,8 @@ def test_verify_task_reports_blocked_check_cwd_without_running_it(mcp, tmp_path,
 
 
 def test_legacy_probe_with_check_cwd_is_not_accredited(mcp, tmp_path, monkeypatch):
-    server = tmp_path / "server"
-    server.mkdir()
+    server = tmp_path / "proj"
+    server.mkdir(exist_ok=True)
     real = tmp_path / "real-checkout"
     real.mkdir()
     monkeypatch.chdir(server)
@@ -755,10 +749,10 @@ def test_run_probe_blocks_a_legacy_saved_workdir(tmp_path, monkeypatch):
 
 def test_verify_task_blocks_a_legacy_saved_workdir_and_explains_recovery(
         mcp, tmp_path, monkeypatch):
-    work = tmp_path / "inferred-checkout"
+    server = tmp_path / "proj"
+    server.mkdir(exist_ok=True)
+    work = server / "inferred-checkout"
     work.mkdir()
-    server = tmp_path / "server"
-    server.mkdir()
     monkeypatch.chdir(server)
     probe = P.new_probe("proj", "P11-W2",
                         [_check("command", "touch e2e-ran.txt")],
@@ -794,9 +788,6 @@ def test_non_command_checks_ignore_a_legacy_saved_workdir():
 
 
 def test_non_command_checks_run_without_a_workdir(mcp, monkeypatch):
-    import orchestrator as O
-
-    monkeypatch.setattr(O, "_input", lambda *a, **k: {})
     monkeypatch.setattr(mcp, "_probe_check_runner",
                         lambda project, loop: (lambda check: "src/X.cs:1"))
     asyncio.run(mcp.verify_task(
@@ -808,12 +799,9 @@ def test_non_command_checks_run_without_a_workdir(mcp, monkeypatch):
 
 
 def test_legacy_command_probe_without_workdir_is_blocked(mcp, tmp_path, monkeypatch):
-    import orchestrator as O
-
-    server_cwd = tmp_path / "server"
-    server_cwd.mkdir()
+    server_cwd = tmp_path / "proj"
+    server_cwd.mkdir(exist_ok=True)
     monkeypatch.chdir(server_cwd)
-    monkeypatch.setattr(O, "_input", lambda *a, **k: {})
     probe = P.new_probe("proj", "P11-S7", [_check("command", "touch legacy-ran.txt")])
     probe.pop("workdir")  # saved before the workdir field existed
     P.save_probe("proj", probe)
@@ -825,7 +813,7 @@ def test_legacy_command_probe_without_workdir_is_blocked(mcp, tmp_path, monkeypa
     assert not (server_cwd / "legacy-ran.txt").exists()
 
 
-def test_blocked_probe_does_not_spend_another_attempt(mcp, monkeypatch):
+def test_failing_probe_re_executes_without_attempt_block(mcp, monkeypatch):
     import orchestrator as O
 
     monkeypatch.setattr(O, "MAX_INTENTOS", 1)
@@ -835,9 +823,11 @@ def test_blocked_probe_does_not_spend_another_attempt(mcp, monkeypatch):
 
     out = asyncio.run(mcp.verify_task("P11-D", project="proj"))
 
-    assert "BLOCKED" in out
-    assert "otro intento" in out
-    assert P.attempts("proj", "P11-D") == 1
+    assert "FAIL" in out
+    assert "BLOCKED" not in out
+    assert "otro intento" not in out
+    assert P.load_probe("proj", "P11-D")["last_result"]["blocked"] is False
+    assert P.attempts("proj", "P11-D") == 2
 
 
 def test_verify_task_without_probe_explains_how_to_create_one(mcp):
@@ -953,18 +943,24 @@ def test_verify_task_records_probe_run_and_probe_block(tmp_path, monkeypatch):
 
     import novus_mcp as M
     import novus_telemetry as T
-    import orchestrator as O
 
     tmp = Path(P.PROBES_ROOT).parent
-    checkout = tmp_path / "plan-checkout"
-    checkout.mkdir()
+    project_root = tmp_path / "proj"
+    project_root.mkdir()
+    monkeypatch.chdir(project_root)
     monkeypatch.setenv("NOVUS_TELEMETRY", "1")
     monkeypatch.setattr(T, "TELEMETRY_FILE", str(tmp / "telemetry.json"))
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:2026-12-03")
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: {})
-    monkeypatch.setattr(O, "_input", lambda *a, **k: {"workdir": str(checkout)})
-    monkeypatch.setattr(O, "MAX_INTENTOS", 1)
+
+    async def _branch(_project):
+        return "main"
+
+    async def _ui(_project, _branch):
+        return "unknown"
+
+    monkeypatch.setattr(M, "_latest_branch", _branch)
+    monkeypatch.setattr(M, "_project_ui_kind", _ui)
 
     asyncio.run(M.verify_task("P68-A", checks=[_check("command", "true")], project="proj"))
     asyncio.run(M.verify_task("P68-A", project="proj"))
@@ -974,11 +970,12 @@ def test_verify_task_records_probe_run_and_probe_block(tmp_path, monkeypatch):
     assert "probe_block" not in data["mcp_tools"]
 
     asyncio.run(M.verify_task("P68-B", checks=[_check("command", "exit 1")], project="proj"))
-    asyncio.run(M.verify_task("P68-B", project="proj"))
+    out = asyncio.run(M.verify_task("P68-B", project="proj"))
 
+    assert "FAIL" in out and "BLOCKED" not in out
     data = T.load()
-    assert data["mcp_tools"]["probe_run"]["last_detail"] == "P68-B: blocked"
-    assert data["mcp_tools"]["probe_block"]["last_detail"] == "P68-B: blocked"
+    assert data["mcp_tools"]["probe_run"]["last_detail"] == "P68-B: failed"
+    assert "probe_block" not in data["mcp_tools"]
 
 
 # ---------------------------------------------------------------- review_change
@@ -986,7 +983,6 @@ def test_verify_task_records_probe_run_and_probe_block(tmp_path, monkeypatch):
 @pytest.fixture
 def review_env(tmp_path, monkeypatch):
     import novus_mcp as M
-    import orchestrator as O
     import qa_review
     import task_resolver
 
@@ -1002,37 +998,25 @@ def review_env(tmp_path, monkeypatch):
         return "[VERIFY_OK]"
 
     monkeypatch.setattr(M, "verify_file", _ok)
-    monkeypatch.setattr(O, "_input", lambda *a, **k: None)
-    monkeypatch.setattr(O, "count_attempt", lambda *a, **k: 1)
-    monkeypatch.setattr(O, "update_index", lambda *a, **k: {})
     return M
 
 
-def test_review_change_appends_and_blocks_a_failing_probe(review_env, monkeypatch):
-    import orchestrator as O
-    monkeypatch.setattr(O, "MAX_INTENTOS", 1)
-    monkeypatch.setattr(review_env, "_probe_index_version", lambda *a, **k: "proj:main:x")
-    P.save_probe("proj", P.new_probe(
-        "proj", "P11-A", [_check("index", "q", "expected-marker")],
-        index_version="proj:main:x"))
-    monkeypatch.setattr(review_env, "_probe_check_runner",
-                        lambda project, loop: (lambda check: "nada"))
+def test_review_change_keeps_static_review_and_runs_no_probe(review_env, monkeypatch):
+    def _boom(*_a, **_k):
+        raise AssertionError("review_change must not run probes or track attempts")
 
-    out = asyncio.run(review_env.review_change(["a.py"], project="proj", ticket="P11-A"))
+    monkeypatch.setattr(P, "load_probe", _boom)
+    monkeypatch.setattr(P, "record_result", _boom)
+    monkeypatch.setattr(review_env, "_probe_check_runner", _boom)
 
-    assert "SONDA FALLIDA" in out
-    assert "expected-marker" in out
-    assert "no puede darse por terminada" in out
-    assert "Límite de intentos" in out
-    assert P.attempts("proj", "P11-A") == 1
+    out = asyncio.run(review_env.review_change(["a.py"], project="proj"))
 
-
-def test_review_change_without_probe_keeps_static_review(review_env):
-    out = asyncio.run(review_env.review_change(["a.py"], project="proj", ticket="P11-A"))
-
-    assert "sin sonda" in out
-    assert "SONDA FALLIDA" not in out
+    assert "Compilación / linter" in out
+    assert "[VERIFY_OK]" in out
+    assert "SONDA" not in out
+    assert "sin sonda" not in out
     assert "Límite de intentos" not in out
+    assert "Intento" not in out
 
 
 # ---------------------------------------------------------------- P67: pre-commit gate

@@ -173,6 +173,9 @@ except Exception:  # noqa: BLE001 — telemetry must never break the MCP
     _telemetry = None
 
 
+_VOLUNTARY_TICKET = "__voluntary__"
+
+
 def _record_telemetry(tool: str, project=None) -> None:
     try:
         if _telemetry is not None:
@@ -181,17 +184,21 @@ def _record_telemetry(tool: str, project=None) -> None:
         pass
 
 
-def _record_probe_telemetry(name: str, project, ticket: str, passed: bool | None = None) -> None:
-    """P68 — probe_run/probe_block counters with the ticket and outcome as detail.
+def _record_probe_telemetry(name: str, project, ticket: str | None = None,
+                            passed: bool | None = None) -> None:
+    """P68 — local probe_run/probe_block counters with the ticket and outcome detail.
 
-    Best effort on purpose: telemetry never fails a gate.
+    The ticket is optional (a voluntary probe uses its reserved local identifier).
+    Best effort on purpose and independent of the orchestrator: telemetry never
+    writes project memory and never fails a probe.
     """
     try:
         if _telemetry is None:
             return
-        outcome = "" if passed is None else (": passed" if passed else ": blocked")
+        outcome = "" if passed is None else (": passed" if passed else ": failed")
+        local_ticket = str(ticket or _VOLUNTARY_TICKET)
         _telemetry.record(name, project=project, kind="mcp_tool",
-                          detail=f"{ticket}{outcome}")
+                          detail=f"{local_ticket}{outcome}")
     except Exception:  # noqa: BLE001, S110
         pass
 
@@ -21533,25 +21540,68 @@ def _probe_index_version(project: str, branch: str | None = None) -> str:
     return f"{project}:{branch or ''}:{stamp}"
 
 
-def _probe_workdir(project: str, ticket: str) -> str:
-    """The checkout a probe's `command` checks run in, accredited by the plan.
+def _validate_probe_root(root, project: str | None = None) -> str:
+    """Resolve the validated directory a probe runs in.
 
-    Only the ticket's explicit `workdir` in the plan memory proves which checkout
-    a sub-agent works in. The MCP server can run in any repo (a foreign one, a
-    homonymous one, a subdirectory or a worktree named after the thread): a git
-    root inferred from that cwd proves no project identity. With no explicit
-    workdir return "", so no identity is invented; `novus_probes.run_probe`
-    blocks the command checks instead of running them in the server's cwd.
+    With an explicit root it uses the same checks as review_change (exists,
+    directory, canonical realpath, no symlink/scope escape, coherent with the
+    project when one is given). Without it, only the current project directory
+    is derived locally: the cwd when its basename matches the project (or no
+    project is given); a mismatching cwd is rejected instead of guessing paths.
+    """
+    if root is not None:
+        return _validate_review_root(root, project)
+    cwd_real = os.path.realpath(os.getcwd())
+    if project and os.path.basename(cwd_real) != project:
+        raise ValueError(
+            "raíz inválida / invalid root: el directorio actual no coincide con el "
+            f"proyecto / current directory does not match project {project!r}: "
+            f"{cwd_real}; indica root / pass root explicitly")
+    return cwd_real
+
+
+def _probe_saved_workdir_problem(probe: dict, root: str) -> str | None:
+    """Reject a saved probe workdir that escapes the validated root.
+
+    Legacy probes created with an explicit plan store an absolute workdir;
+    validate it against the current root before running any command. Symlinks
+    are resolved with realpath so an escaping link is rejected without running.
+    """
+    workdir = str(probe.get("workdir") or "")
+    if not workdir:
+        return None
+    try:
+        expanded = os.path.expanduser(workdir)
+        candidate = expanded if os.path.isabs(expanded) else os.path.join(root, expanded)
+        canonical = os.path.realpath(candidate)
+    except (TypeError, OSError):
+        canonical = ""
+    inside = False
+    if canonical:
+        try:
+            inside = os.path.commonpath([root, canonical]) == root
+        except ValueError:
+            inside = False
+    if not inside:
+        return (f"⛔ Workdir de sonda rechazado / probe workdir rejected: `{workdir}` "
+                f"queda fuera de la raíz / escapes root `{root}`; el comando no se "
+                "ejecuta / the command was NOT executed.")
+    return None
+
+
+def _probe_workdir(project: str, ticket: str = "", root: str | None = None) -> str:
+    """The checkout a probe's `command` checks run in, without plan provenance.
+
+    A voluntary probe uses the validated root (explicit or locally derived). No
+    plan input and no memory are read; a workdir outside the validated root is
+    refused instead of executing in a foreign checkout.
     """
     try:
-        import orchestrator as _orq
-        entrada = _orq._input(project, ticket) or {}
-        ruta = str(entrada.get("workdir") or "")
-        if ruta and os.path.isdir(ruta):
-            return ruta
-    except Exception:  # noqa: BLE001, S110 - best effort: an absent workdir is not an error
-        pass
-    return ""
+        candidate = (os.path.realpath(os.path.expanduser(os.fspath(root)))
+                     if root is not None else _validate_probe_root(None, project))
+    except (TypeError, ValueError, OSError):
+        return ""
+    return candidate if os.path.isdir(candidate) else ""
 
 
 def _probe_index_dependent(probe: dict) -> bool:
@@ -21648,19 +21698,15 @@ def _probe_pass_report(probe: dict, evidence: list[dict]) -> str:
 
 
 def _probe_mark_blocked(project: str, ticket: str, why: str) -> None:
-    """Send the subtask back to the planner when the plan knows this ticket."""
-    try:
-        import orchestrator as _orq
-        _orq.update_index(project, ticket, status="blocked", why=why)
-    except Exception:  # noqa: BLE001,S110 - a probe outside a plan has no subtask to update
-        pass
+    """Informational no-op: probes never write plans/tickets/memory or block."""
+    return None
 
 
 def _probe_outcome(result: dict | None) -> str:
     """Short label of the last probe run, for gates that only need to explain it."""
     if not result:
         return "nunca ejecutada"
-    outcome = "PASS" if result.get("passed") else ("BLOCKED" if result.get("blocked") else "FAIL")
+    outcome = "PASS" if result.get("passed") else "FAIL"
     at = str(result.get("at") or "").strip()
     return f"{outcome} {at}".strip()
 
@@ -21700,24 +21746,49 @@ _FRONTEND_BEHAVIOUR_RX = re.compile(
     r"\b(?:vitest|jest|playwright|cypress|testing-library|node\s+--test|"
     r"npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+test|tsx\s+(?:--test|-e)|"
     r"ts-node\s+-e|node\s+--import\s+tsx|--import\s+tsx)\b", re.I)
+_FRONTEND_EXT_RX = re.compile(
+    r"\.(?:tsx|jsx|vue|svelte|css|scss|sass|less)\b", re.I)
+_FRONTEND_LOCAL_EXTS = (".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss",
+                        ".sass", ".less")
+_PROBE_SCAN_SKIP_DIRS = {".git", "node_modules", "dist", "build", ".next",
+                         "coverage", ".venv", "venv", "vendor", "target",
+                         "__pycache__"}
 
 
-async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict]) -> str | None:
+def _probe_root_looks_frontend(root: str | None) -> bool:
+    """Local, bounded check for frontend files under the validated root."""
+    if not root or not os.path.isdir(root):
+        return False
+    seen = 0
+    try:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames
+                           if d not in _PROBE_SCAN_SKIP_DIRS and not d.startswith(".")]
+            for filename in filenames:
+                seen += 1
+                if filename.lower().endswith(_FRONTEND_LOCAL_EXTS):
+                    return True
+                if seen >= 2000:
+                    return False
+    except OSError:
+        return False
+    return False
+
+
+async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict],
+                                  root: str | None = None) -> str | None:
     """Phase 11: a frontend probe verifies behaviour, never a snapshot or a build alone."""
     try:
         branch = await _latest_branch(project)
         ui = await _project_ui_kind(project, branch)
     except Exception:
         ui = ""
-    files = ""
-    try:
-        import orchestrator as _orq
-        entry = _orq._input(project, ticket) or {}
-        files = str(entry.get("files") or "")
-    except Exception:
-        pass
-    frontend = (ui == "frontend") or bool(
-        re.search(r"\.(?:tsx|jsx|vue|svelte|css|scss|sass|less)\b", files))
+    check_text = " ".join(
+        f"{c.get('run') or ''} {c.get('cwd') or ''} {c.get('expect') or ''}"
+        for c in checks if isinstance(c, dict))
+    frontend = ((ui == "frontend")
+                or bool(_FRONTEND_EXT_RX.search(check_text))
+                or _probe_root_looks_frontend(root))
     if not frontend:
         return None
     for check in checks:
@@ -21746,11 +21817,11 @@ async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict])
 @_with_directive
 @_i18n.in_language
 @_doc_language
-async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
-                      project: str | None = None) -> str:
-    """Verifies a ticket against its executable probe and records the result.
+async def verify_task(ticket: str | None = None, checks: list[dict] | dict | None = None,
+                      project: str | None = None, root: str | None = None) -> str:
+    """Verifies a ticket or a voluntary probe against its executable probe and records the result.
 
-    A probe is a baseline of checks stored per project and ticket. Each check has
+    A probe is a baseline of checks stored per project and identifier. Each check has
     a `kind` and its own `run`/`expect`:
       - `command`: a shell command must exit 0 and, when `expect` is given, print it.
       - `index`: a RAG query whose answer must contain `expect` (text or `path:line`).
@@ -21758,107 +21829,174 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
         `Error Crítico`, at most 40,000 bytes and containing `expect`.
       - `approval`: always fails until a human approves; it never passes by itself.
 
-    The first call with `checks` stores the probe and reports that the first run
-    must fail (a probe is not evidence by itself). Later calls run it and record
-    the result: `n` counts every execution, passing or failing. Every PASS except a
-    genuine human verdict on an approval-only probe carries a warning: a recorded
-    FAIL only says a run failed, so it is not proof that the check detected the
-    symptom, and no PASS is certainty or individually attributed to a check
-    ("no consta línea base fallida" when nothing is on record). The completion
-    gate accepts the warning and allows update_subtask(status="done"). A passing
-    `approval` check is genuine human evidence only on an approval-only probe; on
-    a mixed probe it never substitutes or hides the behavioural check. A legacy
-    probe with no failure record is reported as unknown instead of invented. When
-    a run fails on execution `orchestrator.MAX_INTENTOS` or later the ticket is
-    BLOCKED until the probe is redefined. Command checks run in the ticket's saved
-    workdir. Only `index`/`answer` probes go stale on a reindex.
+    `ticket` is optional: when omitted or empty, the probe is stored under the
+    reserved local identifier `__voluntary__`, with no plan or ticket required.
+    The probe does not depend on the plans or probes workflow toggles and never
+    reads or writes project memory. The first call with `checks` stores the probe
+    and reports that the first run must fail (a probe is not evidence by itself).
+    Later calls run it and record the result: `n` counts every execution, passing
+    or failing, as information only; a failure is reported as FAIL and never
+    blocks or prevents running the probe again. The root is validated before
+    running: `root` must exist, be a directory, stay inside the allowed workspace
+    and not escape through a symlink; without `root`, the current directory is
+    used only when its basename matches `project`. Command checks run in that
+    validated root; a saved workdir outside it is rejected without executing.
+
+    Every PASS except a genuine human verdict on an approval-only probe carries a
+    warning: a recorded FAIL only says a run failed, so it is not proof that the
+    check detected the symptom, and no PASS is certainty or individually
+    attributed to a check ("no consta línea base fallida" when nothing is on
+    record). A passing `approval` check is genuine human evidence only on an
+    approval-only probe; on a mixed probe it never substitutes or hides the
+    behavioural check. A legacy probe with no failure record is reported as
+    unknown instead of invented. A frontend probe must verify behaviour: snapshot
+    or visual comparisons and build/lint-only checks are rejected. Only
+    `index`/`answer` probes go stale on a reindex.
 
     Args:
-        ticket: ticket identifier.
+        ticket: optional ticket or probe identifier; omitted or empty uses the
+            reserved local identifier `__voluntary__`.
         checks: optional list or dict defining the probe checks.
-        project: optional project name; defaults to the current folder's name.
+        project: optional project name; defaults to the validated root's basename.
+        root: optional root directory for the probe; it must exist, be a
+            directory, stay inside the allowed workspace and not escape through a
+            symlink. Without it, the current directory is used when its basename
+            matches `project` (or when `project` is omitted).
 
     Returns:
         Probe results as evidence with status, raw output, attempt counters and
-        warnings, or an error/warning message when the probes workflow is disabled
-        or the ticket is unknown."""
-    if not novus_config.workflow_enabled("probes"):
-        return _WORKFLOW_DISABLED["probes"]
+        warnings, or a clear error message when the root is invalid, the probe is
+        missing/stale or a frontend check is rejected."""
     import novus_probes as _p
 
-    proj = project or os.path.basename(os.getcwd())
+    local_ticket = str(ticket).strip() if ticket is not None else ""
+    if not local_ticket:
+        local_ticket = _VOLUNTARY_TICKET
+    try:
+        root_dir = _validate_probe_root(root, project)
+    except ValueError as _e:
+        return f"⚠️ {_e}"
+    proj = project or os.path.basename(root_dir)
     _record_telemetry("verify_task", proj)
     title = str(checks.get("title") or "") if isinstance(checks, dict) else ""
-    probe = _p.load_probe(proj, ticket)
+    probe = _p.load_probe(proj, local_ticket)
 
     # Passing `checks` always (re)defines the baseline: a corrected probe must
     # reset its attempts instead of silently reusing the broken one.
     if probe is None or checks:
         if not checks:
             if probe is None:
-                return (f"⚠️ El ticket `{ticket}` no tiene sonda. Define una con "
-                        f"`verify_task(\"{ticket}\", checks=[{{kind, run, expect}}])`; "
+                return (f"⚠️ El ticket `{local_ticket}` no tiene sonda. Define una con "
+                        f"`verify_task(\"{local_ticket}\", checks=[{{kind, run, expect}}])`; "
                         "sin sonda nadie puede declararlo terminado.")
             stale, current = _probe_is_stale(probe, proj)
-            return (f"⛔ SONDA OBSOLETA para `{ticket}`: el índice cambió "
+            return (f"⛔ SONDA OBSOLETA para `{local_ticket}`: el índice cambió "
                     f"(`{probe.get('index_version')}` → `{current}`). "
                     "Vuelve a definirla con `checks` para basarla en el índice actual.")
         try:
             _checks_list = checks if isinstance(checks, list) else [checks]
-            _frontend_problem = await _frontend_probe_problem(proj, ticket, _checks_list)
+            _frontend_problem = await _frontend_probe_problem(
+                proj, local_ticket, _checks_list, root=root_dir)
             if _frontend_problem:
                 return _frontend_problem
-            failed = _p.new_probe(proj, ticket, checks, title=title,
+            failed = _p.new_probe(proj, local_ticket, checks, title=title,
                                   index_version=_probe_index_version(proj),
-                                  workdir=_probe_workdir(proj, ticket))
+                                  workdir=_probe_workdir(proj, local_ticket, root_dir))
         except ValueError as exc:
-            return f"⚠️ Sonda no creada para `{ticket}`: {exc}"
+            return f"⚠️ Sonda no creada para `{local_ticket}`: {exc}"
         _p.save_probe(proj, failed)
         kinds = ", ".join(c["kind"] for c in failed["checks"])
-        return (f"✅ Sonda creada para `{ticket}` ({kinds}). La primera ejecución debe FALLAR: "
+        return (f"✅ Sonda creada para `{local_ticket}` ({kinds}). La primera ejecución debe FALLAR: "
                 "una sonda sin ejecutar no demuestra nada. Vuelve a llamar a "
-                f"`verify_task(\"{ticket}\")` cuando el trabajo esté hecho.")
+                f"`verify_task(\"{local_ticket}\")` cuando el trabajo esté hecho.")
 
     checks_list = probe.get("checks") or []
     if not checks_list:
-        return (f"⚠️ La sonda de `{ticket}` no tiene comprobaciones. Redefínela con "
+        return (f"⚠️ La sonda de `{local_ticket}` no tiene comprobaciones. Redefínela con "
                 "`verify_task(ticket, checks=[...])`.")
 
     stale, current = _probe_is_stale(probe, proj)
     if stale:
-        return (f"⛔ BLOCKED — SONDA OBSOLETA para `{ticket}`: el índice cambió "
+        return (f"⛔ BLOCKED — SONDA OBSOLETA para `{local_ticket}`: el índice cambió "
                 f"(`{probe.get('index_version')}` → `{current}`). Vuelve a definirla con "
                 "`checks`; no se ejecuta contra un índice distinto al que la basó.")
-    if (probe.get("last_result") or {}).get("blocked"):
-        return (f"⛔ BLOCKED — `{ticket}` ya agotó sus intentos. No se ejecuta de nuevo ni "
-                "cuenta otro intento: corrige con `verify_task(\"" + ticket +
-                "\", checks=[...])` (reinicia la sonda).")
+
+    workdir_problem = _probe_saved_workdir_problem(probe, root_dir)
+    if workdir_problem:
+        return workdir_problem
+    if probe.get("workdir"):
+        expanded = os.path.expanduser(str(probe["workdir"]))
+        candidate = (expanded if os.path.isabs(expanded)
+                     else os.path.join(root_dir, expanded))
+        probe = dict(probe)
+        probe["workdir"] = os.path.realpath(candidate)
 
     result = await _run_probe_bridge(proj, probe)
     n = int(probe.get("attempts") or 0) + 1
-    try:
-        import orchestrator as _orq
-        max_attempts = _orq.MAX_INTENTOS
-    except Exception:  # noqa: BLE001 - the limit has a safe default
-        max_attempts = 3
-    blocked = (not result.get("passed")) and n >= max_attempts
     recorded = dict(result)
-    recorded["blocked"] = blocked
-    probe = _p.record_result(proj, ticket, recorded)
-    _record_probe_telemetry("probe_run", proj, ticket, bool(result.get("passed")))
-    if blocked:
-        _record_probe_telemetry("probe_block", proj, ticket, False)
+    recorded["blocked"] = False
+    probe = _p.record_result(proj, local_ticket, recorded)
+    _record_probe_telemetry("probe_run", proj, local_ticket, bool(result.get("passed")))
 
-    header = (f"# Sonda — {ticket} ({proj})\n\n"
-              f"_{len(checks_list)} comprobación(es), intento {n}/{max_attempts}._\n\n")
+    header = (f"# Sonda — {local_ticket} ({proj})\n\n"
+              f"_{len(checks_list)} comprobación(es), intento {n}._\n\n")
     body = "\n".join(_probe_evidence_lines(result.get("evidence") or [])) + "\n"
     if result.get("passed"):
         return header + _probe_pass_report(probe, result.get("evidence") or []) + "\n\n" + body
-    if blocked:
-        _probe_mark_blocked(proj, ticket, f"sonda fallida tras {n} intentos")
-        return (header + "⛔ **BLOCKED** — límite de intentos alcanzado "
-                f"({n}/{max_attempts}). La sonda queda bloqueada con esta evidencia.\n\n" + body)
     return (header + "❌ **FAIL** — la sonda no pasa; el ticket NO está terminado.\n\n" + body)
+
+
+def _validate_review_root(root, project: str | None = None) -> str:
+    """Resolve and validate the root directory used by review_change."""
+    if root is None:
+        raw = os.getcwd()
+    else:
+        try:
+            raw = os.fspath(root)
+        except TypeError as exc:
+            raise ValueError(
+                "raíz inválida / invalid root: debe ser una ruta / must be a path"
+            ) from exc
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        raise ValueError(
+            "raíz inválida / invalid root: ruta vacía o no válida / empty or invalid path")
+    expanded = os.path.expanduser(raw)
+    candidate = expanded if os.path.isabs(expanded) else os.path.join(os.getcwd(), expanded)
+    candidate_abs = os.path.abspath(candidate)
+    canonical = os.path.realpath(candidate_abs)
+    if not os.path.exists(canonical):
+        raise ValueError(
+            f"raíz inválida / invalid root: no existe / does not exist: {raw}")
+    if not os.path.isdir(canonical):
+        raise ValueError(
+            f"raíz inválida / invalid root: no es un directorio / not a directory: {raw}")
+    cwd_real = os.path.realpath(os.getcwd())
+    anchor = cwd_real
+    current = cwd_real
+    while True:
+        if os.path.exists(os.path.join(current, ".git")):
+            anchor = current
+            break
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+
+    def _inside(path: str, base: str) -> bool:
+        try:
+            return os.path.commonpath([base, path]) == base
+        except ValueError:
+            return False
+
+    if not _inside(canonical, anchor):
+        project_match = bool(
+            project and anchor == cwd_real and not os.path.islink(candidate_abs)
+            and os.path.basename(canonical) == project)
+        if not project_match:
+            raise ValueError(
+                "raíz inválida / invalid root: fuera del ámbito permitido / "
+                f"outside allowed workspace: {raw}")
+    return canonical
 
 
 @mcp.tool(annotations=_hints(False))
@@ -21866,7 +22004,7 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
 @_i18n.in_language
 @_doc_language
 async def review_change(paths: list[str] | str, project: str | None = None,
-                        ticket: str | None = None) -> str:
+                        root: str | None = None) -> str:
     """Reviews edited files and returns verification evidence and warnings.
 
     Per file it runs:
@@ -21893,11 +22031,11 @@ async def review_change(paths: list[str] | str, project: str | None = None,
          the doc does not exist.
 
     Args:
-        paths: files to review, relative to the project root (or absolute).
-        project: optional project name; defaults to the current folder's name.
-        ticket: optional plan subtask ticket. With a ticket, the attempt count is
-            tracked and a subtask can become blocked at the configured failure
-            limit.
+        paths: files to review, relative to the root (or absolute paths inside it).
+        project: optional project name; defaults to the root folder's name.
+        root: optional root directory used to resolve and validate paths; defaults
+            to the current working directory. It must exist, be a directory and
+            stay inside the allowed workspace.
 
     Returns:
         Per-file verification results, naming and rule warnings, security findings
@@ -21908,26 +22046,17 @@ async def review_change(paths: list[str] | str, project: str | None = None,
     import task_resolver as _tr
     if isinstance(paths, str):
         paths = [x.strip() for x in paths.split(",") if x.strip()]
-    root = os.getcwd()
+    try:
+        root = _validate_review_root(root, project)
+    except ValueError as _e:
+        return f"⚠️ {_e}"
     proj = project or os.path.basename(root)
-    _record_telemetry("review_change", proj)
-    if ticket:
-        # A sub-agent works in its own copy: relative paths are relative to IT, not to this
-        # server's directory (measured: all three sub-agents of a plan hit this).
-        try:
-            import orchestrator as _orq_w
-            _e = _orq_w._input(proj, ticket)
-            if _e and _e.get("workdir") and os.path.isdir(_e["workdir"]):
-                root = _e["workdir"]
-        except Exception:
-            pass
     try:
         import novus_context_cache as _cc_review_paths
         paths = _cc_review_paths.validate_review_paths(root, paths or [])
     except ValueError as _e:
         return f"⚠️ {_e}"
-    except Exception:
-        paths = list(paths or [])
+    _record_telemetry("review_change", proj)
     archivos: dict[str, str] = {}
     missing_items = []
     for pth in paths or []:
@@ -21969,7 +22098,6 @@ async def review_change(paths: list[str] | str, project: str | None = None,
             return any(ln <= c < sig for c in toc)
         return ln in toc
     hallazgos = [h for h in hallazgos if _in_change(h)] or ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]
-    _ticket = ticket
     cab = (f"# Revisión del cambio — {proj}\n\n_{len(archivos)} fichero(s) contra las reglas del proyecto "
            "(medidas sobre todo el índice) y su mapa de impacto._\n\n")
     if missing_items:
@@ -21981,58 +22109,6 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         verif.append(await verify_file(abs_p))
     text_value = (cab + "## Compilación / linter\n\n" + "\n".join(v.strip() for v in verif)
              + "\n\n## Patrón y reglas del proyecto\n\n" + "\n".join(hallazgos) + "\n")
-    # P11 — the probe is the last gate: a ticket is not done while its probe fails.
-    sonda_fallo = False
-    if _ticket:
-        _probe = _probes.load_probe(proj, _ticket)
-        if _probe and _probe.get("checks") and ((_probe.get("last_result") or {}).get("blocked")
-                                                or _probe_is_stale(_probe, proj)[0]):
-            text_value += ("\n## Sonda de la tarea\n\n⛔ SONDA BLOQUEADA u obsoleta: no se vuelve a "
-                           "ejecutar ni cuenta otro intento. Redefínela con `verify_task(ticket, "
-                           "checks=[...])`.\n")
-            sonda_fallo = True
-        elif _probe and _probe.get("checks"):
-            try:
-                _res = await _run_probe_bridge(proj, _probe)
-            except Exception as _e:  # noqa: BLE001 - a probe that cannot run is a failed probe
-                _res = {"passed": False, "evidence": [
-                    {"kind": "probe", "ok": False, "reason": f"error: {_e}"}]}
-            _probes.record_result(proj, _ticket, _res)
-            text_value += "\n## Sonda de la tarea\n\n"
-            if _res.get("passed"):
-                text_value += "✅ SONDA OK\n" + "\n".join(
-                    _probe_evidence_lines(_res.get("evidence") or [])) + "\n"
-            else:
-                sonda_fallo = True
-                text_value += ("❌ SONDA FALLIDA\n"
-                               + "\n".join(_probe_evidence_lines(_res.get("evidence") or []))
-                               + "\n\n⛔ La tarea no puede darse por terminada hasta que la sonda pase.\n")
-        else:
-            text_value += ("\n_sin sonda: define una con "
-                           "`verify_task(ticket, checks=...)`._\n")
-    # A limit, so a model that cannot fix something does not loop forever spending quota.
-    try:
-        import hashlib
-
-        import orchestrator as _orq
-        fallo = (any(h.startswith("- ❌") for h in hallazgos)
-                 or any("VERIFY_FAILED" in v for v in verif) or sonda_fallo)
-        clave = _ticket or hashlib.sha256("|".join(sorted(archivos)).encode()).hexdigest()[:16]
-        n = _orq.count_attempt(f"{proj}:{clave}", fallo)
-        if fallo and n >= _orq.MAX_INTENTOS:
-            if _ticket:
-                try:
-                    _orq.update_index(proj, _ticket, status="blocked",
-                                    why=f"review sin pasar tras {n} intentos")
-                except Exception:
-                    pass
-            text_value += (f"\n⛔ **Límite de intentos ({n}/{_orq.MAX_INTENTOS})**: "
-                      + ("La subtarea queda bloqueada en la memoria con estos hallazgos."
-                         if _ticket else "Los hallazgos quedan pendientes de decisión del usuario.") + "\n")
-        elif fallo:
-            text_value += f"\n_Intento {n} de {_orq.MAX_INTENTOS}._\n"
-    except Exception:
-        pass
     return text_value
 
 

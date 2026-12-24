@@ -19,15 +19,26 @@ def test_evidence_mode_disables_every_workflow_part(monkeypatch):
         assert novus_config.workflow_enabled(feature) is False
 
 
-def test_disabled_tools_return_a_clear_message(monkeypatch):
+def test_disabled_tools_return_a_clear_message(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    import novus_probes as P
+
     monkeypatch.setattr(novus_config, "load_state", lambda *a, **k: {
         "workflow": {"mode": "evidence"}})
     out = asyncio.run(M.remember("task", "algo"))
     assert "desactiv" in out or "disabled" in out
     out = asyncio.run(M.review_change(["x.py"]))
     assert "desactiv" in out or "disabled" in out
+    # verify_task is voluntary and independent of the probes workflow toggle.
+    project_root = tmp_path / "proj"
+    project_root.mkdir()
+    monkeypatch.chdir(project_root)
+    monkeypatch.setattr(P, "PROBES_ROOT", str(Path(tmp_path) / "probes"))
+    monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     out = asyncio.run(M.verify_task("ticket"))
-    assert "desactiv" in out or "disabled" in out
+    assert "desactiv" not in out and "disabled" not in out
+    assert "sonda" in out.lower()
 
 
 def test_setup_can_choose_evidence_only():

@@ -65,18 +65,46 @@ def test_evidence_tools_still_work(tmp_path, monkeypatch):
 
 def test_workflow_tools_are_disabled_by_config(tmp_path, monkeypatch):
     _isolated_config(tmp_path, monkeypatch)
+    import novus_probes as P
+
+    monkeypatch.setattr(P, "PROBES_ROOT", str(tmp_path / "probes"))
+    monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     calls = [
         M.remember("task", "x"),
         M.forget("task", "x"),
         M.register_plan("p", "t", []),
         M.update_subtask("ticket", status="done"),
         M.plan_status("p"),
-        M.verify_task("ticket"),
         M.review_change(["src/a.ts"]),
     ]
     for coro in calls:
         out = asyncio.run(coro)
         assert "disabled" in out, out
+
+    # verify_task remains voluntary even when every workflow toggle is disabled.
+    project_root = tmp_path / "proj"
+    project_root.mkdir()
+    (project_root / "src").mkdir()
+    (project_root / "src" / "a.ts").write_text("export const a = 1;\n", encoding="utf-8")
+    monkeypatch.chdir(project_root)
+    monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:x")
+
+    async def _branch(_project):
+        return "main"
+
+    async def _ui(_project, _branch):
+        return "unknown"
+
+    monkeypatch.setattr(M, "_latest_branch", _branch)
+    monkeypatch.setattr(M, "_project_ui_kind", _ui)
+    created = asyncio.run(M.verify_task(
+        "vol", checks=[{"kind": "command", "run": "true", "expect": ""}],
+        project="proj"))
+    assert "sonda" in created.lower()
+    assert "disabled" not in created and "desactiv" not in created
+    out = asyncio.run(M.verify_task("vol", project="proj"))
+    assert "PASS" in out
+    assert "disabled" not in out and "desactiv" not in out
 
 
 def test_init_extras_do_not_install_hooks_or_memory(tmp_path, monkeypatch):

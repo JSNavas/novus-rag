@@ -93,6 +93,7 @@ py-modules = [
     "novus_rules",
     "novus_rules_en",
     "novus_setup",
+    "novus_skill",
     "novus_symbol_selection",
     "novus_telemetry",
     "novus_watch",
@@ -104,7 +105,11 @@ py-modules = [
     "task_resolver",
     "tool_docs_es",
 ]
-packages = ["extractors"]
+packages = ["extractors", "novus_rag_skill"]
+package-dir = { "novus_rag_skill" = "skills/novus-rag" }
+
+[tool.setuptools.package-data]
+novus_rag_skill = ["SKILL.md", "references/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

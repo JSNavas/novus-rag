@@ -43,10 +43,10 @@ from body_parts import join_parts, missing_parts_notice, part_of
 # Spanish by design: they are the product output and the conventions contract.
 # Public tool names and parameters, i18n keys and section markers also keep
 # their original Spanish form.
-# Agent operating contract. It lives in the repo
-# so it travels with the MCP to any client, not just Claude Code.
-# novus_rag_contract() now serves the novus_skill manual; these workflow
-# contract symbols stay imported for phase 3, unused on purpose (noqa).
+# Neutral technical contract constants. It lives in the repo
+# so it travels with the MCP to any client.
+# novus_rag_contract() serves the versioned novus_skill manual; these technical
+# contract symbols stay imported for compatibility, unused on purpose (noqa).
 from novus_rules import (
     AGENT_CONTRACT,  # noqa: F401 — retained for phase 3
     CORE_CONTRACT,  # noqa: F401 — retained for phase 3
@@ -566,10 +566,10 @@ _LATENCY_CTX: ContextVar = ContextVar("novus_latency", default=None)
 
 
 _WORKFLOW_DISABLED = {
-    "plans": "⚠️ Los planes de Novus están desactivados ([workflow] plans). Usa tu planificador o activa `novus-rag config set workflow.plans true`.",
-    "reviews": "⚠️ review_change está desactivado ([workflow] reviews). Usa tu revisor o activa `novus-rag config set workflow.reviews true`.",
-    "probes": "⚠️ Las sondas están desactivadas ([workflow] probes). Usa tus pruebas o activa `novus-rag config set workflow.probes true`.",
-    "memory": "⚠️ La escritura de memoria está desactivada ([workflow] memory). Usa tu memoria o activa `novus-rag config set workflow.memory true`.",
+    "plans": "⚠️ Los planes de Novus están desactivados ([workflow] plans, disabled). Actívalos con `novus-rag config set workflow.plans true`.",
+    "reviews": "⚠️ review_change está desactivado ([workflow] reviews, disabled). Actívalo con `novus-rag config set workflow.reviews true`.",
+    "probes": "⚠️ Las sondas están desactivadas ([workflow] probes, disabled). Actívalas con `novus-rag config set workflow.probes true`.",
+    "memory": "⚠️ La escritura de memoria está desactivada ([workflow] memory, disabled). Actívala con `novus-rag config set workflow.memory true`.",
 }
 
 
@@ -592,12 +592,12 @@ def _merge_subquery_latency(sub_trackers: dict) -> None:
 
 def _with_directive(fn):
     """
-    Add TOOL_DIRECTIVE at the end of a query tool's answer.
+    Optionally append the TOOL_DIRECTIVE technical note to a query tool's answer.
 
-    Third channel of the contract: `instructions` depends on the client honoring
-    it, but the answer body is always read by the model. Applied BELOW
-    @mcp.tool() and with functools.wraps, so FastMCP still reads the original
-    signature and docstring when building the schema.
+    TOOL_DIRECTIVE is a neutral technical note (index evidence as path:line,
+    freshness and cache state); it is appended only when `TOOL_DIRECTIVE.strip()`
+    is non-empty. Applied BELOW @mcp.tool() and with functools.wraps, so FastMCP
+    still reads the original signature and docstring when building the schema.
 
     """
     @functools.wraps(fn)
@@ -628,23 +628,26 @@ def _with_directive(fn):
         # tool goes through this decorator, so no inner path (multi wrapper,
         # architecture map, cross-call, exact-symbol rescue or a compact
         # answer built elsewhere) can return more than one tool result allows.
-        # The directive is part of the delivered text, so its space is
-        # reserved before the final measurement.
+        # The optional technical note is part of the delivered text, so its
+        # space is reserved before the final measurement when present.
         # P36 — the cap is measured in BYTES, not characters: Spanish accents
         # and emojis made a 39,8 KB (chars) answer weigh 40,3 KB on the wire,
-        # and the directive was part of the overflow. Reserve its exact UTF-8
-        # length so the delivered text (directive included) fits in 40,000 B.
-        if TOOL_DIRECTIVE.strip() in out:
-            # The footer is already inside: cap the body so the directive is
+        # and the note was part of the overflow. Reserve its exact UTF-8
+        # length so the delivered text (note included) fits in 40,000 B.
+        _directive = TOOL_DIRECTIVE
+        if not _directive.strip():
+            return _cap_tool_response(out, _TOPE_ANALYZE)
+        if _directive.strip() in out:
+            # The note is already inside: cap the body so the note is
             # never the thing the trim drops.
-            _index = out.rfind(TOOL_DIRECTIVE)
+            _index = out.rfind(_directive)
             _tail = out[_index:]
             _room = _TOPE_ANALYZE - _utf8_len(_tail)
             if _room <= 0:
                 return _cap_tool_response(out, _TOPE_ANALYZE)
             return _cap_tool_response(out[:_index], _room) + _tail
         return _cap_tool_response(
-            out, _TOPE_ANALYZE - _utf8_len(TOOL_DIRECTIVE)) + TOOL_DIRECTIVE
+            out, _TOPE_ANALYZE - _utf8_len(_directive)) + _directive
     return _wrapped
 
 @mcp.resource("novus://info")
@@ -7966,16 +7969,8 @@ def _reset_exploration_budget() -> None:
 
 def _exploration_budget_message(count: int) -> str:
     if _language_output() == "es":
-        return (
-            f"⏱️ Presupuesto de exploración agotado ({count} consultas). "
-            "Edita ya con lo que tienes y valida con review_change; "
-            "analyze_implementation_task no está limitado."
-        )
-    return (
-        f"⏱️ Exploration budget exhausted ({count} queries). "
-        "Start editing with what you have and validate with review_change; "
-        "analyze_implementation_task is not limited."
-    )
+        return f"⏱️ Presupuesto de exploración agotado ({count} consultas)."
+    return f"⏱️ Exploration budget exhausted ({count} queries)."
 
 
 async def _indexed_project_names() -> list[str]:
@@ -9366,68 +9361,41 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
                                  offset: int = 0,
                                  limit: int | None = None,
                                  full: bool = False):
-    """
-    Search the NOVUS RAG. THIS is the tool to understand the code: do NOT use
-    Read/grep/find to explore, map flows or find where something lives — the RAG
-    returns `path:line`. The filesystem is only for changing files.
+    """Search the NOVUS RAG structural index of indexed projects.
 
-    Benchmark note (measurement only, not usage advice): for a single known file
-    `rg`/`fd` is the faster baseline. With a known path or symbol, `literal=True`
-    returns the indexed text in ~1 s with no model call. Novus earns its cost on
-    questions that cross files, layers or projects, or when the index is already
-    warm. `list_indexed_projects()` gives exact names.
+    Returns indexed evidence with `path:line`, index freshness, cache state and
+    explicit GAP/uncertainty declarations. Results are index data: absent content
+    is not inferred and the filesystem is not read to answer.
 
     Args:
-    - query: plain language is fine. Add exact class/method names when you
-      have them. An intent keyword (architecture, snippet, where is, tables,
-      deps, conventions, gaps, business rule) or an explicit type_filter
-      selects the focus; focus filters do not guarantee a single isolated
-      section, and the summary route may include complementary evidence.
-      Concrete resolved types and the literal route still apply. Without
-      either, the search is free across all types. For a bare inventory of
-      routes/tables without explanation, use analyze_feature(mode="map",
-      sections=["urls", "tables"], feature_name=..., projects=...) — literal
-      index rows with path:line, no llm.complete calls.
-    - type_filter: "auto" detects the type from the query's keywords.
-        Values: auto, architecture, summary, code, contract, dependencies,
-        health, db_impact, flow, error_path, conventions, business_rule, all,
-        plus intent-only urls, tables, gaps (search all types; no guarantee
-        of a single-section, model-free bundle)
-    - projects: optional list of projects.
-        Omitted/empty → the current directory's project. If that directory is
-                        not indexed, the indexed candidates are offered and an
-                        explicit projects= is requested; nothing is searched
-                        automatically in other projects.
-        1 name       → that project (its indexed branch is resolved).
-        ≥2 names     → multi-project MAP: one block per project with
-                       communities, matrix, routes and tables, and NO code.
-                       For a method's code, run a single query on that project.
-        Use list_indexed_projects() for the exact names.
-    - candidates: optional int. Widens the retrieval pool before the triage
-      cutoff (default 25 per channel). Use it when the answer says the triage
-      dropped candidates and you want more of them considered.
-    - depth: "normal" (default) or "deep" (doubles the pool). Higher
-      `candidates` or `deep` only widens the pool; ranking rules are unchanged.
+        query: natural-language query; exact class/method names can be included.
+        type_filter: "auto" detects the focus from the query, or one of auto,
+            architecture, summary, code, contract, dependencies, health,
+            db_impact, flow, error_path, conventions, business_rule, all, urls,
+            tables, gaps.
+        projects: optional list of indexed project names. Omitted uses the current
+            directory's project when indexed; one name queries that project; two or
+            more return a multi-project map (communities, matrix, routes, tables,
+            no code). Exact names come from list_indexed_projects().
+        candidates: optional retrieval pool size before triage (default 25 per
+            channel).
+        depth: "normal" (default) or "deep" (doubles the retrieval pool).
+        literal: optional bool overriding automatic selection. True returns indexed
+            text without an LLM call; False forces the summarized route.
+        max_bytes: optional per-answer byte budget for literal delivery.
+        offset: 0-based block offset for literal continuation.
+        limit: optional maximum number of blocks delivered per call.
+        full: True returns the complete literal set without delivery caps.
 
-    - literal: override the automatic choice. By default the tool uses literal
-      rows when the query names explicit file paths and asks no synthesis
-      ("why/how/explain/compare/strategy"); otherwise it uses the summarizer.
-      True/False force the mode. Literal returns the indexed text with NO LLM
-      call: one small answer instead of several file reads in the context.
-      Prefer `literal=True` when the file or symbol is already known: it skips
-      the model entirely (~1 s vs ~2 min median for a summarized query).
-    - literal delivery: bounded by default (~16 KB, blocks in indexed order and
-      deduplicated by content). When the answer says `CONTINUACIÓN`/`CONTINUATION`,
-      repeat the SAME query with `offset=<next>` (or `limit=N`) to get the rest
-      without re-fetching delivered blocks. `full=True` or a larger `max_bytes`
-      returns the complete set. `offset` starts at a block (0-based), `limit`
-      bounds blocks delivered per call; `max_bytes` is the per-answer byte budget.
+    Returns:
+        Indexed blocks or a summarized report. Literal answers include
+        path:line evidence and a continuation marker when bounded. Summarized
+        answers include index freshness and GAP notes when data is missing.
 
-    Side effects: it records local usage/latency counters in `~/.novus-rag` and
-    may refresh a query cache there. No use of the filesystem to answer: the
-    evidence always comes from the index, and nothing is sent to third parties
-    beyond your configured model/embedding provider.
-    """
+    Errors / side effects:
+        Errors are returned as text when no project is indexed or arguments are
+        invalid. Local usage/latency counters and a query cache may be updated in
+        ~/.novus-rag; no index content is read from the filesystem to answer."""
     global _EXPLORATION_SEARCH_COUNT
     _proj = None
     if isinstance(projects, str):
@@ -9481,13 +9449,16 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
 @mcp.tool(annotations=_hints(True))
 def novus_latency_summary(name: str | None = None, project: str | None = None,
                           as_text: bool = False) -> str:
-    """Local latency/context measurements recorded for RAG tool calls.
+    """Local latency and context measurements recorded for RAG tool calls.
 
-    Numbers only: cache/retrieval/triage/provider milliseconds, response bytes
-    and totals. No prompts, paths or file contents leave the machine. Use it to
-    verify a claimed saving instead of assuming it. Empty result means no
-    measured calls, never zero cost.
-    """
+    Returns numbers only: cache, retrieval, triage and provider milliseconds,
+    response bytes and totals. No prompts, paths or file contents leave the
+    machine. An empty result means no measured calls are on record, not zero cost.
+
+    Args:
+        name: optional tool name filter.
+        project: optional project name filter.
+        as_text: True returns the plain-text summary; False returns structured data."""
     data = latency_summary(name=name, project=project, as_text=as_text)
     return data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
 
@@ -9901,20 +9872,23 @@ async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
 @mcp.tool(annotations=_hints(True))
 @_doc_language
 async def novus_rag_contract(section: str | None = None) -> str:
-    """
-    Returns the current novus-rag skill manual: the operational reference for
-    NOVUS RAG (overview, queries, literal, gaps, freshness, evidence, review,
-    multi, memory, packaging and installation).
+    """Returns the current novus-rag skill manual as the operational reference.
 
-    Call it once before your first query when you do not have the current
-    manual yet: the MCP `instructions` only carry a short orientation, because
-    clients truncate long text.
+    The manual is versioned and contains the sections overview, queries, literal,
+    gaps, freshness, evidence, review, multi, memory, packaging and installation.
+    Its header carries the skill version (NOVUS RAG <version>). The MCP
+    `instructions` field is a short orientation because clients truncate long
+    text.
 
     Args:
-        section: optional. Name of one section (see the index) to fetch only
-            that — useful with short contexts. Without it, the whole manual.
-            An unknown name returns the list of sections.
-    """
+        section: optional section name from the index. Without it the whole manual
+            is returned. An unknown section name returns the localized list of
+            available sections.
+
+    Returns:
+        The versioned manual text in the configured output language, or the
+        localized index when the section is unknown. The content comes from the
+        bundled skill resources (es/en)."""
     # The manual is the skill itself (novus_skill): serve its versioned text
     # in the configured output language. An unknown section is not an error
     # for the caller — it gets the localized index of section names instead.
@@ -9941,17 +9915,20 @@ async def novus_rag_contract(section: str | None = None) -> str:
 @_i18n.in_language
 @_doc_language
 async def list_indexed_projects() -> str:
-    """
-    Lists the projects indexed in the RAG with their indexed branch.
-    Use it before search_novus_knowledge(projects=[...]) to get the exact names.
-    A project keeps one snapshot per indexed branch (the one checked out when
-    running `novus-rag sync`). A query from inside that repo uses the checked-out
-    branch when it is indexed; otherwise, and for a foreign project, the branch
-    marked "más reciente" (the last one indexed).
+    """Lists the projects indexed in the RAG with their indexed branches.
 
-    Side effect: it records a local usage counter in `~/.novus-rag/telemetry.json`
-    (disable with `[telemetry] enabled = false`). Nothing leaves your machine.
-    """
+    Returns each project's name and one snapshot per indexed branch (the branch
+    checked out when `novus-rag sync` ran). A query from inside that repo uses the
+    checked-out branch when indexed; otherwise, and for a foreign project, the
+    branch marked "más reciente" (last indexed). The exact names can be passed to
+    search_novus_knowledge(projects=[...]).
+
+    Side effect: records a local usage counter in `~/.novus-rag/telemetry.json`
+    (disable with `[telemetry] enabled = false`). Nothing leaves the machine.
+
+    Returns:
+        Project names, indexed branches and freshness information, or an error
+        message when no index is available."""
     loop = asyncio.get_running_loop()
     try:
         table = _get_table()
@@ -18868,10 +18845,8 @@ def _wants_implementation(task: str) -> bool:
     return bool(_RX_IMPLEMENT.search(task or ""))
 
 
-def _is_strategy_request(task: str, role: str) -> bool:
+def _is_strategy_request(task: str) -> bool:
     """Recognize broad planning requests without a concrete code target."""
-    if role != "planner":
-        return False
     text = task or ""
     if re.search(r"(?i)\b(?:fix|arregla|corrige|implementa|implement|refactor|"
                  r"modifica|modify|edit|editar)\b", text):
@@ -18908,7 +18883,7 @@ _DOC_CODE_CHANGE_RX = re.compile(
     r"cambi\w*|change(?:s|d|ing)?\b|ajusta\w*|adjust\w*)\b")
 
 
-def _is_documentary_request(task: str, role: str) -> bool:
+def _is_documentary_request(task: str) -> bool:
     """Is the planner explicitly declaring documentary work?
 
     Only an explicit declaration counts: the assignment is said to be
@@ -18920,8 +18895,6 @@ def _is_documentary_request(task: str, role: str) -> bool:
     wins; a real code-change verb in the same request also wins so mixed
     doc+fix tasks keep their edit point.
     """
-    if role != "planner":
-        return False
     text = task or ""
     if not _DOC_DECLARATION_RX.search(text):
         return False
@@ -19057,8 +19030,8 @@ async def _existing_plan_notice(project: str, task: str) -> str | None:
         else:
             _body_txt += ("**Huecos**: el plan no declara una sección de decisiones abiertas; "
                           "revisa las compuertas de cada fase.\n\n")
-        _ask = ("No he generado la guía de 9 puntos ni he tocado código. ¿Trabajo sobre este plan "
-                "(dime qué falta) o quieres que genere uno nuevo desde cero?")
+        _limite = ("\n**Limitación**: coincidencia por términos del índice; "
+                   "no confirma que el plan esté completo, vigente ni aprobado.")
     else:
         _head = (f"📌 **A plan for this task is already indexed**: `{_path}` "
                  f"({len(_chunks)} sections{', index ' + _idx if _idx else ''}).\n\n")
@@ -19069,11 +19042,11 @@ async def _existing_plan_notice(project: str, task: str) -> str | None:
         else:
             _body_txt += ("**Gaps**: the plan declares no open-decisions section; "
                           "check the gate of each phase.\n\n")
-        _ask = ("I have not generated the 9-point guide or touched code. Should I work from this "
-                "plan (tell me what is missing) or generate a new one from scratch?")
+        _limite = ("\n**Limitation**: matched by index terms; it does not confirm "
+                   "the plan is complete, current or approved.")
 
     _mcp_log(f"PLAN_PREFLIGHT hit={_path} score={_score} dt={time.perf_counter() - _t0:.2f}s")
-    return _head + _body_txt + _ask
+    return _head + _body_txt + _limite
 
 
 # The ACTION of a task, grouped in *small, same-direction* synonym families. A family must
@@ -19251,15 +19224,15 @@ def _impl_warning(name: str, path: str, line: int | None, missing: list[str]) ->
 
 async def _existing_implementation_scan(
         project: str, task: str) -> tuple[str | None, str | None]:
-    """(blocking notice, non-blocking warning) for a task that may already be implemented.
+    """(evidence notice, optional warning) for a task that may already be implemented.
 
-    A blocking notice needs ALL of: the task's primary action family in the candidate's
+    An evidence notice needs ALL of: the task's primary action family in the candidate's
     NAME, the task's terms in the name and body (two/three for long tasks, all of them for
     short ones), real body evidence, and every requested attribute term covered by the
     candidate (name or body). Term matching is by exact token, never by substring (`read`
-    does not match `already`). A candidate that covers only part of the request — the
-    shipment status but not its tracking number — is returned as a warning that never stops
-    the guide.
+    does not match `already`). The notice is informational and never blocks or stops the
+    guide. A candidate that covers only part of the request — the shipment status but not
+    its tracking number — is returned as a warning that never stops the guide.
     """
     try:
         import implementation_plan as _ip
@@ -19331,23 +19304,21 @@ async def _existing_implementation_scan(
             weak = weak or _impl_warning(c["name"], c["path"], line, missing)
             continue
         if _language_output() == "es":
-            head = ("⚠️ **Posible implementación existente — no preparo guía todavía.**\n\n"
+            head = ("⚠️ **Posible implementación existente**\n\n"
                     f"`{c['name']}` en `{c['path']}:{line or 1}` ya parece hacer lo que pides:\n")
-            ask = ("\n¿Es esto lo que querías implementar, o es algo adicional sobre este flujo? "
-                   "Si es adicional, dime exactamente qué falta y lo uso como la tarea nueva para el plan.\n\n"
-                   "No he generado la guía de 9 puntos ni he tocado código.")
+            limit = ("\n\n**Limitación**: coincidencia por acción y términos; no confirma que "
+                     "cubra todos los requisitos ni que sea el punto correcto del cambio.")
         else:
-            head = ("⚠️ **Possible existing implementation — no guide yet.**\n\n"
+            head = ("⚠️ **Possible existing implementation**\n\n"
                     f"`{c['name']}` at `{c['path']}:{line or 1}` already seems to do what you ask:\n")
-            ask = ("\nIs this what you wanted to implement, or is it something additional on top of this flow? "
-                   "If it is additional, tell me exactly what is missing and I will use it as the new task.\n\n"
-                   "I have not generated the 9-point guide or touched any code.")
-        return head + "\n".join(f"- `{e}`" for e in evidence) + ask, weak
+            limit = ("\n\n**Limitation**: matched by action and terms; it does not confirm it "
+                     "covers every requirement or that it is the right change point.")
+        return head + "\n".join(f"- `{e}`" for e in evidence) + limit, weak
     return None, weak
 
 
 async def _existing_implementation_notice(project: str, task: str) -> str | None:
-    """Blocking notice only; partial matches are surfaced by `_existing_implementation_scan`."""
+    """Evidence-only notice; partial matches are surfaced by `_existing_implementation_scan`."""
     notice, _warning = await _existing_implementation_scan(project, task)
     return notice
 
@@ -19358,35 +19329,33 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
 async def analyze_implementation_task(
     task: str,
     projects: list[str] | str | None = None,
-    role: str | None = None,
     full: bool = False,
 ) -> str:
-    """From a real task (ticket text, any language, no method names needed) to the change.
+    """Produces implementation evidence for a task from the indexed projects.
 
-    Returns, literally from the index: where each concept of the task lives, which
-    project to touch (by evidence), the propagation map (callers, exposed routes,
-    who calls them from other projects or through a gateway, tables and who else
-    writes and reads them, events and listeners, observers, policies, tests), the
-    current schema, code vs config vs infra, the literal bodies to change, the
-    project's rules measured by majority and a 9-point plan.
-
-    By default the answer is a compact single package: the relevant literal
-    bodies, edit points, rules, related projects and plan, deduplicated and
-    bounded so the agent does not re-read or re-query code already delivered.
-    The complete guide without the compact-delivery caps is available
-    explicitly with `full=True` (the outer tool cap still applies).
+    Returns, literally from the index: where each concept of the task lives, the
+    project containing the evidence, the propagation map (callers, exposed routes,
+    cross-project or gateway callers, tables and writers/readers, events and
+    listeners, observers, policies, tests), current schema, code vs config vs
+    infra, literal bodies, rules measured by majority and a 9-point plan.
+    Preflight evidence from existing plans or existing implementation candidates
+    is included as data without blocking guide generation. Output includes index
+    freshness, cache state (a cached guide reports cache reuse) and GAP notes.
 
     Args:
-        task: the task text as written (pass it verbatim: the same text returns the cached guide).
-        role: "planner" or "executor". Without it, inferred from the text: a question or a request
-            for a plan is a planner; a concrete task to implement, or one with a ticket (P7-B), is an
-            executor. The guide is the same for both; the role only adds its orchestration rules.
-        projects: optional list of indexed projects involved. With two projects and
-            a comparison question, returns a per-project comparison instead of a plan.
-        full: default False (compact delivery). True returns the complete guide
-            sections and feature context without the compact-delivery caps
-            (explicit opt-in, additive; the outer tool cap still applies).
-    """
+        task: task text as written. The same task text and index return the cached
+            guide when available.
+        projects: optional list of indexed projects involved. With two projects
+            and a comparison question, returns a per-project comparison instead of
+            a plan.
+        full: default False returns the compact bounded package. True returns the
+            complete guide sections and feature context without compact-delivery
+            caps; the outer response cap still applies.
+
+    Errors:
+        Empty task text returns a warning asking for the concrete task. Incomplete
+        index resolution is reported as partial context or GAP; index/LLM errors
+        do not fabricate evidence."""
     if not task or not task.strip():
         return "⚠️ Indica la tarea concreta que quieres implementar."
 
@@ -19398,20 +19367,13 @@ async def analyze_implementation_task(
     primary = valid_projects[0] if valid_projects else os.path.basename(os.getcwd())
     related_projects = valid_projects[1:] or None
     _record_telemetry("analyze_implementation_task", primary)
-    try:
-        import orchestrator as _orq
-        _rol = _orq.rol(task, role)
-    except Exception:
-        _rol = role or "executor"
-    if _rol == "planner":
-        # A plan document that already covers this task is the fastest useful
-        # answer: one local query, seconds, no guide and no code.
-        _plan_hit = await _existing_plan_notice(primary, task)
-        if _plan_hit:
-            _record_telemetry("existing_plan", primary)
-            return _plan_hit
+    # Informative preflight evidence: never blocks or stops the guide.
+    _plan_hit = await _existing_plan_notice(primary, task)
+    if _plan_hit:
+        _record_telemetry("existing_plan", primary)
+    _existing = None
     _existing_weak = ""
-    if _rol == "planner" and _wants_implementation(task) and not _is_strategy_request(task, _rol):
+    if _wants_implementation(task) and not _is_strategy_request(task):
         try:
             _existing, _existing_weak = await _existing_implementation_scan(primary, task)
         except Exception as _e:
@@ -19419,13 +19381,16 @@ async def analyze_implementation_task(
             _existing, _existing_weak = None, ""
         if _existing:
             _record_telemetry("existing_implementation", primary)
-            return _existing
         _existing_weak = _existing_weak or ""
+    _preflight_evidence = "\n\n".join(
+        _parte.rstrip() for _parte in (_plan_hit, _existing) if _parte)
+    if _preflight_evidence:
+        _preflight_evidence += "\n\n"
     _memory_text = _existing_weak + await _task_memory([primary] + (related_projects or []), task)
     _projects_guia = [primary] + (related_projects or [])
-    _doc = _is_documentary_request(task, _rol)
+    _doc = _is_documentary_request(task)
     _clave_guia = _guide_cache_key(task, _projects_guia)
-    if _is_strategy_request(task, _rol):
+    if _is_strategy_request(task):
         _clave_guia += ":strategy"
     elif _doc:
         # A declared documentary request used to be served a cached edit guide
@@ -19447,12 +19412,12 @@ async def analyze_implementation_task(
             _por_f = []
         _mem_txt = _memory_text + (("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
                                     + "\n".join(dict.fromkeys(_por_f)) + "\n\n") if _por_f else "")
-        _respuesta = (_role_notice(task, role) + _guide_freshness(primary)
+        _respuesta = (_preflight_evidence + _guide_freshness(primary)
                       + _freshness_multi_notice(_projects_guia) + _build_guide(
             _hit["cuerpo"], _hit["estado"], _mem_txt,
             "⚡ [Guía desde caché: la misma consulta y el mismo índice que la anterior; 0 llamadas al LLM]\n\n",
             compact=not full,
-        )) + _role_policy(task, role)
+        ))
         return _dedupe_repeated_blocks(_respuesta) if not full else _respuesta
     # The same guide already being built (register_plan warms each subtask's guide while the
     # planner launches the sub-agents): wait for it instead of computing it twice. A sub-agent
@@ -19472,7 +19437,7 @@ async def analyze_implementation_task(
         except asyncio.CancelledError:
             raise
         if _read_guide_cache(_clave_guia):
-            return await analyze_implementation_task(task, projects, role, full=full)
+            return await analyze_implementation_task(task, projects, full=full)
     _fut_build = _GUIA_EN_CURSO[_clave_guia] = asyncio.get_running_loop().create_future()
     try:
         _rutas_guia: list[str] = []
@@ -19511,7 +19476,9 @@ async def analyze_implementation_task(
             # `finally` below drops the registry entry).
             if not _fut_build.done():
                 _fut_build.set_result(False)
-            return (f"# Comparación — {', '.join(valid_projects or [primary])}\n\n**Pregunta:** {task}\n\n"
+            return (_preflight_evidence
+                    + f"# Comparación — {', '.join(valid_projects or [primary])}\n\n"
+                    + f"**Pregunta:** {task}\n\n"
                     + _body.rstrip()
                     + "\n\n_Es una pregunta, no una tarea: no hay plan de implementación. Para el cuerpo completo "
                       "de un método, `search_novus_knowledge(\"show me the snippet of <método> in <fichero>\", "
@@ -19761,7 +19728,7 @@ async def analyze_implementation_task(
         _support_paths_evid: list[str] | None = None
         _support_only_routes: set[str] = set()
         _file_cands: list[tuple[int, str, str]] = []
-        if _is_strategy_request(task, _rol):
+        if _is_strategy_request(task):
             plan = ("## 🗺️ Contexto para el plan\n\n"
                     "La solicitud es estratégica; revisa la evidencia y los pendientes "
                     "antes de definir tareas concretas. No se selecciona un símbolo de edición.")
@@ -20022,11 +19989,10 @@ async def analyze_implementation_task(
         # the registration even if that happens before this return.
         if not _fut_build.done():
             _fut_build.set_result(True)
-        _respuesta = (_role_notice(task, role) + _guide_freshness(primary)
+        _respuesta = (_preflight_evidence + _guide_freshness(primary)
                       + _freshness_multi_notice(_projects_guia)
                       + _build_guide(_body, status, _memory_text,
-                                     compact=_compact_pack)
-                      + _role_policy(task, role))
+                                     compact=_compact_pack))
         return (_dedupe_repeated_blocks(_respuesta)
                 if _compact_pack else _respuesta)
     finally:
@@ -20111,31 +20077,6 @@ def _save_guide_cache(clave: str, datos: dict) -> None:
                 os.remove(route_value)
     except OSError:
         pass  # without a cache the guide is just computed again
-
-
-def _role_notice(task: str, role: str | None) -> str:
-    """One line on top for a planner: the playbook is at the end and a model that starts implementing
-    from the guide never reads it (one implemented and committed a whole feature before any approval)."""
-    try:
-        import orchestrator as _orq
-        if _orq.rol(task, role) != "planner":
-            return ""
-    except Exception:
-        return ""
-    if _language_output() == "es":
-        return ("> 🧭 **Rol planificador.** Propón el plan y espera la aprobación del usuario: hasta entonces no "
-                "escribas nada (código, commits, `remember`, `register_plan`). Tus pasos están al final.\n\n")
-    return ("> 🧭 **Planner role.** Propose the plan and wait for the user's approval: until then write nothing "
-            "(code, commits, `remember`, `register_plan`). Your steps are at the end.\n\n")
-
-
-def _role_policy(task: str, role: str | None) -> str:
-    """The orchestration rules for whoever asked; the guide above is the same for both roles."""
-    try:
-        import orchestrator as _orq
-        return "\n---\n\n" + _orq.politica(_orq.rol(task, role), task)
-    except Exception:
-        return ""
 
 
 def _freshness_multi_notice(projects) -> str:
@@ -21091,27 +21032,34 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
                    why: str | None = None, rule: str | None = None, role: str | None = None,
                    with_project: str | None = None, replace: bool = False,
                    files: list[str] | str | None = None) -> str:
-    """Saves what the USER decided into the project's memory (Engram), so every new chat knows it.
+    """Stores an entry in the project's memory (Engram) and returns its status.
 
-    Call it WITHOUT being asked whenever the user states something the code cannot show:
-      kind="task"       a task/phase and its state. status: pending | in_progress | done |
-                        postponed | cancelled. Same project + title = same entry, so calling
-                        it again with status="done" closes it. Use plan= for the plan/phase,
-                        until= (YYYY-MM-DD) and why= for a postponement.
-      kind="decision"   a decision and its reason (detail=), optional until=.
-      kind="convention" a convention the user dictates; it WINS over the measured pattern.
-                        rule= makes it enforceable by review_change: lang=en | order=first |
-                        case=camelCase | verb.delete=remove | table_lang=es | table_case=snake_case |
-                        table_plural=plural | col_lang=en | col_case=snake_case | fk=<entidad>_id |
-                        route_case=kebab-case | file_case=kebab-case (several: "lang=en; case=camelCase").
-      kind="relation"   how projects relate: role= back | front | gateway | worker | ...,
-                        with_project= the other project.
-    files= links the entry to files, folders or globs (`src/orders/`, `**/*.dto.ts`): whoever
-    touches them later sees it in review_change and analyze_implementation_task.
-    `project` defaults to the current folder's project. Mark tasks done as soon as they are done.
-    If it contradicts the memory (a rule with another value, or an entry with almost the same
-    title) nothing is saved and the answer says what clashes: ask the user which one holds, then
-    call again with replace=True (the old rule is dropped) or reuse the existing title."""
+    Args:
+        kind: entry type: "task", "decision", "convention" or "relation".
+        title: entry title. For tasks, the same project and title identify the
+            same entry.
+        project: optional project name; defaults to the current folder's name.
+        detail: optional reason or detail for decisions and tasks.
+        status: task status: pending, in_progress, done, postponed or cancelled.
+        plan: optional plan or phase associated with a task.
+        until: optional YYYY-MM-DD date for postponement or expiry.
+        why: optional reason for postponement.
+        rule: optional convention rule enforced by review_change (for example
+            lang=en, order=first, case=camelCase, verb.delete=remove, table_lang=es,
+            table_case=snake_case, table_plural=plural, col_lang=en,
+            col_case=snake_case, fk=<entity>_id, route_case=kebab-case,
+            file_case=kebab-case; several separated by ";").
+        role: optional relation label for kind="relation" (back, front, gateway,
+            worker, ...).
+        with_project: optional other project for kind="relation".
+        replace: True drops a conflicting previous rule when saving a convention.
+        files: optional files, folders or globs linked to the entry; matches are
+            reported by review_change and analyze_implementation_task.
+
+    Returns:
+        Confirmation with the stored entry, or a warning when the memory workflow
+        is disabled, Engram is unavailable, or the entry conflicts with existing
+        memory. On conflict nothing is saved and the response reports the clash."""
     if not novus_config.workflow_enabled("memory"):
         return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
@@ -21139,11 +21087,18 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
 @_i18n.in_language
 @_doc_language
 async def forget(kind: str, title: str, project: str | None = None) -> str:
-    """Removes an entry from the project's memory when the user says it no longer applies
-    ("forget that", "we are not doing that any more", a convention they take back). The memory
-    belongs to the RAG: keep it true. A task that was simply dropped is better kept with
-    status="cancelled" (the history matters); forget is for what should never have been saved
-    or the user explicitly wants gone."""
+    """Removes an entry from the project's memory (Engram).
+
+    Args:
+        kind: entry type: "task", "decision", "convention" or "relation".
+        title: entry title to remove.
+        project: optional project name; defaults to the current folder's name.
+
+    Returns:
+        Confirmation with the removed entry, or a warning when nothing matches,
+        the memory workflow is disabled, or the store raises an error. A task that
+        was abandoned can instead be stored with status="cancelled" to keep the
+        change history."""
     if not novus_config.workflow_enabled("memory"):
         return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
@@ -21160,14 +21115,22 @@ async def forget(kind: str, title: str, project: str | None = None) -> str:
 @_i18n.in_language
 @_doc_language
 async def register_plan(title: str, task: str, subtasks: list[dict], project: str | None = None) -> str:
-    """Planner only, once the user approved the plan: saves it in the project memory and returns,
-    per subtask, its ticket (P7-A, P7-B…) and its ready **brief**. `subtasks`: [{"title": ...,
-    "detail": ..., "files": [...], "workdir": "<its worktree>", "branch": "feat/…",
-    "depends_on": ["P7-A"], "queries": ["<RAG queries you already ran that serve it>"]}]. Each
-    subtask's guide is prepared in the cache meanwhile; its `queries` go in the brief, so the
-    sub-agent repeats them from the cache instead of asking new ones. Hand each
-    brief to its sub-agent as it comes: it carries the guide call, the review with its ticket,
-    the project's commit style and what to return."""
+    """Persists a plan and its subtasks in the project's memory when invoked.
+
+    Args:
+        title: plan title.
+        task: task description associated with the plan.
+        subtasks: list of subtask objects with fields title, detail, files,
+            workdir, branch, depends_on and queries. Each subtask receives a ticket
+            (for example P7-A, P7-B) and a brief in the response. Queries are
+            included in the subtask brief and each subtask guide is prepared in
+            the cache.
+        project: optional project name; defaults to the current folder's name.
+
+    Returns:
+        The stored plan with per-subtask tickets and briefs, including the guide
+        call, review command with ticket, commit style and expected return data.
+        Returns a warning when the plans workflow is disabled or validation fails."""
     if not novus_config.workflow_enabled("plans"):
         return _WORKFLOW_DISABLED["plans"]
     import orchestrator as _orq
@@ -21207,7 +21170,7 @@ def _warm_subtask_guides(project: str, queries: list[str]) -> None:
     the guide of its own part (or waits for the build already running, never starts a second)."""
     async def _single_item(q: str) -> None:
         try:
-            await analyze_implementation_task(q, [project], "executor")
+            await analyze_implementation_task(q, [project])
         except Exception as e:  # a cold guide is slower, never wrong
             print(f"[register_plan] guide not prepared for {q[:40]!r}: {e}", file=sys.stderr)
 
@@ -21227,13 +21190,27 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
                          model: str | None = None, commit: str | None = None,
                          project: str | None = None, reason: str | None = None,
                          workdir: str | None = None, branch: str | None = None) -> str:
-    """Updates one subtask of a plan: status (pending | in_progress | done | blocked | cancelled),
-    the thread that runs it, the model that answered, the commit and the checkout identity. The
-    planner sets in_progress, thread and model when it launches a sub-agent; the executor sets done
-    with its commit, or with `reason` when nothing had to change (it already existed). `workdir` and
-    `branch` accredit the checkout a plan already registered without them, so command probes can run
-    without re-registering the plan and losing its history. `done` requires the ticket's probe to
-    pass; without a probe, `reason` is the explicit waiver."""
+    """Updates one subtask of a stored plan.
+
+    Args:
+        ticket: subtask ticket identifier (for example P7-A).
+        status: optional new state: pending, in_progress, done, blocked or
+            cancelled.
+        thread: optional execution thread identifier.
+        model: optional model that answered.
+        commit: optional commit hash associated with completion.
+        project: optional project name; defaults to the current folder's name.
+        reason: optional explicit waiver when completion has nothing to change or
+            no probe is configured.
+        workdir: optional checkout directory accrediting a previously registered
+            plan.
+        branch: optional branch accrediting a previously registered checkout.
+
+    Returns:
+        The updated subtask state and recorded metadata. `done` validates the
+        ticket's probe; without a probe, `reason` is recorded as the explicit
+        waiver. Returns a warning when the plans workflow is disabled or the ticket
+        is unknown."""
     if not novus_config.workflow_enabled("plans"):
         return _WORKFLOW_DISABLED["plans"]
     import orchestrator as _orq
@@ -21258,8 +21235,16 @@ async def update_subtask(ticket: str, status: str | None = None, thread: str | N
 @_i18n.in_language
 @_doc_language
 async def plan_status(plan: str, project: str | None = None) -> str:
-    """The plan's summary from the memory: each subtask with its state, model, thread and commit,
-    and what is left. The planner closes a plan with it; a new chat resumes from it."""
+    """Returns a plan's summary from the project's memory.
+
+    Args:
+        plan: plan title or identifier.
+        project: optional project name; defaults to the current folder's name.
+
+    Returns:
+        Each subtask with its state, model, thread and commit, plus remaining
+        work, or a warning when the plans workflow is disabled or the plan is not
+        found. Index freshness and GAP notes appear when stored data is incomplete."""
     if not novus_config.workflow_enabled("plans"):
         return _WORKFLOW_DISABLED["plans"]
     import orchestrator as _orq
@@ -21271,11 +21256,15 @@ async def plan_status(plan: str, project: str | None = None) -> str:
 @_i18n.in_language
 @_doc_language
 async def project_memory(project: str | None = None, query: str | None = None) -> str:
-    """Where we left it: the project's memory in Engram (tasks by state, decisions, the user's
-    conventions and the relations between projects). With `query`, only what matches it
-    (e.g. "first part of the export plan"). Call it at the start of a new chat, and whenever the
-    user asks whether something was done, decided or postponed. What the user decided wins
-    over what the code suggests."""
+    """Returns the project's memory stored in Engram.
+
+    Includes tasks grouped by state, decisions, user conventions and relations
+    between projects. Returns the stored entries with their state and metadata,
+    or an unavailable notice when Engram is not installed.
+
+    Args:
+        project: optional project name; defaults to the current folder's name.
+        query: optional text filter; returns only entries matching the query."""
     import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
     if not _mem.available():
@@ -21314,7 +21303,7 @@ def _name_block(project: str) -> str:
         return ""
     return ("\n\n### ✍️ Cómo nombrar lo que crees (patrón medido en su propio código)\n"
             + "\n".join(line_values)
-            + "\n- Cada método nuevo sigue este patrón; `review_change` lo comprueba y señala el que no.\n")
+            + "\n- Cada método nuevo sigue este patrón.\n")
 
 
 # ── P11 — task probes ──────────────────────────────────────────────────────
@@ -21561,34 +21550,40 @@ async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict])
 @_doc_language
 async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
                       project: str | None = None) -> str:
-    """Verifies a ticket against its executable PROBE before anyone calls it done.
+    """Verifies a ticket against its executable probe and records the result.
 
-    A probe is a baseline of checks stored per project/ticket. Each check has a
-    `kind` and its own `run`/`expect`:
+    A probe is a baseline of checks stored per project and ticket. Each check has
+    a `kind` and its own `run`/`expect`:
       - `command`: a shell command must exit 0 and, when `expect` is given, print it.
       - `index`: a RAG query whose answer must contain `expect` (text or `path:line`).
       - `answer`: an `analyze_feature` answer with no `CÓDIGO DEL MODELO`, no
         `Error Crítico`, at most 40,000 bytes and containing `expect`.
       - `approval`: always fails until a human approves; it never passes by itself.
 
-    First call with `checks` stores the probe and says the first run must
-    FAIL (a probe is not evidence by itself). Later calls run it and record the
-    result: `n` counts every execution, passing or failing. Every PASS except a
-    genuine human verdict on an approval-only probe gets a warning: a recorded
-    FAIL only says a run failed — a broken test or a missing dependency fails a
-    run too — so it is not proof that the check detected the symptom, and no PASS
-    is certainty or individually attributed to a check ("no consta línea base
-    fallida" when nothing is on record). The done gate is unchanged, so the
-    warning still allows `update_subtask(status="done")`. A passing `approval`
-    check is genuine human evidence only on an approval-only probe: on a mixed
-    probe it never substitutes or hides the behavioural check. A legacy probe
-    with no failure record is reported as unknown instead of invented. Define
-    the probe before working and confirm it fails, or use an approval-only probe
-    for a human verdict. When a run fails on execution `orchestrator.MAX_INTENTOS` or
-    later the ticket is BLOCKED and must return to the planner; a blocked probe
-    does not burn more attempts until it is redefined. Command checks run in the
-    ticket's saved workdir. Only `index`/`answer` probes go stale on a reindex.
-    """
+    The first call with `checks` stores the probe and reports that the first run
+    must fail (a probe is not evidence by itself). Later calls run it and record
+    the result: `n` counts every execution, passing or failing. Every PASS except a
+    genuine human verdict on an approval-only probe carries a warning: a recorded
+    FAIL only says a run failed, so it is not proof that the check detected the
+    symptom, and no PASS is certainty or individually attributed to a check
+    ("no consta línea base fallida" when nothing is on record). The completion
+    gate accepts the warning and allows update_subtask(status="done"). A passing
+    `approval` check is genuine human evidence only on an approval-only probe; on
+    a mixed probe it never substitutes or hides the behavioural check. A legacy
+    probe with no failure record is reported as unknown instead of invented. When
+    a run fails on execution `orchestrator.MAX_INTENTOS` or later the ticket is
+    BLOCKED until the probe is redefined. Command checks run in the ticket's saved
+    workdir. Only `index`/`answer` probes go stale on a reindex.
+
+    Args:
+        ticket: ticket identifier.
+        checks: optional list or dict defining the probe checks.
+        project: optional project name; defaults to the current folder's name.
+
+    Returns:
+        Probe results as evidence with status, raw output, attempt counters and
+        warnings, or an error/warning message when the probes workflow is disabled
+        or the ticket is unknown."""
     if not novus_config.workflow_enabled("probes"):
         return _WORKFLOW_DISABLED["probes"]
     import novus_probes as _p
@@ -21639,7 +21634,7 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
     if (probe.get("last_result") or {}).get("blocked"):
         return (f"⛔ BLOCKED — `{ticket}` ya agotó sus intentos. No se ejecuta de nuevo ni "
                 "cuenta otro intento: corrige con `verify_task(\"" + ticket +
-                "\", checks=[...])` (reinicia la sonda) o devuelve la subtarea al planificador.")
+                "\", checks=[...])` (reinicia la sonda).")
 
     result = await _run_probe_bridge(proj, probe)
     n = int(probe.get("attempts") or 0) + 1
@@ -21664,8 +21659,7 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
     if blocked:
         _probe_mark_blocked(proj, ticket, f"sonda fallida tras {n} intentos")
         return (header + "⛔ **BLOCKED** — límite de intentos alcanzado "
-                f"({n}/{max_attempts}). Devuelve la subtarea al planificador con esta evidencia; "
-                "no sigas editando.\n\n" + body)
+                f"({n}/{max_attempts}). La sonda queda bloqueada con esta evidencia.\n\n" + body)
     return (header + "❌ **FAIL** — la sonda no pasa; el ticket NO está terminado.\n\n" + body)
 
 
@@ -21675,8 +21669,9 @@ async def verify_task(ticket: str, checks: list[dict] | dict | None = None,
 @_doc_language
 async def review_change(paths: list[str] | str, project: str | None = None,
                         ticket: str | None = None) -> str:
-    """Reviews edited files in ONE call. MANDATORY after every Edit/Write and before
-    declaring a task done. Per file it runs:
+    """Reviews edited files and returns verification evidence and warnings.
+
+    Per file it runs:
       1. The project's compiler/linter (tsc, eslint, phpstan, ruff):
          [VERIFY_OK] | [VERIFY_FAILED] with the raw errors | [VERIFY_SKIP] reason=...
       2. The project's naming pattern, measured on its own indexed methods: language
@@ -21685,21 +21680,31 @@ async def review_change(paths: list[str] | str, project: str | None = None,
          Each new name that breaks it comes with the name to use instead.
       3. Majority rules (no `any`, logger, layers, validated DTOs), callers of the
          changed code outside the edit and tests that were not touched.
-      4. Hygiene, security and operations on the changed lines: keys in the code, a real
-         `.env`, env vars missing from `.env.example`, branch prefix, SQL with pasted values,
-         TLS off, eval, raw HTML, shell commands from variables, prompt injection, debug
-         leftovers, schema changes outside the migrations, hard-coded localhost, dropped
-         databases, swallowed errors; and per route handler: another user's id in the URL,
-         role from the body, unguarded /admin, price from the client, unsigned webhooks,
-         read-then-write races, logins without attempt limits, unchecked uploads.
-      5. Non-blocking documentation consistency: subcommands of novus_cli.py missing from
-         docs/COMMANDS.md or docs-es/COMMANDS.md, docs/X.md changed without its docs-es/X.md
-         counterpart (or vice versa), and subcommands not covered by novus_help.py. Warnings
-         only, never VERIFY_FAILED; skipped silently when the doc does not exist.
-    Loop Edit + review_change until there is no ❌ and no VERIFY_FAILED, at most 3 times:
-    with `ticket` (a plan's subtask) the third failure blocks the subtask and hands it back to
-    the planner; without one, ask the user.
-    `paths` are relative to the project root (or absolute)."""
+      4. Hygiene, security and operations on the changed lines: keys in the code, a
+         real `.env`, env vars missing from `.env.example`, branch prefix, SQL with
+         pasted values, TLS off, eval, raw HTML, shell commands from variables,
+         prompt injection, debug leftovers, schema changes outside the migrations,
+         hard-coded localhost, dropped databases, swallowed errors; and per route
+         handler: another user's id in the URL, authorization taken from the body,
+         unguarded /admin, price from the client, unsigned webhooks, read-then-write
+         races, logins without attempt limits, unchecked uploads.
+      5. Non-blocking documentation consistency: subcommands of novus_cli.py missing
+         from docs/COMMANDS.md or docs-es/COMMANDS.md, docs/X.md changed without its
+         docs-es/X.md counterpart (or vice versa), and subcommands not covered by
+         novus_help.py. Warnings only, never VERIFY_FAILED; skipped silently when
+         the doc does not exist.
+
+    Args:
+        paths: files to review, relative to the project root (or absolute).
+        project: optional project name; defaults to the current folder's name.
+        ticket: optional plan subtask ticket. With a ticket, the attempt count is
+            tracked and a subtask can become blocked at the configured failure
+            limit.
+
+    Returns:
+        Per-file verification results, naming and rule warnings, security findings
+        and documentation consistency warnings. Errors are reported as
+        VERIFY_SKIP/VERIFY_ERROR reasons when a verifier is unavailable or fails."""
     if not novus_config.workflow_enabled("reviews"):
         return _WORKFLOW_DISABLED["reviews"]
     import task_resolver as _tr
@@ -21779,7 +21784,7 @@ async def review_change(paths: list[str] | str, project: str | None = None,
                                                 or _probe_is_stale(_probe, proj)[0]):
             text_value += ("\n## Sonda de la tarea\n\n⛔ SONDA BLOQUEADA u obsoleta: no se vuelve a "
                            "ejecutar ni cuenta otro intento. Redefínela con `verify_task(ticket, "
-                           "checks=[...])` o devuelve la subtarea al planificador.\n")
+                           "checks=[...])`.\n")
             sonda_fallo = True
         elif _probe and _probe.get("checks"):
             try:
@@ -21816,9 +21821,9 @@ async def review_change(paths: list[str] | str, project: str | None = None,
                                     why=f"review sin pasar tras {n} intentos")
                 except Exception:
                     pass
-            text_value += (f"\n⛔ **Límite de intentos ({n}/{_orq.MAX_INTENTOS})**: deja de editar. "
-                      + ("Devuelve estos hallazgos al planificador: la subtarea queda bloqueada en la memoria."
-                         if _ticket else "Pregunta al usuario cómo seguir con estos hallazgos.") + "\n")
+            text_value += (f"\n⛔ **Límite de intentos ({n}/{_orq.MAX_INTENTOS})**: "
+                      + ("La subtarea queda bloqueada en la memoria con estos hallazgos."
+                         if _ticket else "Los hallazgos quedan pendientes de decisión del usuario.") + "\n")
         elif fallo:
             text_value += f"\n_Intento {n} de {_orq.MAX_INTENTOS}._\n"
     except Exception:
@@ -22045,57 +22050,45 @@ async def analyze_feature(feature_name: str,
                           projects: list[str] | str | None = None,
                           mode: str = "map",
                           sections: list[str] | None = None) -> str:
-    """
-    Analyzes a whole feature in ONE call: business rules + conventions +
-    architecture + dependencies + snippets + tables + files and routes.
+    """Analyzes a feature from the indexed projects and returns a report.
 
-    THREE MODES — pick by cost, never by habit:
-
-    | mode | cost | what it gives |
-    |------|------|---------------|
-    | `map` (barato) — **DEFAULT** | seconds | the SAME map as `full` but WITHOUT the models: every section as literal index rows with `path:line`, ZERO `llm.complete` calls. It delivers evidence; it never invents cross-file relations. Cross-file synthesis is optional and costs a `full` call. |
-    | `full` (caro) | minutes | the current model-summarized report (narrative cross-file). Opt-in only: ask explicitly, or use it for the first recognition of an unknown repo. |
-    | `fast` (rápido) | fast | EXCLUDES sections: only those in `sections=[...]` (or `NOVUS_ANALYZE_SUBQUERIES`). It DOES summarize the selected sections. |
-
-    Do not confuse `mode="map"` (barato, all sections, no model) with `mode="fast"`
-    (rápido, subset of sections) or with the internal `map_only` flag used by the
-    multi-project search: they are different mechanisms. After a `map` bundle, do NOT
-    run a summarized `search_novus_knowledge` on a broad question: each costs ~2 min
-    and chaining them is the anti-pattern. Take a path from the bundle and use
-    `literal=True` (no model, ~1 s), or ask for another section with `mode="fast"`.
-    Use `full` or a normal search only for explicit cross-file narrative or the first
-    recognition of an unknown repo. Nobody waits five minutes.
-
-    When NOT to use this tool:
-    - You need ONE section only (e.g. one method's snippet): use
-      search_novus_knowledge, faster and cheaper.
-    - A trivial task with no architectural component (typo, rename).
+    Modes:
+        `map` (default, low cost): every section as literal index rows with
+            `path:line`, no ecosystem calls to `llm.complete`. Delivers evidence;
+            cross-file relations are inferred only when explicitly summarized.
+        `full`: model-summarized report with narrative cross-file synthesis. It is
+            opt-in and uses LLM calls.
+        `fast`: excludes sections and summarizes only those listed in `sections`
+            (or `NOVUS_ANALYZE_SUBQUERIES`).
 
     Args:
         feature_name: the feature in natural language: a domain ("inventory",
-            "payments"), a main class ("InventoryService") or a flow
-            ("password reset flow").
-        projects: optional; omitted → current directory; 1 name → that project;
-            2 names (max) → the first builds the report and a compact
-            `CROSS-PROJECT CALLS` section maps its HTTP calls to the second
-            project's gateway routes.
-        mode: `map` (barato, default: all sections, literal rows, no model),
-            `full` (caro, opt-in: model summaries) or `fast` (rápido: only the
-            sections in `sections`). Default is `map` for every feature.
-        sections: optional list of section names for `fast` (and to narrow
-            `map`): business, conventions, architecture, deps, snippets,
-            tables, urls. With no list, `NOVUS_ANALYZE_SUBQUERIES` decides.
+            "payments"), a main class ("InventoryService") or a flow ("password
+            reset flow").
+        projects: optional; omitted uses the current directory; 1 name uses that
+            project; 2 names (max) build the report from the first and add a
+            compact `CROSS-PROJECT CALLS` section mapping its HTTP calls to the
+            second project's gateway routes.
+        mode: `map` (default: all sections, literal rows, no model), `full`
+            (model summaries) or `fast` (only sections in `sections`, model
+            summaries).
+        sections: optional list of section names for `fast` (and to narrow `map`):
+            business, conventions, architecture, deps, snippets, tables, urls.
+            With no list, `NOVUS_ANALYZE_SUBQUERIES` decides.
 
     Returns:
-        A markdown report with one section per angle. `map` (barato) returns early
-        with literal rows: its header carries the branch and a row count, and an
-        empty "sin filas" means nothing was retrieved, not that the item is absent.
-        In `full` (caro) and `fast` (rápido) the sections are model-written and the
+        A markdown report with one section per angle. `map` returns literal rows
+        with `path:line`; its header carries the branch, a row count and freshness,
+        and an empty "sin filas" means nothing was retrieved (GAP), not that the
+        item is absent. In `full` and `fast` the sections are model-written and the
         header also carries the index date and a zero-keyword-match notice: what
-        follows is the closest context, not the feature. The nearest-neighbour
-        hint belongs to those summarized modes only; `map` already has `path:line`
-        rows to confirm with `literal=True`.
-    """
+        follows is the closest context, not proof of the feature. Summarized modes
+        include a nearest-neighbour hint; `map` provides `path:line` rows that can
+        be confirmed with `literal=True` in search_novus_knowledge.
+
+    Errors:
+        Invalid project names, missing index data or provider errors are reported
+        as warnings/GAP markers in the report without inventing absent content."""
     # Same coercion as in search_novus_knowledge: a bare string is an
     # expected client error, not a toolset failure.
     if isinstance(projects, str):
@@ -22183,10 +22176,8 @@ async def analyze_feature(feature_name: str,
             "🧾 **Sin resumidores**: cero llamadas a `llm.complete`; son filas "
             "literales del índice con `path:line`. El modo barato entrega "
             "evidencia, NO inventa relaciones entre ficheros. La síntesis "
-            "cross-file es opcional y tiene coste: pídela con `mode=\"full\"`. "
-            "Remata con `literal=True` sobre estas rutas, o pide otra sección "
-            "con `mode=\"fast\"`. No encadenes `search_novus_knowledge` con "
-            "resumidor: cada una cuesta ~2 min. `fast` excluye secciones."
+            "cross-file es opcional y tiene coste (`mode=\"full\"`, ~2 min). "
+            "`mode=\"fast\"` excluye secciones."
         )
         _map_answer = _cab_map + (
             "\n\n---\n\n" + _bundle if _bundle else

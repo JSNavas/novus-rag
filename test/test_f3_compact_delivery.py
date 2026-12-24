@@ -399,8 +399,6 @@ def _install_guide_world(monkeypatch):
     monkeypatch.setattr(M, "_save_guide_cache",
                         lambda k, v: cache.__setitem__(k, v))
     monkeypatch.setattr(M, "_guide_freshness", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_notice", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_policy", lambda *a, **k: "")
     monkeypatch.setattr(M, "_is_documentary_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_is_strategy_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_definiciones_literales",
@@ -509,7 +507,7 @@ def test_compact_guide_is_smaller_deduplicated_and_keeps_useful_content(monkeypa
     task = "Añade validación al flujo de pedidos"
 
     compact = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     assert builds["feature"] == 1
     assert "guide-key" in cache
     assert "guide-key:full" not in cache
@@ -537,7 +535,7 @@ def test_compact_guide_is_smaller_deduplicated_and_keeps_useful_content(monkeypa
     compact_bytes = len(compact.encode("utf-8"))
 
     full = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor", full=True))
+        task, ["catalog-api"], full=True))
     assert builds["feature"] == 2
     assert "guide-key:full" in cache
     assert "## 🗺️ Plan de implementación" in full
@@ -553,7 +551,7 @@ def test_compact_guide_is_smaller_deduplicated_and_keeps_useful_content(monkeypa
 
     # Same compact request now hits its own cache; full remains separate.
     compact_again = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     assert builds["feature"] == 2
     assert compact_again.count("## 🧭 Dónde vive cada concepto") == 1
     _prefix, _, cached_body = compact_again.partition("\n\n")
@@ -566,9 +564,9 @@ def test_guide_cache_hit_keeps_compact_and_dedupes(monkeypatch):
     cache, builds = _install_guide_world(monkeypatch)
     task = "Añade validación al flujo de pedidos"
     first = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     second = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     assert builds["feature"] == 1
     assert len(cache) == 1
     assert second.startswith("⚡ [Guía desde caché")
@@ -580,8 +578,8 @@ def test_full_flag_is_additive_and_keeps_legacy_call_shape(monkeypatch):
     import inspect
 
     sig_impl = inspect.signature(M.analyze_implementation_task)
-    assert list(sig_impl.parameters)[:4] == [
-        "task", "projects", "role", "full"]
+    assert list(sig_impl.parameters)[:3] == [
+        "task", "projects", "full"]
     sig_search = inspect.signature(M.search_novus_knowledge)
     assert list(sig_search.parameters)[-4:] == [
         "max_bytes", "offset", "limit", "full"]

@@ -37,10 +37,10 @@ use except for errors and print for output
 
 
 def test_strategy_classification_in_both_languages():
-    assert mcp._is_strategy_request("Arma un plan para conseguir estrellas y ser trending", "planner")
-    assert mcp._is_strategy_request("Plan a launch strategy to get GitHub stars", "planner")
-    assert not mcp._is_strategy_request("Fix the parser in index_project.py", "planner")
-    assert not mcp._is_strategy_request("Arregla la función y agrega un test", "executor")
+    assert mcp._is_strategy_request("Arma un plan para conseguir estrellas y ser trending")
+    assert mcp._is_strategy_request("Plan a launch strategy to get GitHub stars")
+    assert not mcp._is_strategy_request("Fix the parser in index_project.py")
+    assert not mcp._is_strategy_request("Arregla la función y agrega un test")
 
 
 def test_cross_project_file_is_not_promoted_to_symbol():

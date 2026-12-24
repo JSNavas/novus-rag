@@ -188,8 +188,8 @@ async def test_guide_cold_and_hot_keep_identical_warning(
 
     monkeypatch.setattr(m, "analyze_feature", _fake_feature)
 
-    first = await m.analyze_implementation_task(TASK, [PROJECT], "executor")
-    second = await m.analyze_implementation_task(TASK, [PROJECT], "executor")
+    first = await m.analyze_implementation_task(TASK, [PROJECT])
+    second = await m.analyze_implementation_task(TASK, [PROJECT])
 
     assert len(builds) == 1, builds  # second call was a real cache hit
     assert len(cache) == 1

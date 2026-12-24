@@ -52,7 +52,9 @@ def test_existing_plan_returns_path_summary_and_gaps(monkeypatch):
     assert out and "docs/plan-ia.md" in out
     assert "**Resumen**" in out
     assert "Reglas" in out and "OCR" in out
-    assert "¿Trabajo sobre este plan" in out
+    assert "Limitación" in out and "no confirma" in out
+    assert "¿Trabajo sobre este plan" not in out
+    assert "No he generado la guía" not in out
 
 
 def test_without_a_matching_plan_there_is_no_notice(monkeypatch):

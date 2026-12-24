@@ -164,8 +164,6 @@ def _install_f1_mocks(monkeypatch, rows, catalog):
     monkeypatch.setattr(M, "_read_guide_cache", lambda *a, **k: None)
     monkeypatch.setattr(M, "_save_guide_cache", lambda *a, **k: None)
     monkeypatch.setattr(M, "_guide_freshness", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_notice", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_policy", lambda *a, **k: "")
     monkeypatch.setattr(M, "_is_documentary_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_is_strategy_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_definiciones_literales", lambda *a, **k: [])
@@ -212,7 +210,6 @@ def test_explicit_projects_do_not_leak_discovered_projects(monkeypatch):
     out = asyncio.run(M.analyze_implementation_task(
         "extend catalog products contract",
         projects=["catalog-api", "billing-portal"],
-        role="executor",
     ))
 
     assert "No se encontró una relación HTTP directa" in out
@@ -427,8 +424,6 @@ def _guide_world(monkeypatch, *, memory=None, impact=None, sections=None):
     monkeypatch.setattr(M, "_save_guide_cache",
                         lambda k, v: cache.__setitem__(k, v))
     monkeypatch.setattr(M, "_guide_freshness", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_notice", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_policy", lambda *a, **k: "")
     monkeypatch.setattr(M, "_is_documentary_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_is_strategy_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_definiciones_literales",
@@ -512,7 +507,7 @@ def test_full_mode_keeps_complete_memory_sections_and_impact(monkeypatch):
     task = "Añade validación al flujo de pedidos"
 
     compact = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     assert "secciones acotadas para la entrega compacta" in compact
     assert "memoria del proyecto recortada" in compact
     assert "sección compactada por presupuesto" in compact
@@ -521,7 +516,7 @@ def test_full_mode_keeps_complete_memory_sections_and_impact(monkeypatch):
     assert section_marker not in compact
 
     full = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor", full=True))
+        task, ["catalog-api"], full=True))
     assert builds["feature"] == 2
     assert memory_marker in full
     assert impact_marker in full
@@ -542,13 +537,13 @@ def test_full_built_first_does_not_serve_compact_cache_entry(monkeypatch):
     full_key = base_key + ":full"
 
     full = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor", full=True))
+        task, ["catalog-api"], full=True))
     assert builds["feature"] == 1
     assert set(cache) == {full_key}
     assert "paquete completo" not in full
 
     compact = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     assert builds["feature"] == 2
     assert set(cache) == {base_key, full_key}
     assert compact != full
@@ -556,13 +551,13 @@ def test_full_built_first_does_not_serve_compact_cache_entry(monkeypatch):
     assert "full=True" not in full
 
     cached_full = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor", full=True))
+        task, ["catalog-api"], full=True))
     assert builds["feature"] == 2
     assert cached_full.startswith("⚡ [Guía desde caché")
     assert cached_full.endswith(full)
 
     cached_compact = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     assert builds["feature"] == 2
     assert cached_compact.startswith("⚡ [Guía desde caché")
     assert cached_compact.endswith(compact)
@@ -585,7 +580,7 @@ def test_compact_default_keeps_f1_cross_project_relations(monkeypatch, tmp_path)
     )
 
     out = asyncio.run(M.analyze_implementation_task(
-        "extend inventory check contract", role="executor"))
+        "extend inventory check contract"))
 
     assert "## Relaciones e impacto entre proyectos" in out
     assert "storefront-web" in out

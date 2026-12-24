@@ -76,6 +76,7 @@ def test_full_english_shipment_match_blocks(monkeypatch):
         "proj", "Show shipment status and tracking number"))
     assert notice and "Possible existing implementation" in notice
     assert "showShipmentStatus" in notice and "trackingNumber" in notice
+    assert "Limitation" in notice and "does not confirm" in notice
     assert warning is None
 
 
@@ -85,6 +86,7 @@ def test_full_spanish_shipment_match_blocks(monkeypatch):
         "proj", "Mostrar el estado del envío y el número de seguimiento."))
     assert notice and "Posible implementación" in notice
     assert "showShipmentStatus" in notice and "trackingNumber" in notice
+    assert "Limitación" in notice and "no confirma" in notice
     assert warning is None
 
 
@@ -269,28 +271,31 @@ def _cache_hit(monkeypatch, weak):
     })
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_guide_freshness", lambda project: "")
-    monkeypatch.setattr(M, "_role_notice", lambda task, role: "")
-    monkeypatch.setattr(M, "_role_policy", lambda task, role: "")
 
 
 def test_cached_guide_still_carries_the_nonblocking_warning(monkeypatch):
     weak = "⚠️ **Warning — related code exists, but this does not block the guide.**\n\n"
     _cache_hit(monkeypatch, weak)
     out = asyncio.run(M.analyze_implementation_task(
-        "Show the shipment status and its tracking number.", ["proj"], "planner"))
+        "Show the shipment status and its tracking number.", ["proj"]))
     assert weak in out
     assert _guide_heading() in out
 
 
-def test_executor_bypasses_the_existing_implementation_check(monkeypatch):
-    weak = "⚠️ **Warning — this warning must not appear for an executor.**\n\n"
+def test_preflight_evidence_appears_for_any_task_without_role_bypass(monkeypatch):
+    evidence = "📌 Evidencia de preflight: implementación existente en src/x.ts:10.\n\n"
+    weak = "⚠️ **Warning — related code exists, but this does not block the guide.**\n\n"
     _cache_hit(monkeypatch, weak)
+    calls = []
 
-    async def _must_not_run(project, task):
-        raise AssertionError("executor must not run the planner preflight")
+    async def _scan(project, task):
+        calls.append((project, task))
+        return evidence, weak
 
-    monkeypatch.setattr(M, "_existing_implementation_scan", _must_not_run)
-    out = asyncio.run(M.analyze_implementation_task(
-        "Show the shipment status and its tracking number.", ["proj"], "executor"))
-    assert weak not in out
+    monkeypatch.setattr(M, "_existing_implementation_scan", _scan)
+    task = "Implement the shipment status and its tracking number."
+    out = asyncio.run(M.analyze_implementation_task(task, ["proj"]))
+    assert calls == [("proj", task)]
+    assert evidence in out
+    assert weak in out
     assert _guide_heading() in out

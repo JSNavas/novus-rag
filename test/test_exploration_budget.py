@@ -85,8 +85,8 @@ def test_third_search_is_blocked_and_does_not_query_the_index(monkeypatch):
     assert "respuesta normal" in second
     assert len(calls) == 2
     assert "Presupuesto de exploración agotado (3 consultas)." in third
-    assert "review_change" in third
-    assert "analyze_implementation_task no está limitado" in third
+    assert "review_change" not in third
+    assert "analyze_implementation_task" not in third
 
     # Blocked calls keep counting, so an agent cannot loop around the cap.
     fourth = asyncio.run(M.search_novus_knowledge(
@@ -112,8 +112,8 @@ def test_third_search_message_in_english(monkeypatch):
         "architecture of X", literal=False))
 
     assert "Exploration budget exhausted (3 queries)." in blocked
-    assert "review_change" in blocked
-    assert "analyze_implementation_task is not limited" in blocked
+    assert "review_change" not in blocked
+    assert "analyze_implementation_task" not in blocked
 
 
 def test_literal_mode_is_not_blocked(monkeypatch):
@@ -152,8 +152,24 @@ def test_analyze_implementation_task_is_not_blocked(monkeypatch):
     async def plan_notice(*a, **k):
         return "plan existente"
 
+    async def no_scan(*a, **k):
+        return None, ""
+
+    async def no_memory(*a, **k):
+        return ""
+
     monkeypatch.setattr(M, "_search_novus_knowledge_public_impl", impl)
     monkeypatch.setattr(M, "_existing_plan_notice", plan_notice)
+    monkeypatch.setattr(M, "_existing_implementation_scan", no_scan)
+    monkeypatch.setattr(M, "_task_memory", no_memory)
+    monkeypatch.setattr(M, "_read_guide_cache", lambda key: {
+        "cuerpo": "# Guía de implementación — proj\n\n"
+                  "<<NOVUS_MEMORIA>>x<<NOVUS_ESTADO>>",
+        "estado": "listo",
+        "rutas": [],
+    })
+    monkeypatch.setattr(M, "_guide_freshness", lambda *a, **k: "")
+    monkeypatch.setattr(M, "_freshness_multi_notice", lambda *a, **k: "")
 
     asyncio.run(M.search_novus_knowledge("architecture of X", literal=False))
     blocked = asyncio.run(M.search_novus_knowledge(
@@ -161,7 +177,7 @@ def test_analyze_implementation_task_is_not_blocked(monkeypatch):
     assert "Presupuesto de exploración agotado" in blocked
 
     out = asyncio.run(M.analyze_implementation_task(
-        "implementar el cambio", role="planner"))
+        "implementar el cambio"))
     assert "plan existente" in out
     assert "Presupuesto de exploración agotado" not in out
 

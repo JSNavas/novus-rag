@@ -99,8 +99,6 @@ def _install_world(monkeypatch, rows, sections_text, *,
     monkeypatch.setattr(M, "_save_guide_cache",
                         lambda k, v: cache.__setitem__(k, v))
     monkeypatch.setattr(M, "_guide_freshness", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_notice", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_policy", lambda *a, **k: "")
     monkeypatch.setattr(M, "_is_documentary_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_is_strategy_request", lambda *a, **k: False)
     if defs is None:
@@ -226,7 +224,7 @@ def test_edit_set_bodies_survive_compact_and_full_assembly(monkeypatch):
     task = "Añade validación al flujo de pedidos"
 
     compact = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor"))
+        task, ["catalog-api"]))
     assert HEADING in compact
     tail = _section_tail(compact)
     assert "`src/service.ts:10`\n```" in tail
@@ -242,7 +240,7 @@ def test_edit_set_bodies_survive_compact_and_full_assembly(monkeypatch):
     # The compact request is cached under its own key, separate from full.
     assert "edit-set-key" in cache
     full = asyncio.run(M.analyze_implementation_task(
-        task, ["catalog-api"], "executor", full=True))
+        task, ["catalog-api"], full=True))
     assert "edit-set-key:full" in cache
     assert HEADING in full
     full_tail = _section_tail(full)
@@ -258,7 +256,7 @@ def test_edit_set_section_absent_when_edit_set_is_empty(monkeypatch):
     cache = _install_world(monkeypatch, [], "")
     monkeypatch.setattr(IP, "plantilla", lambda *a, **k: "## plan")
     out = asyncio.run(M.analyze_implementation_task(
-        "Tarea sin plan de edición", ["catalog-api"], "executor"))
+        "Tarea sin plan de edición", ["catalog-api"]))
     assert HEADING not in out
     assert "edit-set-key" in cache
 
@@ -280,7 +278,7 @@ def test_edit_set_section_includes_signature_dto_body(monkeypatch):
     ]
     _install_world(monkeypatch, rows, "")
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api"]))
     tail = _section_tail(out)
     assert "`src/dto/process-order.dto.ts:3`" in tail
     assert "export interface ProcessOrderDto" in tail
@@ -296,7 +294,7 @@ def test_edit_set_section_includes_test_path_body(monkeypatch):
     _install_world(monkeypatch, rows, "",
                    literal_consumers=([], ["src/service.spec.ts:4"]))
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api"]))
     tail = _section_tail(out)
     assert "`src/service.spec.ts:4`" in tail
     assert "it('valida pedidos'" in tail
@@ -315,7 +313,7 @@ def test_edit_set_section_does_not_invent_unindexed_dto_path(monkeypatch):
                    defs=[(60, "src/service.ts:10", "processOrder")])
     assert M._shared_contract_paths("catalog-api", "processOrder") == []
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api"]))
     tail = _section_tail(out)
     assert "`src/service.ts:10`" in tail
     assert "UnindexedOrderDto" not in tail
@@ -350,7 +348,7 @@ def test_edit_set_section_caps_apply_to_support_routes(monkeypatch):
         defs=[(60, "src/service.ts:10", "processOrder")],
         literal_consumers=([], ["src/service.spec.ts:4"]))
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api"]))
     tail = _section_tail(out)
     section = tail.split("\n---\n", 1)[0]
     assert "`src/dto/order0.dto.ts:1`" in section
@@ -447,7 +445,7 @@ def test_action_block_leads_compact_guide_with_symbol_and_path(monkeypatch):
         monkeypatch, rows, literal_sections,
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api"]))
     line = next(l for l in out.splitlines() if "Acción inmediata:" in l)
     assert len(line.encode("utf-8")) <= 600
     assert out.index("▶️ **Acción inmediata:**") < out.index(
@@ -477,7 +475,7 @@ def test_action_block_without_literal_backing_lists_candidates(monkeypatch):
                "handleDavivienda")])
     out = asyncio.run(M.analyze_implementation_task(
         "Falta el documento del cliente y su tipo de documento",
-        ["catalog-api"], "executor"))
+        ["catalog-api"]))
     line = next(l for l in out.splitlines() if "Acción inmediata:" in l)
     assert len(line.encode("utf-8")) <= 600
     assert "empieza a editar ya" not in line
@@ -503,7 +501,7 @@ def test_action_block_without_literal_backing_is_english(monkeypatch):
         monkeypatch, rows, literal_sections,
         defs=[(60, "src/wrong.ts:10", "wrongOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Fix the order flow", ["catalog-api"], "executor"))
+        "Fix the order flow", ["catalog-api"]))
     line = next(l for l in out.splitlines() if "Immediate action:" in l)
     assert len(line.encode("utf-8")) <= 600
     assert "start editing now" not in line
@@ -518,7 +516,7 @@ def test_action_block_absent_without_edit_paths(monkeypatch):
     monkeypatch.setattr(IP, "plantilla", lambda *a, **k: "## plan")
     _install_world(monkeypatch, [], "")
     out = asyncio.run(M.analyze_implementation_task(
-        "Tarea sin plan de edición", ["catalog-api"], "executor"))
+        "Tarea sin plan de edición", ["catalog-api"]))
     assert "Acción inmediata" not in out
 
 
@@ -528,7 +526,7 @@ def test_action_block_absent_without_symbol(monkeypatch):
     _install_world(monkeypatch, rows, "", defs=[])
     monkeypatch.setattr(IP, "is_edit_symbol", lambda *a, **k: False)
     out = asyncio.run(M.analyze_implementation_task(
-        "Tarea sin símbolo principal", ["catalog-api"], "executor"))
+        "Tarea sin símbolo principal", ["catalog-api"]))
     assert M._plan_edit_paths(out)  # hay rutas, pero falta el símbolo
     assert "Acción inmediata" not in out
 
@@ -574,7 +572,7 @@ def test_action_block_uses_effective_plan_symbol_not_swagger_top(monkeypatch):
     })
     out = asyncio.run(M.analyze_implementation_task(
         "Al rechazar un retiro no queda registrado el motivo",
-        ["catalog-api"], "executor"))
+        ["catalog-api"]))
     assert "**2. Símbolo principal a editar:** `rejectWithdrawal`" in out
     line = next(l for l in out.splitlines() if "Acción inmediata:" in l)
     assert len(line.encode("utf-8")) <= 600
@@ -625,7 +623,7 @@ def test_action_block_avoids_doc_layer_plan_symbol_when_code_exists(monkeypatch)
     })
     out = asyncio.run(M.analyze_implementation_task(
         "Al rechazar un retiro no queda registrado el motivo",
-        ["catalog-api"], "executor"))
+        ["catalog-api"]))
     line = next(l for l in out.splitlines() if "Acción inmediata:" in l)
     assert len(line.encode("utf-8")) <= 600
     assert "empieza a editar ya 'rejectWithdrawal'" in line
@@ -647,7 +645,7 @@ def test_action_block_is_english_and_capped_at_five_routes(monkeypatch):
         "`src/file0.ts:10`)\n")
     _install_world(monkeypatch, rows, literal_sections, defs=defs)
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     line = next(l for l in out.splitlines() if "Immediate action:" in l)
     assert len(line.encode("utf-8")) <= 600
     assert out.index("▶️ **Immediate action:**") < out.index(
@@ -719,7 +717,7 @@ def test_section3_unions_resolver_candidates_from_each_project(monkeypatch):
         },
     })
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api", "web"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api", "web"]))
     paths = _section3_paths(out)
     # Resolver candidates beyond config/cross-project (e.g. rank 2) enter point 3.
     assert "src/secondary.ts" in paths
@@ -771,7 +769,7 @@ def test_section3_adds_shared_contract_and_test_paths_without_duplicates(monkeyp
         }},
     })
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api"]))
     paths = _section3_paths(out)
     assert dto_path in paths
     assert test_path in paths
@@ -832,8 +830,7 @@ def test_section3_related_project_prefers_candidates_in_top1_module(monkeypatch)
         },
     })
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de retiros", ["catalog-api", "frontend"],
-        "executor"))
+        "Añade validación al flujo de retiros", ["catalog-api", "frontend"]))
     paths = _section3_paths(out)
     module_route = "frontend/src/withdrawals/route.server.ts"
     foreign_route = "frontend/src/clients/Header.tsx"
@@ -864,7 +861,7 @@ def test_edit_set_section_does_not_duplicate_support_path_in_point3(monkeypatch)
             (50, "src/dto/process-order.dto.ts:3", "ProcessOrderDto"),
         ])
     out = asyncio.run(M.analyze_implementation_task(
-        "Añade validación al flujo de pedidos", ["catalog-api"], "executor"))
+        "Añade validación al flujo de pedidos", ["catalog-api"]))
     tail = _section_tail(out)
     assert "dtoBodyMarker" in tail
     assert tail.count("src/dto/process-order.dto.ts") == 1
@@ -883,7 +880,7 @@ def test_edit_set_collaborator_import_enters_section3(monkeypatch):
         monkeypatch, rows, "",
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     paths = _section3_paths(out)
     assert "src/audit-log.service.ts" in paths
     assert paths.count("src/audit-log.service.ts") == 1
@@ -900,7 +897,7 @@ def test_edit_set_collaborator_missing_import_adds_nothing(monkeypatch):
         monkeypatch, rows, "",
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     assert "src/missing-helper.ts" not in _section3_paths(out)
     assert "src/missing-helper" not in out
 
@@ -923,7 +920,7 @@ def test_edit_set_collaborators_capped_at_five(monkeypatch):
         monkeypatch, rows, "",
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     paths = _section3_paths(out)
     added = [path for path in paths if path.startswith("src/collab-")]
     assert added == [f"src/collab-{i}.ts" for i in range(5)]
@@ -952,7 +949,7 @@ def test_edit_set_outgoing_collaborators_ranked_by_centrality(monkeypatch):
         monkeypatch, rows, "",
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     paths = _section3_paths(out)
     assert "src/central-enum.ts" in paths
     assert "src/local-helper.ts" in paths
@@ -973,7 +970,7 @@ def test_edit_set_reverse_importer_enters_section3(monkeypatch):
         monkeypatch, rows, "",
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     paths = _section3_paths(out)
     assert "src/consumer.service.ts" in paths
     assert paths.count("src/consumer.service.ts") == 1
@@ -995,7 +992,7 @@ def test_edit_set_reverse_unrelated_import_adds_nothing(monkeypatch):
         monkeypatch, rows, "",
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     paths = _section3_paths(out)
     assert "src/other.ts" not in paths
     assert "src/consumer.service.ts" not in paths
@@ -1016,7 +1013,7 @@ def test_edit_set_reverse_importers_capped_at_five(monkeypatch):
         monkeypatch, rows, "",
         defs=[(60, "src/service.ts:10", "processOrder")])
     out = asyncio.run(M.analyze_implementation_task(
-        "Edit the order flow", ["catalog-api"], "executor"))
+        "Edit the order flow", ["catalog-api"]))
     paths = _section3_paths(out)
     added = [path for path in paths if path.startswith("src/consumer-")]
     assert added == [f"src/consumer-{i}.service.ts" for i in range(5)]

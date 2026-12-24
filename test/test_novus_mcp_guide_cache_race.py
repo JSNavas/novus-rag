@@ -68,7 +68,7 @@ async def test_concurrent_calls_wait_for_single_build(guide_cache_race, monkeypa
 
     async def call():
         return await n.analyze_implementation_task(
-            "refactor login token validation", ["dummy-backend"], "executor"
+            "refactor login token validation", ["dummy-backend"]
         )
 
     first = asyncio.create_task(call())
@@ -101,8 +101,8 @@ async def test_second_call_uses_cache_after_first_finishes(guide_cache_race, mon
     task_text = "add user profile endpoint"
     projects = ["dummy-backend"]
 
-    r1 = await n.analyze_implementation_task(task_text, projects, "executor")
-    r2 = await n.analyze_implementation_task(task_text, projects, "executor")
+    r1 = await n.analyze_implementation_task(task_text, projects)
+    r2 = await n.analyze_implementation_task(task_text, projects)
 
     assert build_count == 1, f"se esperaba una sola construcción, se contaron {build_count}"
     assert len(guide_cache_race) == 1
@@ -125,7 +125,7 @@ async def test_strategy_guide_does_not_select_edit_symbol(guide_cache_race, monk
 
     monkeypatch.setattr(n, "_existing_plan_notice", no_plan)
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert "Símbolo principal a editar" not in result
     assert "Contexto para el plan" in result
 
@@ -241,8 +241,8 @@ async def test_documentary_guide_does_not_select_edit_symbol(documentary_guide, 
         return PRINT_DECL
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    assert n._is_documentary_request(task, "planner") is True
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    assert n._is_documentary_request(task) is True
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert not _has_real_edit_principal(result), _edit_principal_line(result)
     assert "Contexto para el plan" in result, result[:900]
 
@@ -258,28 +258,27 @@ async def test_consolidation_without_declaration_keeps_normal_guide(documentary_
         return PRINT_DECL
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    assert n._is_documentary_request(task, "planner") is False
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    assert n._is_documentary_request(task) is False
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert "Contexto para el plan" not in result, result[:900]
     assert "La solicitud es documental" not in result, result[:900]
     assert not _has_real_edit_principal(result), _edit_principal_line(result)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("task,role", [
-    (TECH_ES, "executor"),
-    (TECH_EN, "executor"),
-    # A real code task must keep its edit even with the planner role.
-    ("Ajusta la selección multilínea", "planner"),
+@pytest.mark.parametrize("task", [
+    TECH_ES,
+    TECH_EN,
+    "Ajusta la selección multilínea",
 ])
-async def test_technical_task_keeps_edit_symbol(documentary_guide, monkeypatch, task, role):
+async def test_technical_task_keeps_edit_symbol(documentary_guide, monkeypatch, task):
     """ES/EN technical requests without an exact identifier still resolve a real
     declaration — the documentary detector must not suppress legitimate edits."""
     async def snippets(*args, **kwargs):
         return TECH_DECL
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], role)
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert _has_real_edit_principal(result), _edit_principal_line(result)
     assert "seleccionar_firma_multilinea" in _edit_principal_line(result)
     assert "Contexto para el plan" not in result
@@ -304,7 +303,7 @@ async def test_explicit_print_wrapper_fix_keeps_edit(documentary_guide, monkeypa
         return PRINT_DECL
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert _has_real_edit_principal(result), _edit_principal_line(result)
     assert "`print`" in _edit_principal_line(result)
     assert "Contexto para el plan" not in result
@@ -320,7 +319,7 @@ async def test_ambiguous_request_is_not_definitively_documentary(documentary_gui
         return "## 📦 SNIPPETS\n`app.py:1` `print`\n```python\nprint('hola')\n```\n"
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert "Contexto para el plan" not in result
     assert not _has_real_edit_principal(result)  # FQ.2: a call is not an edit symbol
 
@@ -338,15 +337,21 @@ async def test_documentary_guide_cache_cold_warm_and_no_stale_symbol(documentary
         return PRINT_DECL
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    # Same text with executor role takes the ordinary route and caches an edit
-    # guide (with the incidental `print` as principal) under the shared key.
-    stale = await n.analyze_implementation_task(DOC_LONG, ["dummy-backend"], "executor")
-    assert _has_real_edit_principal(stale), _edit_principal_line(stale)
+    # An old edit guide (with the incidental `print` as principal) cached under
+    # the shared key for the same text must not be served to the documentary route.
+    base_key = n._guide_cache_key(DOC_LONG, ["dummy-backend"])
+    documentary_guide[base_key] = {
+        "cuerpo": ("# Guía de implementación — dummy-backend\n\n"
+                   "## 🗺️ Plan de implementación\n\n"
+                   "2. **Símbolo principal a editar**: `print` (app.py:1)\n"),
+        "estado": "listo",
+        "rutas": [],
+    }
 
-    first = await n.analyze_implementation_task(DOC_LONG, ["dummy-backend"], "planner")
-    second = await n.analyze_implementation_task(DOC_LONG, ["dummy-backend"], "planner")
+    first = await n.analyze_implementation_task(DOC_LONG, ["dummy-backend"])
+    second = await n.analyze_implementation_task(DOC_LONG, ["dummy-backend"])
 
-    assert calls == 2, f"expected 1 stale build + 1 cold documentary build, got {calls}"
+    assert calls == 1, f"expected 1 cold documentary build, got {calls}"
     assert not _has_real_edit_principal(first), _edit_principal_line(first)
     assert not _has_real_edit_principal(second), _edit_principal_line(second)
     assert "Contexto para el plan" in first and "Contexto para el plan" in second
@@ -394,7 +399,7 @@ def test_technical_domain_nouns_are_not_documentary(task):
     documentary artifact. Reproductions cover memory/reports, read/consolidate/
     summarize verbs over query plans and endpoint notes, and the possessive
     reading of `memoria del proyecto` as a measured property."""
-    assert n._is_documentary_request(task, "planner") is False
+    assert n._is_documentary_request(task) is False
 
 
 @pytest.mark.asyncio
@@ -408,7 +413,7 @@ async def test_technical_domain_nouns_keep_normal_guide(documentary_guide, monke
         return CTO_TECH_DECL
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert "Contexto para el plan" not in result, result[:900]
     assert "La solicitud es documental" not in result
     assert "inspectBuffer" in result  # adequate expected evidence, from the snippet
@@ -434,7 +439,7 @@ CTO_TECHNICAL_NAMES = (
 def test_generic_names_and_paths_are_not_documentary(task):
     """Helper decision: these technical questions carry no declaration, so the
     detector must return False without special-casing either phrase."""
-    assert n._is_documentary_request(task, "planner") is False
+    assert n._is_documentary_request(task) is False
 
 
 @pytest.mark.asyncio
@@ -447,7 +452,7 @@ async def test_generic_names_and_paths_keep_normal_guide(documentary_guide, monk
         return CTO_TECH_DECL
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert "Contexto para el plan" not in result, result[:900]
     assert "La solicitud es documental" not in result, result[:900]
     assert "inspectBuffer" in result  # adequate expected evidence, from the snippet
@@ -472,7 +477,7 @@ NOCODE_NOT_DECLARATION = (
 def test_no_code_changes_phrases_are_not_documentary(task):
     """Helper decision: a no-edit clause carries no ES/EN documentary
     declaration, so the detector returns False without inferring intent."""
-    assert n._is_documentary_request(task, "planner") is False
+    assert n._is_documentary_request(task) is False
 
 
 @pytest.mark.asyncio
@@ -489,7 +494,7 @@ async def test_no_code_changes_phrases_keep_normal_guide(documentary_guide, monk
         return snippet
 
     monkeypatch.setattr(n, "analyze_feature", snippets)
-    result = await n.analyze_implementation_task(task, ["dummy-backend"], "planner")
+    result = await n.analyze_implementation_task(task, ["dummy-backend"])
     assert "Contexto para el plan" not in result, result[:900]
     assert "La solicitud es documental" not in result, result[:900]
     line = _edit_principal_line(result)

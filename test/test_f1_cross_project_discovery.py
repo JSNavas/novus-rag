@@ -152,8 +152,6 @@ def _install_impl_mocks(monkeypatch, rows, catalog, tmp_path):
     monkeypatch.setattr(M, "_read_guide_cache", lambda *a, **k: None)
     monkeypatch.setattr(M, "_save_guide_cache", lambda *a, **k: None)
     monkeypatch.setattr(M, "_guide_freshness", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_notice", lambda *a, **k: "")
-    monkeypatch.setattr(M, "_role_policy", lambda *a, **k: "")
     monkeypatch.setattr(M, "_is_documentary_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_is_strategy_request", lambda *a, **k: False)
     monkeypatch.setattr(M, "_definiciones_literales", lambda *a, **k: [])
@@ -200,7 +198,7 @@ def test_discovery_from_omitted_projects_uses_indexed_evidence(monkeypatch, tmp_
     )
 
     out = asyncio.run(M.analyze_implementation_task(
-        "extend catalog products contract", role="executor"))
+        "extend catalog products contract"))
 
     assert "## Relaciones e impacto entre proyectos" in out
     assert "storefront-web" in out
@@ -237,7 +235,6 @@ def test_explicit_projects_keep_working(monkeypatch, tmp_path):
     out = asyncio.run(M.analyze_implementation_task(
         "extend catalog products contract",
         projects=["catalog-api", "storefront-web"],
-        role="executor",
     ))
 
     assert "storefront-web" in out

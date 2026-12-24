@@ -216,3 +216,187 @@ def test_english_docs_have_no_spanish_only_prompts():
                 if phrase in low:
                     offenders.append((str(path.relative_to(ROOT)), phrase))
     assert not offenders, offenders
+
+
+# ---------------------------------------------------------------------------
+# Neutral MCP documentation parity
+# ---------------------------------------------------------------------------
+
+CURRENT_MCP_TOOLS = {
+    "search_novus_knowledge",
+    "novus_latency_summary",
+    "novus_rag_contract",
+    "list_indexed_projects",
+    "get_cached_context",
+    "analyze_implementation_task",
+    "remember",
+    "forget",
+    "project_memory",
+    "verify_task",
+    "review_change",
+    "analyze_feature",
+}
+RETIRED_MCP_TOOLS = ("register_plan", "update_subtask", "plan_status")
+RETIRED_CONFIG_SECTIONS = ("[workflow]", "[executors]")
+RETIREMENT_CONTEXT = re.compile(
+    r"retir|remov|eliminat|no longer|not available|ignored|legacy|migrat|"
+    r"hist[oó]ric|heredad|ya no|desactiv|obsolet|deprecat|antigu|no disponible|"
+    r"sustitu|replaced",
+    re.IGNORECASE,
+)
+OPERATOR_DOCS = (
+    "ARCHITECTURE.md",
+    "ORCHESTRATION.md",
+    "BENCHMARK.md",
+    "DECISIONS.md",
+    "INTERNALS.md",
+    "OPERATIONS.md",
+    "TIMEOUTS.md",
+    "EVALUATION.md",
+    "COMPARATIVE.md",
+    "STACKS.md",
+    "PROJECT-NAMES.md",
+    "GOOD_FIRST_ISSUES.md",
+)
+
+
+def _mcp_tool_functions() -> set[str]:
+    """Names of functions decorated with @mcp.tool in novus_mcp.py, without importing it."""
+    tree = ast.parse((ROOT / "novus_mcp.py").read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            target = decorator.func if isinstance(decorator, ast.Call) else decorator
+            if (isinstance(target, ast.Attribute) and target.attr == "tool"
+                    and isinstance(target.value, ast.Name) and target.value.id == "mcp"):
+                names.add(node.name)
+    return names
+
+
+def test_mcp_registry_has_exactly_the_neutral_tools():
+    tools = _mcp_tool_functions()
+    assert tools == CURRENT_MCP_TOOLS, (
+        f"MCP registry drifted: extra {sorted(tools - CURRENT_MCP_TOOLS)}, "
+        f"missing {sorted(CURRENT_MCP_TOOLS - tools)}"
+    )
+    assert not (set(RETIRED_MCP_TOOLS) & tools), "retired tools still registered"
+
+
+def _assert_mentions_are_retirement_context(path: Path, names: tuple[str, ...]) -> None:
+    text = path.read_text(encoding="utf-8")
+    for name in names:
+        for match in re.finditer(re.escape(name), text):
+            window = text[max(0, match.start() - 400):match.end() + 400]
+            assert RETIREMENT_CONTEXT.search(window), (
+                f"{path.relative_to(ROOT)}: {name} appears without retirement/migration context"
+            )
+
+
+def test_mcp_tools_docs_match_the_registry_and_retire_old_tools():
+    tools = _mcp_tool_functions()
+    for path in (DOCS / "MCP-TOOLS.md", DOCS_ES / "MCP-TOOLS.md"):
+        text = path.read_text(encoding="utf-8")
+        for tool in tools:
+            assert tool in text, f"{path.relative_to(ROOT)}: missing current tool {tool}"
+        _assert_mentions_are_retirement_context(path, RETIRED_MCP_TOOLS)
+
+
+def test_operator_docs_do_not_present_retired_tools_as_current():
+    for name in OPERATOR_DOCS:
+        for folder in (DOCS, DOCS_ES):
+            path = folder / name
+            if not path.is_file():
+                continue
+            _assert_mentions_are_retirement_context(
+                path, RETIRED_MCP_TOOLS + RETIRED_CONFIG_SECTIONS)
+
+
+MANDATORY_HEADINGS = {
+    "ORCHESTRATION.md": (
+        ("retired", "retirada"),
+        ("migration-compatible", "migración compatible"),
+        ("limits and delegation", "límites y delegación"),
+        ("review and probes", "revisión y sondas"),
+    ),
+    "INTERNALS.md": (
+        ("local context cache", "caché local de contexto"),
+        ("memory and skill delivery", "memoria y entrega de la skill"),
+    ),
+    "TIMEOUTS.md": (
+        ("no deadline", "no tienen plazo"),
+        ("local safety limits", "límites locales de seguridad"),
+    ),
+    "OPERATIONS.md": (
+        ("workflow", "flujo de trabajo"),
+        ("configuration", "configuración"),
+        ("piloting", "piloto"),
+    ),
+    "PROJECT-NAMES.md": (
+        ("correct sequence", "secuencia correcta"),
+    ),
+}
+
+
+def _headings(path: Path) -> list[str]:
+    text = _without_code_blocks(path.read_text(encoding="utf-8"))
+    return [line.lower() for line in re.findall(r"(?m)^#{1,6} .*$", text)]
+
+
+def test_doc_pairs_have_equivalent_mandatory_sections():
+    for name, pairs in MANDATORY_HEADINGS.items():
+        en = _headings(DOCS / name)
+        es = _headings(DOCS_ES / name)
+        assert len(en) == len(es), f"{name}: heading count differs"
+        for en_token, es_token in pairs:
+            assert any(en_token in h for h in en), f"{name} EN lacks section {en_token!r}"
+            assert any(es_token in h for h in es), f"{name} ES lacks section {es_token!r}"
+
+
+REQUIRED_CONCEPTS = {
+    "ORCHESTRATION.md": (
+        "register_plan", "update_subtask", "plan_status", "[workflow]", "[executors]",
+        "15/5/2", "get_cached_context", "verify_task", "review_change", "novus_rag_contract",
+        "[memory] enabled = false",
+    ),
+    "INTERNALS.md": (
+        "cache/contexts", "NOVUS_CONTEXT_CACHE_DIR", "get_cached_context", "CACHE_MISS",
+        "24", "Engram", "novus_rag_contract", "skill install --to", "15/5/2",
+        "[memory] enabled = false",
+    ),
+    "OPERATIONS.md": (
+        "[memory] enabled = false", "[workflow]", "[executors]", "15/5/2",
+        "novus_rag_contract", "skill install --to", "AGENTS.md", "CLAUDE.md", ".cursorrules",
+    ),
+    "TIMEOUTS.md": (
+        "query_timeout", "primary_timeout", "prompt_tokens", "240", "60", "120", "300",
+    ),
+    "ARCHITECTURE.md": tuple(sorted(CURRENT_MCP_TOOLS)),
+    "PROJECT-NAMES.md": (
+        "review_change(paths, project=None, root=None)",
+        "verify_task(ticket=None, checks=None, project=None, root=None)",
+        "[memory] enabled = false",
+    ),
+}
+
+
+def test_required_neutral_concepts_exist_in_both_languages():
+    for name, concepts in REQUIRED_CONCEPTS.items():
+        en = (DOCS / name).read_text(encoding="utf-8")
+        es = (DOCS_ES / name).read_text(encoding="utf-8")
+        for concept in concepts:
+            assert concept in en, f"{name} EN missing {concept!r}"
+            assert concept in es, f"{name} ES missing {concept!r}"
+
+
+def test_cli_command_docs_keep_key_concepts_in_both_languages():
+    en = (DOCS / "COMMANDS.md").read_text(encoding="utf-8")
+    es = (DOCS_ES / "COMMANDS.md").read_text(encoding="utf-8")
+    for concept in ("skill install", "memory", "clean-cache"):
+        assert concept in en, f"COMMANDS.md EN missing {concept!r}"
+        assert concept in es, f"COMMANDS.md ES missing {concept!r}"
+    for concept in ("skill install", "memory", "clean-cache", "get_cached_context", "mcp-config"):
+        assert (concept in en) == (concept in es), (
+            f"COMMANDS docs drift on {concept!r}: EN={concept in en} ES={concept in es}"
+        )

@@ -4,7 +4,17 @@
 
 [Engram](https://github.com/Gentleman-Programming/engram) es un servidor MCP de memoria que
 sobrevive entre sesiones. Novus Rag conoce el código; Engram conoce el historial de decisiones, los
-bugs encontrados y las convenciones acordadas. Es opcional: Novus Rag funciona sin él.
+bugs encontrados y las convenciones acordadas. Es opcional y está desactivado por defecto: Novus Rag funciona sin él.
+
+## Activación opt-in (desactivada por defecto)
+
+La memoria del proyecto es opt-in: `[memory] enabled = false` es el valor por defecto. Mientras está
+desactivada hay acceso cero a Engram —sin lectura, escritura, subproceso, binario ni SQLite— y
+`remember`, `forget` y `project_memory` devuelven un aviso; los hooks de memoria no hacen nada.
+
+Actívala explícitamente con `[memory] enabled = true`. Los datos antiguos de Engram quedan intactos y
+el reindexado es independiente de la memoria; tener la skill instalada no activa Engram. El estado se
+ve en `novus-rag status` y `novus-rag doctor`.
 
 ## Novus Rag es el cerebro, Engram la memoria
 
@@ -39,7 +49,7 @@ tareas cerradas por un merge guardan el commit que las cerró.
 agente recibe con qué choca y te pregunta cuál vale. Con tu respuesta guarda otra vez con
 `replace=True` (la regla vieja se quita de su entrada) o reutiliza el título existente.
 
-Sin Engram instalado, todo esto simplemente no aparece y el RAG funciona como antes.
+Mientras la memoria está desactivada (por defecto) o Engram no está instalado, todo esto simplemente no aparece y el RAG funciona como antes.
 
 ### Qué guarda Engram
 
@@ -52,7 +62,7 @@ Sin Engram instalado, todo esto simplemente no aparece y el RAG funciona como an
 
 ### Configuración en Claude Code
 
-**Opcional.** Novus Rag ya expone `remember`, `forget` y `project_memory` y usa el binario `engram`, así que no necesitas el MCP propio de Engram para el RAG. Regístralo solo si además quieres las herramientas genéricas de Engram (`mem_search`, resúmenes de sesión, etc.).
+**Opcional.** Cuando la memoria está activada (`[memory] enabled = true`), Novus Rag expone `remember`, `forget` y `project_memory` y usa el binario `engram`, así que no necesitas el MCP propio de Engram para el RAG. Regístralo solo si además quieres las herramientas genéricas de Engram (`mem_search`, resúmenes de sesión, etc.).
 
 Engram corre como servidor MCP. Para no aprobar cada llamada a mano, permite sus tools en
 `~/.claude/settings.json`:

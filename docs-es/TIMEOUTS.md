@@ -155,7 +155,7 @@ fallo local no cuelgue el servidor:
 * semáforos de archivos/intenciones y comunidades en la indexación (bloqueos
   locales, nunca esperas del modelo);
 * llamadas de embeddings: 60 s (recuperación, no respuesta de chat);
-* probes: 300 s por comprobación por defecto;
+* probes: 120 s por defecto por check `command` y 300 s por espera del runner `index`/`answer` salvo que el check fije `timeout`; un fallo nunca bloquea un intento posterior;
 * verificación: 60 s por cada `verify_file`;
 * llamadas a git/subprocess en indexación, hooks y CLI: 3–30 s cada una.
 

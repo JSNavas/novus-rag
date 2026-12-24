@@ -9506,11 +9506,17 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
         type_filter: "auto" detects the focus from the query, or one of auto,
             architecture, summary, code, contract, dependencies, health,
             db_impact, flow, error_path, conventions, business_rule, all, urls,
-            tables, gaps.
+            tables, gaps. The intent-only filters urls, tables, gaps search
+            across all types with that retrieval intent instead of selecting a
+            single chunk type.
         projects: optional list of indexed project names. Omitted uses the current
             directory's project when indexed; one name queries that project; two or
             more return a multi-project map (communities, matrix, routes, tables,
             no code). Exact names come from list_indexed_projects().
+            For a literal feature inventory, an analyze_feature call takes the same
+            technical arguments, for example:
+            analyze_feature(feature_name="inventory", projects=["my-project"],
+            mode="map", sections=["urls", "tables"]).
         candidates: optional retrieval pool size before triage (default 25 per
             channel).
         depth: "normal" (default) or "deep" (doubles the retrieval pool).
@@ -22487,8 +22493,10 @@ async def analyze_feature(feature_name: str,
 
     Modes:
         `map` (default, low cost): every section as literal index rows with
-            `path:line`, no ecosystem calls to `llm.complete`. Delivers evidence;
+            `path:line`, no calls to `llm.complete`. Delivers evidence;
             cross-file relations are inferred only when explicitly summarized.
+            This `map` is not the internal `map_only` flag of the multi-project
+            search.
         `full`: model-summarized report with narrative cross-file synthesis. It is
             opt-in and uses LLM calls.
         `fast`: excludes sections and summarizes only those listed in `sections`

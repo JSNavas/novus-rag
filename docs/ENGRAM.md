@@ -4,7 +4,17 @@
 
 [Engram](https://github.com/Gentleman-Programming/engram) is an MCP memory server that survives
 across sessions. Novus Rag knows the code; Engram knows the history of decisions, bugs found and
-agreed conventions. It is optional: Novus Rag works without it.
+agreed conventions. It is optional and disabled by default: Novus Rag works without it.
+
+## Opt-in activation (disabled by default)
+
+Project memory is opt-in: `[memory] enabled = false` is the default. While it is disabled there is
+zero Engram access — no read, write, subprocess, binary or SQLite access — and `remember`, `forget`
+and `project_memory` return a notice; memory hooks are no-ops.
+
+Enable it explicitly with `[memory] enabled = true`. Old Engram data stays intact and reindexing is
+independent of memory; having the skill installed does not enable Engram. The state is visible in
+`novus-rag status` and `novus-rag doctor`.
 
 ## Novus Rag is the brain, Engram is the memory
 
@@ -39,7 +49,7 @@ already says `lang=es`, or a new entry has almost the same title as an existing 
 saved: the agent is told what clashes and asks you which one holds. With your answer it saves again
 with `replace=True` (the old rule is dropped from its entry) or reuses the existing title.
 
-Without Engram installed, all of this is simply absent and the RAG works as before.
+While memory is disabled (the default) or Engram is not installed, all of this is simply absent and the RAG works as before.
 
 ### What Engram stores
 
@@ -52,7 +62,7 @@ Without Engram installed, all of this is simply absent and the RAG works as befo
 
 ### Setup in Claude Code
 
-**Optional.** Novus Rag already exposes `remember`, `forget` and `project_memory` and uses the `engram` binary, so you do not need Engram's own MCP for the RAG. Register it only if you also want Engram's generic tools (`mem_search`, session summaries, and so on).
+**Optional.** When memory is enabled (`[memory] enabled = true`), Novus Rag exposes `remember`, `forget` and `project_memory` and uses the `engram` binary, so you do not need Engram's own MCP for the RAG. Register it only if you also want Engram's generic tools (`mem_search`, session summaries, and so on).
 
 Engram runs as an MCP server. To avoid manual approvals, allow its tools in
 `~/.claude/settings.json`:

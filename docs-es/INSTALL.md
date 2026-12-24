@@ -60,9 +60,10 @@ cd novus-rag && ./install.sh
 `install.sh` crea los venvs bajo `~/.novus-rag` (Python 3.13 con `uv`), instala `requirements.txt`,
 instala `graphify` en su propio venv (`~/.novus-rag/.graphify-venv/`), enlaza
 `novus-rag` en `~/.local/bin` y lanza `novus-rag init`, un
-**asistente interactivo** que pregunta idioma, proveedor de LLM, claves, embeddings, cuántos
-subagentes van a la vez y workspace (sin terminal interactiva escribe la plantilla comentada).
-Termina con dos preguntas más, que también hace cuando conservas tu configuración:
+**asistente interactivo** que pregunta idioma, proveedor de LLM, claves, embeddings y workspace (sin
+terminal interactiva escribe la plantilla comentada). También pregunta por los extras opcionales de
+abajo, incluso cuando conservas tu configuración; la pregunta de Engram solo aparece cuando la
+memoria ya está activada explícitamente (`[memory] enabled = true`).
 
 - **Hooks de git** (recomendado): un `pre-commit` global que ejecuta `novus-rag review --staged` (el
   compilador del proyecto y su propio patrón de nombres sobre las líneas que cambiaste; un ❌
@@ -73,17 +74,19 @@ Termina con dos preguntas más, que también hace cuando conservas tu configurac
   `core.hooksPath` local (husky), la instalación lo detecta y escribe el bloque `post-commit` en
   `.husky/post-commit`: los hooks propios del proyecto siguen intactos y no se fija ningún
   `core.hooksPath` global. `novus-rag hooks status|uninstall`.
-- **Engram** (memoria entre chats): se instala con Homebrew o Go si falta. Ver
-  [ENGRAM.md](ENGRAM.md).
+- **Engram** (memoria entre chats, opt-in): se instala con Homebrew o Go si falta, solo después de
+  activar `[memory] enabled = true`. Ver [ENGRAM.md](ENGRAM.md).
 
-El asistente también pregunta qué partes del **workflow de Novus** activar: completo (planes,
-revisiones, sondas, escritura de memoria y hooks), elegirlas una a una, o **solo evidencia**. Si el
-repo ya tiene `AGENTS.md`, `CLAUDE.md` o `.cursorrules`, la pregunta propone elegir partes en vez de
-adoptar el flujo completo. Una instalación existente conserva su comportamiento sin nueva pregunta;
-`mode = "evidence"` desactiva todas las partes a la vez. Cambia cada una después con
-`novus-rag config set workflow.plans false` (o `reviews`, `probes`, `memory`, `hooks`). Las tools
-desactivadas responden con un mensaje claro, sin fallar; las de evidencia (`analyze_feature`,
-`analyze_implementation_task`, `search_novus_knowledge`) siguen funcionando. Consulta
+El asistente no pregunta por un workflow de Novus ni por subagentes: el MCP es una herramienta
+técnica neutral. La memoria del proyecto es opt-in (`[memory] enabled = false` es el valor por
+defecto) y, mientras está desactivada, nada lee, escribe, ejecuta ni abre Engram. Actívala
+explícitamente con `[memory] enabled = true`; los datos antiguos quedan intactos, el reindexado es
+independiente, los hooks de memoria no hacen nada mientras está desactivada y el estado se ve en
+`novus-rag status` y `novus-rag doctor`.
+
+Las secciones antiguas `[workflow]` y `[executors]` siguen cargando sin error pero se ignoran, nunca
+reactivan nada y no se reescriben automáticamente; la CLI muestra un aviso visible y la plantilla
+nueva no las escribe, mientras se conservan `[llm]`/`[embeddings]` y los modos de consulta. Consulta
 [PROJECT-NAMES.md](PROJECT-NAMES.md) antes de pasar `projects=`: el nombre del repo en GitHub, el
 del proyecto indexado y el de la memoria de Engram no son el mismo.
 
@@ -126,8 +129,8 @@ una copia `.bak`) y avisa si cambiar de embeddings te llevaría a otra base.
 
 ## Proveedores de LLM y embeddings
 
-Todo esto va en `~/.novus-rag/config.toml` (`[llm]`, `[embeddings]` y `[executors]`), que escribe el
-asistente. Las variables de entorno siguen funcionando y ganan al fichero, así que no dejes exports
+Todo esto va en `~/.novus-rag/config.toml` (`[llm]` y `[embeddings]`), que escribe el asistente; las
+secciones antiguas `[workflow]` y `[executors]` se ignoran si están presentes. Las variables de entorno siguen funcionando y ganan al fichero, así que no dejes exports
 legacy de `NOVUS_LLM_*` en el rc del shell: pisan `config.toml`. Pon la cadena en `[llm]` y las
 claves en `~/.novus-rag/.env` (permisos 600).
 
@@ -205,34 +208,13 @@ cuenta antes de enviarla a Claude. Esos tokens salen de iniciar sesión en cada 
 herramienta no arranca sin una clave, vale cualquier texto (`placeholder`): Clauxy la descarta
 igualmente. Tus credenciales reales viven solo dentro de Clauxy, nunca en los ficheros del RAG.
 
-**Ejecutores.** El asistente pregunta si las tareas grandes usan subagentes (`mode = "multi"`) o el
-mismo agente planifica y ejecuta (`mode = "solo"`; ver [ORCHESTRATION.md](ORCHESTRATION.md)), y
-**cuántos van a la vez** (`max_parallel`, 3 por defecto: las cuotas del cliente limitan el ritmo, así
-que más de 3-4 con 2 cuentas compra 429 y esperas, no velocidad — escala cuentas, no solo el número).
-También escribe la cadena de modelos que usan (nombres genéricos `proveedor/modelo`; el
-planificador los traduce a las cuentas que tengas). `chain = "custom"` manda esa cadena y la regla
-de cuota al planificador; `chain = "planner"` no manda ninguna y los subagentes usan el mismo
-modelo del planificador. Para OpenCode el ejemplo es la cadena actual, solo de pago:
-`hy4-flash` primero y `deepseek-v4.1-flash` como único respaldo (la cadena free-first solo aparece
-en los resultados históricos de [BENCHMARK.md](BENCHMARK.md)):
+**Delegación y límites.** El MCP y la skill NOVUS no orquestan ni delegan trabajo, y no imponen
+límites operativos: los límites operativos 15/5/2 y la delegación pertenecen al cliente o a T3. El
+asistente no escribe ninguna sección `[executors]`; las secciones antiguas `[workflow]` y
+`[executors]` se ignoran sin reescribirse automáticamente, con un aviso visible.
 
-```toml
-[executors]
-mode = "multi"
-chain = "custom"
-max_parallel = 3
-primary  = ["opencode-go/hy4-flash"]
-fallback = ["opencode-go/deepseek-v4.1-flash"]
-```
-
-Los subagentes los lanza el planificador a través del cliente, así que usan su sesión OAuth: esa
-cuota es otro cubo distinto del de las claves API del RAG, pero la cadena de subagentes también es
-solo de pago (`hy4-flash` → `deepseek-v4.1-flash`).
-
-**Llamadas a la vez.** Un servidor del RAG atiende a todos los agentes de su cliente, así que un
-planificador y sus subagentes le preguntan a la vez. Por defecto atiende `max_parallel` + 1
-llamadas a la vez (mínimo 4): tres subagentes midieron 10 s en vez de 29 s uno detrás de otro.
-Solo si un cliente se cuelga con respuestas rápidas, bájalo:
+**Llamadas a la vez.** Un servidor del RAG atiende a todos los agentes de su cliente, así que pueden
+llegar varias llamadas a la vez. Solo si un cliente se cuelga con respuestas rápidas, bájalo:
 
 ```toml
 [server]
@@ -437,6 +419,17 @@ puestas). Clientes: `claude`, `codex`, `opencode`, `cursor`, `antigravity`, `gem
 `~/.novus-rag/config.toml` y `~/.novus-rag/.env` por su cuenta, aunque el cliente se abra desde el Dock sin
 shell. Las variables `NOVUS_*` en un registro siguen funcionando y ganan al fichero.
 
+En clientes compatibles (`codex`, `claude`, `opencode`), `mcp-config` instala la skill preferente
+`novus-rag` por defecto en la ruta exacta del cliente sin sobrescribir personalizaciones ni
+modificar tus flujos; `--no-skill` la omite y guarda esa preferencia. `novus-rag skill install --to
+<destino>` instala la copia exacta cuando se pide. La skill es una fuente única ES/EN versionada y
+los clientes sin skills usan `novus_rag_contract()` como respaldo; una versión desfasada entre
+skill, manual y contrato se avisa como obsoleta.
+
+La instalación de la skill nunca se ejecuta en un postinstall ni al arrancar el MCP, y nunca edita
+`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, configuraciones personalizadas de clientes ni tu skill
+personal.
+
 **Usa `novus-rag mcp-config <cliente>`** y deja que imprima el intérprete y la ruta del servidor exactos para tu instalación. Los ejemplos manuales `PY`/`SRV` de abajo son para un clon del repo (`install.sh`); con `uv tool install` / `uvx` no hay checkout ni venv local: uv guarda el entorno en `~/.local/share/uv/tools/novus-rag/`. El empaquetador nativo es el de por defecto; Repomix es opcional.
 
 ### Claude Code
@@ -519,11 +512,18 @@ novus-rag mcp-config opencode --home <account-config-dir>
 
 Así todas las cuentas comparten un solo índice y una sola memoria del proyecto.
 
-### Engram
+### Engram (opt-in)
 
-El agente guarda y lee la memoria del proyecto con `remember`, `forget` y `project_memory`, así que
-**no hace falta el MCP de Engram**: solo el binario `engram` (lo instala el asistente `init`).
-Registra el MCP propio de Engram solo si además quieres sus herramientas de memoria genéricas.
+La memoria del proyecto está desactivada por defecto (`[memory] enabled = false`): mientras está
+desactivada hay acceso cero a Engram (sin lectura, escritura, subproceso, binario ni SQLite),
+`remember`, `forget` y `project_memory` devuelven un aviso y los hooks de memoria no hacen nada.
+Actívala explícitamente con `[memory] enabled = true`; los datos antiguos quedan intactos y el
+reindexado es independiente. Su estado se ve en `novus-rag status` y `novus-rag doctor`.
+
+Activada, el agente guarda y lee la memoria del proyecto con `remember`, `forget` y
+`project_memory`, así que **no hace falta el MCP de Engram**: solo el binario `engram` (se instala con
+Homebrew o Go al activar la memoria). Registra el MCP propio de Engram solo si además quieres sus
+herramientas de memoria genéricas.
 
 > **Por qué `-u`**: `stdout`/`stderr` sin buffer. Sin él, Python acumula las respuestas largas y el
 > cliente muestra `MCP error -32000: Connection closed`.
@@ -716,12 +716,13 @@ cd /ruta/al/proyecto
 ```
 
 `init` escribe su configuración dentro de `$NOVUS_HOME`, así que tu `~/.novus-rag` real no se lee
-ni se cambia. Con las dos variables de Engram, la memoria vive también en el directorio de la demo;
-quita esas variables u omite Engram en `init` para ejecutar sin memoria.
+ni se cambia. La memoria sigue desactivada por defecto (`[memory] enabled = false`), así que Engram
+no se toca; con las dos variables de Engram y `[memory] enabled = true` en la config de esta demo, la
+memoria vive también en el directorio de la demo.
 
 Engram es opcional. Instálalo con `brew install gentleman-programming/tap/engram` o
-`go install github.com/Gentleman-Programming/engram/cmd/engram@latest` y activa la memoria en
-`novus-rag init`; sin él el RAG funciona igual. Ver [ENGRAM.md](ENGRAM.md).
+`go install github.com/Gentleman-Programming/engram/cmd/engram@latest` y activa la memoria
+explícitamente con `[memory] enabled = true`; sin él el RAG funciona igual. Ver [ENGRAM.md](ENGRAM.md).
 
 Cambiar el modelo de embeddings es una nueva identidad de índice:
 `nomic-embed-text` (768d), `opencode-go/gemini-embedding-2` (3072d) y

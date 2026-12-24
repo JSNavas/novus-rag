@@ -180,7 +180,7 @@ note tasks"* in the notes-app demo — migration, server PATCH and client contro
 |---|---|
 | The brief carried the model | the planner launched the sub-agent with the chain's first model **read from the brief** (the prompt never mentioned models) |
 | A real failure, handled alone | `beam-free` was geo-unavailable at launch: the planner relaunched with the next of the chain (`hy4-flash-free`) and wrote the swap into the memory |
-| Cached guide | `register_plan` prepared both subtasks' guides; the briefs handed the exact call and the guides came from the cache |
+| Cached guide | the retired orchestrator prepared both subtasks' guides; the briefs handed the exact call and the guides came from the cache |
 | Dirty tree, caught first | the RAG's freshness notice made the planner find the previous feature **uncommitted** in the working tree; it committed it as its own commit before branching the copies |
 | Result | 2 subtasks, 2 commits, merged into develop; the 26-check review clean |
 | Time | **8 min wall** (18:16 launch → 18:24 merge) |
@@ -234,9 +234,8 @@ from $0.0168 to $0.1046 per task and minimax to $0.1122.
 deepseek-free → big-pickle → mimo-free → hy4-free → deepseek (paid) → hy4 (paid)
 ```
 
-`[executors] chain = "custom"` sends it (and the quota rule) to the planner; `chain = "planner"`
-sends nothing and the sub-agents use the planner's own model. The free quota is per client account,
-so the planner starts on the account that has free quota and moves to the next one when that
+The historical executor-chain configuration belonged to the retired orchestrator; its legacy config sections are now ignored. The free quota is per client account,
+so a client-side planner starts on the account that has free quota and moves to the next one when that
 account's bucket is exhausted.
 
 **Caveats.** One simple task, one run per model: the order is a signal, not a law. Costs are

@@ -2,10 +2,10 @@
 
 # 🧠 MCP tools
 
-The server's fourteen tools (`analyze_implementation_task`, `analyze_feature`, `review_change`,
-`verify_task`, `search_novus_knowledge`, `novus_latency_summary`, `list_indexed_projects`, `novus_rag_contract`, `remember`, `forget`, `project_memory`,
-`register_plan`, `update_subtask`, `plan_status`; the last three in [ORCHESTRATION.md](ORCHESTRATION.md)), their answer
-modes, the intent catalog and the tests that protect them.
+The server exposes twelve neutral technical tools: `search_novus_knowledge`, `novus_latency_summary`,
+`novus_rag_contract`, `list_indexed_projects`, `analyze_implementation_task`, `remember`, `forget`,
+`project_memory`, `verify_task`, `review_change`, `analyze_feature` and `get_cached_context`, plus their answer
+modes, the intent catalog and the tests that protect them. The former orchestrator tools `register_plan`, `update_subtask` and `plan_status` were retired and no longer exist; the MCP is a technical tool, not a mandatory orchestrator.
 
 Every tool declares all four MCP hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
 `openWorldHint`) from its real handler. A query that writes local telemetry or cache is **not**
@@ -237,7 +237,7 @@ Observed (identical prompt, 4 runs): the serial pipeline of 5 searches took
 110s; `analyze_feature` takes 70s (**-36%**) with **1** MCP call instead of 5, at the same LLM cost.
 The sample output above is from a smaller project (`dt=32.0s`), so the two numbers are not the same run.
 
-## `review_change(paths, project=None, ticket=None)` — the one check after editing
+## `review_change(paths, project=None, root=None)` — the one check after editing
 
 Mandatory after every edit and before declaring a task done. One call, four parts:
 
@@ -295,67 +295,82 @@ Mandatory after every edit and before declaring a task done. One call, four part
 Each check can be turned off, and you can add your own rules: see "Your own review checks" in
 [INSTALL.md](INSTALL.md).
 
-With `ticket` (a plan's subtask), relative paths resolve in the sub-agent's own copy and the third
-failed review blocks the subtask in the memory.
+`review_change` needs no ticket and no plan: pass the edited paths inside the project's validated
+`root` and, if the name is ambiguous, `project`. Relative paths resolve against that validated root,
+paths cannot escape it, the same static checks run as the CLI review, and no probe step or memory
+write is involved.
 
 The same patterns appear as **"✍️ How to name what you create"** in `analyze_implementation_task`
 and in the conventions of `analyze_feature`, so the agent names things right before writing them.
 
-## `verify_task(ticket, checks=None, project=None)` — the done gate
+## `verify_task(ticket=None, checks=None, project=None, root=None)` — voluntary verification
 
-Defines and runs the task's executable probe. Define it when the task OPENS with
-`checks=[{kind, run, expect}]` (command/query + expected marker); the first run must FAIL. Later
-calls rerun the same probe (`n` counts every execution, passing or failing) and return PASS /
-FAIL / BLOCKED. Every PASS gets a warning except a genuine human verdict on an approval-only probe:
-"no consta línea base fallida" when nothing is on record, or a reminder that a recorded FAIL only
-says a run failed — a broken test or a missing dependency fails a run too — so it does not prove the
-check detected the symptom. No PASS is certainty or individual/per-kind coverage. The done gate is
-unchanged, so the warning still allows `update_subtask(status="done")`. A passing `approval` check
-is genuine human evidence only on an approval-only probe; on a mixed `approval` + `command` probe
-it never substitutes or hides the command. Configuring `approval` is never an automatic
-replacement for the test. A legacy probe without a failure record reports its history as unknown
-instead of inventing one. Define the probe before working and confirm it fails, or
-use an approval-only probe for a human verdict. Kinds: `command`
-(exit 0 + marker),
-`index` (RAG query answer), `answer` (feature answer with no model code or critical error),
-`approval` (a human only — never a fake PASS). For frontend, verify behaviour (test, loader,
-action, state), not pixels: `verify_task` **rejects** a frontend probe that uses a snapshot/pixel
-comparison (`toMatchSnapshot`, `toHaveScreenshot`, `--update-snapshots`, image-snapshot libraries)
-or that only has build/lint; it accepts a component/route/action test, a mocked fetch, an `index`
-assertion or an `approval` for purely visual changes. Snapshots remain optional evidence, never the
-PASS criterion. A failure on execution `MAX_INTENTOS` or later leaves the ticket `blocked` and
-returns it to the planner. `review_change(paths, ticket)` runs the probe with the static review, and
-`update_subtask(status="done")` requires a passing probe or an explicit `reason` waiver.
-Passing tests are not enough: the original symptom must be gone. There is no `novus-rag verify`
-CLI command — use `novus-rag task` for the guide and this tool for the probe.
+Defines and runs an optional executable probe with no plan and no access to project memory. With no
+`ticket` it uses the reserved local identifier `__voluntary__`; with `checks=[{kind, run, expect}]`
+it stores the baseline (the first run must fail), and without `checks` it runs the saved probe. Kinds:
+`command` (exit 0 + marker), `index` (RAG query answer), `answer` (feature answer with no model code
+or critical error) and `approval` (a person only). It returns PASS / FAIL / SKIP or an exact error;
+`n` counts every execution as information only and a failure never blocks or prevents running the
+probe again. Every PASS except a genuine human verdict on an approval-only probe carries a warning:
+a recorded FAIL only says a run failed, so no PASS is certainty or per-kind coverage. For frontend,
+behaviour is verified (test, loader, action, state), never pixels: snapshot/pixel comparisons and
+build/lint-only probes are rejected. Define the probe before working and confirm it fails, or use an
+approval-only probe for a human verdict. There is no `novus-rag verify` CLI command — use
+`novus-rag task` for the guide and this tool for the probe.
 
-A `command` check runs in the ticket's saved `workdir`, or in the check's own `cwd` resolved
-inside it, never in the MCP server's cwd: an absolute `cwd` is used as-is and a relative one is
-resolved against that workdir. Only a workdir recorded as accredited by the plan when the probe was
-defined is trusted; a saved workdir with no such provenance blocks the command. `index`, `answer`
-and `approval` checks never consult the workdir. A probe created by a sub-agent keeps running in
-that agent's checkout. If the probe has no existing `workdir`, or the check's resolved `cwd` does
-not exist or is not a directory, the command is blocked before execution with a reason naming the
-path; nothing
-is run and there is no fallback to the server cwd. A reindex only makes `index`/`answer` probes
-stale; `command` probes read the disk and keep their baseline. A blocked probe is not executed
-again and burns no further attempt: redefine it with `checks` to reset the counter. The executor
-owns the three review attempts; the planner steps in only when they are exhausted or when
-integrating the merged result. Do not put a changing count in `expect` (`pass 9` stops existing
-when a tenth test is added): assert exit 0 or a stable marker.
+The root is validated before running: `root` must exist, be a directory, stay inside the allowed
+workspace and not escape through a symlink. Without `root`, the current directory is used only when
+its basename matches `project`. Command checks run in that validated root; a saved workdir outside it
+is rejected without executing. A reindex only makes `index`/`answer` probes stale; `command` probes
+read the disk and keep their baseline. A prompt or notice never falls back to the server cwd, and
+`verify_task` never creates, updates or reads plans or memory.
 
-**Recovering a missing `workdir`.** A blocked command probe means the ticket has no accredited
-checkout. Give the subtask an explicit `workdir` pointing to an existing checkout in the plan
-(`register_plan` / `update_subtask`), so `verify_task` saves it, then redefine the probe with
-`checks` (which also resets the attempt counter). If the check sets `cwd`, make it an existing
-absolute directory or a path that resolves inside that workdir. A legacy probe saved before the
-`workdir` field existed — or one carrying a workdir inferred by an older version, with no record
-that the plan accredited it — is blocked, not validated: a git root or cwd inferred from the MCP
-server proves no project identity and is never claimed as an accredited workdir. Redefine the probe
-with `checks` so the current plan accredits its workdir. Its failure history stays unknown, never
-invented.
+Recovery is voluntary too: pass the existing root or an explicit working directory inside it and
+redefine the probe with `checks`. The attempt counter is informational, so redefining never blocks
+for attempts. A legacy probe without a failure record reports its history as unknown instead of
+inventing it, and a probe missing a valid root returns an exact error before executing anything. Do
+not put a changing count in `expect` (`pass 9` stops existing when a tenth test is added): assert
+exit 0 or a stable marker.
+
+## `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` — local cache read
+
+Reads an already stored local context entry by its `context_id` (`ctx_...`, returned by analysis
+tools). On a hit it returns JSON with `status`, `context_id`, `sections`, `symbols`, `content`,
+`citations`, `tokens`, `truncated`, `omitted` and `freshness`; filters `sections` and `symbols` select
+stored entries and `max_tokens` bounds the whole serialized JSON response. A missing entry, filter or
+budget returns a structured `CACHE_MISS` with `status`, `reason`, `context_id`, `missing` and
+`foundation`.
+
+A `CACHE_MISS` never executes implicit work: it never generates text, calls a model or embeddings,
+indexes, reads Engram or runs external tools. Its stable reasons are `UNKNOWN_CONTEXT`, `EXPIRED`,
+`INDEX_CHANGED`, `INDEX_INCOMPLETE`, `SCOPE_MISMATCH`, `SCOPE_UNPROVEN`, `CONFIG_CHANGED`,
+`MEMORY_CHANGED`, `CORRUPT_ENTRY`, `MISSING_SECTION`, `MISSING_SYMBOL` and `BUDGET_TOO_SMALL`.
+
+The local cache is independent of Engram and stores only already-produced index content; a cached
+response is not new evidence about the code. A GAP returns the exact pending query without looping
+and without inventing paths or tables.
+
+## Technical contract: evidence, freshness, cache and GAP
+
+Evidence is cited as `path:line` plus the verifiable fragment the index returned for that citation;
+conclusions derived from it are inferences, not citations. Each answer reports its index freshness
+state and its cache state, so the caller can tell fresh evidence from a cached response.
+
+Freshness is a snapshot badge or stamp, not absolute truth about the current tree; if a badge or
+notice says the branch moved, do not run a reindex from a task — warn the user instead. Cache state
+distinguishes a hit, a `CACHE_MISS` with its reason, and an unused cache, always with the `context_id`.
+
+What the index does not support is declared as a GAP with the exact pending query, scope tested and
+limitation; never repeat the query in a loop and never invent paths, tables, dependencies or symbols.
+The versioned manual is the `novus-rag` skill or `novus_rag_contract()` for clients without skills.
 
 ## `remember(...)` and `project_memory(...)` — the project memory
+
+Project memory is opt-in: `[memory] enabled = false` is the default and, while disabled, there is
+zero Engram access (no read, write, subprocess, binary or SQLite access); `remember`, `forget` and
+`project_memory` return a notice. Enabling it explicitly with `[memory] enabled = true` leaves old
+data intact and is independent of reindexing; memory hooks are no-ops while disabled and the state is
+visible in `novus-rag status` and `novus-rag doctor`.
 
 See [ENGRAM.md](ENGRAM.md): what you decide (tasks, postponements, conventions, relations) lives in
 Engram and comes back in every new chat; your conventions win over the measured pattern.
@@ -436,9 +451,11 @@ query, run 3 `snippet of X` queries (~2 KB each). The client does not choke.
 
 ### Optional cache in Engram
 
-When [Engram](ENGRAM.md) is installed, every answer is also stored there with a stable tag
-(`#single-<proj>-<intent>-...`, `#multi-arch-...`), and the same query is answered from it in
-~0.3s. If Engram is missing or does not answer, the MCP works the same without that cache.
+When project memory is explicitly enabled (`[memory] enabled = true`) and [Engram](ENGRAM.md) is
+available, every answer is also stored there with a stable tag (`#single-<proj>-<intent>-...`,
+`#multi-arch-...`), and the same query is answered from it in ~0.3s. By default (`[memory] enabled = false`)
+Engram is never accessed; if Engram is missing or does not answer, the MCP works the same without
+that cache.
 
 ---
 

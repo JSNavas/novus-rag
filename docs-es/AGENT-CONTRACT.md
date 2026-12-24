@@ -83,6 +83,43 @@ están instalados; es plomería de git, no ficheros versionados del proyecto.
 
 ---
 
+## 🧭 Contrato técnico, skill y memoria opt-in
+
+El contrato neutral es técnico, no una capa de orquestación: las herramientas devuelven evidencia del
+índice como `ruta:línea` con un fragmento verificable, estado de frescura del índice y estado de
+caché. `review_change(paths, project=None, root=None)` ejecuta sus comprobaciones estáticas con raíz
+validada y sin ticket, y `verify_task(ticket=None, checks=None, project=None, root=None)` es una
+sonda voluntaria sin plan ni acceso a memoria que devuelve PASS/FAIL/SKIP o un error exacto sin
+bloqueo por intentos. Las herramientas de análisis pueden devolver un `context_id`;
+`get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` lee secciones/símbolos
+guardados dentro de un presupuesto de tokens de toda la respuesta y nunca ejecuta trabajo implícito.
+`CACHE_MISS` tiene motivos estables `UNKNOWN_CONTEXT`, `EXPIRED`, `INDEX_CHANGED`,
+`INDEX_INCOMPLETE`, `SCOPE_MISMATCH`, `SCOPE_UNPROVEN`, `CONFIG_CHANGED`, `MEMORY_CHANGED`,
+`CORRUPT_ENTRY`, `MISSING_SECTION`, `MISSING_SYMBOL` y `BUDGET_TOO_SMALL`; un GAP devuelve la consulta
+pendiente exacta sin bucle y sin inventar rutas ni tablas. Cuando una insignia dice que la rama se
+movió, no reindexes desde una tarea: avisa a la persona usuaria.
+
+El recurso preferente es la skill `novus-rag`, una fuente única ES/EN versionada que se instala por
+defecto al configurar clientes compatibles (`codex`, `claude`, `opencode`), sin sobrescribir
+personalizaciones ni modificar flujos. `novus-rag skill install --to <destino>` instala la copia
+exacta cuando se pide. Los clientes sin skills usan `novus_rag_contract()` como respaldo, y una
+versión desfasada entre skill, manual y contrato se detecta como obsoleta.
+
+La instalación y el sync nunca editan `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, configuraciones
+personalizadas de clientes ni tu skill personal, y la instalación de la skill nunca se ejecuta en un
+postinstall ni al arrancar el MCP.
+
+La memoria del proyecto es opt-in: `[memory] enabled = false` es el valor por defecto y, mientras
+está desactivada, hay acceso cero a Engram (sin lectura, escritura, subproceso, binario ni SQLite);
+actívala explícitamente con `[memory] enabled = true`. Los datos antiguos quedan intactos, el
+reindexado es independiente, los hooks de memoria no hacen nada mientras está desactivada y el estado
+se ve en la CLI y en `doctor`.
+
+Las secciones antiguas `[workflow]` y `[executors]` siguen cargando pero se ignoran sin reactivar
+nada y sin reescritura automática; se muestra un aviso visible, la plantilla nueva no las escribe y
+se conservan `[llm]`/`[embeddings]` y los modos de consulta. Los límites operativos 15/5/2 y la
+delegación pertenecen al cliente o a T3, nunca al MCP ni a la skill NOVUS.
+
 ## 🧱 Bloques literales: lo que NO pasa por el summarizer
 
 Tres partes de la respuesta se emiten **tal cual desde el índice**, sin que el
@@ -168,11 +205,11 @@ El MCP infiere el tipo automáticamente si la query contiene estas palabras:
 **Caso 0 — tarea del tablero (ticket real, en lenguaje natural):**
 
 ```python
-project_memory()                                                    # chat nuevo: dónde nos quedamos (Engram)
+project_memory()                                                    # chat nuevo: dónde nos quedamos (solo con memoria activada)
 analyze_implementation_task("<texto del ticket>", projects=[...])  # plan de cambio con evidencia (+ 🧠 memoria, ⛔ paradas)
 # ... editar ...
 review_change(["src/.../archivo.ts", ...])                          # compilador + patrón de nombres + reglas, tras cada edición
-remember(kind="task", title="<la tarea>", status="done")            # mantener la memoria verdadera
+remember(kind="task", title="<la tarea>", status="done")            # solo con [memory] enabled = true
 ```
 
 El `pre-commit` de git hace la misma revisión sobre las líneas cambiadas, haga el commit el agente que sea.

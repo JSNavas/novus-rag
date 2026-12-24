@@ -33,15 +33,10 @@ repos presentes y futuros y nunca bloquean un repo que no usa el RAG.
 - **`post-commit`** reindexa en segundo plano tras un commit directo en la rama indexada, para que
   hacer commit no deje el RAG atrás. Los commits de merge se dejan a `post-merge`, así que nunca se
   pide dos veces la misma actualización.
-- **`post-merge`** reindexa en segundo plano y marca como hechas, en la memoria del proyecto, las
-  tareas en curso que los commits mergeados describen claramente.
+- **`post-merge`** reindexa en segundo plano; cualquier trabajo de memoria del hook es no-op salvo que la memoria de proyecto esté activada explícitamente con `[memory] enabled = true`.
 - **`post-rewrite`** hace el mismo reindexado tras un rebase (`git pull --rebase`, `git rebase`),
   que mueve la rama sin lanzar `post-merge`. No tras un `commit --amend`.
-- **`pre-push`** mantiene la memoria espejo del repositorio: qué lleva cada rama empujada (la rama
-  indexada es la realidad compartida; una rama de feature es futuro aparcado, ahí si hace falta),
-  qué planes avanzaron esos commits y qué queda — guardado como la entrada rodante «Estado al último
-  push» que la sesión siguiente lee primero. Nunca bloquea un push; `git config novus-rag.pushstate off`
-  lo apaga en un repo.
+- **`pre-push`** mantiene la memoria espejo del repositorio solo cuando la memoria de proyecto está activada (qué lleva cada rama empujada, guardado como la entrada rodante «Estado al último push»); con la memoria desactivada es no-op. Nunca bloquea un push; `git config novus-rag.pushstate off` lo apaga en un repo.
 
   Cuando se sube a una rama el commit seleccionado de una rama indexada, el hook también espera
   en segundo plano a que el remoto confirme ese commit y ejecuta `novus-rag update`. Un push
@@ -77,7 +72,7 @@ instalar dos veces deja un solo bloque, con el CLI fijado a tu `HOME` real. A es
 fija un `core.hooksPath` global. `novus-rag hooks status` te dice cuál está activo, y sigues
 añadiendo `novus-rag review --staged` al pre-commit del repo.
 En un clon o sandbox de un proyecto indexado, `git config novus-rag.postmerge off` apaga el reindexado
-automático tras commits, merges y rebases y el cierre de tareas (para que no pise el índice
+automático tras commits, merges y rebases y la parte de memoria de los hooks (para que no pise el índice
 compartido); la revisión del pre-commit sigue activa. `novus-rag hooks status` para verlos,
 `uninstall` para quitarlos.
 
@@ -162,6 +157,8 @@ Mira también la [referencia de comandos](COMMANDS.md).
 | `novus-rag clean-db --yes` | **Destructivo**: borra la base **activa** (la de `novus-rag status`) y sus cachés; después hay que reindexar todo. Sin `--yes` solo avisa. |
 | `novus-rag restart [--cliente PID]` | Detiene el MCP; se relanza en la próxima consulta. Con `--cliente`, solo el de esa sesión. |
 | `novus-rag stats` | Ficheros y tokens estimados del pack nativo actual. |
+| `novus-rag memory [show\|add\|done\|forget]` | Memoria de proyecto Engram opt-in; cuando está desactivada (`[memory] enabled = false` por defecto) lo explica y no toca ningún dato de Engram. El estado se ve en la CLI y en `novus-rag doctor`. |
+| `novus-rag skill install --to <destino>` | Instala una copia exacta de la skill `novus-rag` incluida; las copias idénticas no se reescriben y los destinos personalizados se conservan. |
 
 **`clean-cache` o `clean-db`:** usa `clean-cache` para liberar espacio o forzar respuestas frescas
 **sin perder el índice**. Usa `clean-db --yes` solo para tirar la base activa entera. Cambiar de
@@ -184,6 +181,8 @@ configuración va en ficheros:
 
 Precedencia: entorno > `.novus-rag.toml` del proyecto > `~/.novus-rag/workspaces/<ws>.toml` >
 `~/.novus-rag/config.toml` > valores por defecto. `novus-rag status` muestra la configuración efectiva.
+
+La memoria de proyecto es opt-in: `[memory] enabled = false` por defecto y, mientras está desactivada, Novus no accede a Engram en absoluto y los hooks de memoria son no-op; los datos antiguos quedan intactos y `[memory] enabled = true` la activa de forma explícita. Las secciones retiradas `[workflow]` y `[executors]` siguen cargando en ficheros antiguos pero se ignoran y nunca se reescriben automáticamente. `novus-rag mcp-config` instala la skill `novus-rag` por defecto en clientes compatibles sin sobrescribir personalizaciones ni editar `AGENTS.md`, `CLAUDE.md`, `.cursorrules` ni configuraciones personalizadas; `novus_rag_contract()` es el respaldo cuando no hay skill.
 
 **Idioma.** `[output] language` (`en` por defecto, o `es`) decide todo lo que lee una persona o un agente: mensajes de la CLI y del indexador, el contrato del agente, las descripciones de las tools, las respuestas, y los resúmenes y convenciones que escribe el LLM al indexar. Tras cambiarlo, `novus-rag restart`; los resúmenes y las convenciones cambian en el siguiente `novus-rag sync`.
 
@@ -383,8 +382,7 @@ inexistente ya lista los candidatos válidos.
 Para un piloto aislado: apunta `NOVUS_HOME` y `NOVUS_RAG_DB` a un directorio temporal, pon
 `NOVUS_TELEMETRY=0` y `NOVUS_USAGE_LOG` a un ledger privado, y no instales los hooks de git (o
 desinstálalos antes). Si el host permite listas blancas, expón solo las tools de consulta.
-La memoria de Engram, las sondas y las directivas de workflow siguen en el harness anfitrión;
-Novus solo aporta evidencia.
+El usuario decide el flujo; los límites 15/5/2 y la delegación pertenecen a T3 o al cliente, no al MCP ni a la skill. La memoria Engram es opt-in, las sondas son opcionales y Novus solo aporta evidencia.
 
 Compara la misma tarea, modelo y commit inicial con y sin índice. Mide recuperación fría y
 caliente, tokens de entrada, bytes de contexto y cuántas veces se releen archivos. El índice es

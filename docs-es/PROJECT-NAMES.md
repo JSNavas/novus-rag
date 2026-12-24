@@ -17,12 +17,13 @@ El nombre indexado **no tiene por qué ser** el nombre del repo en GitHub. Un re
 
 1. `list_indexed_projects()` — nombres y ramas exactos.
 2. `analyze_feature("<feature>", projects=["<nombre indexado>"])` para una feature completa, o
-   `analyze_implementation_task("<ticket tal cual>", projects=[...])` para una tarea real.
+   `analyze_implementation_task("<texto de tarea>", projects=[...])` para una tarea real.
 3. `search_novus_knowledge("<pregunta normal o símbolos exactos>", projects=[...])` para una
    sección suelta. El lenguaje natural es válido: se busca libremente y el tipo detectado decide
    la sección. Una keyword o un `type_filter` explícito fuerzan una sección; nombrar una ruta o un
    hook de ciclo de vida resuelve al código literal del handler.
-4. `project_memory(project="<nombre indexado>")` para decisiones, no para estructura de código.
+4. `project_memory(project="<nombre indexado>")` para decisiones, no para estructura de código; la memoria de proyecto es opt-in y está desactivada por defecto (`[memory] enabled = false`), así que devuelve un aviso hasta activarla.
+5. `review_change(paths, project=None, root=None)` revisa ficheros editados con una raíz validada y sin ticket; `verify_task(ticket=None, checks=None, project=None, root=None)` ejecuta una sonda opcional con evidencia tipo PASS / FAIL / SKIP.
 
 Si una herramienta responde `project not found`, el mensaje lista los candidatos válidos. Usa uno
 de ellos; no reintentes con la URL de GitHub ni con el namespace de memoria. Un error de una

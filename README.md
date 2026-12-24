@@ -16,7 +16,7 @@
 
 Novus Rag is an MCP server and CLI that builds a local structural map of your repositories for **OpenCode, Codex, Claude Code, Cursor, Antigravity, Pi, Gemini, and Claude Desktop**. Instead of burning turns grepping blind across repos, your agent gets real dependencies, cross-repo route chains, DB writes, documented business rules, and measured project conventions—anchored with `path:line` evidence.
 
-With optional [Engram](https://github.com/Gentleman-Programming/engram) memory, it also recovers postponed tasks and architectural decisions from earlier sessions. Spanish README: [README.es.md](https://github.com/JSNavas/novus-rag/blob/main/README.es.md). Jump to [Quickstart](#quickstart).
+It is a neutral technical tool, not a mandatory orchestrator: your client decides when to call it, and the bundled `novus-rag` skill is installed by default for compatible clients. With opt-in [Engram](https://github.com/Gentleman-Programming/engram) memory (off by default), it also recovers postponed tasks and architectural decisions from earlier sessions. Spanish README: [README.es.md](https://github.com/JSNavas/novus-rag/blob/main/README.es.md). Jump to [Quickstart](#quickstart).
 
 ```mermaid
 flowchart LR
@@ -68,7 +68,7 @@ novus-rag ask "what does changing the orders endpoint affect?"
 
 > If your default `python3` is outside 3.12–3.15, pin one with `uv tool install --python 3.15 novus-rag` (or `3.13`/`3.14`).
 
-`novus-rag list` also prints the active database size in GiB and its path. To use one account for both the LLM and embeddings, set `novus-rag config set accounts.mode pinned` and `accounts.account N`; in `auto` mode both rotate to the next account on the first quota error.
+`novus-rag list` also prints the active database size in GiB and its path. `novus-rag mcp-config` installs the bundled `novus-rag` skill by default for compatible clients (`codex`, `claude`, `opencode`); `--no-skill` skips it. To use one account for both the LLM and embeddings, set `novus-rag config set accounts.mode pinned` and `accounts.account N`; in `auto` mode both rotate to the next account on the first quota error.
 
 **Or from source (development):**
 
@@ -134,7 +134,7 @@ Gap:
 bench-api declares no route for GET /orders/{id}/shipment, so the gateway call has no backend equivalent; Shipment.status and trackingNumber exist in the shipments table but are not surfaced through any order-detail contract.
 ```
 
-After editing, `review_change` runs the project's compiler/linter and checks naming, security, and untouched callers/tests. `verify_task` enforces probe-first verification (the probe must fail before edits and pass before a subtask can close). With `role="planner"`, `analyze_implementation_task` also checks whether a domain method already implements the task before generating a plan.
+After editing, `review_change(paths, project=None, root=None)` runs the project's compiler/linter and checks naming, security, and untouched callers/tests on a validated root, with no ticket. `verify_task(ticket=None, checks=None, project=None, root=None)` is a voluntary executable probe with no plan or memory access; it returns PASS/FAIL/SKIP or an exact error without blocking by attempts. Analysis tools may return a `context_id` for `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)`.
 
 <!-- mcp-name: io.github.JSNavas/novus-rag -->
 
@@ -204,7 +204,7 @@ The index tracks one committed branch, not dirty working-tree edits, and every r
 | Index at the branch tip | fresh RAG | trust it |
 | Uncommitted files on the indexed branch | fresh RAG + file list | re-read only those files before editing |
 | Different branch | other branch, verified against the index | use it as reference |
-| Branch tip moved without re-indexing | answer from the indexed commit, with a warning and both commits (`[mcp] stale_policy`) | `novus-rag update` or `sync` |
+| Branch tip moved without re-indexing | answer from the indexed commit, with a warning and both commits (`[mcp] stale_policy`) | `novus-rag update` or `sync` (never reindex from a task; warn the user) |
 
 A confirmed `git push` triggers a background auto-update through the installed hook; it logs to `.novus-reindex.log` and pauses with a clear message if the disk cannot hold a rewrite. After every write the indexer prunes old LanceDB versions, so repeated updates do not accumulate fragments.
 
@@ -231,18 +231,18 @@ From a repository checkout, run `git pull && ./install.sh`. Run `novus-rag updat
 ## Advanced
 
 <details>
-<summary><b>Planner and sub-agents</b></summary>
+<summary><b>Neutral MCP and the novus-rag skill</b></summary>
 
-A planner can split a feature into subtasks, each with a cached guide, and hand them to sub-agents running in isolated threads/copies with roles, tickets, and commit rules in the brief. Sub-agents commit on their own branch and never merge into main. See [docs/ORCHESTRATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ORCHESTRATION.md).
+The MCP is a neutral technical tool: it returns index evidence as `path:line` with freshness and cache state, a `context_id`, filters `sections`/`symbols`, `max_tokens`, stable `CACHE_MISS` reasons and GAPs with the exact pending query. The preferred resource is the versioned ES/EN `novus-rag` skill: configuring compatible clients (`codex`, `claude`, `opencode`) installs it by default without overwriting customizations or changing your flows, `novus-rag skill install --to <destination>` installs an exact copy, clients without skills fall back to `novus_rag_contract()`, and version mismatches are detected as outdated. Installation never runs in a postinstall or at MCP startup and never edits `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, custom client configurations or your personal skill.
 
-This workflow and the Engram memory are **optional**: a fresh install is a plain MCP server with its tools. Configure them if you want them, and `[workflow] mode = "evidence"` turns every workflow part off at once.
+Operating limits 15/5/2 and delegation belong to the client or T3, never to the MCP or the NOVUS skill. Old `[workflow]` and `[executors]` sections still load but are ignored without reactivating anything or automatic rewriting, with a visible notice; the new template does not write them, and `[llm]`/`[embeddings]` and query modes are preserved.
 
 </details>
 
 <details>
 <summary><b>Memory details (Engram)</b></summary>
 
-Engram stores tasks and their state, postponements, decisions, user conventions, and project relations. Novus Rag reads and writes it via `remember`, `forget`, and `project_memory` (optional `brew install gentleman-programming/tap/engram`). See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md).
+Engram stores tasks and their state, postponements, decisions, user conventions, and project relations. Project memory is opt-in: `[memory] enabled = false` by default, and while disabled there is zero Engram access (no read, write, subprocess, binary or SQLite access). Enable it explicitly with `[memory] enabled = true`; old data stays intact, reindexing is independent, memory hooks are no-ops while disabled, and the state is visible in `novus-rag status` and `novus-rag doctor`. Novus Rag then reads and writes it via `remember`, `forget`, and `project_memory` (optional `brew install gentleman-programming/tap/engram`). See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md).
 
 </details>
 
@@ -255,12 +255,12 @@ Engram stores tasks and their state, postponements, decisions, user conventions,
 | [docs/STACKS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/STACKS.md) | Supported stacks and languages |
 | [docs/COMMANDS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMMANDS.md) | Command reference |
 | [docs/ARCHITECTURE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ARCHITECTURE.md) | Components, chunk types, the six pillars, pipeline, stack detection |
-| [docs/MCP-TOOLS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/MCP-TOOLS.md) | The fourteen tools, modes and intent catalog |
-| [docs/ORCHESTRATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ORCHESTRATION.md) | A planner and its sub-agents: roles, tickets, the cached guide |
+| [docs/MCP-TOOLS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/MCP-TOOLS.md) | The twelve tools, modes and intent catalog |
+| [docs/ORCHESTRATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ORCHESTRATION.md) | The retired planner workflow and compatibility notes |
 | [docs/BENCHMARK.md](https://github.com/JSNavas/novus-rag/blob/main/docs/BENCHMARK.md) | Small models as executors, with and without the RAG |
 | [docs/AGENT-CONTRACT.md](https://github.com/JSNavas/novus-rag/blob/main/docs/AGENT-CONTRACT.md) | The contract every agent follows, guarantee markers |
 | [docs/INTERNALS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/INTERNALS.md) | Hang protection, versioned caches |
-| [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md) | Optional memory across sessions |
+| [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md) | Opt-in memory across sessions (Engram) |
 | [docs/DECISIONS.md](https://github.com/JSNavas/novus-rag/blob/main/docs/DECISIONS.md) | The non-obvious whys, with measurements |
 | [docs/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs/COMPARATIVE.md) | Adoption criteria, honest `rg` comparison, token accounting |
 | [docs/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs/EVALUATION.md) | Offline evaluator and ground-truth rules |

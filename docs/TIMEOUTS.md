@@ -146,7 +146,7 @@ hang the server:
 * summarizer semaphore queue wait: 240 s (local lock, not provider latency);
 * indexing file/intent and community semaphores (local locks, never a model wait);
 * embedding calls: 60 s (retrieval, not a chat answer);
-* probes: 300 s default per check;
+* probes: 120 s default per `command` check and 300 s per `index`/`answer` runner wait unless the check sets `timeout`; a failure never blocks a later attempt;
 * verification: 60 s for each `verify_file` check;
 * git/subprocess calls in indexing, hooks and CLI: 3–30 s each.
 

@@ -190,7 +190,7 @@ el cliente — planificada en 2 subtareas.
 |---|---|
 | El encargo llevaba el modelo | el planificador lanzó el subagente con el **primer** modelo de la cadena **leído del encargo** (el prompt nunca mencionó modelos) |
 | Un fallo real, resuelto solo | `beam-free` salió geo-bloqueado en el lanzamiento: el planificador relanzó con el siguiente de la cadena (`hy4-flash-free`) y dejó el cambio escrito en la memoria |
-| Guía en caché | `register_plan` preparó las guías de las dos subtareas; los encargos llevaron la llamada exacta y las guías salieron de la caché |
+| Guía en caché | el orquestador retirado preparó las guías de las dos subtareas; los encargos llevaron la llamada exacta y las guías salieron de la caché |
 | Árbol sucio, cazado antes | el aviso de frescura del RAG hizo que el planificador descubriera la feature anterior **sin commitear** en el working tree; le hizo su propio commit antes de abrir las copias |
 | Resultado | 2 subtareas, 2 commits, merge a develop; el review de 26 checks limpio |
 | Tiempo | **8 min de reloj** (18:16 lanzamiento → 18:24 merge) |
@@ -246,9 +246,8 @@ $0,1046 por tarea y minimax a $0,1122.
 deepseek-free → big-pickle → mimo-free → hy4-free → deepseek (pago) → hy4 (pago)
 ```
 
-`[executors] chain = "custom"` se la manda al planificador (con la regla de cuota);
-`chain = "planner"` no manda nada y los subagentes usan el modelo del planificador. La cuota free es
-por cuenta del cliente, así que el planificador empieza en la cuenta que tenga free y pasa a la
+La configuración histórica de cadena de ejecutores pertenecía al orquestador retirado; sus secciones heredadas se ignoran ahora. La cuota free es
+por cuenta del cliente, así que un planificador del lado del cliente empieza en la cuenta que tenga free y pasa a la
 siguiente cuando esa cuenta agota su cubo.
 
 **Advertencias.** Una tarea simple, una corrida por modelo: el orden es una señal, no una ley. Los

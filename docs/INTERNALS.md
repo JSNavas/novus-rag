@@ -53,6 +53,24 @@ into the answer or how it is interpreted. Do NOT bump for cosmetic changes.
 
 ---
 
+## 🗂️ Local context cache
+
+Produced context is stored under `<USER_DIR>/cache/contexts` (by default `~/.novus-rag/cache/contexts`); `NOVUS_CONTEXT_CACHE_DIR` overrides that directory. An opaque `context_id` identifies each entry, the default TTL is 24 hours, and invalidation also happens on index/config/scope changes. The cache stores evidence with `path:line`, freshness and cache state. Common scope holds shared evidence without worktree or memory fields; local scope includes worktree root, gitdir, branch, dirty state and memory marker. Engram is never used to cache search results, and `CACHE_MISS` never triggers implicit work (no model, embeddings, indexing, filesystem read or Engram access).
+
+`get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` reads stored content only. `sections` and `symbols` filter stored blocks, `max_tokens` bounds the complete serialized JSON response, and misses return a structured `CACHE_MISS` with a stable reason such as `UNKNOWN_CONTEXT`, `EXPIRED`, `INDEX_CHANGED`, `INDEX_INCOMPLETE`, `SCOPE_MISMATCH`, `SCOPE_UNPROVEN`, `CONFIG_CHANGED`, `MEMORY_CHANGED`, `CORRUPT_ENTRY`, `MISSING_SECTION`, `MISSING_SYMBOL` or `BUDGET_TOO_SMALL`. A GAP declares the pending query to run next instead of looping by itself.
+
+---
+
+## 🧠 Memory and skill delivery
+
+Project memory is opt-in: `[memory] enabled = false` is the default and, while disabled, Novus has zero access to Engram (no binary lookup, SQLite access or subprocess), legacy data stays intact and memory hooks are no-ops. Activation is explicit with `[memory] enabled = true`; the CLI and `novus-rag doctor` show the state.
+
+The `novus-rag` skill is the preferred operational resource, packaged from a single versioned ES/EN source. `novus-rag mcp-config` installs it by default for compatible clients without overwriting customizations and without editing `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, personal client configs or a personal skill; `novus-rag skill install --to <destination>` installs an exact copy. Clients without skills fall back to `novus_rag_contract()`, and version mismatches between skill, manual and contract header are detected so the agent can fall back to the current manual. Installation never runs from postinstall or MCP startup.
+
+The limits 15/5/2 and delegation belong to T3 or the client, not to the MCP or the skill; deciding the flow is the user's decision.
+
+---
+
 ## 🎨 Banner
 
 `novus_banner.py` draws the **NOVUS RAG** title when the indexer starts (`novus-rag sync`,

@@ -289,7 +289,7 @@ verdad de una ejecución en vivo de `compare_demo.py`.
 - Los tiempos son indicativos; ambas ejecuciones comparten una misma cuenta de
   OpenCode.
 - La entrada de memoria debe existir antes de la ejecución. `compare_demo.py` la
-  crea si Engram está disponible y falta.
+  crea si Engram está disponible y falta. La memoria Engram es opt-in y está desactivada por defecto en el Novus actual; esta demo histórica la activó de forma explícita.
 
 ## Criterios de adopción (revisión externa, 2026-12-08)
 
@@ -298,8 +298,7 @@ repositorios con frecuencia, el stack está cubierto por los extractores y mante
 fresco sale más barato que reconstruir el mapa en cada tarea. **No** lo adoptes por defecto para
 cambios pequeños de un fichero, repositorios simples, ramas muy volátiles o stacks cuyas
 relaciones el extractor no captura. Compra el mapa, no el flujo entero: expón solo las tools de
-consulta que necesites y deja Engram, las sondas y las directivas de workflow al harness que ya
-las controla.
+consulta que necesites y deja Engram, las sondas y las decisiones de flujo en manos del usuario y del harness del cliente.
 
 Contabilidad de tokens: menos bytes de contexto no significa automáticamente menos tokens de
 entrada ni menor coste. Una guía fría puede subir los tokens de entrada aunque el contexto total

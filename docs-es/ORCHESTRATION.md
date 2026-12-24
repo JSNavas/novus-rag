@@ -1,142 +1,65 @@
 [← Volver al README](../README.es.md)
 
-# 🧭 Planificador y subagentes
+# 🧭 Orquestación (retirada)
 
-Un planificador (tu agente, con el modelo que elijas) divide una tarea en piezas cortas y se las
-pasa a subagentes con modelos más baratos. Novus Rag les da a todos el mismo cerebro (la guía), la
-misma memoria (Engram) y las mismas reglas. **No lanza agentes**: los lanza tu cliente (T3, Claude
-Code, OpenCode…).
+Novus Rag es un servidor MCP técnico neutral más la skill `novus-rag` preferente. Su trabajo es devolver evidencia indexada; decidir cómo partir el trabajo, qué agentes lanzar y en qué orden corresponde al usuario y al cliente.
 
-## El flujo
+El antiguo orquestador que guardaba planes, asignaba tickets y seguía subagentes está **retirado** y ya no se distribuye (`orchestrator.py` no se empaqueta). Las tools retiradas `register_plan`, `update_subtask` y `plan_status` se eliminaron del registro MCP y no están disponibles.
 
-1. **Le das a tu agente una tarea o una pregunta** ("planifica esto", "¿cómo añadimos…?").
-2. **Consulta al RAG.** `analyze_implementation_task(task, role="planner")` devuelve la guía
-   (compacta por defecto; `full=True` para la guía completa), más las reglas del planificador y tu
-   configuración `[executors]`.
-   Si un método de dominio ya implementa la tarea, la respuesta es el símbolo, su evidencia literal
-   y la pregunta *«¿es esto lo que querías o algo adicional?»* en vez de la guía: enséñasela al
-   usuario y espera.
-3. **Te enseña el plan.** Hasta que lo apruebes no escribe nada: ni código, ni commits, ni memoria.
-4. **Aísla cada subtarea (su propia copia y rama, como lo haga su cliente), deja cada copia lista
-   para compilar (una copia nueva trae el código, no `node_modules` ni `vendor`) y registra el plan.**
-   `register_plan(title, task, subtasks)` recibe, por subtarea, `title`, `detail`, `files`,
-   `workdir`, `branch`, `depends_on` y `queries` (el **texto exacto** de las llamadas al RAG
-   que el planificador ya hizo y le sirven a esa subtarea: sin reescribirlas, traducirlas ni
-   cambiar acentos, o el subagente no acierta la caché).
-   número de plan ignora títulos de tareas que solo parecen planes (`P10 — …`). Guarda el plan en la
-   memoria del proyecto y devuelve, por
-   subtarea, su ticket (`P7-A`, `P7-B`…) y su **encargo**, escrito por el RAG:
-   - dónde trabajar, y la parte y los ficheros de la subtarea;
-   - la llamada a la guía de **esa subtarea**, que se está preparando en caché en ese momento,
-     así que el subagente la recibe al instante y cubre sus propios ficheros (si la pide antes de
-     que esté lista, espera a esa preparación en vez de lanzar otra);
-   - las `queries` del planificador para esa subtarea: repítelas **carácter por carácter**,
-     no parafraseadas, o fallan la caché y cuestan una llamada nueva; úsalas solo si a la
-     guía le falta algo;
-   - `review_change` con su ticket, que ya corre el compilador del proyecto;
-   - el estilo de commit del proyecto, medido en su historial (más tus convenciones de la memoria);
-   - no mergear, no lanzar agentes, `update_subtask` al terminar y qué devolver.
+## Lo que ya no forma parte del producto
 
-   El planificador pasa cada encargo **tal cual**. Un planificador con cualquier modelo da el
-   mismo encargo.
-5. **Lanza hasta `max_parallel` subagentes** — cada uno con el **primer** modelo de la cadena puesto
-   en la llamada de lanzamiento (si lo omites, el subagente hereda el modelo del planificador); el
-   resto de la cadena es solo respaldo. Marca cada subtarea como `in_progress` con su hilo
-   y su modelo (`update_subtask`).
-6. **Cada subagente es un ejecutor.**
-   - Hace su parte y pasa `review_change`. Tiene 3 intentos; al tercero sin pasar, para y la
-     subtarea vuelve al planificador como **bloqueada**.
-   - Hace commit en su rama y marca la subtarea como `done` con su commit, o con un `reason`
-     si no había nada que cambiar (ya existía). Las rutas relativas de su review se resuelven en su
-     propia copia.
-   - **Nunca lanza agentes ni mergea a la rama principal**.
-7. **El planificador mantiene el ritmo.** Cuando uno termina, lanza el siguiente. Si un modelo se
-   queda sin cuota, lo relanza con el siguiente de la cadena. Una subtarea bloqueada la arregla él,
-   la relanza con un modelo más capaz o te pregunta.
-8. **Integra.** Mergea en el orden de dependencias y revisa el conjunto. Cada merge dispara el
-   `post-merge`: se actualiza el índice y la subtarea se cierra en la memoria.
-9. **Recibes el resumen.** `plan_status(plan)` lista qué hizo cada subagente (hilo y modelo), los
-   commits y lo pendiente.
-10. **Al día siguiente, en otro chat**, `project_memory()` y `plan_status()` dicen cómo va el plan.
+- Sin registro de planes, numeración de tickets ni estado de subtareas en Novus.
+- Sin herencia de tickets, sin preparación de guías para tickets y sin escrituras de memoria desde los hooks.
+- El MCP expone solo las tools neutrales vigentes, incluidas `search_novus_knowledge`, `analyze_implementation_task`, `analyze_feature`, `review_change`, `verify_task` y `get_cached_context`.
+- La skill `novus-rag` es la guía operativa preferente para clientes compatibles; `novus_rag_contract()` sigue siendo el respaldo en clientes sin skills.
 
-## Con o sin subagentes
+## Migración compatible de configuración
 
-| Modo | Quién ejecuta | Cuándo |
-|---|---|---|
-| `multi` | subagentes con modelos más baratos; el planificador integra | hay cadena en `[executors]`, o la tarea dice "con subagentes" |
-| `solo` | el propio planificador, subtarea a subtarea | `mode = "solo"`, sin cadena, o la tarea dice "sin subagentes" |
-
-La petición gana a la configuración, y el planificador no pregunta el modo: usa el que toca. En los
-dos modos son iguales el plan, los tickets, la guía por
-subtarea, el límite del review y `plan_status`; `solo` solo se salta las copias y los
-lanzamientos, y termina con `novus-rag update`: sin merge, el post-merge no reindexa. Medido en el
-mismo tipo de tarea: `multi` 291 s y 0,05 $, `solo` 411 s y 0,13 $ (un solo modelo lo hace todo, en
-serie).
-`novus-rag init` lo pregunta; `novus-rag config set executors.mode solo|multi` lo cambia.
-
-## Qué recibe el planificador
-
-Novus Rag es el cerebro y la memoria; las manos son tus agentes. El manual dice **qué** hace falta
-para que un plan salga bien, nunca **cómo**: las herramientas, el aislamiento (worktree, clon, el
-del propio cliente) y la integración (merge, PR, squash) son del agente y del equipo. No hace falta
-un skill ni un prompt propio. Pídelo con tus palabras ("usa el RAG para planificar
-esto"): la guía vuelve con el **manual completo** del planificador para el modo activo, numerado,
-después de la guía. Cubre la memoria, comprobar lo que ya existe, la aprobación, las copias,
-`register_plan` y sus encargos, los lanzamientos, leer cada diff, relanzar, mergear y cerrar.
-Cualquier agente en cualquier cliente recibe los mismos pasos.
-
-## Roles
-
-| | Planificador | Ejecutor |
-|---|---|---|
-| Quién | pregunta o pide un plan | recibe una tarea concreta para implementar, o un ticket |
-| Guía | la guía de la tarea (compacta por defecto; `full=True` da la completa) | la guía de su subtarea (de la caché) |
-| Reglas | plan, aprobación y `register_plan`; con subagentes, lanzar, relanzar e integrar; sin subagentes, ejecutar él cada subtarea | hacer su parte, commit en su rama, nunca lanzar agentes |
-
-El rol se pasa con `role=`; si no, el RAG lo deduce del texto. Una pregunta o un plan es un
-planificador; una tarea concreta, o una que trae un ticket, es un ejecutor. En la duda elige
-ejecutor, la opción segura. Una llamada con ticket nunca recibe las reglas del planificador.
-
-Son dos roles, no dos agentes: sin subagentes, el mismo agente tiene el rol planificador y, en cada
-subtarea, el rol ejecutor.
-
-## Configuración
+Los ficheros de configuración que aún contengan secciones `[workflow]` o `[executors]` siguen cargando sin error: ambas secciones se ignoran, nunca reactivan la orquestación y Novus nunca reescribe los ficheros del usuario automáticamente.
 
 ```toml
-[executors]
-mode = "multi"          # o "solo"
-chain = "custom"        # "custom" | "planner"
-max_parallel = 3
-primary  = ["opencode-go/hy4-flash"]
-fallback = ["opencode-go/deepseek-v4.1-flash"]
+[workflow]                 # legacy section: ignored
+enabled = true             # has no effect
+
+[executors]                # legacy section: ignored
+mode = "multi"             # has no effect
 ```
 
-`chain` decide qué recibe el planificador. Con **`custom`**, la guía lleva la cadena de arriba y la
-regla de cuota de abajo. Con **`planner`** (por defecto si no hay cadena), no lleva ninguna: los
-subagentes usan el mismo modelo que el planificador. Los nombres son genéricos
-(`proveedor/modelo`), nunca una cuenta ni una instancia de un cliente. El planificador los traduce
-a lo que tenga tu cliente y, con varias cuentas de un mismo proveedor, reparte los subagentes entre
-ellas. Sin `[executors]`, el planificador trabaja solo.
+Elimina esas secciones a mano cuando te convenga, o déjalas donde están; la configuración efectiva no cambia en ningún caso y `novus-rag status` informa de las secciones heredadas ignoradas.
 
-La cadena del ejemplo es el perfil actual, solo de pago: `hy4-flash` y después
-`deepseek-v4.1-flash`, repartidos entre tus cuentas. La cadena free-primero medida en el
-Resultado 7 de [BENCHMARK.md](BENCHMARK.md) es histórica. Esos subagentes van por el cliente, así
-que se facturan a su plan, no a las claves API del RAG. Para el propio planificador también basta un
-modelo pequeño: glm-5.3-flash planificó como glm-5.3 por unas 40 veces menos (Resultado 5). El
-asistente pregunta cuántos van a la vez; súbelo o bájalo con
-`novus-rag config set executors.max_parallel N` — las cuentas de pago también limitan, así que más de
-3-4 a la vez compra 429 y
-esperas: escala cuentas, no solo el número. El servidor atiende `max_parallel` + 1 consultas a la
-vez (mínimo 4), así que lo sigue solo.
+## Herramientas vigentes
 
-**Mezclar proveedores.** Un planificador en un proveedor (por ejemplo tu suscripción de Claude) con
-subagentes en otro (modelos de OpenCode, con cuota del plan) necesita un cliente que pueda lanzar los dos, como
-T3. Un proxy local como FCC también puede asignar los niveles de Claude Code a otros modelos; ver
-[INSTALL.md](INSTALL.md).
+| Necesidad | Tool |
+|---|---|
+| Evidencia indexada y huecos | `search_novus_knowledge`, `analyze_feature`, `analyze_implementation_task` |
+| Caché local de contexto | `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` |
+| Revisión y sondas | `review_change`, `verify_task` |
+| Inventario y contrato | `list_indexed_projects`, `novus_rag_contract` |
+| Memoria (opt-in) | `remember`, `forget`, `project_memory` |
+| Mediciones locales | `novus_latency_summary` |
+
+La lista completa y los contratos están en [MCP-TOOLS.md](MCP-TOOLS.md).
+
+## Límites y delegación
+
+Los límites 15/5/2 y la delegación pertenecen a T3 o al cliente y su harness, no al servidor MCP de Novus ni a la skill. Novus no los impone, no lanza agentes y no cuenta intentos de subtarea.
+
+Decidir el flujo, el orden del trabajo y qué agente hace cada cosa es decisión del usuario; Novus solo aporta evidencia, revisión local y sondas opcionales.
+
+## Roles (los decide el usuario)
+
+| | Qué hace Novus | Qué hace el usuario o el cliente |
+|---|---|---|
+| Consultas al índice | Devuelve evidencia con `path:line`, frescura y notas GAP | Elige la tarea y la siguiente consulta |
+| Revisión y sondas | Ejecuta `review_change` y `verify_task` | Pide revisión y decide si continuar |
+| Orquestación | Nada: retirada | Planifica, delega y aplica sus propios límites |
+
+`analyze_implementation_task` resuelve una tarea sin imponer un plan; `review_change` revisa ficheros sin ticket.
+
+## Revisión y sondas
+
+`review_change(paths, project=None, root=None)` revisa ficheros editados con una raíz validada y no necesita ticket. `verify_task(ticket=None, checks=None, project=None, root=None)` ejecuta una sonda opcional; sin ticket usa el identificador local reservado `__voluntary__`. Los resultados de sonda son evidencia tipo PASS / FAIL / SKIP y un fallo nunca bloquea un intento posterior.
 
 ## Sin Engram
 
-Los subagentes siguen funcionando: el rol se deduce y la guía viene de la caché, pero sin
-`register_plan` el planificador escribe los encargos él mismo. Lo que se pierde
-es la memoria: no hay tickets, ni estado entre chats, ni resumen desde la memoria. `novus-rag init`
-ofrece instalar Engram.
+La memoria de proyecto es opt-in: `[memory] enabled = false` por defecto, y con ella desactivada Novus no accede a Engram en absoluto y todos los hooks de memoria son no-op. Los datos antiguos de Engram quedan intactos. Actívala de forma explícita con `[memory] enabled = true`; la CLI y `novus-rag doctor` muestran el estado.

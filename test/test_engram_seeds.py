@@ -44,6 +44,8 @@ def _as_awaitable(value):
 def _install_mocks(monkeypatch, entries, files_indexed):
     """Replace memory, index and pipeline; returns [(intent, query)]."""
     monkeypatch.setattr(C, "output_language", lambda: "es")
+    # Memory is opt-in now; enable it locally so these tests exercise seeds.
+    monkeypatch.setattr(C, "memory_enabled", lambda *a, **k: True)
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_latest_branch", lambda *a, **k: _as_awaitable(None))
     monkeypatch.setattr(M, "_code_language_state", lambda *a, **k: _as_awaitable(None))

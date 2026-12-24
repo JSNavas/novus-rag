@@ -77,6 +77,41 @@ installed; those are git plumbing, not versioned project files.
 
 ---
 
+## 🧭 Technical contract, skill and opt-in memory
+
+The neutral contract is technical, not an orchestration layer: tools return index evidence as
+`path:line` with a verifiable fragment, index freshness state and cache state. `review_change(paths,
+project=None, root=None)` runs its static checks with a validated root and no ticket, and
+`verify_task(ticket=None, checks=None, project=None, root=None)` is a voluntary probe with no plan or
+memory access that returns PASS/FAIL/SKIP or an exact error without blocking by attempts. Analysis
+tools may return a `context_id`; `get_cached_context(context_id, sections=None, symbols=None,
+max_tokens=None)` reads stored sections/symbols within a whole-response token budget and never runs
+implicit work. `CACHE_MISS` has stable reasons `UNKNOWN_CONTEXT`, `EXPIRED`, `INDEX_CHANGED`,
+`INDEX_INCOMPLETE`, `SCOPE_MISMATCH`, `SCOPE_UNPROVEN`, `CONFIG_CHANGED`, `MEMORY_CHANGED`,
+`CORRUPT_ENTRY`, `MISSING_SECTION`, `MISSING_SYMBOL` and `BUDGET_TOO_SMALL`; a GAP returns the exact
+pending query without looping and without inventing paths or tables. When a badge says the branch
+moved, do not reindex from a task: warn the user.
+
+The preferred resource is the `novus-rag` skill, a single versioned ES/EN source installed by default
+when compatible clients (`codex`, `claude`, `opencode`) are configured, without overwriting
+customizations or changing flows. `novus-rag skill install --to <destination>` installs the exact
+copy on request. Clients without skills use `novus_rag_contract()` as fallback, and a version
+mismatch between skill, manual and contract is detected as outdated.
+
+Installation and sync never edit `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, custom client
+configurations or your personal skill, and skill installation never runs in a postinstall or at MCP
+startup.
+
+Project memory is opt-in: `[memory] enabled = false` is the default and, while disabled, there is
+zero Engram access (no read, write, subprocess, binary or SQLite access); enable it explicitly with
+`[memory] enabled = true`. Old data stays intact, reindexing is independent, memory hooks are no-ops
+while disabled, and the state is visible in the CLI and `doctor`.
+
+Old `[workflow]` and `[executors]` sections still load but are ignored without reactivating anything
+and without automatic rewriting; a visible notice is shown, the new template does not write them, and
+`[llm]`/`[embeddings]` plus query modes are preserved. Operating limits 15/5/2 and delegation belong
+to the client or T3, never to the MCP or the NOVUS skill.
+
 ## 🧱 Literal blocks: what does NOT go through the summarizer
 
 Three parts of the answer are emitted **as they are in the index**, untouched by the LLM:
@@ -156,11 +191,11 @@ The MCP infers the type automatically when the query contains these keywords:
 **Case 0 — a real ticket, in natural language:**
 
 ```python
-project_memory()                                              # new chat: where we left it (Engram)
+project_memory()                                              # new chat: where we left it (only with memory enabled)
 analyze_implementation_task("<ticket text>", projects=[...])  # change plan with evidence (+ 🧠 memory, ⛔ stops)
 # ... edit ...
 review_change(["src/.../file.ts", ...])                        # compiler + naming pattern + rules, after every edit
-remember(kind="task", title="<the task>", status="done")       # keep the memory true
+remember(kind="task", title="<the task>", status="done")       # only with [memory] enabled = true
 ```
 
 The git `pre-commit` runs the same review on the changed lines, whatever agent commits.

@@ -99,8 +99,17 @@ def test_default_mode_is_map_cheap():
     param = inspect.signature(M.analyze_feature).parameters["mode"]
     assert param.default == "map"
     doc = M.analyze_feature.__doc__ or ""
-    assert "`map` (barato)" in doc and "DEFAULT" in doc
-    assert "`full` (caro)" in doc and "`fast` (rápido)" in doc
+    assert "`map`" in doc and "`full`" in doc and "`fast`" in doc
+    map_block = doc[doc.index("`map`"):doc.index("`full`")].lower()
+    assert "por defecto" in map_block or "default" in map_block
+    assert "bajo coste" in map_block or "low cost" in map_block
+    assert "llm.complete" in map_block
+    assert "sin " in map_block or "no calls" in map_block
+    full_block = doc[doc.index("`full`"):doc.index("`fast`")].lower()
+    assert "opt-in" in full_block
+    assert "llm" in full_block or "modelo" in full_block or "model" in full_block
+    fast_block = doc[doc.index("`fast`"):]
+    assert "`sections`" in fast_block
     assert "map_only" in doc
 
 

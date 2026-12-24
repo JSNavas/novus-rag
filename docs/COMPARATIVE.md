@@ -287,7 +287,7 @@ live `compare_demo.py` run.
   them at the OpenCode config level (empty `mcp.servers`) for that run.
 - Timings are indicative; both runs share one OpenCode account.
 - The memory entry must exist before the run. `compare_demo.py` creates it if
-  Engram is available and it is missing.
+  Engram is available and it is missing. Engram memory is opt-in and disabled by default in current Novus; this historical demo enabled it explicitly.
 
 ## Adoption criteria (external review, 2026-12-08)
 
@@ -296,7 +296,7 @@ repositories, the stack is covered by the extractors, and keeping one index fres
 than rebuilding the map on every task. Do **not** adopt it as a default for small one-file
 changes, simple repositories, very volatile branches, or stacks whose relations the extractor
 does not capture. Buy the map, not the whole workflow: expose only the query tools you need
-and leave Engram, probes and workflow directives in the harness that already owns them.
+and leave Engram, probes and orchestration flow decisions to the user and the client harness.
 
 Token accounting: fewer context bytes do not automatically mean fewer input tokens or lower
 cost. A cold guide can raise input tokens even when the total context shrinks. Measure both

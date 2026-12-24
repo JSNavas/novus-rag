@@ -2,11 +2,10 @@
 
 # 🧠 Tools del MCP
 
-Las catorce herramientas del servidor (`analyze_implementation_task`, `analyze_feature`,
-`review_change`, `verify_task`, `search_novus_knowledge`, `novus_latency_summary`, `list_indexed_projects`, `novus_rag_contract`, `remember`,
-`forget`, `project_memory`, `register_plan`, `update_subtask`, `plan_status`; las tres últimas en
-[ORCHESTRATION.md](ORCHESTRATION.md)),
-sus modos de respuesta, el catálogo de intents y los tests que las protegen.
+El servidor expone doce herramientas técnicas neutrales: `search_novus_knowledge`, `novus_latency_summary`,
+`novus_rag_contract`, `list_indexed_projects`, `analyze_implementation_task`, `remember`, `forget`,
+`project_memory`, `verify_task`, `review_change`, `analyze_feature` y `get_cached_context`, además de sus modos de respuesta,
+el catálogo de intents y los tests que las protegen. Las antiguas herramientas de orquestación `register_plan`, `update_subtask` y `plan_status` se retiraron y ya no existen; el MCP es una herramienta técnica, no un orquestador obligatorio.
 
 Cada herramienta declara las cuatro pistas del MCP (`readOnlyHint`, `destructiveHint`,
 `idempotentHint`, `openWorldHint`) según su handler real. Una consulta que escribe telemetría o caché
@@ -251,7 +250,7 @@ Observado (mismo prompt, 4 corridas): la cadena en serie de 5 búsquedas tardaba
 de LLM. La salida de ejemplo de arriba es de un proyecto más pequeño (`dt=32.0s`), así que no son la
 misma ejecución.
 
-## `review_change(paths, project=None, ticket=None)` — la única revisión tras editar
+## `review_change(paths, project=None, root=None)` — la única revisión tras editar
 
 Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llamada, cuatro partes:
 
@@ -309,69 +308,88 @@ Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llama
 Cada comprobación se puede quitar, y puedes añadir reglas propias: ver "Tus propias comprobaciones de
 la revisión" en [INSTALL.md](INSTALL.md).
 
-Con `ticket` (una subtarea de un plan), las rutas relativas se resuelven en la copia del propio
-subagente y la tercera revisión fallida bloquea la subtarea en la memoria.
+`review_change` no necesita ticket ni plan: pasa las rutas editadas dentro de la raíz validada del
+proyecto (`root`) y, si el nombre es ambiguo, `project`. Las rutas relativas se resuelven contra esa
+raíz validada, no pueden escaparse de ella, corre las mismas comprobaciones estáticas que el review
+de la CLI y no implica paso de sonda ni escritura en memoria.
 
 Los mismos patrones salen como **"✍️ Cómo nombrar lo que crees"** en
 `analyze_implementation_task` y en las convenciones de `analyze_feature`, para que el agente nombre
 bien antes de escribir.
 
-## `verify_task(ticket, checks=None, project=None)` — la puerta de "hecho"
+## `verify_task(ticket=None, checks=None, project=None, root=None)` — verificación voluntaria
 
-Define y ejecuta la sonda ejecutable de la tarea. Se define al ABRIR la tarea con
-`checks=[{kind, run, expect}]` (comando/consulta + marcador esperado); la primera ejecución debe
-FALLAR. Las siguientes repiten la misma sonda (`n` cuenta todas las ejecuciones, pasen o fallen) y
-devuelven PASS / FAIL / BLOCKED. Todo PASS recibe un aviso salvo la aprobación humana genuina de una
-sonda exclusivamente `approval`: «no consta línea base fallida» si no hay fallo registrado, o el
-recordatorio de que un FAIL registrado solo dice que una ejecución falló — un test roto o una
-dependencia ausente también fallan — y no prueba que la comprobación detectó el síntoma. Ningún PASS
-es certeza ni cobertura individual o por tipo. La puerta de `done` no cambia: el aviso sigue
-permitiendo `update_subtask(status="done")`. Un check `approval` que pasa es evidencia humana
-genuina solo en una sonda exclusivamente `approval`; en una sonda mixta `approval` + `command` no
-sustituye ni oculta la comprobación conductual. Configurar `approval` nunca sustituye
-automáticamente el test. Una sonda legacy sin registro de fallos informa su historial como no
-inferible en vez de inventarlo. Define la sonda antes de trabajar y confirma que falla, o usa una
-sonda solo de `approval` para un veredicto humano. Tipos:
-`command` (salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta de feature sin
-código del modelo ni error crítico), `approval` (solo una persona: nunca un PASS falso). En frontend
-verifica comportamiento (test, loader, action, state), no píxeles: `verify_task` **rechaza** una
-sonda de frontend que use snapshot/pixel (`toMatchSnapshot`, `toHaveScreenshot`,
-`--update-snapshots`, librerías image-snapshot) o que solo tenga build/lint; acepta un test de
-componente/route/action, un fetch mockeado, una aserción `index` o un `approval` para cambios
-puramente visuales. Un snapshot sigue siendo evidencia opcional, nunca el criterio PASS. Un fallo
-en la ejecución `MAX_INTENTOS` o posterior deja la tarea `blocked` y la devuelve al planificador. `review_change(paths, ticket)` corre la sonda junto
-con la revisión estática, y `update_subtask(status="done")` exige una sonda que pase o un `reason`
-explícito. Los tests en verde no bastan: tiene que desaparecer el síntoma original. No existe el
-comando CLI `novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
+Define y ejecuta una sonda ejecutable opcional sin plan y sin acceso a la memoria del proyecto. Sin
+`ticket` usa el identificador local reservado `__voluntary__`; con `checks=[{kind, run, expect}]`
+guarda la línea base (la primera ejecución debe fallar), y sin `checks` ejecuta la sonda guardada.
+Tipos: `command` (salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta
+de feature sin código del modelo ni error crítico) y `approval` (solo una persona). Devuelve
+PASS / FAIL / SKIP o un error exacto; `n` cuenta todas las ejecuciones solo como información y un
+fallo nunca bloquea ni impide volver a ejecutar la sonda. Todo PASS salvo la aprobación humana
+genuina de una sonda exclusivamente `approval` lleva un aviso: un FAIL registrado solo dice que una
+ejecución falló, así que ningún PASS es certeza ni cobertura por tipo. En frontend se verifica
+comportamiento (test, loader, action, state), no píxeles: se rechazan las comparaciones de
+snapshot/pixel y las sondas solo de build/lint. Define la sonda antes de trabajar y confirma que
+falla, o usa una sonda solo de `approval` para un veredicto humano. No existe el comando CLI
+`novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
 
-Un check `command` corre en el `workdir` guardado de la subtarea, o en el `cwd` propio del check
-resuelto dentro de él, nunca en el directorio del servidor MCP: un `cwd` absoluto se usa tal cual
-y uno relativo se resuelve contra ese workdir. Solo se confía en un workdir registrado como
-acreditado por el plan al definir la sonda; un workdir guardado sin esa procedencia bloquea el
-comando. Los checks `index`, `answer` y `approval` nunca consultan el workdir. Una sonda creada por
-un subagente sigue ejecutándose en la copia de ese agente. Si la sonda no tiene un `workdir` que
-exista, o el `cwd` resuelto del check no existe o no es un directorio, el comando se bloquea antes
-de ejecutarse con un motivo que nombra la ruta; no se ejecuta nada y no hay fallback al directorio
-del servidor. Un reindex solo
-vuelve obsoletas las sondas `index`/`answer`; las de `command` leen el disco y conservan su línea
-base. Una sonda bloqueada no se ejecuta de nuevo ni consume más intentos: redefínela con `checks`
-para reiniciar el contador. El ejecutor es dueño de los tres intentos de revisión; el planificador
-interviene solo cuando se agotan o al integrar el resultado. No pongas un recuento variable en
-`expect` (`pass 9` deja de existir al añadir un décimo test): asegura el exit 0 o un marcador
-estable.
+La raíz se valida antes de ejecutar: `root` debe existir, ser un directorio, quedar dentro del
+espacio permitido y no salir por un symlink. Sin `root`, solo se usa el directorio actual cuando su
+nombre coincide con `project`. Los checks `command` corren en esa raíz validada; un workdir guardado
+fuera de ella se rechaza sin ejecutar. Un reindex solo vuelve obsoletas las sondas `index`/`answer`;
+las de `command` leen el disco y conservan su línea base. Una petición o aviso nunca cae al
+directorio del servidor, y `verify_task` nunca crea, actualiza ni lee planes o memoria.
 
-**Recuperación cuando falta el `workdir`.** Una sonda `command` bloqueada significa que la tarea no
-tiene un checkout acreditado. Dale a la subtarea un `workdir` explícito que apunte a un checkout
-existente en el plan (`register_plan` / `update_subtask`), para que `verify_task` lo guarde, y
-redefine la sonda con `checks` (lo que también reinicia el contador de intentos). Si el check define
-`cwd`, haz que sea un directorio absoluto existente o una ruta que resuelva dentro de ese workdir.
-Una sonda legacy guardada antes de que existiera el campo `workdir` —o una que arrastra un workdir
-inferido por una versión anterior, sin constancia de que el plan lo acreditara— se bloquea, no se
-valida: una raíz git o un cwd inferido del servidor MCP no prueban la identidad del proyecto y nunca
-se presentan como workdir acreditado. Redefine la sonda con `checks` para que el plan actual
-acredite su workdir. Su historial de fallos sigue siendo desconocido, nunca inventado.
+La recuperación también es voluntaria: pasa la raíz existente o un directorio de trabajo explícito
+dentro de ella y redefina la sonda con `checks`. El contador de intentos es informativo, así que
+redefinir nunca bloquea por intentos. Una sonda legacy sin registro de fallos informa su historial
+como desconocido en vez de inventarlo, y una sonda sin raíz válida devuelve un error exacto antes de
+ejecutar nada. No pongas un recuento variable en `expect` (`pass 9` deja de existir al añadir un
+décimo test): asegura el exit 0 o un marcador estable.
+
+## `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` — lectura de caché local
+
+Lee una entrada de contexto local ya almacenada por su `context_id` (`ctx_...`, devuelto por las
+tools de análisis). En un hit devuelve JSON con `status`, `context_id`, `sections`, `symbols`,
+`content`, `citations`, `tokens`, `truncated`, `omitted` y `freshness`; los filtros `sections` y
+`symbols` seleccionan entradas guardadas y `max_tokens` acota toda la respuesta JSON serializada. Una
+entrada, filtro o presupuesto ausente devuelve un `CACHE_MISS` estructurado con `status`, `reason`,
+`context_id`, `missing` y `foundation`.
+
+Un `CACHE_MISS` nunca ejecuta trabajo implícito: no genera texto, no llama a modelos ni embeddings, no
+indexa, no lee Engram ni ejecuta herramientas externas. Sus motivos estables son `UNKNOWN_CONTEXT`,
+`EXPIRED`, `INDEX_CHANGED`, `INDEX_INCOMPLETE`, `SCOPE_MISMATCH`, `SCOPE_UNPROVEN`, `CONFIG_CHANGED`,
+`MEMORY_CHANGED`, `CORRUPT_ENTRY`, `MISSING_SECTION`, `MISSING_SYMBOL` y `BUDGET_TOO_SMALL`.
+
+La caché local es independiente de Engram y solo guarda contenido del índice ya producido; una
+respuesta cacheada no es evidencia nueva sobre el código. Un GAP devuelve la consulta pendiente
+exacta sin bucle y sin inventar rutas ni tablas.
+
+## Contrato técnico: evidencia, frescura, caché y GAP
+
+La evidencia se cita como `ruta:línea` más el fragmento verificable que el índice devolvió para esa
+cita; las conclusiones derivadas son inferencias, no citas. Cada respuesta informa su estado de
+frescura del índice y su estado de caché, para que quien llama distinga evidencia fresca de respuesta
+cacheada.
+
+La frescura es una insignia o sello de snapshot, no verdad absoluta sobre el árbol actual; si una
+insignia o aviso dice que la rama se movió, no lances un reindexado desde una tarea: avisa a la
+persona usuaria. El estado de caché distingue un hit, un `CACHE_MISS` con su motivo y una caché no
+usada, siempre con el `context_id`.
+
+Lo que el índice no sostiene se declara como GAP con la consulta pendiente exacta, el alcance
+probado y la limitación; nunca repitas la consulta en bucle ni inventes rutas, tablas, dependencias
+o símbolos. El manual versionado es la skill `novus-rag` o `novus_rag_contract()` para clientes sin
+skills.
 
 ## `remember(...)` y `project_memory(...)` — la memoria del proyecto
+
+La memoria del proyecto es opt-in: `[memory] enabled = false` es el valor por defecto y, mientras
+está desactivada, hay acceso cero a Engram (sin lectura, escritura, subproceso, binario ni SQLite);
+`remember`, `forget` y `project_memory` devuelven un aviso. Activarla explícitamente con
+`[memory] enabled = true` mantiene intactos los datos antiguos y es independiente del reindexado; los
+hooks de memoria no hacen nada mientras está desactivada y el estado se ve en `novus-rag status` y
+`novus-rag doctor`.
 
 Ver [ENGRAM.md](ENGRAM.md): lo que decides (tareas, aplazamientos, convenciones, relaciones) vive en
 Engram y vuelve en cada chat nuevo; tus convenciones ganan al patrón medido.
@@ -456,9 +474,11 @@ sola consulta, lanza 3 `snippet of X` (~2 KB cada una). El cliente no se satura.
 
 ### Caché opcional en Engram
 
-Si tienes [Engram](ENGRAM.md), cada respuesta se guarda también ahí con una etiqueta estable
+Si la memoria del proyecto está activada explícitamente (`[memory] enabled = true`) y [Engram](ENGRAM.md)
+está disponible, cada respuesta se guarda también ahí con una etiqueta estable
 (`#single-<proj>-<intent>-...`, `#multi-arch-...`) y la misma consulta se responde desde ahí en
-~0,3 s. Si Engram no está o no responde, el MCP funciona igual sin esa caché.
+~0,3 s. Por defecto (`[memory] enabled = false`) nunca se accede a Engram; si Engram no está o no
+responde, el MCP funciona igual sin esa caché.
 
 ---
 

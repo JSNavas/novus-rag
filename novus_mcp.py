@@ -580,6 +580,15 @@ _WORKFLOW_DISABLED = {
 }
 
 
+def _memory_disabled_message() -> str:
+    """Explicit ES/EN notice when project memory (Engram) is disabled by config."""
+    if _language_output() == "es":
+        return ("⚠️ La memoria del proyecto (Engram) está desactivada "
+                "([memory] enabled = true para activarla).")
+    return ("⚠️ Project memory (Engram) is disabled "
+            "([memory] enabled = true to enable it).")
+
+
 def _latency_span(dimension: str):
     """Open a measured span only for the single-project tool path."""
     ctx = _LATENCY_CTX.get()
@@ -7520,6 +7529,8 @@ async def _engram_get_cached_map(loop, tag: str, ttl_hours: int) -> str | None:
         available, returns None and we proceed without cache.
 
     """
+    if not novus_config.memory_enabled():
+        return None
     import subprocess
     from datetime import datetime, timedelta, timezone
 
@@ -7927,6 +7938,8 @@ async def _engram_save_map(loop, tag: str, content: str, project_hint: str) -> b
         Returns True if it was saved OK.
 
     """
+    if not novus_config.memory_enabled():
+        return False
     import subprocess
 
     def _save():
@@ -19595,8 +19608,11 @@ async def analyze_implementation_task(
         # The planner already asked this exact question on this exact index: every agent that
         # repeats it (the sub-agents of the plan) gets the same guide at once, for free.
         try:
-            import novus_memory as _mem
-            _por_f = [x for p in _projects_guia for x in _mem.files_warning(p, _hit.get("rutas", []))]
+            if novus_config.memory_enabled():
+                import novus_memory as _mem
+                _por_f = [x for p in _projects_guia for x in _mem.files_warning(p, _hit.get("rutas", []))]
+            else:
+                _por_f = []
         except Exception:
             _por_f = []
         _mem_txt = _memory_text + (("## 📌 Lo que decidiste sobre los ficheros de esta tarea\n\n"
@@ -20034,10 +20050,13 @@ async def analyze_implementation_task(
         elif not test_paths:
             status += "; " + _ip.tests_status_suffix(feature_context, _rules, _secciones or "")
         try:
-            import novus_memory as _mem
             _routes = list(dict.fromkeys(re.findall(r"`([\w./\-]+\.\w+)(?::\d+)?`", _secciones or "")))[:60]
             _rutas_guia = _routes
-            _by_file = [x for p in [primary] + (related_projects or []) for x in _mem.files_warning(p, _routes)]
+            if novus_config.memory_enabled():
+                import novus_memory as _mem
+                _by_file = [x for p in [primary] + (related_projects or []) for x in _mem.files_warning(p, _routes)]
+            else:
+                _by_file = []
         except Exception:
             _by_file = []
         _historia_txt = ""
@@ -20826,6 +20845,8 @@ async def _task_memory(project_list: list[str], text_value: str) -> str:
     rewrote "Compartir notas con enlace público" in English and implemented a postponed task).
     When words find nothing but the project has open tasks or decisions, the RAG's LLM decides
     by meaning which of them this task is about."""
+    if not novus_config.memory_enabled():
+        return ""
     try:
         import novus_memory as _mem
     except Exception:
@@ -20894,6 +20915,8 @@ async def _engram_seeds(project: str, feature: str,
     a memory written in another language can reach the code. Empty on no
     memory, no match, or any failure: the caller then behaves exactly as before.
     """
+    if not novus_config.memory_enabled():
+        return [], []
     try:
         import novus_memory as _mem
     except Exception:  # noqa: BLE001 - no Engram installed means no seeds
@@ -20982,11 +21005,13 @@ async def _business_rule_seeds(project: str, feature: str,
     seeds. Ranking is a token overlap with the feature (no LLM): deterministic,
     and a rule that shares nothing does not seed anything.
     """
-    try:
-        import novus_memory as _mem
-        tokens = _mem._tokens(feature) if hasattr(_mem, "_tokens") else set()
-    except Exception:  # noqa: BLE001 - no Engram helper: local tokenizer
-        tokens = set()
+    tokens = set()
+    if novus_config.memory_enabled():
+        try:
+            import novus_memory as _mem
+            tokens = _mem._tokens(feature) if hasattr(_mem, "_tokens") else set()
+        except Exception:  # noqa: BLE001 - no Engram helper: local tokenizer
+            tokens = set()
     if not tokens:
         tokens = {t for t in re.findall(r"[a-z0-9áéíóúüñ]{4,}", (feature or "").lower())}
     if not tokens:
@@ -21262,9 +21287,12 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
             reported by review_change and analyze_implementation_task.
 
     Returns:
-        Confirmation with the stored entry, or a warning when the memory workflow
-        is disabled, Engram is unavailable, or the entry conflicts with existing
-        memory. On conflict nothing is saved and the response reports the clash."""
+        Confirmation with the stored entry, or a notice when project memory is
+        disabled ([memory] enabled = true to enable it), Engram is unavailable,
+        or the entry conflicts with existing memory. On conflict nothing is saved
+        and the response reports the clash."""
+    if not novus_config.memory_enabled():
+        return _memory_disabled_message()
     if not novus_config.workflow_enabled("memory"):
         return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
@@ -21300,10 +21328,12 @@ async def forget(kind: str, title: str, project: str | None = None) -> str:
         project: optional project name; defaults to the current folder's name.
 
     Returns:
-        Confirmation with the removed entry, or a warning when nothing matches,
-        the memory workflow is disabled, or the store raises an error. A task that
-        was abandoned can instead be stored with status="cancelled" to keep the
-        change history."""
+        Confirmation with the removed entry, or a notice when nothing matches,
+        project memory is disabled ([memory] enabled = true to enable it), or the
+        store raises an error. A task that was abandoned can instead be stored
+        with status="cancelled" to keep the change history."""
+    if not novus_config.memory_enabled():
+        return _memory_disabled_message()
     if not novus_config.workflow_enabled("memory"):
         return _WORKFLOW_DISABLED["memory"]
     import novus_memory as _mem
@@ -21465,11 +21495,14 @@ async def project_memory(project: str | None = None, query: str | None = None) -
 
     Includes tasks grouped by state, decisions, user conventions and relations
     between projects. Returns the stored entries with their state and metadata,
-    or an unavailable notice when Engram is not installed.
+    or a notice when project memory is disabled ([memory] enabled = true to
+    enable it) or Engram is not installed.
 
     Args:
         project: optional project name; defaults to the current folder's name.
         query: optional text filter; returns only entries matching the query."""
+    if not novus_config.memory_enabled():
+        return _memory_disabled_message()
     import novus_memory as _mem
     proj = project or os.path.basename(os.getcwd())
     if not _mem.available():

@@ -82,6 +82,17 @@ def test_added_lines_come_from_the_diff(tmp_path, monkeypatch):
 
 
 def test_merge_closes_only_clearly_matching_tasks(tmp_path, monkeypatch):
+    import novus_config
+    home = tmp_path / "home"
+    home.mkdir()
+    config = home / "config.toml"
+    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv("NOVUS_HOME", str(home))
+    monkeypatch.delenv("NOVUS_WORKSPACE", raising=False)
+    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
+    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
+    novus_config.load_state.cache_clear()
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gc"))
     leidas = [{"kind": "task", "title": "Exportar facturas a CSV", "status": "in_progress"},
               {"kind": "task", "title": "Cambiar el logo", "status": "in_progress"},

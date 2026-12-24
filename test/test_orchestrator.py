@@ -10,6 +10,15 @@ import orchestrator
 
 @pytest.fixture
 def engram(tmp_path, monkeypatch):
+    import novus_config
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    config = home / "config.toml"
+    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv("NOVUS_HOME", str(home))
+    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
+    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
+    novus_config.load_state.cache_clear()
     db = tmp_path / "engram.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY, type TEXT, title TEXT, content TEXT, "
@@ -34,8 +43,12 @@ def engram(tmp_path, monkeypatch):
         return "#1"
     monkeypatch.setattr(memory, "save", store_entry)
     monkeypatch.setattr(orchestrator, "_INTENTOS", str(tmp_path / "attempts.json"))
-    yield con
-    con.close()
+    try:
+        yield con
+    finally:
+        con.close()
+        memory._CACHE.clear()
+        novus_config.load_state.cache_clear()
 
 
 def test_role_from_the_text_and_explicit():

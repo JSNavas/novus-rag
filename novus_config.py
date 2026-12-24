@@ -104,6 +104,9 @@ DEFAULTS = {
             "stale_policy": "warn"},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
+    # Project memory (Engram) is opt-in: disabled unless [memory] enabled = true.
+    # Keeping it off means no Engram binary, SQLite database or subprocess is touched.
+    "memory": {"enabled": False},
     # Which parts of the Novus workflow are active. Missing keys mean enabled:
     # an existing install keeps its behaviour. `mode=evidence` is the opt-in
     # read-only pilot: only evidence tools, no plans, reviews, probes or memory
@@ -237,6 +240,17 @@ def explicit_value(section: str, key: str, env: str | None = None,
         if value is not None and value != "":
             return value
     return None
+
+
+def memory_enabled(proyecto_dir: str | None = None) -> bool:
+    """Whether project memory (Engram) is explicitly enabled.
+
+    Opt-in only: True when the effective configuration has `[memory] enabled = true`
+    (the exact boolean true). Missing section, false, other types or the old
+    `[workflow] memory = true` do not enable it. Never touches Engram.
+    """
+    section = load_state(proyecto_dir).get("memory")
+    return isinstance(section, dict) and section.get("enabled") is True
 
 
 # ── Embeddings and storage ───────────────────────────────────────────────────

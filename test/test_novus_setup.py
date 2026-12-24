@@ -162,19 +162,50 @@ def test_existing_key_keep_prompt_is_localized(monkeypatch, tmp_path):
     assert setup.T["en"]["oc_key_keep"] == " (Enter = keep)"
 
 
-def test_extras_offers_hooks_and_engram(monkeypatch):
+def test_extras_offers_hooks_and_engram(monkeypatch, tmp_path):
     import shutil
 
-    import novus_setup
+    setup, cfg = _environment(monkeypatch, tmp_path)
+    os.makedirs(cfg.USER_DIR, exist_ok=True)
+    Path(cfg.USER_CONFIG).write_text("[memory]\nenabled = true\n")
+    cfg.load_state.cache_clear()
     monkeypatch.setattr(shutil, "which", lambda x: None)
     done, said = [], []
-    novus_setup.extras(lambda txt, d="": "s", said.append, novus_setup.T["es"],
-                       instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram") or True)
+    setup.extras(lambda txt, d="": "s", said.append, setup.T["es"],
+                 instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram") or True)
     assert done == ["hooks", "engram"]
     done.clear()
-    novus_setup.extras(lambda txt, d="": "n", said.append, novus_setup.T["es"],
-                       instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram"))
+    setup.extras(lambda txt, d="": "n", said.append, setup.T["es"],
+                 instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram"))
     assert done == []
+
+
+def test_extras_does_not_offer_engram_without_optin(monkeypatch, tmp_path):
+    import shutil
+
+    setup, cfg = _environment(monkeypatch, tmp_path)
+    os.makedirs(cfg.USER_DIR, exist_ok=True)
+    # Legacy workflow.memory = true does not opt in to the new [memory] section.
+    Path(cfg.USER_CONFIG).write_text("[workflow]\nmemory = true\n")
+    cfg.load_state.cache_clear()
+    monkeypatch.setattr(shutil, "which", lambda x: None)
+    asked, done = [], []
+
+    def preguntar(txt, d=""):
+        asked.append(txt)
+        return "s"
+
+    setup.extras(preguntar, lambda *a: None, setup.T["es"],
+                 instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram"))
+    assert done == ["hooks"]
+    assert not any("Engram" in q for q in asked)
+
+
+def test_non_interactive_wizard_never_enables_memory(monkeypatch, tmp_path):
+    setup, cfg = _environment(monkeypatch, tmp_path)
+    data = setup.assistant(interactivo=False)
+    assert data.get("memory", {}).get("enabled") is not True
+    assert cfg._load_toml(cfg.USER_CONFIG).get("memory", {}).get("enabled") is not True
 
 
 def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_path):

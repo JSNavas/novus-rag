@@ -11,6 +11,15 @@ import task_resolver
 
 @pytest.fixture
 def engram(tmp_path, monkeypatch):
+    # Engram is opt-in: enable [memory] in a temporary config for the active tests.
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    config = home / "config.toml"
+    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv("NOVUS_HOME", str(home))
+    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
+    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
+    novus_config.load_state.cache_clear()
     db = tmp_path / "engram.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY, type TEXT, title TEXT, content TEXT, "
@@ -25,8 +34,12 @@ def engram(tmp_path, monkeypatch):
                     (kind, title, content, project, f"novus/{project}/{kind}/{memory.slug(title)}", fecha, deleted))
         con.commit()
         memory._CACHE.clear()
-    yield add
-    con.close()
+    try:
+        yield add
+    finally:
+        con.close()
+        memory._CACHE.clear()
+        novus_config.load_state.cache_clear()
 
 
 def test_postponed_task_stops_the_agent(engram):
@@ -139,9 +152,20 @@ def test_user_convention_wins_over_measured_pattern(engram):
 
 
 def test_without_engram_everything_is_empty(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    config = home / "config.toml"
+    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv("NOVUS_HOME", str(home))
+    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
+    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
+    novus_config.load_state.cache_clear()
     monkeypatch.setenv("NOVUS_ENGRAM_DB", str(tmp_path / "missing.db"))
     memory._CACHE.clear()
-    assert memory.read("x") == [] and memory.task_warning("x", "algo") == ""
+    try:
+        assert memory.read("x") == [] and memory.task_warning("x", "algo") == ""
+    finally:
+        novus_config.load_state.cache_clear()
 
 
 def test_forget_removes_the_entry(engram):

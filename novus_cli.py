@@ -546,6 +546,11 @@ def _print_status() -> None:
           + ("" if local_emb else f" vía {emb_url} ({emb_dim}d)"))
     print(f"  workspace     {cfg.workspace()}")
     print(f"  idioma        {cfg.output_language()}")
+    _lang_status = _output_language_safe()
+    if _lang_status == "es":
+        print(f"  memoria       {'activada' if _memory_enabled_safe() else 'desactivada'} (Engram; [memory] enabled = true)")
+    else:
+        print(f"  memory        {'enabled' if _memory_enabled_safe() else 'disabled'} (Engram; [memory] enabled = true)")
     print(f"  llm           {os.environ.get('NOVUS_LLM_PROVIDER') or 'openrouter'}: "
           f"{os.environ.get('NOVUS_LLM_MODEL') or '(sin modelo)'}"
           f" → {chain((os.environ.get('NOVUS_LLM_FALLBACK_MODELS') or '').split(','))}")
@@ -859,6 +864,16 @@ def _memory_enabled_safe() -> bool:
         return bool(value) if value is not None else False
     except Exception:  # noqa: BLE001 - informational only
         return False
+
+
+def _memory_disabled_cli_message(lang: str | None = None) -> str:
+    """Explicit ES/EN notice for `novus-rag memory` when memory is opt-in disabled."""
+    lang = lang or _output_language_safe()
+    if lang == "es":
+        return ("⚠️ Memoria desactivada: Engram está desactivado "
+                "([memory] enabled = true para activarlo).")
+    return ("⚠️ Memory disabled: Engram is disabled "
+            "([memory] enabled = true to enable it).")
 
 
 def _skill_home(a=None) -> Path | None:
@@ -1744,6 +1759,8 @@ def _probe_gate_findings(raiz: str, proyecto: str, paths: list[str]) -> list[str
     store = os.path.dirname(probes.probe_path(proyecto, "_"))
     if not os.path.isdir(store):
         return []
+    if not _memory_enabled_safe():
+        return []
     try:
         import novus_memory as memory
         linked = [e for e, _touched in memory.from_files(proyecto, paths)
@@ -1926,12 +1943,20 @@ def cmd_review(a) -> int:
 
 def cmd_memory(a) -> int:
     """The project memory from the terminal: show / add / done / forget / close-merged."""
-    import novus_memory as memory
-    r = _repo()
-    proyecto = a.project or (r[1] if r else os.path.basename(os.getcwd()))
     import i18n
     lang = cfg.output_language()
     accion = a.accion or "show"
+    if not _memory_enabled_safe():
+        if accion == "push-state":
+            try:
+                sys.stdin.read()             # the pre-push hook always hands over the refs
+            except (OSError, ValueError):
+                pass
+        print(_memory_disabled_cli_message(lang))
+        return 0
+    import novus_memory as memory
+    r = _repo()
+    proyecto = a.project or (r[1] if r else os.path.basename(os.getcwd()))
     if accion == "show":
         print(i18n.traducir(memory.state(proyecto, " ".join(a.resto) or None), lang))
         return 0
@@ -2152,6 +2177,14 @@ def cmd_doctor(_a=None) -> int:
     else:
         warn("config.toml does not exist (defaults are used)",
              "novus-rag init --defaults")
+    _lang_doc = _output_language_safe()
+    if _lang_doc == "es":
+        _mem_txt = ("Memoria Engram: activada" if _memory_enabled_safe()
+                    else "Memoria Engram: desactivada ([memory] enabled = true para activarla)")
+    else:
+        _mem_txt = ("Engram memory: enabled" if _memory_enabled_safe()
+                    else "Engram memory: disabled ([memory] enabled = true to enable it)")
+    print(("✅ " if _memory_enabled_safe() else "ℹ️  ") + _mem_txt)
 
     # 8. Skill state per compatible client: read-only and informational (never a failure).
     try:

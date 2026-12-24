@@ -39,6 +39,11 @@ _STATE_TITLE = "📌 Estado al último push"
 _CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 
+def _enabled() -> bool:
+    """Central opt-in barrier: nothing touches Engram unless [memory] enabled = true."""
+    return cfg.memory_enabled() is True
+
+
 def _db_path() -> str:
     override = os.environ.get("NOVUS_ENGRAM_DB")
     if override:
@@ -47,7 +52,20 @@ def _db_path() -> str:
                         "engram.db")
 
 
+def _run_engram(args: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
+    """The ONLY place that executes the Engram binary. Guarded by the opt-in barrier."""
+    if not _enabled():
+        raise RuntimeError("Engram memory is disabled ([memory] enabled = true to enable).")
+    if not shutil.which("engram"):
+        raise RuntimeError("Engram is not installed: `brew install gentleman-programming/tap/engram` "
+                           "(https://github.com/Gentleman-Programming/engram).")
+    return subprocess.run(["engram", *args], capture_output=True, text=True, timeout=timeout,
+                          check=False, env={**os.environ, "ENGRAM_DATA_DIR": os.path.dirname(_db_path())})
+
+
 def available() -> bool:
+    if not _enabled():
+        return False
     return bool(shutil.which("engram")) and os.path.exists(_db_path())
 
 
@@ -78,6 +96,8 @@ def _rules_of(e: dict) -> dict[str, str]:
 
 def conflicts(project: str, kind: str, title: str, rule: str = "") -> list[str]:
     """Why saving this would leave the memory saying two things ('' list = fine)."""
+    if not _enabled():
+        return []
     own_slug = slug(title)
     others = [e for e in read(project) if e["kind"] == kind and e["topic"].rsplit("/", 1)[-1] != own_slug]
     out = []
@@ -118,6 +138,8 @@ def save(project: str, kind: str, title: str, detail: str = "", replace: bool = 
 
     Refuses (Contradiccion) when it contradicts another entry (a convention rule with another
     value) or nearly duplicates one, unless `replace=True`: then the old rule is dropped."""
+    if not _enabled():
+        raise RuntimeError("Engram memory is disabled ([memory] enabled = true to enable).")
     if not replace:
         c = conflicts(project, kind, title, campos.get("rule", ""))
         if c:
@@ -137,9 +159,8 @@ def save(project: str, kind: str, title: str, detail: str = "", replace: bool = 
     content = "\n".join(lines) + (f"\n\n{detail.strip()}" if detail.strip() else "")
     proj = _project(project)
     topic = f"novus/{proj}/{kind}/{slug(title)}"
-    r = subprocess.run(["engram", "save", title.strip(), content, "--type", kind, "--project", proj,
-                        "--topic", topic], capture_output=True, text=True, timeout=30, check=False,
-                       env={**os.environ, "ENGRAM_DATA_DIR": os.path.dirname(_db_path())})
+    r = _run_engram(["save", title.strip(), content, "--type", kind, "--project", proj,
+                     "--topic", topic])
     if r.returncode != 0:
         raise RuntimeError(f"engram save failed: {(r.stderr or r.stdout).strip()[:300]}")
     _CACHE.pop(proj, None)
@@ -151,6 +172,8 @@ def forget(project: str, kind: str, title: str) -> int:
     """Forget an entry the user no longer wants. Soft delete (`deleted_at`), the same thing
     Engram's own mem_delete does by default, so Engram's tools stop showing it too.
     Without a title match it tries the closest title of that kind. Returns how many."""
+    if not _enabled():
+        return 0
     proj = _project(project)
     topic = f"novus/{proj}/{kind}/{slug(title)}"
     if not os.path.exists(_db_path()):
@@ -188,6 +211,8 @@ def _fields(content: str) -> tuple[dict, str]:
 
 def read(project: str) -> list[dict]:
     """All live entries of a project, newest first."""
+    if not _enabled():
+        return []
     proj = _project(project)
     hit = _CACHE.get(proj)
     if hit and time.time() - hit[0] < 30:
@@ -224,6 +249,8 @@ def _tokens(text: str) -> set[str]:
 
 def related(project: str, text: str, minimum: float = 0.34) -> list[dict]:
     """Entries whose title/plan share enough words with the task text."""
+    if not _enabled():
+        return []
     q = _tokens(text)
     if not q:
         return []
@@ -243,6 +270,8 @@ def _today() -> str:
 
 def candidates(project: str) -> list[dict]:
     """Entries a task could clash with (for a language-independent check by the LLM)."""
+    if not _enabled():
+        return []
     return [e for e in read(project) if e["kind"] in ("task", "decision")
             and e["title"] != _STATE_TITLE
             and e.get("status") not in ("done",)][:30]
@@ -251,6 +280,8 @@ def candidates(project: str) -> list[dict]:
 def task_warning(project: str, text: str, ids_extra: set | None = None) -> str:
     """What the memory says about a task before anyone works on it ('' if nothing).
     `ids_extra`: entries an LLM matched by meaning (the task may be written in another language)."""
+    if not _enabled():
+        return ""
     lines = []
     found = related(project, text)
     seen = {e["id"] for e in found}
@@ -333,11 +364,15 @@ def task_warning(project: str, text: str, ids_extra: set | None = None) -> str:
 
 
 def conventions(project: str) -> list[dict]:
+    if not _enabled():
+        return []
     return [e for e in read(project) if e["kind"] == "convention"]
 
 
 def user_rules(project: str) -> dict[str, str]:
     """`RULE: key=value` of the user's conventions (newest wins)."""
+    if not _enabled():
+        return {}
     out: dict[str, str] = {}
     for e in reversed(conventions(project)):
         for par in re.split(r"[;,]\s*", e.get("rule", "")):
@@ -351,6 +386,9 @@ def state(project: str, text: str | None = None) -> str:
     """Where we left it: the live state first, then tasks by status, decisions, conventions and
     relations. The done history is capped: the agent of a new session needs the present, not the
     archive (the full history stays in Engram and any query matching it brings it back)."""
+    if not _enabled():
+        return (f"_Memoria desactivada para `{project}` "
+                "([memory] enabled = true para usar Engram)._\n")
     es = related(project, text) if text else read(project)
     if not es:
         return (f"_Sin memoria para `{project}`"
@@ -405,6 +443,8 @@ def state(project: str, text: str | None = None) -> str:
 def close_on_merge(project: str, rango: str = "ORIG_HEAD..HEAD", cwd: str | None = None) -> list[str]:
     """After a merge: tasks IN PROGRESS whose title the merged commits clearly describe are
     marked done, with the commit. Conservative on purpose: a wrong 'done' is worse than none."""
+    if not _enabled():
+        return []
     r = subprocess.run(["git", "log", "--format=%h%x09%s%n%b", rango], cwd=cwd,
                        capture_output=True, text=True, check=False)
     if r.returncode != 0 or not r.stdout.strip():
@@ -437,6 +477,8 @@ def _home(pattern: str, path: str) -> bool:
 
 def from_files(project: str, paths: list[str]) -> list[tuple[dict, list[str]]]:
     """Decisions, conventions and open tasks linked (FILES:) to any of these paths."""
+    if not _enabled():
+        return []
     out = []
     for e in read(project):
         if e["kind"] == "task" and e.get("status") in ("done", "cancelled"):
@@ -449,6 +491,8 @@ def from_files(project: str, paths: list[str]) -> list[tuple[dict, list[str]]]:
 
 
 def files_warning(project: str, paths: list[str]) -> list[str]:
+    if not _enabled():
+        return []
     lines = []
     for e, touched in from_files(project, paths):
         if e["title"] == _STATE_TITLE:
@@ -490,6 +534,8 @@ def state_on_push(refs: str, raiz: str, proyecto: str | None = None) -> str:
 
     NOTE: the `raiz`/`proyecto` argument names are kept because test/test_memory.py calls them.
     """
+    if not _enabled():
+        return ""
     proyecto = proyecto or os.path.basename(os.path.abspath(raiz))
     branches: list[tuple[str, list[tuple[str, str]]]] = []
     for line in refs.splitlines():

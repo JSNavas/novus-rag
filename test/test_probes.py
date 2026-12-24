@@ -1032,6 +1032,14 @@ def cli_env(tmp_path, monkeypatch):
     import qa_review
     import task_resolver
 
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    config = home / "config.toml"
+    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv("NOVUS_HOME", str(home))
+    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
+    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
+    novus_config.load_state.cache_clear()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(T, "TELEMETRY_FILE", str(tmp_path / "telemetry.json"))
     monkeypatch.setattr(C, "_repo", lambda: (str(tmp_path), "proj", "main"))

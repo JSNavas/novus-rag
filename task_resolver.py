@@ -1594,8 +1594,10 @@ def project_patterns(d: dict) -> dict:
         "rutas": _naming.routes_pattern([r["route"] for r in d.get("rutas", [])]),
     }
     try:
-        import novus_memory as _mem
-        _naming.apply_user_rules(d["_patrones"], _mem.user_rules(d.get("project", "")))
+        import novus_config as _cfg
+        if _cfg.memory_enabled():
+            import novus_memory as _mem
+            _naming.apply_user_rules(d["_patrones"], _mem.user_rules(d.get("project", "")))
     except Exception:  # noqa: S110, BLE001 — without Engram the measured pattern is the only one
         pass
     return d["_patrones"]
@@ -2620,8 +2622,10 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
                 hallazgos.append(f"- 🧪 `{rel}` tiene tests ({', '.join(f'`{x}`' for x in specs[:2])}) y no se tocaron: "
                                  "actualízalos para cubrir el cambio.")
     try:
-        import novus_memory as _mem
-        hallazgos += _mem.files_warning(project, list(archivos))
+        import novus_config as _cfg
+        if _cfg.memory_enabled():
+            import novus_memory as _mem
+            hallazgos += _mem.files_warning(project, list(archivos))
     except Exception:  # noqa: S110, BLE001 — without Engram nothing is remembered about these files
         pass
     return hallazgos or ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]

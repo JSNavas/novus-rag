@@ -38,6 +38,10 @@ REFERENCE_NAMES = (
     "installation",
 )
 REFERENCE_PATHS = tuple(REFERENCES_DIR / f"{name}.md" for name in REFERENCE_NAMES)
+CLIENT_BRIEF_PATHS = (
+    REFERENCES_DIR / "client-brief.md",
+    REFERENCES_DIR / "client-brief.es.md",
+)
 ALL_DOCS = (SKILL_FILE, *REFERENCE_PATHS)
 
 _LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
@@ -307,8 +311,15 @@ def test_skill_enlaces_validos_sin_traversal():
 def test_skill_enlaces_completos_e_idénticos_por_idioma():
     sections = split_languages(read_doc(SKILL_FILE))
     expected = {f"references/{name}.md" for name in REFERENCE_NAMES}
+    expected |= {f"references/{path.name}" for path in CLIENT_BRIEF_PATHS}
     assert set(_LINK_RE.findall(sections["ES"])) == expected
     assert set(_LINK_RE.findall(sections["EN"])) == expected
+
+
+def test_client_brief_es_en_existen():
+    for path in CLIENT_BRIEF_PATHS:
+        assert path.is_file(), f"falta {path.relative_to(REPO_ROOT)}"
+        assert read_doc(path).strip(), f"{path.name} vacío"
 
 
 def test_skill_paridad_herramientas_es_en():

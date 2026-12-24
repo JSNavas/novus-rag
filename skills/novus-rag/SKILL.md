@@ -19,6 +19,7 @@ Guía preferente para consultar el mapa indexado del proyecto con NOVUS RAG. Lee
 - Memoria (Engram): [memory](references/memory.md)
 - Empaquetado: [packaging](references/packaging.md)
 - Instalación: [installation](references/installation.md)
+- Brief de cliente: [client-brief](references/client-brief.md) · [client-brief.es](references/client-brief.es.md)
 
 Si detectas que esta skill está desactualizada —por ejemplo, una versión distinta de `metadata.version` o una referencia ausente—, usa `novus_rag_contract()` como respaldo y pide allí la sección vigente.
 
@@ -36,5 +37,6 @@ Preferred guide for querying the indexed project map with NOVUS RAG. Read only t
 - Memory (Engram): [memory](references/memory.md)
 - Packaging: [packaging](references/packaging.md)
 - Installation: [installation](references/installation.md)
+- Client brief: [client-brief](references/client-brief.md) · [client-brief.es](references/client-brief.es.md)
 
 If you detect that this skill is outdated —for example, a version different from `metadata.version` or a missing reference—, use `novus_rag_contract()` as fallback and request the current section there.

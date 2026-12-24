@@ -13,11 +13,16 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import novus_config as cfg
 import novus_embeddings
+
+if TYPE_CHECKING:   # importlib.resources.abc (3.11+); only for the annotations
+    from importlib.resources.abc import Traversable
 
 T = {
     "es": {
@@ -537,3 +542,297 @@ def config_get(key: str):
     """Reads one `section.key` value (NOTE: Spanish name kept: novus_cli.py and tests)."""
     section, _, k = key.partition(".")
     return cfg.load_state(os.getcwd()).get(section, {}).get(k)
+
+
+# ── novus-rag skill: inspect and install the packaged skill ────────────────────
+#
+# The skill travels as package data (`skills/novus-rag`) and the client setup
+# copies it into ONE explicit destination directory. Both functions keep the
+# same rules: inspection only reads; the eleven required files are all read
+# from the source before the first write; nothing is written outside the
+# destination; a destination that is a symlink, holds one, or is reached
+# through a symlinked parent (or `..`) is never followed; an existing file is
+# never overwritten, even in a race; and a failure cleans up only what that
+# call created. A destination that is not an
+# exact copy is reported `custom` and left intact, so a personal skill or an
+# edited file is never altered. Neither function raises on a permission
+# problem: the configuration continues without the skill and gets the reason.
+
+_SKILL_REFERENCES = (
+    "queries", "literal", "gaps", "freshness", "evidence", "review",
+    "multi", "memory", "packaging", "installation",
+)
+_SKILL_FILES = ("SKILL.md",) + tuple(f"references/{n}.md" for n in _SKILL_REFERENCES)
+
+# The macOS system aliases a temp destination legitimately sits under: they
+# are symlinks, but they resolve to their canonical location, so a parent
+# equal to one of them is not a traversal.
+_SYSTEM_SYMLINK_ALIASES = {Path("/tmp"): Path("/private/tmp"),
+                           Path("/var"): Path("/private/var")}
+
+
+def _skill_path_guard(dest: Path) -> str | None:
+    """Reason to refuse `dest` before touching any content, or None if safe.
+
+    A `..` component or any ancestor that is a symlink (other than the
+    canonical system aliases) would let reads and writes leave the explicit
+    destination, so both are refused up front.
+    """
+    if any(part == ".." for part in dest.parts):
+        return "the destination path traverses with '..'; left untouched"
+    probe = dest.parent
+    while True:
+        if probe.is_symlink():
+            alias = _SYSTEM_SYMLINK_ALIASES.get(probe)
+            if alias is None or probe.resolve() != alias:
+                return f"the destination path traverses the symlink {probe}; left untouched"
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    return None
+
+
+def _skill_read_source(source: Traversable) -> tuple[dict, str | None]:
+    """Reads the eleven required files from `source`: all of them or none.
+
+    Returns ({relative path: bytes}, None) for a complete skill, otherwise
+    ({}, reason) naming the files the package does not provide.
+    """
+    data: dict[str, bytes] = {}
+    missing: list[str] = []
+    for rel in _SKILL_FILES:
+        try:
+            child = source.joinpath(*rel.split("/"))
+            if not child.is_file():
+                missing.append(rel)
+            else:
+                data[rel] = child.read_bytes()
+        except OSError:
+            missing.append(rel)
+    if missing:
+        return {}, "the packaged skill is incomplete: missing " + ", ".join(missing)
+    return data, None
+
+
+def _skill_version(text: str) -> str | None:
+    """The `metadata.version` of a SKILL.md front matter (None when absent)."""
+    m = re.match(r"\A---\r?\n([\s\S]*?)\r?\n---", text)
+    if not m:
+        return None
+    in_metadata = False
+    for line in m.group(1).splitlines():
+        if re.fullmatch(r"[ \t]*metadata:[ \t]*", line):
+            in_metadata = True
+            continue
+        if in_metadata and not line.startswith((" ", "\t")):
+            break
+        if in_metadata:
+            v = re.match(r"[ \t]+version:[ \t]*['\"]?([^'\"\s#]+)", line)
+            if v:
+                return v.group(1)
+    return None
+
+
+def _skill_installed_version(dest: Path) -> str | None:
+    """The version installed at `dest` (metadata.version), or None."""
+    try:
+        if _skill_path_guard(dest) is not None:
+            return None
+        if dest.is_symlink() or not dest.is_dir():
+            return None
+        skill_md = dest / "SKILL.md"
+        if skill_md.is_symlink() or not skill_md.is_file():
+            return None
+        return _skill_version(skill_md.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _skill_destination_state(dest: Path, data: dict) -> tuple[str, str]:
+    """Read-only comparison of `dest` with the packaged skill (status, reason).
+
+    A destination with a symlink anywhere, or with anything that is not an
+    exact copy of the eleven files, is `custom`: it is reported and never
+    touched. Nothing here writes.
+    """
+    try:
+        if dest.is_symlink():
+            return "custom", "the destination is a symlink; left untouched"
+        if not dest.exists():
+            return "missing", "no skill at the destination"
+        if not dest.is_dir():
+            return "custom", "the destination is not a directory; left untouched"
+        entries = sorted(dest.iterdir())
+    except OSError as e:
+        return "custom", f"the destination cannot be read ({e.strerror}); left untouched"
+    if not entries:
+        return "missing", "the destination is empty"
+    found: dict[str, bytes] = {}
+    try:
+        for entry in entries:
+            if entry.is_symlink():
+                return "custom", f"{entry.name} is a symlink; left untouched"
+            if entry.is_file():
+                rels = [(entry.name, entry)]
+            elif entry.is_dir() and entry.name == "references":
+                rels = [(f"references/{sub.name}", sub) for sub in sorted(entry.iterdir())]
+            else:
+                return "custom", f"unexpected entry {entry.name}; left untouched"
+            for rel, sub in rels:
+                if sub.is_symlink():
+                    return "custom", f"{rel} is a symlink; left untouched"
+                if not sub.is_file():
+                    return "custom", f"unexpected entry {rel}; left untouched"
+                found[rel] = sub.read_bytes()
+    except OSError as e:
+        return "custom", f"the destination cannot be read ({e.strerror}); left untouched"
+    extra = sorted(set(found) - set(_SKILL_FILES))
+    if extra:
+        return "custom", f"unexpected files: {', '.join(extra)}; left untouched"
+    absent = sorted(set(_SKILL_FILES) - set(found))
+    if absent:
+        return "custom", f"missing files: {', '.join(absent)}; left untouched"
+    changed = sorted(rel for rel in _SKILL_FILES if found[rel] != data[rel])
+    if changed:
+        return "custom", f"differs from the packaged skill: {', '.join(changed)}; left untouched"
+    return "unchanged", "the destination already holds this exact skill"
+
+
+def _skill_result(status: str, dest: Path, reason: str) -> dict:
+    return {"status": status, "path": str(dest),
+            "version": _skill_installed_version(dest), "reason": reason}
+
+
+def _skill_mkdir(dest: Path, own: list[Path]) -> None:
+    """Creates the destination and any missing parent, tracking each as ours."""
+    missing: list[Path] = []
+    probe = dest
+    while not probe.exists() and not probe.is_symlink():
+        missing.append(probe)
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    for path in reversed(missing):
+        path.mkdir()
+        own.append(path)
+
+
+def new_skill_write(path: Path, data: bytes) -> None:
+    """Creates `path` from scratch: a file that already exists (a race) never is overwritten.
+
+    A real failure on write, flush or close removes the partial file again —
+    only while it is still the very file this call created, so a concurrent
+    writer's file is kept — and never leaves the descriptor open.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    created = os.fstat(fd)
+    handle = os.fdopen(fd, "wb")
+    try:
+        handle.write(data)
+        handle.flush()
+        handle.close()
+    except BaseException:
+        try:
+            handle.close()
+        except OSError:
+            pass
+        try:
+            here = os.stat(path, follow_symlinks=False)
+            if (here.st_dev, here.st_ino) == (created.st_dev, created.st_ino):
+                os.unlink(path)
+        except OSError:
+            pass
+        raise
+
+
+def _skill_cleanup(own: list[Path]) -> list[str]:
+    """Removes only what this call created: files first, then their empty dirs.
+
+    Returns the paths it could not remove, so a failure is never silent.
+    """
+    left: list[str] = []
+    for path in reversed(own):
+        try:
+            if path.is_dir() and not path.is_symlink():
+                path.rmdir()
+            else:
+                path.unlink()
+        except OSError as e:
+            left.append(f"{path} ({e.strerror or e})")
+    return left
+
+
+def _skill_abort(own: list[Path], status: str, dest: Path, reason: str) -> dict:
+    """Cleans up this call's creations and reports whatever it could not remove."""
+    left = _skill_cleanup(own)
+    if left:
+        reason += "; could not remove: " + ", ".join(left)
+    return _skill_result(status, dest, reason)
+
+
+def _skill_install(dest: Path, data: dict) -> dict:
+    own: list[Path] = []
+    try:
+        _skill_mkdir(dest, own)
+        if dest.is_symlink() or not dest.is_dir():
+            return _skill_abort(own, "custom", dest,
+                                "the destination changed while installing; left untouched")
+        refs = dest / "references"
+        refs.mkdir()
+        own.append(refs)
+        for rel in _SKILL_FILES:
+            new_skill_write(dest / rel, data[rel])
+            own.append(dest / rel)
+    except FileExistsError:
+        return _skill_abort(own, "custom", dest,
+                            "the destination changed while installing (concurrent write); left untouched")
+    except OSError as e:
+        return _skill_abort(own, "unavailable", dest,
+                            f"cannot write the skill ({e.strerror or e})")
+    return _skill_result("installed", dest,
+                         f"copied SKILL.md and {len(_SKILL_FILES) - 1} reference files")
+
+
+def inspect_skill(destination: str | Path, source: Traversable) -> dict:
+    """Read-only state of `destination` against the skill packaged in `source`.
+
+    `destination` is the exact final directory of the skill; `source` holds it
+    (an importlib.resources Traversable, also a pathlib.Path). Returns status
+    (missing / installed / unchanged / custom / unavailable), path, the
+    installed version read from metadata.version (or None) and a reason.
+    Inspection never writes anything, not even a directory.
+    """
+    dest = Path(destination)
+    refused = _skill_path_guard(dest)
+    if refused:
+        return {"status": "custom", "path": str(dest),
+                "version": None, "reason": refused}
+    data, error = _skill_read_source(source)
+    if error:
+        return _skill_result("unavailable", dest, error)
+    status, reason = _skill_destination_state(dest, data)
+    return _skill_result(status, dest, reason)
+
+
+def install_skill(destination: str | Path, source: Traversable) -> dict:
+    """Copies the packaged skill into `destination` (the explicit final directory).
+
+    Only SKILL.md and the ten `references/*.md` files are copied, and all of
+    them are read from `source` before the first byte is written. An existing
+    destination that is not an exact copy stays intact (`custom`), an exact one
+    is `unchanged`, an incomplete source is `unavailable`, and a write failure
+    cleans up only what this call created. It never raises: the configuration
+    must continue without the skill and get the reason.
+    """
+    dest = Path(destination)
+    refused = _skill_path_guard(dest)
+    if refused:
+        return {"status": "custom", "path": str(dest),
+                "version": None, "reason": refused}
+    data, error = _skill_read_source(source)
+    if error:
+        return _skill_result("unavailable", dest, error)
+    status, reason = _skill_destination_state(dest, data)
+    if status != "missing":
+        return _skill_result(status, dest, reason)
+    return _skill_install(dest, data)

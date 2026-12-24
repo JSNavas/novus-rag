@@ -469,3 +469,358 @@ def test_detectores_independientes_de_entorno_e_idioma(monkeypatch: pytest.Monke
     sections = split_languages(read_doc(SKILL_FILE))
     assert set(sections) == {"ES", "EN"}
     assert tool_parity_problems(sections["ES"], sections["EN"]) == []
+
+
+# --- Aceptación Fase 2: entrega de la skill por cliente --------------------
+
+def _isolated_setup(tmp_path, monkeypatch, *, lang="es", home=None):
+    """Isolated NOVUS_HOME and client home: never reads or writes the real HOME."""
+    import novus_cli
+    import novus_config
+
+    novus_home = tmp_path / "novus-home"
+    client_home = home if home is not None else tmp_path / "client-home"
+    client_home.mkdir(parents=True, exist_ok=True)
+    novus_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(novus_config, "USER_DIR", str(novus_home))
+    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(novus_home / "workspaces"))
+    monkeypatch.setattr(novus_config, "USER_CONFIG", str(novus_home / "config.toml"))
+    monkeypatch.setattr(novus_config, "ENV_FILE", str(novus_home / ".env"))
+    monkeypatch.setattr(novus_config, "REPO_ENV_FILE", str(novus_home / "repo.env"))
+    monkeypatch.setenv("NOVUS_HOME", str(novus_home))
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", lang)
+    for key in ("NOVUS_SKILL_PATH", "NOVUS_SKILL_PATH_CLAUDE",
+                "NOVUS_SKILL_PATH_CODEX", "NOVUS_SKILL_PATH_OPENCODE"):
+        monkeypatch.delenv(key, raising=False)
+    novus_config.load_state.cache_clear()
+
+    def _fake_home(a=None):
+        explicit = getattr(a, "home", None) if a is not None else None
+        return Path(explicit) if explicit else client_home
+
+    monkeypatch.setattr(novus_cli, "_skill_home", _fake_home)
+    return novus_home, client_home
+
+
+def _skill_dest(client: str, home: Path) -> Path:
+    if client == "codex":
+        return home / ".agents" / "skills" / "novus-rag"
+    if client == "claude":
+        return home / ".claude" / "skills" / "novus-rag"
+    return home / ".config" / "opencode" / "skills" / "novus-rag"
+
+
+def _assert_installed_skill(dest: Path) -> None:
+    assert (dest / "SKILL.md").is_file()
+    refs = sorted(p.name for p in (dest / "references").iterdir() if p.is_file())
+    assert refs == sorted(f"{name}.md" for name in REFERENCE_NAMES)
+    assert len(refs) == 10
+
+
+def _tree_bytes(path: Path) -> dict:
+    return {str(p.relative_to(path)): p.read_bytes()
+            for p in sorted(path.rglob("*")) if p.is_file()}
+
+
+def test_init_sin_pasos_extra_no_pregunta_por_skills_ni_instala(monkeypatch, tmp_path):
+    import argparse
+
+    novus_home, client_home = _isolated_setup(tmp_path, monkeypatch, lang="en")
+    import novus_cli
+    import novus_setup
+
+    prompts: list[str] = []
+
+    def preguntar(text, default=""):
+        prompts.append(text)
+        return default
+
+    monkeypatch.setattr(novus_setup, "extras", lambda *args, **kwargs: None)
+    novus_setup.assistant(preguntar=preguntar, secreto=lambda t: "",
+                          salida=lambda *a: None, interactivo=True)
+    assert not any("skill" in p.lower() or "habilidad" in p.lower() for p in prompts)
+    for client in ("codex", "claude", "opencode"):
+        assert not _skill_dest(client, client_home).exists()
+
+    cfg_path = novus_home / "config.toml"
+    cfg_path.write_text('# marcador\n[output]\nlanguage = "en"\n', encoding="utf-8")
+    before = cfg_path.read_bytes()
+    rc = novus_cli.cmd_init(argparse.Namespace(defaults=True, no_skill=False))
+    assert rc == 0
+    assert cfg_path.read_bytes() == before
+    assert not (novus_home / "skill-preferences.json").exists()
+    for client in ("codex", "claude", "opencode"):
+        assert not _skill_dest(client, client_home).exists()
+
+
+@pytest.mark.parametrize("client", ["claude", "codex", "opencode"])
+def test_mcp_config_instala_skill_por_defecto_idempotente_y_respeta_personalizacion(
+        monkeypatch, tmp_path, capsys, client):
+    _novus_home, client_home = _isolated_setup(tmp_path, monkeypatch, lang="en")
+    import novus_cli
+
+    markers = {}
+    for name in ("AGENTS.md", "CLAUDE.md", ".cursorrules"):
+        marker = client_home / name
+        marker.write_text(f"keep {name}\n", encoding="utf-8")
+        markers[name] = marker.read_bytes()
+    personal_skill = client_home / "personal-skill" / "SKILL.md"
+    personal_skill.parent.mkdir(parents=True, exist_ok=True)
+    personal_skill.write_text("# mio\n", encoding="utf-8")
+
+    assert novus_cli.main(["mcp-config", client]) == 0
+    dest = _skill_dest(client, client_home)
+    _assert_installed_skill(dest)
+    out1 = capsys.readouterr().out
+    assert f"client {client}:" in out1
+    assert "state=installed" in out1
+    stamps = {rel: (dest / rel).stat().st_mtime_ns
+              for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+
+    assert novus_cli.main(["mcp-config", client]) == 0
+    out2 = capsys.readouterr().out
+    assert "state=unchanged" in out2
+    assert stamps == {rel: (dest / rel).stat().st_mtime_ns
+                      for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+
+    for name, content in markers.items():
+        assert (client_home / name).read_bytes() == content
+    assert personal_skill.read_text(encoding="utf-8") == "# mio\n"
+
+    (dest / "SKILL.md").write_text(
+        "---\nname: novus-rag\nmetadata:\n  version: '9.9.9'\n---\nmine\n",
+        encoding="utf-8")
+    custom_tree = _tree_bytes(dest)
+    assert novus_cli.main(["mcp-config", client]) == 0
+    out3 = capsys.readouterr().out
+    assert "state=custom" in out3
+    assert _tree_bytes(dest) == custom_tree
+    assert personal_skill.read_text(encoding="utf-8") == "# mio\n"
+    for name, content in markers.items():
+        assert (client_home / name).read_bytes() == content
+
+
+def test_no_skill_persiste_y_reconfigurar_respeta_eleccion(monkeypatch, tmp_path, capsys):
+    import argparse
+    import json
+
+    novus_home, client_home = _isolated_setup(tmp_path, monkeypatch, lang="en")
+    import novus_cli
+
+    prefs_path = novus_home / "skill-preferences.json"
+    assert novus_cli.cmd_init(argparse.Namespace(defaults=True, no_skill=True)) == 0
+    prefs = json.loads(prefs_path.read_text(encoding="utf-8"))
+    assert prefs["__global__"] is False
+    capsys.readouterr()
+    for client in ("codex", "claude", "opencode"):
+        assert not _skill_dest(client, client_home).exists()
+
+    assert novus_cli.main(["mcp-config", "claude"]) == 0
+    out = capsys.readouterr().out
+    assert not _skill_dest("claude", client_home).exists()
+    assert "novus_rag_contract" in out
+
+    assert novus_cli.cmd_init(argparse.Namespace(defaults=True, no_skill=False)) == 0
+    assert json.loads(prefs_path.read_text(encoding="utf-8"))["__global__"] is False
+    capsys.readouterr()
+
+    prefs_path.unlink()
+    assert novus_cli.main(["mcp-config", "codex", "--no-skill"]) == 0
+    data = json.loads(prefs_path.read_text(encoding="utf-8"))
+    assert data.get("codex") is False
+    assert not _skill_dest("codex", client_home).exists()
+    capsys.readouterr()
+
+    assert novus_cli.main(["mcp-config", "codex"]) == 0
+    assert not _skill_dest("codex", client_home).exists()
+    capsys.readouterr()
+
+    assert novus_cli.main(["mcp-config", "claude"]) == 0
+    _assert_installed_skill(_skill_dest("claude", client_home))
+
+
+def test_fallback_aviso_sin_escritura_cliente_sin_skills_ambiguo_y_sin_permiso(
+        monkeypatch, tmp_path, capsys):
+    import os
+
+    _novus_home, client_home = _isolated_setup(tmp_path, monkeypatch, lang="es")
+    import novus_cli
+
+    assert novus_cli.main(["mcp-config", "cursor"]) == 0
+    out = capsys.readouterr().out
+    assert "novus_rag_contract" in out
+    assert not (client_home / ".cursor").exists()
+
+    codex_dest = _skill_dest("codex", client_home)
+    claude_dest = _skill_dest("claude", client_home)
+    for dest in (codex_dest, claude_dest):
+        dest.mkdir(parents=True)
+        (dest / "SKILL.md").write_text("copies", encoding="utf-8")
+    assert novus_cli.main(["mcp-config", "opencode"]) == 0
+    out = capsys.readouterr().out
+    assert "novus_rag_contract" in out
+    assert not _skill_dest("opencode", client_home).exists()
+
+    if os.geteuid() != 0:
+        ro_home = tmp_path / "ro-home"
+        ro_home.mkdir()
+        monkeypatch.setattr(novus_cli, "_skill_home", lambda a=None: ro_home)
+        ro_home.chmod(0o500)
+        try:
+            assert novus_cli.main(["mcp-config", "claude"]) == 0
+        finally:
+            ro_home.chmod(0o700)
+        out = capsys.readouterr().out
+        assert "novus_rag_contract" in out
+        assert not _skill_dest("claude", ro_home).exists()
+
+
+def test_resumen_init_y_doctor_es_en_por_cliente_y_doctor_solo_lectura(
+        monkeypatch, tmp_path, capsys):
+    import argparse
+    import shutil
+    import urllib.request
+
+    import novus_cli
+    import novus_config
+    import novus_embeddings
+
+    def snapshot(root):
+        return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else None)
+                for p in sorted(root.rglob("*"))}
+
+    def no_resolve(*args, **kwargs):
+        raise ValueError("no embeddings")
+
+    for lang, expected in (
+        ("es", {"client_label": "cliente", "path": "ruta=", "version": "versión=",
+                "state": "estado=", "channel": "canal=",
+                "fallback": "respaldo novus_rag_contract",
+                "engram": "Engram: desactivado por defecto", "verified": "no comprobable"}),
+        ("en", {"client_label": "client", "path": "path=", "version": "version=",
+                "state": "state=", "channel": "channel=",
+                "fallback": "fallback novus_rag_contract",
+                "engram": "Engram: disabled by default", "verified": "not verifiable"}),
+    ):
+        sub = tmp_path / lang
+        sub.mkdir()
+        _isolated_setup(sub, monkeypatch, lang=lang)
+        novus_config.load_state.cache_clear()
+
+        assert novus_cli.cmd_init(argparse.Namespace(defaults=True, no_skill=False)) == 0
+        out_init = capsys.readouterr().out
+        for client in ("codex", "claude", "opencode"):
+            assert f"{expected['client_label']} {client}:" in out_init
+        for key in ("path", "version", "state", "channel", "fallback", "engram", "verified"):
+            assert expected[key] in out_init
+
+        before = snapshot(sub)
+        with monkeypatch.context() as m:
+            m.setattr(novus_cli, "_graphify", lambda: None)
+            m.setattr(shutil, "which", lambda name: None)
+            m.setattr(urllib.request, "urlopen",
+                      lambda *a, **k: (_ for _ in ()).throw(OSError("no net")))
+            m.setattr(novus_embeddings, "resolve", no_resolve)
+            rc_doctor = novus_cli.cmd_doctor()
+        out_doctor = capsys.readouterr().out
+        assert rc_doctor in (0, 1)
+        for client in ("codex", "claude", "opencode"):
+            assert f"{expected['client_label']} {client}:" in out_doctor
+        for key in ("path", "version", "state", "channel", "fallback", "engram", "verified"):
+            assert expected[key] in out_doctor
+        assert snapshot(sub) == before
+
+
+def test_skill_install_to_destino_exacto_funciona(monkeypatch, tmp_path, capsys):
+    _isolated_setup(tmp_path, monkeypatch, lang="es")
+    import novus_cli
+
+    dest = tmp_path / "destino-exacto" / "skill-aqui"
+    assert novus_cli.main(["skill", "install", "--to", str(dest)]) == 0
+    _assert_installed_skill(dest)
+    assert not (dest / "novus-rag").exists()
+    out = capsys.readouterr().out
+    assert "Skill instalado" in out
+    stamps = {rel: (dest / rel).stat().st_mtime_ns
+              for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+
+    assert novus_cli.main(["skill", "install", "--to", str(dest)]) == 0
+    out2 = capsys.readouterr().out
+    assert "ya estaba instalado" in out2
+    assert stamps == {rel: (dest / rel).stat().st_mtime_ns
+                      for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+
+
+# --- Fase 2: fallback MCP, manual completo y detección de versión ------------
+
+def test_fallback_instrucciones_mcp_minimas_sin_skills():
+    import novus_mcp
+    import novus_skill
+
+    instructions = novus_mcp.mcp.instructions
+    assert instructions
+    assert len(instructions) <= 700
+    assert "novus_rag_contract()" in instructions
+    assert "NOVUS RAG" in instructions
+    assert novus_skill.skill_version() in instructions
+    assert find_forbidden(instructions) == []
+
+
+@pytest.mark.parametrize("lang", ["es", "en"])
+def test_contrato_completo_y_por_secciones_sin_duplicar_contexto(lang: str):
+    import novus_skill
+
+    full = novus_skill.contract_text("all", lang)
+    for name in novus_skill.SECTIONS:
+        headings = re.findall(rf"^## {re.escape(name)}[ \t]*$", full, re.MULTILINE)
+        assert len(headings) == 1, (lang, name, len(headings))
+    assert find_forbidden(full) == [], (lang, find_forbidden(full))
+
+    for name in novus_skill.SECTIONS:
+        section = novus_skill.contract_text(name, lang)
+        for other in novus_skill.SECTIONS:
+            if other == name:
+                continue
+            assert not re.search(
+                rf"^## {re.escape(other)}[ \t]*$", section, re.MULTILINE
+            ), (lang, name, other)
+
+
+def test_contrato_paridad_estructural_es_en():
+    import novus_skill
+
+    orders = {}
+    for lang in ("es", "en"):
+        full = novus_skill.contract_text("all", lang)
+        orders[lang] = re.findall(r"^## ([a-z]+)[ \t]*$", full, re.MULTILINE)
+        assert orders[lang] == list(novus_skill.SECTIONS), lang
+        assert find_forbidden(full) == [], (lang, find_forbidden(full))
+    assert orders["es"] == orders["en"]
+
+
+def test_deteccion_de_versiones_desfasadas_entre_skill_manual_y_contrato():
+    import novus_skill
+
+    current = novus_skill.skill_version()
+    assert novus_skill.version_outdated(current) is False
+    assert novus_skill.version_outdated(None) is True
+    assert novus_skill.version_outdated("0.9.0") is True
+    assert novus_skill.version_outdated("1.0") is True
+
+    for lang in ("es", "en"):
+        full = novus_skill.contract_text("all", lang)
+        assert novus_skill.contract_version(full) == current, lang
+        for name in novus_skill.SECTIONS:
+            section = novus_skill.contract_text(name, lang)
+            assert novus_skill.contract_version(section) == current, (lang, name)
+
+    assert novus_skill.contract_version("sin cabecera") is None
+    old_text = "NOVUS RAG 0.9.0\n\n## overview\nContenido antiguo.\n"
+    old_version = novus_skill.contract_version(old_text)
+    assert old_version == "0.9.0"
+    assert novus_skill.version_outdated(old_version) is True
+    assert novus_skill.version_outdated(old_version, current) is True
+
+    for bad_current in ("1.0", "v1.0.0", "not-a-version", ""):
+        with pytest.raises(ValueError):
+            novus_skill.version_outdated(current, bad_current)

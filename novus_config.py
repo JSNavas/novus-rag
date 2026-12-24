@@ -24,7 +24,10 @@ Example of ~/.novus-rag/config.toml:
 """
 from __future__ import annotations
 
+import errno
+import json
 import os
+import tempfile
 from functools import lru_cache
 
 try:  # Python 3.11+
@@ -418,6 +421,90 @@ def workspace() -> str:
 def output_language() -> str:
     lang = str(field_value("output", "language", "NOVUS_OUTPUT_LANGUAGE") or "en").lower()
     return lang if lang in ("es", "en") else "en"
+
+
+# ── Skill preference (remembering --no-skill) ────────────────────────────────
+# One exclusive file, USER_DIR/skill-preferences.json, with flat keys: "__global__" for the
+# whole account and the plain client ID for one client. It is data, not configuration: it
+# never reads or writes config.toml, the TOML layers or any project file.
+_SKILL_PREFS_NAME = "skill-preferences.json"
+_SKILL_PREFS_GLOBAL = "__global__"
+
+
+def _skill_prefs_path() -> str:
+    # Resolved on every call so the path always follows the current USER_DIR.
+    return os.path.join(USER_DIR, _SKILL_PREFS_NAME)
+
+
+def _load_skill_prefs(path: str) -> dict:
+    """The file's content, strict. Raises OSError (symlink, permissions) or ValueError
+    (corrupt JSON, not a JSON object, non-bool value) without ever writing."""
+    if os.path.islink(path):
+        raise OSError(errno.ELOOP, "skill preferences must not be a symlink", path)
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        # The public contract is ValueError (or OSError), not TypeError.
+        raise ValueError(f"skill preferences must be a JSON object, got {type(data).__name__}")  # noqa: TRY004
+    for key, value in data.items():
+        if not isinstance(key, str) or type(value) is not bool:
+            raise ValueError(f"skill preferences[{key!r}] must hold a bool")
+    return data
+
+
+def skill_preference(client: str | None = None) -> bool:
+    """Read-only: whether skills are on for `client` (None = the whole account).
+
+    An absent file means enabled. A stored False under "__global__" disables every client
+    and wins over an explicit per-client True; a per-client False affects only that client.
+    Anything unreadable (corrupt, symlink, permissions, non-bool value) answers False and
+    a read never rewrites the file.
+    """
+    try:
+        data = _load_skill_prefs(_skill_prefs_path())
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+    global_off = data.get(_SKILL_PREFS_GLOBAL, True) is False
+    client_off = client is not None and data.get(client, True) is False
+    return not (global_off or client_off)
+
+
+def save_skill_preference(enabled: bool, client: str | None = None) -> None:
+    """Explicit change: store `enabled` for `client` (None = the whole account).
+
+    Keeps every other key, writes a temp file in the SAME directory and renames it over the
+    target with mode 0600, so a failed write never loses the previous content. An existing
+    unreadable file (corrupt, symlink, permissions, non-bool value) raises ValueError or
+    OSError BEFORE touching anything.
+    """
+    if type(enabled) is not bool:
+        raise ValueError(f"enabled must be a bool, got {type(enabled).__name__}")
+    if client is not None and (not isinstance(client, str) or not client.strip()):
+        raise ValueError("client must be a non-empty str or None")
+    path = _skill_prefs_path()
+    data = {}
+    if os.path.lexists(path):
+        data = _load_skill_prefs(path)      # raises before any write when unreadable
+    data[_SKILL_PREFS_GLOBAL if client is None else client] = enabled
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".skill-preferences-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    os.chmod(path, 0o600)
 
 
 def autorizar(usuario: str | None, proyecto: str) -> bool:

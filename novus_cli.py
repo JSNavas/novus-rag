@@ -32,6 +32,7 @@ import re
 import subprocess
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
@@ -839,6 +840,152 @@ _JSON_MCP = {
 CLIENTES_MCP = ("claude", "codex", "opencode", *_JSON_MCP)
 
 
+def _output_language_safe() -> str:
+    """Configured output language, tolerating minimal cfg stubs in tests."""
+    try:
+        fn = getattr(cfg, "output_language", None)
+        lang = fn() if callable(fn) else "en"
+        return "es" if str(lang).lower() == "es" else "en"
+    except Exception:  # noqa: BLE001 - display must never abort a command
+        return "en"
+
+
+def _memory_enabled_safe() -> bool:
+    """Engram state: absent attribute/method means disabled by default."""
+    try:
+        value = getattr(cfg, "memory_enabled", None)
+        if callable(value):
+            value = value()
+        return bool(value) if value is not None else False
+    except Exception:  # noqa: BLE001 - informational only
+        return False
+
+
+def _skill_home(a=None) -> Path | None:
+    """Base home for client skill paths: --home, the account home, then Path.home()."""
+    explicit = getattr(a, "home", None) if a is not None else None
+    if explicit:
+        return Path(explicit)
+    value = None
+    try:
+        account = getattr(cfg, "account_home", None)
+        if callable(account):
+            value = account()
+    except Exception:  # noqa: BLE001 - fall back to Path.home()
+        value = None
+    if value:
+        return Path(value)
+    try:
+        return Path.home()
+    except Exception:  # noqa: BLE001 - no home available: degrade to fallback notice
+        return None
+
+
+def _skill_fallback_notice(client, lang: str | None = None, detail: str | None = None) -> None:
+    """Brief ES/EN notice: the MCP keeps working through novus_rag_contract()."""
+    lang = lang or _output_language_safe()
+    if lang == "es":
+        msg = (f"ℹ️ Skill no instalada para {client}: el MCP sigue funcionando con el "
+               "respaldo novus_rag_contract().")
+    else:
+        msg = (f"ℹ️ Skill not installed for {client}: the MCP still works with the "
+               "novus_rag_contract() fallback.")
+    if detail:
+        msg += f" ({detail})"
+    print(msg)
+
+
+def _save_skill_pref_safe(enabled: bool, client=None) -> bool:
+    """Persist the skill preference; never raises on minimal cfg stubs."""
+    save_fn = getattr(cfg, "save_skill_preference", None)
+    if not callable(save_fn):
+        return False
+    try:
+        save_fn(enabled, client) if client is not None else save_fn(enabled)
+        return True
+    except Exception:  # noqa: BLE001 - preference problem must not abort the command
+        return False
+
+
+def _print_skill_summary(*, heading: bool = False) -> None:
+    """Read-only ES/EN skill state for every compatible client (init and doctor)."""
+    lang = _output_language_safe()
+    try:
+        import novus_setup
+        import novus_skill
+        import novus_skill_clients as clients
+    except Exception as exc:  # noqa: BLE001 - degrade to a brief notice
+        _skill_fallback_notice("clients", lang, str(exc))
+        return
+    try:
+        source = novus_skill.skill_root()
+    except Exception as exc:  # noqa: BLE001 - degrade without raising
+        _skill_fallback_notice("clients", lang, str(exc))
+        return
+    home = _skill_home(None)
+    if home is None:
+        _skill_fallback_notice("clients", lang)
+        return
+    if heading:
+        print("Skill novus-rag por cliente:" if lang == "es" else "novus-rag skill per client:")
+    memory = _memory_enabled_safe()
+    pref_fn = getattr(cfg, "skill_preference", None)
+    for client in getattr(clients, "KNOWN_CLIENTS", ("codex", "claude", "opencode")):
+        try:
+            enabled = bool(pref_fn(client)) if callable(pref_fn) else False
+            res = clients.skill_status(
+                client, home, source, enabled=enabled, install=False,
+                inspect_fn=novus_setup.inspect_skill,
+                install_fn=novus_setup.install_skill, env=os.environ)
+            print(clients.format_skill_status(res, lang=lang, memory_enabled=memory))
+        except Exception as exc:  # noqa: BLE001 - one client failing never aborts the rest
+            _skill_fallback_notice(client, lang, str(exc))
+
+
+def _mcp_skill_delivery(a, client: str) -> None:
+    """Skill delivery for mcp-config: install by default, honor --no-skill, never raise."""
+    lang = _output_language_safe()
+    try:
+        import novus_setup
+        import novus_skill
+        import novus_skill_clients as clients
+    except Exception as exc:  # noqa: BLE001 - degrade to a brief notice
+        _skill_fallback_notice(client, lang, str(exc))
+        return
+    known = getattr(clients, "KNOWN_CLIENTS", ())
+    if client not in known:
+        _skill_fallback_notice(client, lang)
+        return
+    no_skill = bool(getattr(a, "no_skill", False))
+    if no_skill:
+        _save_skill_pref_safe(False, client)
+    pref_fn = getattr(cfg, "skill_preference", None)
+    if not callable(pref_fn):
+        _skill_fallback_notice(client, lang)
+        return
+    try:
+        enabled = bool(pref_fn(client)) and not no_skill
+    except Exception:  # noqa: BLE001 - unreadable preference means disabled
+        enabled = False
+    try:
+        source = novus_skill.skill_root()
+    except Exception as exc:  # noqa: BLE001 - degrade without raising
+        _skill_fallback_notice(client, lang, str(exc))
+        return
+    home = _skill_home(a)
+    if home is None:
+        _skill_fallback_notice(client, lang)
+        return
+    try:
+        res = clients.skill_status(
+            client, home, source, enabled=enabled, install=enabled,
+            inspect_fn=novus_setup.inspect_skill,
+            install_fn=novus_setup.install_skill, env=os.environ)
+        print(clients.format_skill_status(res, lang=lang, memory_enabled=_memory_enabled_safe()))
+    except Exception as exc:  # noqa: BLE001 - never changes the command's exit code
+        _skill_fallback_notice(client, lang, str(exc))
+
+
 def cmd_mcp_config(a) -> int:
     """How to register the MCP in each client. With --home (a second account run with another HOME),
     the server is told your real HOME so it finds ~/.novus, your index and Engram."""
@@ -863,9 +1010,72 @@ def cmd_mcp_config(a) -> int:
     else:
         print("clients: " + " | ".join(CLIENTES_MCP))
         return 2
-    if a.home:
+    if getattr(a, "home", None):
         print(f"\n# Run this with that account's HOME ({a.home}) so it lands in its own config.", file=sys.stderr)
+    _mcp_skill_delivery(a, cli)
     return 0
+
+
+def cmd_skill_install(a) -> dict:
+    """`novus-rag skill install --to <destino>`: install the bundled skill into the exact
+    destination directory (no subdirectory added, no preferences or any other route written).
+    Returns the result dict: `installed` / `unchanged` on success, `custom` / `unavailable` /
+    `missing` on error (nothing overwritten), plus `path`, `version` and `reason`."""
+    es = cfg.output_language() == "es"
+    destino = str(getattr(a, "to", "") or "")
+    if not destino.strip():
+        print("Falta el destino: usa --to <destino>." if es else "Missing destination: use --to <destino>.",
+              file=sys.stderr)
+        return {"status": "missing", "path": None, "version": None, "reason": "--to <destino>"}
+    try:
+        from novus_setup import install_skill
+        from novus_skill import skill_root
+    except Exception as e:  # noqa: BLE001 - a clear message, never a traceback
+        print(f"⛔ Skill no disponible: {e}" if es else f"⛔ Skill unavailable: {e}", file=sys.stderr)
+        return {"status": "unavailable", "path": None, "version": None, "reason": str(e)}
+    try:
+        source = skill_root()
+    except Exception as e:  # noqa: BLE001 - access problem: message, never a traceback
+        print(f"⛔ Sin acceso a la raíz del skill: {e}" if es else f"⛔ No access to the skill root: {e}",
+              file=sys.stderr)
+        return {"status": "unavailable", "path": None, "version": None, "reason": str(e)}
+    if not source:
+        print("⛔ No se encontró el skill de origen." if es else "⛔ Source skill not found.", file=sys.stderr)
+        return {"status": "missing", "path": None, "version": None, "reason": "skill_root()"}
+    try:
+        res = install_skill(destination=Path(destino), source=source)   # the exact destination
+    except Exception as e:  # noqa: BLE001 - access problem: message, never a traceback
+        print(f"⛔ No se pudo instalar en {destino}: {e}" if es else f"⛔ Could not install into {destino}: {e}",
+              file=sys.stderr)
+        return {"status": "unavailable", "path": destino, "version": None, "reason": str(e)}
+    if not isinstance(res, dict):
+        print("⛔ install_skill no devolvió el resultado esperado." if es
+              else "⛔ install_skill returned an unexpected result.", file=sys.stderr)
+        return {"status": "unavailable", "path": destino, "version": None,
+                "reason": f"install_skill -> {type(res).__name__}"}
+    salida = {"status": res.get("status"), "path": res.get("path") or destino,
+              "version": res.get("version"), "reason": res.get("reason")}
+    if salida["status"] not in ("installed", "unchanged", "custom", "unavailable", "missing"):
+        salida = {**salida, "status": "unavailable",
+                  "reason": salida["reason"] or f"status={salida['status']!r}"}
+    estado, p, ver = salida["status"], salida["path"], salida["version"]
+    motivo = str(salida["reason"] or estado)
+    extra = f" · v{ver}" if ver else ""
+    if estado == "installed":
+        print(f"✅ Skill instalado en {p}{extra}" if es else f"✅ Skill installed at {p}{extra}")
+    elif estado == "unchanged":
+        print(f"ℹ️ El skill ya estaba instalado en {p}{extra}" if es
+              else f"ℹ️ Skill already installed at {p}{extra}")
+    elif estado == "custom":
+        print(f"⛔ {p} ya tiene contenido propio: no se sobrescribe. ({motivo})" if es
+              else f"⛔ {p} already has its own content: nothing overwritten. ({motivo})", file=sys.stderr)
+    elif estado == "missing":
+        print(f"⛔ No se encontró el skill: {motivo}" if es else f"⛔ Skill not found: {motivo}",
+              file=sys.stderr)
+    else:   # unavailable
+        print(f"⛔ No se pudo instalar el skill: {motivo}" if es else f"⛔ Skill could not be installed: {motivo}",
+              file=sys.stderr)
+    return salida
 
 
 _TEMPLATE = '''# NOVUS RAG — user configuration. Everything is optional: without this file the defaults apply.
@@ -993,12 +1203,16 @@ def cmd_init(a) -> int:
     """Interactive assistant (language, provider, keys, embeddings, workspace). Without an
     interactive terminal or with --defaults: writes the commented template if it does not exist."""
     import novus_setup
+    if getattr(a, "no_skill", False):
+        _save_skill_pref_safe(False)
     if not getattr(a, "defaults", False) and sys.stdin.isatty():
         novus_setup.assistant(interactivo=True)
+        _print_skill_summary(heading=True)
         return 0
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     if os.path.exists(cfg.USER_CONFIG):
         print(f"Ya existe {cfg.USER_CONFIG}: no se toca.")
+        _print_skill_summary(heading=True)
         return 0
     # No TTY/--defaults: keep the commented template, but do not hard-code a
     # provider the machine cannot use. With an OpenCode key it keeps the
@@ -1011,6 +1225,7 @@ def cmd_init(a) -> int:
     with open(cfg.USER_CONFIG, "w") as f:
         f.write(template)
     print(f"✅ Creado {cfg.USER_CONFIG}")
+    _print_skill_summary(heading=True)
     return 0
 
 
@@ -1938,6 +2153,12 @@ def cmd_doctor(_a=None) -> int:
         warn("config.toml does not exist (defaults are used)",
              "novus-rag init --defaults")
 
+    # 8. Skill state per compatible client: read-only and informational (never a failure).
+    try:
+        _print_skill_summary(heading=True)
+    except Exception as exc:  # noqa: BLE001 - doctor must continue without the skill section
+        _skill_fallback_notice("clients", None, str(exc))
+
     print()
     if failures:
         print(f"❌ {failures} failure(s). Fix the items above and run `novus-rag doctor` again.")
@@ -2152,8 +2373,19 @@ def main(argv=None) -> int:
     sub.add_parser("eval").set_defaults(f=cmd_eval)
     m = sub.add_parser("mcp-config"); m.add_argument("cliente")
     m.add_argument("--home", help="HOME of a second account of the client (e.g. a 2nd OpenCode)")
+    m.add_argument("--no-skill", action="store_true",
+                   help="do not install the bundled skill for this client (remembered)")
     m.set_defaults(f=cmd_mcp_config)
-    it = sub.add_parser("init"); it.add_argument("--defaults", action="store_true"); it.set_defaults(f=cmd_init)
+    sk = sub.add_parser("skill", help="the bundled skill")
+    ska = sk.add_subparsers(dest="accion")
+    ski = ska.add_parser("install", help="install the skill into an exact destination")
+    ski.add_argument("--to", required=True, metavar="DESTINO",
+                     help="exact final directory for the skill (no subdirectory is added)")
+    ski.set_defaults(f=cmd_skill_install)
+    it = sub.add_parser("init"); it.add_argument("--defaults", action="store_true")
+    it.add_argument("--no-skill", action="store_true",
+                    help="do not install the bundled skill (remembered for the whole account)")
+    it.set_defaults(f=cmd_init)
     cf = sub.add_parser("config"); cf.add_argument("accion", nargs="?", choices=["show", "get", "set"])
     cf.add_argument("clave", nargs="?"); cf.add_argument("valor", nargs="?")
     cf.add_argument("--exclude", metavar="PATH", help="add PATH to [index] exclude in ./.novus-rag.toml")
@@ -2168,7 +2400,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if not getattr(a, "f", None):          # bare `novus-rag`: the usual help
         return cmd_help(a)
-    return a.f(a) or 0
+    r = a.f(a)
+    if isinstance(r, dict) and a.f is cmd_skill_install:   # only `skill install`: dict -> exit code
+        return 0 if r.get("status") in ("installed", "unchanged") else 2
+    return r or 0
 
 
 if __name__ == "__main__":

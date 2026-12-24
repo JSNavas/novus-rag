@@ -9,7 +9,14 @@ import re
 from importlib.resources import files
 from pathlib import Path
 
-__all__ = ["SECTIONS", "contract_text", "skill_root", "skill_version"]
+__all__ = [
+    "SECTIONS",
+    "contract_text",
+    "contract_version",
+    "skill_root",
+    "skill_version",
+    "version_outdated",
+]
 
 SECTIONS = (
     "overview",
@@ -33,6 +40,8 @@ _VERSION_RE = re.compile(
 )
 _ES_RE = re.compile(r"^## ES[ \t]*$", re.MULTILINE)
 _EN_RE = re.compile(r"^## EN[ \t]*$", re.MULTILINE)
+_SEMVER_RE = re.compile(r"\d+\.\d+\.\d+")
+_CONTRACT_VERSION_RE = re.compile(r"^NOVUS RAG[ \t]+(\d+\.\d+\.\d+)[ \t]*(?:\r?\n|$)")
 
 
 def skill_root():
@@ -73,6 +82,38 @@ def contract_text(section: str = "all", lang: str = "es") -> str:
         blocks = [f"## {name}\n\n{_section_body(root, name, lang)}" for name in SECTIONS]
         return f"{header}\n\n" + "\n\n".join(blocks)
     return f"{header}\n\n{_section_body(root, section, lang)}"
+
+
+def contract_version(text: str) -> str | None:
+    """Extract the semver from the first line header ``NOVUS RAG <version>``.
+
+    Returns ``None`` when ``text`` does not start with that header or its
+    version is not a strict ``MAJOR.MINOR.PATCH`` semver.
+    """
+    if not isinstance(text, str):
+        return None
+    match = _CONTRACT_VERSION_RE.match(text)
+    return match.group(1) if match else None
+
+
+def version_outdated(
+    installed_version: str | None, current_version: str | None = None
+) -> bool:
+    """Return ``True`` when the installed manual is missing, malformed or stale.
+
+    ``current_version`` defaults to :func:`skill_version`; when given it must
+    be a strict ``MAJOR.MINOR.PATCH`` semver or ``ValueError`` is raised.
+    ``installed_version`` is only considered up to date when it is itself a
+    valid semver equal to the current one; ``None`` or any malformed value is
+    treated as outdated.
+    """
+    current = skill_version() if current_version is None else current_version
+    if not isinstance(current, str) or not _SEMVER_RE.fullmatch(current):
+        raise ValueError(f"invalid current version: {current!r}")
+    if (not isinstance(installed_version, str)
+            or not _SEMVER_RE.fullmatch(installed_version)):
+        return True
+    return installed_version != current
 
 
 def _validate(section: str, lang: str) -> None:

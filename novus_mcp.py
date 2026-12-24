@@ -45,17 +45,19 @@ from body_parts import join_parts, missing_parts_notice, part_of
 # their original Spanish form.
 # Agent operating contract. It lives in the repo
 # so it travels with the MCP to any client, not just Claude Code.
+# novus_rag_contract() now serves the novus_skill manual; these workflow
+# contract symbols stay imported for phase 3, unused on purpose (noqa).
 from novus_rules import (
-    AGENT_CONTRACT,
-    CORE_CONTRACT,
+    AGENT_CONTRACT,  # noqa: F401 — retained for phase 3
+    CORE_CONTRACT,  # noqa: F401 — retained for phase 3
     TOOL_DIRECTIVE,
-    contract_section,
-    contract_sections,
+    contract_section,  # noqa: F401 — retained for phase 3
+    contract_sections,  # noqa: F401 — retained for phase 3
 )
 from novus_rules_en import (
-    AGENT_CONTRACT_EN,
-    contract_section_en,
-    contract_sections_en,
+    AGENT_CONTRACT_EN,  # noqa: F401 — retained for phase 3
+    contract_section_en,  # noqa: F401 — retained for phase 3
+    contract_sections_en,  # noqa: F401 — retained for phase 3
 )
 from novus_symbol_selection import is_editable_declaration
 from novus_telemetry import LatencyTracker, latency_summary, record_latency
@@ -516,12 +518,44 @@ SUMMARIZER_QUEUE_TIMEOUT = 240.0
 # Embeddings are a retrieval operation, not a model answer: keep the SDK bound.
 EMBEDDING_TIMEOUT = 60.0
 
+def _language_output() -> str:
+    try:
+        import novus_config
+        return novus_config.output_language()
+    except Exception:
+        return "en"
+
+
 # instructions= travels in the MCP protocol initialize: the client receives it
-# once per session, without depending on files in the project. Only the CORE goes here,
-# not the whole contract: Claude Code truncates instructions at ~4,100 chars, so
-# sending the 45 KB silently lost 91% of it. The rest is served by the
-# novus_rag_contract() tool, which has no such limit.
-mcp = FastMCP("Novus-RAG-Engine", instructions=CORE_CONTRACT)
+# once per session, without depending on files in the project. Keep it to a
+# short orientation in the configured language: clients truncate instructions
+# (Claude Code at ~4,100 chars), and the full reference is the manual served
+# by novus_rag_contract(), which has no such limit.
+def _mcp_instructions() -> str:
+    """Minimal initialize instructions: language, manual version, pointers."""
+    es = _language_output() == "es"
+    try:
+        from novus_skill import skill_version
+        version = skill_version()
+    except (ImportError, ValueError):
+        version = ""  # skill not installed yet: ship without the version tag
+    tag = f" v{version}" if version else ""
+    if es:
+        return (
+            f"NOVUS RAG — manual de referencia{tag}. Antes de usar las herramientas, "
+            "si aún no tienes el manual vigente, llama a novus_rag_contract() una vez. "
+            "Orienta cada consulta al mapa indexado, cita la evidencia como ruta:línea "
+            "y ten en cuenta la frescura del índice y los recortes declarados."
+        )
+    return (
+        f"NOVUS RAG — reference manual{tag}. Before using the tools, "
+        "if you do not have the current manual yet, call novus_rag_contract() once. "
+        "Orient each query at the indexed map, cite evidence as path:line, and mind "
+        "index freshness and declared truncations."
+    )
+
+
+mcp = FastMCP("Novus-RAG-Engine", instructions=_mcp_instructions())
 
 
 # FQ.4 — one tracker per tool call, inherited by its inner awaits. Multi-project
@@ -692,15 +726,6 @@ def _drop_row_cache(motivo: str):
     if _lancedb_cache:
         _lancedb_cache.clear()
         _mcp_log(f"[cache] filas descartadas: {motivo}")
-
-
-
-def _language_output() -> str:
-    try:
-        import novus_config
-        return novus_config.output_language()
-    except Exception:
-        return "en"
 
 
 def _safe_failure_signature(error: BaseException) -> str:
@@ -9877,33 +9902,39 @@ async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
 @_doc_language
 async def novus_rag_contract(section: str | None = None) -> str:
     """
-    Returns the full NOVUS RAG agent contract.
+    Returns the current novus-rag skill manual: the operational reference for
+    NOVUS RAG (overview, queries, literal, gaps, freshness, evidence, review,
+    multi, memory, packaging and installation).
 
-    CALL IT ONCE before your first query, and ALWAYS if you are a subagent: the
-    MCP `instructions` only carry the core (clients truncate them); the rest is
-    here — building queries, Round 2 before declaring a gap, multi-project,
-    compiler-in-the-loop and code style.
+    Call it once before your first query when you do not have the current
+    manual yet: the MCP `instructions` only carry a short orientation, because
+    clients truncate long text.
 
     Args:
-        section: optional. Title (or part of it) of one section, to fetch only
-            that — useful with short contexts. Without it, the whole contract.
+        section: optional. Name of one section (see the index) to fetch only
+            that — useful with short contexts. Without it, the whole manual.
             An unknown name returns the list of sections.
     """
-    # The contract body is a fixed document: serve the real English source
-    # when the configured output language is English, not a partial rewrite of
-    # the Spanish one. The section index follows the same language.
-    en = _language_output() != "es"
-    if section:
-        found = (contract_section_en(section) if en
-                 else contract_section(section))
-        if found:
-            return found
-        titles = contract_sections_en() if en else contract_sections()
-        idx = "\n".join(f"  - {t}" for t in titles)
-        if not en:
-            return f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\nSecciones availables:\n{idx}"
-        return f"⚠️ No section matches {section!r}.\n\nAvailable sections:\n{idx}"
-    return AGENT_CONTRACT_EN if en else AGENT_CONTRACT
+    # The manual is the skill itself (novus_skill): serve its versioned text
+    # in the configured output language. An unknown section is not an error
+    # for the caller — it gets the localized index of section names instead.
+    lang = "es" if _language_output() == "es" else "en"
+    try:
+        from novus_skill import SECTIONS, contract_text
+    except ImportError:
+        if lang == "es":
+            return ("⚠️ El manual de la skill novus-rag no está disponible en esta "
+                    "instalación (falta el módulo novus_skill).")
+        return ("⚠️ The novus-rag skill manual is not available in this "
+                "installation (the novus_skill module is missing).")
+    wanted = section or "all"
+    if wanted != "all" and wanted not in SECTIONS:
+        idx = "\n".join(f"  - {name}" for name in SECTIONS)
+        if lang == "es":
+            return (f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\n"
+                    f"Secciones disponibles:\n{idx}")
+        return (f"⚠️ No section matches {section!r}.\n\nAvailable sections:\n{idx}")
+    return contract_text(wanted, lang)
 
 
 @mcp.tool(annotations=_hints(False, True))

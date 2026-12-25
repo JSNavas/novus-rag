@@ -300,6 +300,14 @@ Running real agents found real bugs. All are fixed and covered by tests:
   `hy4-flash-free` (also $0) without human help and the run kept its cost. If a model becomes
   unavailable for you, the chain ordering already absorbs it.
 
+## Neutral MCP cache benchmark (offline, synthetic)
+
+A separate offline harness compares the neutral MCP build against `v11.9.250` with frozen cases, a deterministic lexical LLM double, hash embeddings, a local SQLite table and no network or real model. Every token figure is a labelled `chars_div_4` estimate (no tokenizer), not a real model count; nothing here is a production saving, real-model quality or real-latency claim.
+
+In the head-to-head run on the frozen 9-case set repeated three times, corrected builds had **0 quality regressions** and identical per-case precision and coverage; `VERIFY_SKIP` is reported separately and never counted as `PASS`. Estimated context tokens (`request + response`) fell 24.1–28.2% across the four cached combinations (c1/c5, cold/hot), and the frozen ≥250-case extension also reported 0 quality regressions.
+
+The four-scenario offline harness (stored `v11.9.250` reference, new without cache, new with cache and new with selective sections/symbols) measures end-to-end tokens with warmup and a per-consumer breakdown of preparation, skill, tool definitions, brief, request and response; local cache hot reads stayed under 100 ms and below cold generation (this read metric is a local microbenchmark, not end-to-end latency), and the no-cache path stayed within 1.15× the reference p95. Earlier un-remeasured figures from older private harnesses are historical and not current MCP-cache results.
+
 ---
 
 # 📏 Scale benchmark: indexing cost

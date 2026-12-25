@@ -209,15 +209,12 @@ def _fields(content: str) -> tuple[dict, str]:
     return campos, "\n".join(rest).strip()
 
 
-def read(project: str) -> list[dict]:
-    """All live entries of a project, newest first."""
-    if not _enabled():
-        return []
+def _read_db(project: str) -> list[dict]:
+    """Fresh read of the SQLite memory for *project* (never uses the 30s cache)."""
     proj = _project(project)
-    hit = _CACHE.get(proj)
-    if hit and time.time() - hit[0] < 30:
-        return hit[1]
     out: list[dict] = []
+    if not _enabled():
+        return out
     if os.path.exists(_db_path()):
         try:
             conn = sqlite3.connect(f"file:{_db_path()}?mode=ro", uri=True, timeout=2)
@@ -232,8 +229,55 @@ def read(project: str) -> list[dict]:
             campos, text = _fields(content)
             out.append({"id": oid, "kind": kind, "title": title, "detail": text, "updated": date,
                         "topic": topic, **campos})
+    return out
+
+
+def read(project: str) -> list[dict]:
+    """All live entries of a project, newest first."""
+    if not _enabled():
+        return []
+    proj = _project(project)
+    hit = _CACHE.get(proj)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    out = _read_db(proj)
     _CACHE[proj] = (time.time(), out)
     return out
+
+
+def fingerprint(projects) -> str:
+    """Deterministic content fingerprint of the live memory of *projects*.
+
+    With memory off this returns the constant ``"disabled"`` before touching
+    the Engram binary, the SQLite database or any Engram state: zero accesses.
+    With memory on it returns ``"sha256:<hex>"`` over the canonical JSON of
+    ``read(project)`` for every project given (sorted, de-duplicated), so a
+    change in any stored entry changes the fingerprint. Never raises.
+    """
+    if not _enabled():
+        return "disabled"
+    names = sorted({
+        _project(str(project))
+        for project in (projects or [])
+        if isinstance(project, str) and project.strip()
+    })
+    try:
+        import hashlib
+
+        payload = [
+            {
+                "project": name,
+                "entries": [
+                    {key: entry.get(key) for key in sorted(entry)}
+                    for entry in _read_db(name)
+                ],
+            }
+            for name in names
+        ]
+        blob = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+        return "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
+    except Exception:  # noqa: BLE001 - fingerprint must never raise
+        return "unavailable"
 
 
 def _tokens(text: str) -> set[str]:

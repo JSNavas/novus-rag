@@ -99,9 +99,12 @@ guardados dentro de un presupuesto de tokens de toda la respuesta y nunca ejecut
 pendiente exacta sin bucle y sin inventar rutas ni tablas. Cuando una insignia dice que la rama se
 movió, no reindexes desde una tarea: avisa a la persona usuaria.
 
-El recurso preferente es la skill `novus-rag`, una fuente única ES/EN versionada que se instala por
-defecto al configurar clientes compatibles (`codex`, `claude`, `opencode`), sin sobrescribir
-personalizaciones ni modificar flujos. `novus-rag skill install --to <destino>` instala la copia
+El recurso preferente es la skill `novus-rag`, desde una fuente única versionada en inglés para
+la skill, el brief `client-brief.md`, las instrucciones, las descripciones MCP y
+`novus_rag_contract` por sección cuando falte o esté desfasada, que se instala por defecto al
+configurar clientes compatibles (`codex`, `claude`, `opencode`), sin sobrescribir
+personalizaciones ni modificar flujos; las guías humanas siguen en ES/EN y los mensajes a la
+persona usuaria en su idioma, y la fuente operativa única evita cargar traducciones duplicadas. `novus-rag skill install --to <destino>` instala la copia
 exacta cuando se pide. Los clientes sin skills usan `novus_rag_contract()` como respaldo, y una
 versión desfasada entre skill, manual y contrato se detecta como obsoleta.
 

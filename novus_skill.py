@@ -30,6 +30,7 @@ SECTIONS = (
     "memory",
     "packaging",
     "installation",
+    "client-brief",
 )
 
 _LANGS = ("es", "en")
@@ -65,23 +66,24 @@ def skill_version() -> str:
     return match.group(1).strip()
 
 
-def contract_text(section: str = "all", lang: str = "es") -> str:
+def contract_text(section: str = "all", lang: str = "en") -> str:
     """Return the ``NOVUS RAG`` header with the version plus the requested bodies.
 
     ``section`` is ``"all"`` — every section in :data:`SECTIONS` order, joined
-    once into a single string — or one entry of :data:`SECTIONS`; ``lang`` is
-    ``"es"`` or ``"en"`` and selects only that language. ``overview`` is the
-    body of ``SKILL.md`` (front matter excluded), the other sections are the
-    body of their ``references/<name>.md``. Unknown sections, path traversal
-    and unsupported languages raise ``ValueError``.
+    once into a single string — or one entry of :data:`SECTIONS`. The manual is
+    English-only, so ``lang`` only accepts ``"en"`` and its compatible alias
+    ``"es"``, both returning the same English body; any other language, unknown
+    section or path traversal raises ``ValueError``. ``overview`` is the body of
+    ``SKILL.md`` (front matter excluded), the other sections are the body of
+    their ``references/<name>.md``.
     """
     _validate(section, lang)
     root = skill_root()
     header = f"{_HEADER} {skill_version()}"
     if section == "all":
-        blocks = [f"## {name}\n\n{_section_body(root, name, lang)}" for name in SECTIONS]
+        blocks = [f"## {name}\n\n{_section_body(root, name)}" for name in SECTIONS]
         return f"{header}\n\n" + "\n\n".join(blocks)
-    return f"{header}\n\n{_section_body(root, section, lang)}"
+    return f"{header}\n\n{_section_body(root, section)}"
 
 
 def contract_version(text: str) -> str | None:
@@ -127,19 +129,38 @@ def _validate(section: str, lang: str) -> None:
         raise ValueError(f"unsupported lang: {lang!r}")
 
 
-def _section_body(root, name: str, lang: str) -> str:
+def _section_body(root, name: str) -> str:
     relative = "SKILL.md" if name == "overview" else f"references/{name}.md"
     path = root.joinpath(*relative.split("/"))
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         raise ValueError(f"missing skill resource: {relative}") from None
+    if name == "overview":
+        text = _strip_front_matter(text)
+    return _english_body(text)
+
+
+def _strip_front_matter(text: str) -> str:
+    """The file body without its YAML front matter (``metadata.version`` included)."""
+    match = re.match(r"\A---\r?\n[\s\S]*?\r?\n---\r?\n?", text)
+    return text[match.end():] if match else text
+
+
+def _english_body(text: str) -> str:
+    """The English body of a section, tolerant of the bilingual transition.
+
+    The manual carries no ``## ES`` / ``## EN`` headings, but parallel editing
+    may still leave them behind for a while: only the English part is returned
+    so no language is ever duplicated, whatever ``lang`` asked for. A file with
+    a single heading — or none — returns its whole body.
+    """
     es = _ES_RE.search(text)
     en = _EN_RE.search(text)
-    if not es or not en or es.start() >= en.start():
-        raise ValueError(f"missing ## ES / ## EN headings: {relative}")
-    if lang == "es":
-        start, end = es.end(), en.start()
-    else:
-        start, end = en.end(), len(text)
-    return text[start:end].strip()
+    if en and es and en.start() < es.start():
+        return text[en.end():es.start()].strip()   # bilingual, EN first
+    if en:
+        return text[en.end():].strip()             # bilingual, EN last (or EN alone)
+    if es:
+        return text[es.end():].strip()             # only ES left: its body, single language
+    return text.strip()

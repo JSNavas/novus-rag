@@ -315,6 +315,14 @@ Ejecutar agentes reales destapó fallos reales. Todos están corregidos y cubier
   cayó a `hy4-flash-free` (también 0 $) sin ayuda humana y la corrida mantuvo su coste. Si un modelo
   deja de estar disponible para ti, el orden de la cadena ya lo absorbe.
 
+## Benchmark de caché del MCP neutral (offline, sintético)
+
+Un arnés offline separado compara la versión MCP neutral con `v11.9.250` usando casos congelados, un doble LLM léxico determinista, embeddings hash, una tabla SQLite local y sin red ni modelo real. Toda cifra de tokens es una estimación etiquetada `chars_div_4` (sin tokenizador), no un conteo real; nada de esto es ahorro de producción, calidad de modelo real ni latencia real.
+
+En la comparación head-to-head sobre el conjunto congelado de 9 casos repetido tres veces, las versiones corregidas tuvieron **0 regresiones de calidad** y la misma precisión y cobertura por caso; `VERIFY_SKIP` se informa aparte y nunca cuenta como `PASS`. Los tokens de contexto estimados (`solicitud + respuesta`) bajaron un 24,1–28,2 % en las cuatro combinaciones con caché (c1/c5, frío/caliente), y la extensión congelada de ≥250 casos tampoco informó regresiones de calidad.
+
+El arnés offline de cuatro escenarios (referencia `v11.9.250` almacenada, nuevo sin caché, nuevo con caché y nuevo con secciones/símbolos selectivos) mide tokens extremo a extremo con calentamiento y desglose por consumidor de preparación, skill, definiciones de herramientas, brief, solicitud y respuesta; las lecturas calientes locales de caché quedaron por debajo de 100 ms y de la generación en frío (esta lectura es un microbenchmark local, no latencia extremo a extremo), y la ruta sin caché quedó dentro de 1,15× el p95 de referencia. Las cifras antiguas no re-medidas de arneses privados anteriores son históricas y no son resultados vigentes de la caché del MCP.
+
 ---
 
 # 📏 Benchmark de escala: coste de indexado

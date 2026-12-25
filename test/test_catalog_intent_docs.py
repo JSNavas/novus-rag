@@ -51,17 +51,22 @@ _FORBIDDEN_OVERCLAIMS = {
 
 @pytest.mark.parametrize("language,intent_token", [
     ("en", "intent-only"),
-    ("es", "intención"),
+    ("es", "intent-only"),
 ])
 def test_client_catalog_lists_intent_filters_and_map_example(language, intent_token):
     description = _client_catalog(language)
     assert "urls, tables, gaps" in description
     assert intent_token in description
-    for overclaim in _FORBIDDEN_OVERCLAIMS[language]:
-        assert overclaim not in description, overclaim
+    for overclaims in _FORBIDDEN_OVERCLAIMS.values():
+        for overclaim in overclaims:
+            assert overclaim not in description, overclaim
     for token in ('mode="map"', 'sections=["urls", "tables"]',
                   "feature_name=", "projects="):
         assert token in description, token
+
+
+def test_client_catalog_is_the_same_english_source_for_both_languages():
+    assert _client_catalog("es") == _client_catalog("en")
 
 
 def test_map_example_uses_real_argument_names():

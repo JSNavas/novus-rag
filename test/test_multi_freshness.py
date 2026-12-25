@@ -183,9 +183,10 @@ def _run_multi(monkeypatch, tmp_path, *, cached=None, inners=None,
     real_save_context = cc.save_context
 
     def capture_cache_write(**kwargs):
-        section = (kwargs.get("sections") or {}).get("answer") or {}
-        calls["save"].append((
-            kwargs.get("query"), section.get("content", ""), kwargs.get("params")))
+        if (kwargs.get("scope") or {}).get("layer") == "local":
+            section = (kwargs.get("sections") or {}).get("answer") or {}
+            calls["save"].append((
+                kwargs.get("query"), section.get("content", ""), kwargs.get("params")))
         if not save_result:
             return None
         return real_save_context(**kwargs)

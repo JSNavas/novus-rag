@@ -273,10 +273,15 @@ def test_get_cached_context_budget_strict_and_truncation():
     full = asyncio.run(M.get_cached_context(cid))
     assert len(full) > 2000
 
+    with pytest.raises(ValueError):
+        asyncio.run(M.get_cached_context(cid, max_tokens=5))
     too_small = json.loads(asyncio.run(M.get_cached_context(
-        cid, max_tokens=5)))
+        cid, max_tokens=cc.MIN_RESPONSE_TOKENS)))
     assert too_small["status"] == "CACHE_MISS"
     assert too_small["reason"] == "BUDGET_TOO_SMALL"
+    assert cc.estimate_tokens(json.dumps(
+        too_small, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"))) <= cc.MIN_RESPONSE_TOKENS
 
     budget = 220
     partial = json.loads(asyncio.run(M.get_cached_context(
@@ -326,7 +331,8 @@ def test_cache_miss_paths_never_call_external_work(monkeypatch):
     for call in (
         lambda: M.get_cached_context(valid_cid, sections=["nope"]),
         lambda: M.get_cached_context(valid_cid, symbols=["nope"]),
-        lambda: M.get_cached_context(valid_cid, max_tokens=1),
+        lambda: M.get_cached_context(
+            valid_cid, max_tokens=cc.MIN_RESPONSE_TOKENS),
     ):
         res = json.loads(asyncio.run(call()))
         assert res["status"] == "CACHE_MISS"

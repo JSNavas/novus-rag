@@ -13,6 +13,7 @@ database. Full search_novus_knowledge over a real index is covered elsewhere.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_VERSION = "11.9.250"
-EXPECTED_SKILL_VERSION = "1.0.0"
+EXPECTED_SKILL_VERSION = "1.1.0"
 SKILL_REFERENCES = (
     "queries",
     "literal",
@@ -37,13 +38,13 @@ SKILL_REFERENCES = (
     "memory",
     "packaging",
     "installation",
+    "client-brief",
 )
 SKILL_MARKDOWN = {
     "SKILL.md",
     *(f"references/{name}.md" for name in SKILL_REFERENCES),
-    "references/client-brief.md",
-    "references/client-brief.es.md",
 }
+SKILL_LINK_RE = re.compile(r"\]\((references/[^)]+)\)")
 
 
 def _is_orchestrator_module(name: str) -> bool:
@@ -51,6 +52,16 @@ def _is_orchestrator_module(name: str) -> bool:
     if any(part == "orchestrator" for part in parts[:-1]):
         return True
     return parts[-1] in {"orchestrator.py", "orchestrator.pyc", "orchestrator.so"}
+
+
+def _skill_tree_bytes(root: Path) -> dict[str, bytes]:
+    """Exact bytes of every skill markdown file under ``root``."""
+    tree = {}
+    for rel in sorted(SKILL_MARKDOWN):
+        path = root.joinpath(*rel.split("/"))
+        assert path.is_file(), f"missing skill file: {path}"
+        tree[rel] = path.read_bytes()
+    return tree
 
 
 @pytest.fixture(scope="module")
@@ -161,8 +172,14 @@ def test_sdist_and_wheel_contents_version_and_entry_point(dist_artifacts):
             if name.startswith("skills/novus-rag/") and name.endswith(".md")
         }
         assert sdist_skill_docs == SKILL_MARKDOWN
-        assert len(sdist_skill_docs) == 13
+        assert len(sdist_skill_docs) == 12
         assert not any(_is_orchestrator_module(name) for name in relative)
+        sdist_bytes = {
+            rel: archive.extractfile(f"{prefix}skills/novus-rag/{rel}").read()
+            for rel in SKILL_MARKDOWN
+        }
+        checkout_bytes = _skill_tree_bytes(REPO_ROOT / "skills" / "novus-rag")
+        assert sdist_bytes == checkout_bytes
         setup_member = archive.extractfile(f"{prefix}setup.py")
         assert setup_member is not None
         setup_text = setup_member.read().decode("utf-8").lower()
@@ -179,7 +196,11 @@ def test_sdist_and_wheel_contents_version_and_entry_point(dist_artifacts):
             if name.startswith("novus_rag_skill/") and name.endswith(".md")
         }
         assert wheel_skill_docs == SKILL_MARKDOWN
-        assert len(wheel_skill_docs) == 13
+        assert len(wheel_skill_docs) == 12
+        wheel_bytes = {
+            rel: archive.read(f"novus_rag_skill/{rel}") for rel in SKILL_MARKDOWN
+        }
+        assert wheel_bytes == checkout_bytes
         assert not any(_is_orchestrator_module(name) for name in names)
 
         dist_info = f"novus_rag-{EXPECTED_VERSION}.dist-info"
@@ -228,9 +249,20 @@ assert novus_skill.skill_version() in instructions
 root = Path(str(novus_skill.skill_root())).resolve()
 assert root == (site / "novus_rag_skill").resolve(), root
 assert (root / "SKILL.md").is_file()
-assert novus_skill.skill_version() == "1.0.0"
+assert novus_skill.skill_version() == "1.1.0"
 full = novus_skill.contract_text("all", "es")
-assert full.startswith("NOVUS RAG 1.0.0")
+english = novus_skill.contract_text("all", "en")
+# The user-facing ES language never rewrites the English technical contract.
+assert full == english
+assert full.startswith("NOVUS RAG 1.1.0")
+assert novus_skill.contract_text("client-brief", "es") == novus_skill.contract_text(
+    "client-brief", "en")
+try:
+    novus_skill.contract_text("all", "fr")
+except ValueError:
+    pass
+else:
+    raise AssertionError("unsupported contract language must raise ValueError")
 assert all(f"## {name}" in full for name in novus_skill.SECTIONS)
 assert novus_skill.version_outdated("0.0.1") is True
 assert novus_skill.version_outdated(novus_skill.skill_version()) is False
@@ -248,21 +280,25 @@ source = novus_skill.skill_root()
 assert novus_setup.inspect_skill(dest, source)["status"] == "missing"
 installed = novus_setup.install_skill(dest, source)
 assert installed["status"] == "installed"
-assert installed["version"] == "1.0.0"
+assert installed["version"] == "1.1.0"
 expected_files = {"SKILL.md"} | {
     f"references/{name}.md" for name in (
         "queries", "literal", "gaps", "freshness", "evidence", "review",
-        "multi", "memory", "packaging", "installation")
+        "multi", "memory", "packaging", "installation", "client-brief")
 }
 actual_files = {
     p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()
 }
 assert actual_files == expected_files, actual_files
 inspected = novus_setup.inspect_skill(dest, source)
-assert inspected["status"] == "unchanged" and inspected["version"] == "1.0.0"
+assert inspected["status"] == "unchanged" and inspected["version"] == "1.1.0"
 assert novus_setup.install_skill(dest, source)["status"] == "unchanged"
-(dest / "SKILL.md").write_text("---\\nname: novus-rag\\nmetadata:\\n  version: '9.9.9'\\n---\\ncustom\\n", encoding="utf-8")
-assert novus_setup.inspect_skill(dest, source)["status"] == "custom"
+# Simulated customization in its own copy: ``dest`` must stay pristine for the
+# byte-exact checkout/wheel/install parity asserted after this script.
+custom_dest = tmp / "custom-skill"
+assert novus_setup.install_skill(custom_dest, source)["status"] == "installed"
+(custom_dest / "SKILL.md").write_text("---\\nname: novus-rag\\nmetadata:\\n  version: '9.9.9'\\n---\\ncustom\\n", encoding="utf-8")
+assert novus_setup.inspect_skill(custom_dest, source)["status"] == "custom"
 
 # Config defaults/template: memory opt-in disabled, retired sections absent.
 cfg.load_state.cache_clear()
@@ -291,6 +327,23 @@ for rel in (".claude/skills/novus-rag", ".agents/skills/novus-rag",
 """,
         lang="en",
     )
+
+    # Byte-exact parity: checkout == wheel == real install_skill copy in tmp_path.
+    dest = tmp_path / "installed-skill"
+    checkout_tree = _skill_tree_bytes(REPO_ROOT / "skills" / "novus-rag")
+    assert _skill_tree_bytes(site / "novus_rag_skill") == checkout_tree
+    assert _skill_tree_bytes(dest) == checkout_tree
+
+    # Every link of the installed guide resolves to an installed file.
+    skill_text = (dest / "SKILL.md").read_text(encoding="utf-8")
+    links = SKILL_LINK_RE.findall(skill_text)
+    assert len(links) == len(SKILL_REFERENCES), links
+    assert set(links) == {
+        f"references/{name}.md" for name in SKILL_REFERENCES
+    }
+    assert not any(link.endswith(".es.md") for link in links)
+    for link in links:
+        assert (dest / link).is_file(), link
 
     mcp_source = (site / "novus_mcp.py").read_text(encoding="utf-8")
     assert "install_skill" not in mcp_source
@@ -327,7 +380,7 @@ with contextlib.redirect_stdout(out):
     rc = novus_cli.main(["skill", "install", "--to", str(dest)])
 assert rc == 0, (rc, out.getvalue())
 assert (dest / "SKILL.md").is_file()
-assert len(list((dest / "references").glob("*.md"))) == 10
+assert len(list((dest / "references").glob("*.md"))) == 11
 assert not (dest / "novus-rag").exists()
 out2 = io.StringIO()
 with contextlib.redirect_stdout(out2):
@@ -380,7 +433,9 @@ assert "state=installed" in out, out
 dest = client_home / ".claude" / "skills" / "novus-rag"
 assert (dest / "SKILL.md").is_file()
 refs = sorted(p.name for p in (dest / "references").glob("*.md"))
-assert len(refs) == 10
+assert len(refs) == 11
+assert "client-brief.md" in refs
+assert not any(name.endswith(".es.md") for name in refs)
 for name, content in markers.items():
     assert (client_home / name).read_bytes() == content
 assert personal.read_text(encoding="utf-8") == "# personal\\n"
@@ -447,7 +502,7 @@ M.subprocess.run = boom
 M._get_table = boom
 
 contract = asyncio.run(M.novus_rag_contract())
-assert contract.startswith("NOVUS RAG 1.0.0")
+assert contract.startswith("NOVUS RAG 1.1.0")
 assert "## memory" in contract and "## installation" in contract
 
 miss = json.loads(asyncio.run(M.get_cached_context("ctx_" + "0" * 64)))

@@ -21,7 +21,6 @@ import novus_rules as R
 import novus_rules_en as RE
 import novus_skill as S
 import task_resolver as TR
-from tool_docs_es import TOOL_DOCS_ES
 
 TOOLS = (
     "search_novus_knowledge",
@@ -119,7 +118,7 @@ def _en_docstrings() -> dict[str, str]:
             for d in node.decorator_list
         ):
             continue
-        docs[node.name] = ast.get_docstring(node, clean=False) or ""
+        docs[node.name] = ast.get_docstring(node, clean=True) or ""
     return docs
 
 
@@ -152,15 +151,19 @@ def test_mcp_instructions_are_minimal_and_neutral(monkeypatch):
     assert M.CORE_CONTRACT not in wired
     assert M.TOOL_DIRECTIVE not in wired
     assert find_forbidden(wired) == []
+    texts = []
     for lang in ("es", "en"):
         monkeypatch.setattr(M, "_language_output", lambda lang=lang: lang)
         text = M._mcp_instructions()
+        texts.append(text)
         assert len(text) <= 700
         assert "novus_rag_contract()" in text
         assert S.skill_version() in text
         assert M.CORE_CONTRACT not in text
         assert M.TOOL_DIRECTIVE not in text
         assert find_forbidden(text) == [], (lang, find_forbidden(text))
+    # One English orientation: the configured language never reaches it.
+    assert len(set(texts)) == 1 and set(texts) == {wired}
 
 
 def test_mcp_instructions_minimal_fallback_without_skill_version(monkeypatch):
@@ -180,20 +183,18 @@ def test_mcp_instructions_minimal_fallback_without_skill_version(monkeypatch):
 def test_tool_docstrings_are_complete_and_neutral():
     en = _en_docstrings()
     assert set(en) == set(TOOLS)
-    assert set(TOOL_DOCS_ES) == set(TOOLS)
-    assert len(en) == 12 and len(TOOL_DOCS_ES) == 12
+    assert len(en) == 12
     for name in TOOLS:
-        en_doc = en[name]
-        es_doc = TOOL_DOCS_ES[name]
-        assert en_doc.strip() and es_doc.strip(), name
-        assert find_forbidden(en_doc) == [], (name, "en", find_forbidden(en_doc))
-        assert find_forbidden(es_doc) == [], (name, "es", find_forbidden(es_doc))
-        assert en_doc != es_doc, name
-        # ES/EN parameter parity against the real signature.
+        doc = en[name]
+        assert doc.strip(), name
+        assert find_forbidden(doc) == [], (name, find_forbidden(doc))
+        # The catalog the client receives is that English docstring: no ES copy
+        # is swapped in, in either configuration.
+        assert getattr(M, name).__doc__ == doc, name
+        # Parameter parity against the real signature.
         fn = getattr(M, name)
         for param in inspect.signature(fn).parameters:
-            assert re.search(rf"\b{re.escape(param)}\b", en_doc), (name, "en", param)
-            assert re.search(rf"\b{re.escape(param)}\b", es_doc), (name, "es", param)
+            assert re.search(rf"\b{re.escape(param)}\b", doc), (name, param)
 
 
 def test_rules_constants_are_neutral_and_nonempty():
@@ -235,12 +236,16 @@ def test_contract_parity_source_and_versions(monkeypatch):
         assert S.contract_text("queries", lang).startswith(f"NOVUS RAG {current}\n")
     es = S.contract_text("all", "es")
     en = S.contract_text("all", "en")
-    assert es != en
-    for lang, expected in (("es", es), ("en", en)):
+    assert es == en  # one English manual: the source ignores the setting
+    for lang in ("es", "en"):
         monkeypatch.setattr(novus_config, "output_language", lambda lang=lang: lang)
         monkeypatch.setattr(M, "_language_output", lambda lang=lang: lang)
-        assert asyncio.run(M.novus_rag_contract()) == expected
-        assert asyncio.run(M.novus_rag_contract("queries")) == S.contract_text("queries", lang)
+        assert asyncio.run(M.novus_rag_contract()) == en
+        assert asyncio.run(M.novus_rag_contract("queries")) == S.contract_text("queries", "en")
+        unknown = asyncio.run(M.novus_rag_contract("nope"))
+        assert "No section matches" in unknown and "Available sections" in unknown
+        for name in S.SECTIONS:
+            assert f"  - {name}" in unknown
 
 
 def _guide_heading(language: str = "es") -> str:

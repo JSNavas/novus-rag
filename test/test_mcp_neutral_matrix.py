@@ -34,7 +34,6 @@ import novus_rules as R
 import novus_setup
 import novus_skill as S
 import novus_skill_clients as SC
-from tool_docs_es import TOOL_DOCS_ES
 
 TOOLS = (
     "search_novus_knowledge", "novus_latency_summary", "novus_rag_contract",
@@ -95,7 +94,7 @@ def _tool_docstrings() -> dict[str, str]:
             continue
         if any(isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
                and d.func.attr == "tool" for d in node.decorator_list):
-            docs[node.name] = ast.get_docstring(node, clean=False) or ""
+            docs[node.name] = ast.get_docstring(node, clean=True) or ""
     return docs
 
 
@@ -137,7 +136,7 @@ def test_mcp_basico_contracto_lista_contexto_cache_y_revision(tmp_path, monkeypa
 
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     scope = _local_scope(tmp_path)
-    monkeypatch.setattr(M, "_context_runtime_scope", lambda projects: scope)
+    monkeypatch.setattr(M, "_context_runtime_scope", lambda projects, **_kw: scope)
     cid = cc.save_context(
         query="consulta", params={"k": 1}, contract_version="c1", config_version="v1",
         scope=scope,
@@ -171,10 +170,11 @@ def test_mcp_basico_contracto_lista_contexto_cache_y_revision(tmp_path, monkeypa
 
 def test_t3_gentle_shell_y_cliente_sin_skills_mismo_contrato_sin_limites_de_flujo(monkeypatch):
     docs = _tool_docstrings()
-    assert set(docs) == set(TOOLS) and set(TOOL_DOCS_ES) == set(TOOLS)
+    assert set(docs) == set(TOOLS) and len(docs) == 12
     for name in TOOLS:
         assert _forbidden(docs[name]) == [], (name, "en")
-        assert _forbidden(TOOL_DOCS_ES[name]) == [], (name, "es")
+        # The catalog is the real English docstring in every configuration.
+        assert getattr(M, name).__doc__ == docs[name], name
         fn = getattr(M, name)
         for param in inspect.signature(fn).parameters:
             assert re.search(rf"\b{re.escape(param)}\b", docs[name])
@@ -323,18 +323,16 @@ def test_fallback_por_permiso_destino_ambiguo_y_cliente_sin_skills(tmp_path, mon
 
 SKILL_MD = """---
 name: novus-rag
-description: "guía"
+description: "Query the NOVUS RAG indexed map."
 metadata:
-  version: '1.0.0'
+  version: '1.1.0'
 ---
 
-## ES
-Guía.
-## EN
-Guide.
+Query the indexed map with NOVUS RAG.
 """
 REFERENCES = ("queries", "literal", "gaps", "freshness", "evidence",
-              "review", "multi", "memory", "packaging", "installation")
+              "review", "multi", "memory", "packaging", "installation",
+              "client-brief")
 
 
 def _skill_source(tmp_path):
@@ -343,7 +341,7 @@ def _skill_source(tmp_path):
     (src / "SKILL.md").write_text(SKILL_MD, encoding="utf-8")
     for name in REFERENCES:
         (src / "references" / f"{name}.md").write_text(
-            f"# {name}\n## ES\nES {name}\n## EN\nEN {name}\n", encoding="utf-8")
+            f"# {name}\n\nEnglish body of {name}.\n", encoding="utf-8")
     return src
 
 
@@ -356,13 +354,13 @@ def test_skill_por_defecto_personalizada_y_ausente_sin_tocar_archivos_personales
 
     dest = tmp_path / "dest"
     result = novus_setup.install_skill(dest, src)
-    assert result["status"] == "installed" and result["version"] == "1.0.0"
+    assert result["status"] == "installed" and result["version"] == "1.1.0"
     assert (dest / "SKILL.md").is_file()
     assert novus_setup.install_skill(dest, src)["status"] == "unchanged"
     assert novus_setup.inspect_skill(dest, src)["status"] == "unchanged"
 
     # Personalización intacta y nota personal intacta.
-    custom_text = SKILL_MD.replace("1.0.0", "2.5.0") + "\nnota\n"
+    custom_text = SKILL_MD.replace("1.1.0", "2.5.0") + "\nnota\n"
     (dest / "SKILL.md").write_text(custom_text, encoding="utf-8")
     (dest / "NOTES.md").write_text("mía", encoding="utf-8")
     before = {p.relative_to(dest): p.read_bytes() for p in dest.rglob("*") if p.is_file()}
@@ -714,7 +712,7 @@ def test_revision_y_sonda_pass_fail_skip_sin_linea_base_y_symlink(tmp_path, monk
 
 def test_evidencia_y_brief_circuitos_medidos_con_contadores(tmp_path, monkeypatch):
     scope = _local_scope(tmp_path)
-    monkeypatch.setattr(M, "_context_runtime_scope", lambda projects: scope)
+    monkeypatch.setattr(M, "_context_runtime_scope", lambda projects, **_kw: scope)
     cid = cc.save_context(
         query="consulta", params={}, contract_version="c1", config_version="v1",
         scope=scope,

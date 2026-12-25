@@ -92,9 +92,12 @@ implicit work. `CACHE_MISS` has stable reasons `UNKNOWN_CONTEXT`, `EXPIRED`, `IN
 pending query without looping and without inventing paths or tables. When a badge says the branch
 moved, do not reindex from a task: warn the user.
 
-The preferred resource is the `novus-rag` skill, a single versioned ES/EN source installed by default
-when compatible clients (`codex`, `claude`, `opencode`) are configured, without overwriting
-customizations or changing flows. `novus-rag skill install --to <destination>` installs the exact
+The preferred resource is the `novus-rag` skill, from a single versioned source in English for
+the skill, the `client-brief.md` brief, the instructions, the MCP descriptions and
+`novus_rag_contract` by section when it is missing or outdated, installed by default when
+compatible clients (`codex`, `claude`, `opencode`) are configured, without overwriting
+customizations or changing flows; the human guides stay in ES/EN and user-facing messages in
+the user's language, and the single operational source avoids loading duplicate translations. `novus-rag skill install --to <destination>` installs the exact
 copy on request. Clients without skills use `novus_rag_contract()` as fallback, and a version
 mismatch between skill, manual and contract is detected as outdated.
 

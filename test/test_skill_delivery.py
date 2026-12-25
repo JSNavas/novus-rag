@@ -1,21 +1,27 @@
 """Pruebas de entrega de la skill `novus-rag` sobre sus archivos reales.
 
-Cubren solo el contenido de `skills/novus-rag/SKILL.md` y sus referencias
+Cubren solo el contenido de `skills/novus-rag/SKILL.md`, sus 10 referencias
 (`references/{queries,literal,gaps,freshness,evidence,review,multi,memory,
-packaging,installation}.md`): metadata de nombre y versión, presencia de
-ambos idiomas, enlaces válidos sin traversal, paridad de nombres de
-herramientas documentadas, ausencia de mandatos de roles/planes/delegación,
-de presupuesto de exploración y de activación automática de memoria en ES y
-EN, preservación de los ejemplos literales y del GAP, revisión independiente
-y distinción SKIP/PASS.
+packaging,installation}.md`) y el brief único `references/client-brief.md`
+del contrato operativo en inglés v1.1.0: metadata de nombre y versión,
+guía operativa sin secciones de traducción ES/EN duplicadas, enlaces válidos
+sin traversal y sin duplicados, ausencia de mandatos de roles/planes/
+delegación, de presupuesto de exploración y de activación automática de
+memoria, preservación de los ejemplos literales y del GAP, revisión
+independiente, distinción SKIP/PASS y validación AST de los ejemplos
+invocados contra las firmas reales de `novus_mcp.py` (sin ejecutarlos y
+omitindo el pseudocódigo).
 
 No tocan el MCP, el instalador ni los recursos, y no prueban integración.
 Las pruebas negativas usan textos de ejemplo, sin depender del entorno ni
-del idioma configurado.
+del idioma configurado. Las respuestas humanas del CLI siguen en ES/EN y se
+comprueban fuera de este módulo.
 """
 
 from __future__ import annotations
 
+import ast
+import inspect
 import re
 from pathlib import Path, PurePosixPath
 
@@ -38,11 +44,12 @@ REFERENCE_NAMES = (
     "installation",
 )
 REFERENCE_PATHS = tuple(REFERENCES_DIR / f"{name}.md" for name in REFERENCE_NAMES)
-CLIENT_BRIEF_PATHS = (
-    REFERENCES_DIR / "client-brief.md",
-    REFERENCES_DIR / "client-brief.es.md",
-)
+CLIENT_BRIEF_PATH = REFERENCES_DIR / "client-brief.md"
 ALL_DOCS = (SKILL_FILE, *REFERENCE_PATHS)
+# Árbol que instala el CLI: las 10 referencias más el brief único.
+INSTALLED_SKILL_FILES = ("SKILL.md",
+                         *(f"references/{name}.md" for name in REFERENCE_NAMES),
+                         "references/client-brief.md")
 
 _LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 _CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\(")
@@ -95,7 +102,8 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, str], ...] = (
 )
 ALL_FORBIDDEN_LABELS = [label for label, _ in FORBIDDEN_PATTERNS]
 
-# Herramientas que cada referencia documenta, con la misma grafía en ES y EN.
+# Herramientas que cada referencia documenta como ejemplo invocado, en el
+# contrato operativo único en inglés (sin paridad ES/EN que comprobar).
 EXPECTED_TOOLS: dict[str, set[str]] = {
     "queries": {"search_novus_knowledge"},
     "literal": {"search_novus_knowledge"},
@@ -125,69 +133,36 @@ EXAMPLE_LITERAL = (
     'in src/payments/process.py", literal=True)'
 )
 
-# Frases mínimas que cada referencia debe conservar, por idioma.
-REQUIRED_PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
-    "queries": {
-        "ES": ("Una consulta expresa una intención", "`projects`", "`type_filter`",
-               "`limit`/`offset`", *EXAMPLE_QUERIES),
-        "EN": ("One query expresses one intent", "`projects`", "`type_filter`",
-               "`limit`/`offset`", *EXAMPLE_QUERIES),
-    },
-    "literal": {
-        "ES": ("literal=True", EXAMPLE_LITERAL, "No uses `literal=True` para explorar"),
-        "EN": ("literal=True", EXAMPLE_LITERAL, "Do not use `literal=True` to explore"),
-    },
-    "gaps": {
-        "ES": ("[CUERPO NO INDEXADO]", "Lanzar: ...", "GAP",
-               "… N líneas más, omitidas por presupuesto",
-               "declara el GAP en lugar de inventarlo"),
-        "EN": ("[CUERPO NO INDEXADO]", "Lanzar: ...", "GAP",
-               "… N líneas más, omitidas por presupuesto",
-               "declare the GAP instead of inventing it"),
-    },
-    "freshness": {
-        "ES": ("insignia", "rama", "`novus-rag sync`", "`novus-rag index`", "no lances"),
-        "EN": ("badge", "branch", "`novus-rag sync`", "`novus-rag index`", "do not run"),
-    },
-    "evidence": {
-        "ES": ("`ruta/archivo.py:123`", "Evidencia:", "Inferencia:", "Estado de caché:"),
-        "EN": ("`ruta/archivo.py:123`", "Evidence:", "Inference:", "Cache state:"),
-    },
-    "review": {
-        "ES": ("independiente", "sin ticket", "sin plan", "raíz validada", "voluntario",
-               "`review_change`", "`verify_task`", "`SKIP`", "`PASS`", "no acredita",
-               "aprobación de una persona"),
-        "EN": ("independently", "no ticket", "no plan", "validated root", "voluntary",
-               "`review_change`", "`verify_task`", "`SKIP`", "`PASS`",
-               "does not credit", "person's approval"),
-    },
-    "multi": {
-        "ES": ("`list_indexed_projects()`", "Antes de una búsqueda en varios proyectos",
-               "`projects=[...]`"),
-        "EN": ("`list_indexed_projects()`", "Before a multi-project search",
-               "`projects=[...]`"),
-    },
-    "memory": {
-        "ES": ("desactivado por defecto", "opt-in",
-               "no llama a las herramientas de memoria",
-               "decisión de la persona usuaria"),
-        "EN": ("disabled by default", "opt-in", "does not call the memory tools",
-               "user decision"),
-    },
-    "packaging": {
-        "ES": ("recurso del propio paquete", "sdist", "wheel", "pyproject.toml",
-               "`postinstall`", "arranque del MCP", "no altera el contrato del MCP"),
-        "EN": ("resource of the package itself", "sdist", "wheel", "pyproject.toml",
-               "`postinstall`", "MCP startup", "does not alter the MCP contract"),
-    },
-    "installation": {
-        "ES": ("por defecto", "no se sobrescriben en silencio", "idempotente",
-               "`novus-rag skill install --to <destino>`", "AGENTS.md", "CLAUDE.md",
-               ".cursorrules", "`novus_rag_contract()`", "aviso breve"),
-        "EN": ("by default", "never silently overwritten", "idempotent",
-               "`novus-rag skill install --to <destino>`", "AGENTS.md", "CLAUDE.md",
-               ".cursorrules", "`novus_rag_contract()`", "brief notice"),
-    },
+# Frases mínimas que cada referencia debe conservar. El contrato operativo es
+# único y en inglés (v1.1.0): no hay secciones ES/EN que traducir ni duplicar.
+REQUIRED_PHRASES: dict[str, tuple[str, ...]] = {
+    "queries": (
+        "One query expresses one intent", "`projects`", "`type_filter`",
+        "`limit`/`offset`", *EXAMPLE_QUERIES,
+    ),
+    "literal": ("literal=True", EXAMPLE_LITERAL,
+                "Do not use `literal=True` to explore"),
+    "gaps": ("[CUERPO NO INDEXADO]", "Lanzar: ...", "GAP",
+             "… N líneas más, omitidas por presupuesto",
+             "declare the GAP instead of inventing it"),
+    "freshness": ("badge", "branch", "`novus-rag sync`",
+                  "`novus-rag index`", "do not run"),
+    "evidence": ("`ruta/archivo.py:123`", "Evidence:", "Inference:",
+                 "Cache state:"),
+    "review": ("independently", "no ticket", "no plan", "validated root",
+               "voluntary", "`review_change`", "`verify_task`", "`SKIP`",
+               "`PASS`", "does not credit", "person's approval"),
+    "multi": ("`list_indexed_projects()`", "Before a multi-project search",
+              "`projects=[...]`"),
+    "memory": ("disabled by default", "opt-in",
+               "does not call the memory tools", "user decision"),
+    "packaging": ("resource of the package itself", "sdist", "wheel",
+                  "pyproject.toml", "`postinstall`", "MCP startup",
+                  "does not alter the MCP contract"),
+    "installation": ("by default", "never silently overwritten", "idempotent",
+                     "`novus-rag skill install --to <destino>`", "AGENTS.md",
+                     "CLAUDE.md", ".cursorrules", "`novus_rag_contract()`",
+                     "brief notice"),
 }
 
 
@@ -214,16 +189,24 @@ def frontmatter_field(block: str | None, key: str) -> str | None:
     return match.group(1).strip().strip("\"'")
 
 
-def split_languages(text: str) -> dict[str, str]:
-    match_es = _ES_RE.search(text)
-    match_en = _EN_RE.search(text)
-    sections: dict[str, str] = {}
-    if match_es is not None:
-        end = match_en.start() if match_en is not None and match_en.start() > match_es.start() else len(text)
-        sections["ES"] = text[match_es.end():end]
-    if match_en is not None:
-        sections["EN"] = text[match_en.end():]
-    return sections
+def language_sections(text: str) -> list[str]:
+    """Cabeceras de traducción (`## ES` / `## EN`): deben haber desaparecido."""
+    return _ES_RE.findall(text) + _EN_RE.findall(text)
+
+
+def duplicate_items(items) -> list[str]:
+    """Elementos repetidos, en orden de primera repetición, sin duplicar la lista."""
+    seen: set[str] = set()
+    dups: list[str] = []
+    for item in items:
+        if item in seen and item not in dups:
+            dups.append(item)
+        seen.add(item)
+    return dups
+
+
+def duplicate_headings(text: str) -> list[str]:
+    return duplicate_items(re.findall(r"^## .+$", text, flags=re.MULTILINE))
 
 
 def strip_code(text: str) -> str:
@@ -244,10 +227,90 @@ def tool_names(section: str) -> set[str]:
     return set(_CALL_RE.findall(section))
 
 
-def tool_parity_problems(es: str, en: str) -> list[str]:
-    problems = [f"solo en ES: {name}" for name in sorted(tool_names(es) - tool_names(en))]
-    problems += [f"solo en EN: {name}" for name in sorted(tool_names(en) - tool_names(es))]
-    return problems
+# Herramientas que pueden aparecer como ejemplo invocado en la guía.
+TOOL_NAMES: tuple[str, ...] = (
+    "search_novus_knowledge",
+    "get_cached_context",
+    "review_change",
+    "verify_task",
+    "list_indexed_projects",
+    "novus_rag_contract",
+)
+
+_CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
+_FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", flags=re.DOTALL)
+_PSEUDO_RE = re.compile(r"\.\.\.|…")
+
+
+def _balanced_args(text: str, open_index: int) -> str | None:
+    depth = 0
+    for index in range(open_index, len(text)):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_index + 1:index]
+    return None
+
+
+def invoked_examples(text: str) -> list[tuple[str, str]]:
+    """Invocaciones de herramientas escritas como código en el documento.
+
+    El pseudocódigo (marcadores `...` o `…`) se omite: documenta la forma de
+    una llamada, no una invocación real, y jamás se parsea ni se ejecuta.
+    """
+    snippets: list[str] = []
+    for fence in _FENCE_RE.findall(text):
+        snippets.extend(fence.splitlines())
+    snippets.extend(_CODE_SPAN_RE.findall(text))
+    found: list[tuple[str, str]] = []
+    for raw in snippets:
+        snippet = raw.strip()
+        for tool in TOOL_NAMES:
+            start = snippet.find(tool + "(")
+            if start < 0:
+                continue
+            args = _balanced_args(snippet, start + len(tool))
+            if args is None or _PSEUDO_RE.search(args):
+                break
+            found.append((tool, args))
+            break
+    return found
+
+
+def validate_invoked_example(tool: str, args: str, signature) -> None:
+    """Comprueba una invocación documentada contra una firma real, sin ejecutarla."""
+    parsed = ast.parse(f"f({args})", mode="eval").body
+    assert isinstance(parsed, ast.Call), f"{tool}: el ejemplo no es una llamada"
+    params = list(signature.parameters.values())
+    positional = [
+        param for param in params
+        if param.kind in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD)
+    ]
+    has_var_positional = any(param.kind == param.VAR_POSITIONAL for param in params)
+    assert has_var_positional or len(parsed.args) <= len(positional), (
+        f"{tool}: {len(parsed.args)} argumentos posicionales de más"
+    )
+    for keyword in parsed.keywords:
+        assert keyword.arg is not None, f"{tool}: ejemplo con **kwargs"
+        assert keyword.arg in signature.parameters, (
+            f"{tool}: parámetro inexistente {keyword.arg!r}"
+        )
+    covered = {
+        positional[index].name
+        for index in range(min(len(parsed.args), len(positional)))
+    }
+    covered |= {keyword.arg for keyword in parsed.keywords}
+    required = {
+        param.name for param in params
+        if param.default is param.empty
+        and param.kind in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD)
+    }
+    assert required <= covered, (
+        f"{tool}: faltan parámetros requeridos {sorted(required - covered)}"
+    )
 
 
 def find_bad_links(text: str, base: Path) -> list[str]:
@@ -284,67 +347,66 @@ def test_skill_metadata_nombre_y_version():
     assert block is not None, "SKILL.md sin frontmatter"
     assert frontmatter_field(block, "name") == "novus-rag"
     version = frontmatter_field(block, "version")
-    assert version is not None and _VERSION_RE.match(version), (
-        f"metadata.version inválida: {version!r}"
-    )
+    assert version == "1.1.0", f"metadata.version esperada 1.1.0: {version!r}"
     description = frontmatter_field(block, "description") or ""
-    assert "understand" in description and "entender" in description, (
-        "la descripción no está en ambos idiomas"
+    assert "NOVUS RAG" in description and "index" in description, (
+        "la descripción no describe el mapa indexado en inglés"
     )
 
 
-def test_skill_guia_preferente_y_respaldo_en_ambos_idiomas():
-    sections = split_languages(read_doc(SKILL_FILE))
-    assert set(sections) == {"ES", "EN"}
-    assert "Guía preferente" in sections["ES"]
-    assert "Lee solo la referencia relevante" in sections["ES"]
-    assert "novus_rag_contract()" in sections["ES"] and "respaldo" in sections["ES"]
-    assert "Preferred guide" in sections["EN"]
-    assert "Read only the reference relevant" in sections["EN"]
-    assert "novus_rag_contract()" in sections["EN"] and "fallback" in sections["EN"]
+def test_skill_guia_operativa_en_ingles_sin_traduccion_duplicada():
+    text = read_doc(SKILL_FILE)
+    assert language_sections(text) == [], "SKILL.md aún trae secciones ES/EN"
+    assert "Query the indexed map with NOVUS RAG" in text
+    assert "Read only the reference you need" in text
+    assert "novus_rag_contract()" in text and "fallback" in text
+    assert "declare GAPs" in text
 
 
 def test_skill_enlaces_validos_sin_traversal():
     assert find_bad_links(read_doc(SKILL_FILE), SKILL_DIR) == []
 
 
-def test_skill_enlaces_completos_e_idénticos_por_idioma():
-    sections = split_languages(read_doc(SKILL_FILE))
+def test_skill_enlaces_completos_sin_duplicados():
+    links = _LINK_RE.findall(read_doc(SKILL_FILE))
     expected = {f"references/{name}.md" for name in REFERENCE_NAMES}
-    expected |= {f"references/{path.name}" for path in CLIENT_BRIEF_PATHS}
-    assert set(_LINK_RE.findall(sections["ES"])) == expected
-    assert set(_LINK_RE.findall(sections["EN"])) == expected
+    expected.add("references/client-brief.md")
+    assert duplicate_items(links) == [], f"enlaces repetidos: {duplicate_items(links)}"
+    assert set(links) == expected, sorted(set(links) ^ expected)
 
 
-def test_client_brief_es_en_existen():
-    for path in CLIENT_BRIEF_PATHS:
-        assert path.is_file(), f"falta {path.relative_to(REPO_ROOT)}"
-        assert read_doc(path).strip(), f"{path.name} vacío"
+def test_referencias_y_client_brief_unicos_sin_duplicados():
+    names = [path.name for path in REFERENCE_PATHS]
+    assert len(names) == 10
+    assert duplicate_items(names) == []
+    briefs = sorted(path.name for path in REFERENCES_DIR.glob("client-brief*.md"))
+    assert briefs == ["client-brief.md"], briefs
+    docs = sorted(path.name for path in REFERENCES_DIR.glob("*.md"))
+    assert docs == sorted([*names, "client-brief.md"]), docs
+    assert CLIENT_BRIEF_PATH.is_file()
+    assert read_doc(CLIENT_BRIEF_PATH).strip()
 
 
-def test_skill_paridad_herramientas_es_en():
-    sections = split_languages(read_doc(SKILL_FILE))
-    assert tool_parity_problems(sections["ES"], sections["EN"]) == []
-    assert tool_names(sections["ES"]) == {"novus_rag_contract"}
-    assert tool_names(sections["EN"]) == {"novus_rag_contract"}
+def test_skill_herramientas_esperadas():
+    assert tool_names(read_doc(SKILL_FILE)) == {"novus_rag_contract"}
 
 
 @pytest.mark.parametrize("path", ALL_DOCS, ids=[p.name for p in ALL_DOCS])
-def test_documentos_tienen_es_y_en_no_vacios(path: Path):
-    sections = split_languages(read_doc(path))
-    assert set(sections) == {"ES", "EN"}, f"{path.name}: faltan secciones de idioma"
-    assert sections["ES"].strip(), f"{path.name} [ES] vacía"
-    assert sections["EN"].strip(), f"{path.name} [EN] vacía"
+def test_documentos_en_ingles_sin_secciones_de_idioma_ni_titulos_duplicados(
+        path: Path):
+    text = read_doc(path)
+    assert text.strip(), f"{path.name} vacío"
+    assert language_sections(text) == [], f"{path.name}: sección ES/EN duplicada"
+    assert duplicate_headings(text) == [], f"{path.name}: título repetido"
 
 
 @pytest.mark.parametrize("path", ALL_DOCS, ids=[p.name for p in ALL_DOCS])
 def test_documentos_sin_mandatos_de_roles_planes_delegacion(path: Path):
     text = read_doc(path)
-    block = frontmatter_block(text) or ""
-    chunks = {"frontmatter": block, **split_languages(text)}
-    for lang, chunk in chunks.items():
+    chunks = {"frontmatter": frontmatter_block(text) or "", "contenido": text}
+    for label, chunk in chunks.items():
         found = find_forbidden(chunk)
-        assert found == [], f"{path.name} [{lang}]: mandatos prohibidos {found}"
+        assert found == [], f"{path.name} [{label}]: mandatos prohibidos {found}"
 
 
 @pytest.mark.parametrize("path", ALL_DOCS, ids=[p.name for p in ALL_DOCS])
@@ -352,45 +414,56 @@ def test_documentos_sin_presupuesto_de_exploracion_ni_memoria_automatica(path: P
     # find_forbidden cubre ambas categorías; se revisa aquí por separado para
     # que el fallo diga qué restricción de la fase se rompió.
     text = read_doc(path)
-    chunks = {"frontmatter": frontmatter_block(text) or "", **split_languages(text)}
-    for lang, chunk in chunks.items():
+    chunks = {"frontmatter": frontmatter_block(text) or "", "contenido": text}
+    for label, chunk in chunks.items():
         found = find_forbidden(chunk)
-        assert all(label not in found for label in ALL_FORBIDDEN_LABELS[3:]), (
-            f"{path.name} [{lang}]: presupuesto/memoria automática en {found}"
+        assert all(name not in found for name in ALL_FORBIDDEN_LABELS[3:]), (
+            f"{path.name} [{label}]: presupuesto/memoria automática en {found}"
         )
 
 
 @pytest.mark.parametrize("name", REFERENCE_NAMES)
-def test_referencias_conservan_contenido_es_en(name: str):
-    sections = split_languages(read_doc(REFERENCES_DIR / f"{name}.md"))
-    for lang in ("ES", "EN"):
-        for phrase in REQUIRED_PHRASES[name][lang]:
-            assert phrase in sections[lang], f"{name}.md [{lang}] falta: {phrase!r}"
+def test_referencias_conservan_contenido(name: str):
+    text = read_doc(REFERENCES_DIR / f"{name}.md")
+    for phrase in REQUIRED_PHRASES[name]:
+        assert phrase in text, f"{name}.md falta: {phrase!r}"
 
 
 @pytest.mark.parametrize("name", REFERENCE_NAMES)
-def test_referencias_paridad_y_herramientas_esperadas(name: str):
-    sections = split_languages(read_doc(REFERENCES_DIR / f"{name}.md"))
-    assert tool_parity_problems(sections["ES"], sections["EN"]) == [], name
-    assert tool_names(sections["ES"]) == EXPECTED_TOOLS[name], f"{name} [ES]"
-    assert tool_names(sections["EN"]) == EXPECTED_TOOLS[name], f"{name} [EN]"
+def test_referencias_herramientas_esperadas(name: str):
+    text = read_doc(REFERENCES_DIR / f"{name}.md")
+    assert tool_names(text) == EXPECTED_TOOLS[name], name
 
 
-def test_review_independiente_y_distinción_skip_pass():
-    sections = split_languages(read_doc(REFERENCES_DIR / "review.md"))
-    for lang in ("ES", "EN"):
-        assert "review_change" in sections[lang]
-        assert "verify_task" in sections[lang]
-        assert "`SKIP`" in sections[lang] and "`PASS`" in sections[lang]
-    assert "no acredita un `PASS`" in sections["ES"]
-    assert "does not credit a `PASS`" in sections["EN"]
+def test_ejemplos_invocados_validados_contra_firmas_reales():
+    """Los ejemplos invocados, parseados con AST, cuadran con `novus_mcp`."""
+    import novus_mcp
+
+    for path in (SKILL_FILE, *REFERENCE_PATHS):
+        examples = invoked_examples(read_doc(path))
+        expected = (
+            {"novus_rag_contract"} if path == SKILL_FILE
+            else EXPECTED_TOOLS[path.stem]
+        )
+        assert {tool for tool, _ in examples} == expected, path.name
+        for tool, args in examples:
+            signature = inspect.signature(getattr(novus_mcp, tool))
+            validate_invoked_example(tool, args, signature)
+
+
+def test_review_independiente_y_distincion_skip_pass():
+    text = read_doc(REFERENCES_DIR / "review.md")
+    assert "review_change" in text
+    assert "verify_task" in text
+    assert "`SKIP`" in text and "`PASS`" in text
+    assert "does not credit a `PASS`" in text
+    assert "person's approval" in text
 
 
 def test_memory_desactivada_por_defecto_y_opt_in():
-    sections = split_languages(read_doc(REFERENCES_DIR / "memory.md"))
-    assert "opt-in" in sections["ES"] and "opt-in" in sections["EN"]
-    assert "desactivado por defecto" in sections["ES"]
-    assert "disabled by default" in sections["EN"]
+    text = read_doc(REFERENCES_DIR / "memory.md")
+    assert "opt-in" in text
+    assert "disabled by default" in text
 
 
 # --- Pruebas negativas con textos de ejemplo -------------------------------
@@ -405,22 +478,19 @@ SAMPLE_MANDATES_EN = (
     "exploration budget of 15 minutes and memory is automatically enabled, "
     "with obligatory memory use."
 )
-SAMPLE_CLEAN = """## ES
-Guía preferente para consultar el índice. Lee solo la referencia relevante;
-no cargues todas por defecto. La memoria está desactivada por defecto y su
-activación es opt-in: la skill no llama a la memoria sin decisión de la
-persona usuaria. Revisa con review_change las rutas dentro de la raíz
-validada, sin ticket y sin plan.
-## EN
-Preferred guide for querying the index. Read only the reference relevant;
-do not load all of them by default. Memory is disabled by default and its
-activation is opt-in: the skill does not call memory without a user
-decision. Review with review_change the paths inside the validated root,
-with no ticket and no plan.
+SAMPLE_CLEAN = """Query the indexed map with NOVUS RAG. Read only the reference
+relevant; do not load all by default. Memory is disabled by default and its
+activation is opt-in: the skill does not call memory without a user decision.
+Review the paths inside the validated root with
+`review_change(["src/payments/process.py"])`, with no ticket and no plan.
 """
 SAMPLE_LINKS = (
     "Lee [escape](../../secreto.md), [absoluta](/etc/passwd), "
     "[falta](references/noexiste.md) y [ok](references/queries.md)."
+)
+SAMPLE_DUP_LINKS = (
+    "Guía: [queries](references/queries.md) y otra vez "
+    "[queries](references/queries.md)."
 )
 SAMPLE_BAD_SKILL = """---
 name: otra-skill
@@ -428,10 +498,10 @@ metadata:
   version: x
 ---
 ## ES
-Contenido sin sección EN.
+Contenido de traducción duplicado sin contrato operativo.
 """
-SAMPLE_PARITY_ES = '## ES\nUsa search_novus_knowledge("code of x", projects=["p"]).\n'
-SAMPLE_PARITY_EN = "## EN\nConsulta en búsqueda libre.\n"
+SAMPLE_NO_TOOL = "La consulta no invoca ninguna herramienta registrada."
+SAMPLE_REVIEW_WITH_TICKET = '["src/payments/process.py"], ticket="PAY-1"'
 
 
 def test_negativo_mandatos_detectados_en_es_y_en():
@@ -441,10 +511,9 @@ def test_negativo_mandatos_detectados_en_es_y_en():
 
 def test_negativo_texto_limpio_no_produce_falsos_positivos():
     assert find_forbidden(SAMPLE_CLEAN) == []
-    sections = split_languages(SAMPLE_CLEAN)
-    assert set(sections) == {"ES", "EN"}
-    # review_change aparece en ambos idiomas: paridad correcta.
-    assert tool_parity_problems(sections["ES"], sections["EN"]) == []
+    assert language_sections(SAMPLE_CLEAN) == []
+    assert tool_names(SAMPLE_CLEAN) == {"review_change"}
+    assert duplicate_items(_LINK_RE.findall(SAMPLE_CLEAN)) == []
 
 
 def test_negativo_enlaces_con_traversal_y_ausentes():
@@ -455,19 +524,48 @@ def test_negativo_enlaces_con_traversal_y_ausentes():
     assert find_bad_links("[ok](references/queries.md)", SKILL_DIR) == []
 
 
-def test_negativo_metadata_invalida_y_sin_ingles_detectables():
+def test_negativo_enlaces_duplicados_detectados():
+    assert duplicate_items(_LINK_RE.findall(SAMPLE_DUP_LINKS)) == [
+        "references/queries.md"
+    ]
+    assert duplicate_items(_LINK_RE.findall("[ok](references/queries.md)")) == []
+
+
+def test_negativo_metadata_invalida_y_seccion_de_traduccion_detectables():
     block = frontmatter_block(SAMPLE_BAD_SKILL)
     assert frontmatter_field(block, "name") != "novus-rag"
     version = frontmatter_field(block, "version")
     assert version is None or not _VERSION_RE.match(version)
-    assert "EN" not in split_languages(SAMPLE_BAD_SKILL)
+    assert language_sections(SAMPLE_BAD_SKILL) == ["## ES"]
 
 
-def test_negativo_paridad_de_herramientas_detecta_diferencia():
-    sections = split_languages(SAMPLE_PARITY_ES + "\n" + SAMPLE_PARITY_EN)
-    assert tool_parity_problems(sections["ES"], sections["EN"]) == [
-        "solo en ES: search_novus_knowledge"
-    ]
+def test_negativo_herramientas_ausentes_detectadas():
+    # Un texto sin invocaciones no puede satisfacer la cobertura esperada.
+    assert tool_names(SAMPLE_NO_TOOL) == set()
+    assert tool_names(SAMPLE_NO_TOOL) != EXPECTED_TOOLS["queries"]
+
+
+def test_negativo_pseudocodigo_de_ejemplo_se_omite():
+    # El marcador `...` documenta la forma de la llamada: no se parsea ni se ejecuta.
+    assert invoked_examples("`search_novus_knowledge(..., literal=True)`") == []
+    assert invoked_examples(
+        "`get_cached_context(context_id=..., sections=..., max_tokens=4000)`"
+    ) == []
+    assert invoked_examples(
+        '`search_novus_knowledge("code of x", literal=True)`'
+    ) == [("search_novus_knowledge", '"code of x", literal=True')]
+
+
+def test_negativo_review_change_con_ticket_es_rechazado():
+    import novus_mcp
+
+    signature = inspect.signature(novus_mcp.review_change)
+    assert "ticket" not in signature.parameters
+    with pytest.raises(AssertionError, match="ticket"):
+        validate_invoked_example("review_change", SAMPLE_REVIEW_WITH_TICKET,
+                                 signature)
+    validate_invoked_example("review_change",
+                             '["src/payments/process.py"]', signature)
 
 
 def test_detectores_independientes_de_entorno_e_idioma(monkeypatch: pytest.MonkeyPatch):
@@ -477,9 +575,9 @@ def test_detectores_independientes_de_entorno_e_idioma(monkeypatch: pytest.Monke
     assert find_forbidden(SAMPLE_MANDATES_ES) == ALL_FORBIDDEN_LABELS
     assert find_forbidden(SAMPLE_MANDATES_EN) == ALL_FORBIDDEN_LABELS
     assert find_forbidden(SAMPLE_CLEAN) == []
-    sections = split_languages(read_doc(SKILL_FILE))
-    assert set(sections) == {"ES", "EN"}
-    assert tool_parity_problems(sections["ES"], sections["EN"]) == []
+    text = read_doc(SKILL_FILE)
+    assert language_sections(text) == []
+    assert tool_names(text) == {"novus_rag_contract"}
 
 
 # --- Aceptación Fase 2: entrega de la skill por cliente --------------------
@@ -524,8 +622,10 @@ def _skill_dest(client: str, home: Path) -> Path:
 def _assert_installed_skill(dest: Path) -> None:
     assert (dest / "SKILL.md").is_file()
     refs = sorted(p.name for p in (dest / "references").iterdir() if p.is_file())
-    assert refs == sorted(f"{name}.md" for name in REFERENCE_NAMES)
-    assert len(refs) == 10
+    expected = sorted([*(f"{name}.md" for name in REFERENCE_NAMES),
+                       "client-brief.md"])
+    assert refs == expected, refs
+    assert len(refs) == 11 and len(REFERENCE_NAMES) == 10
 
 
 def _tree_bytes(path: Path) -> dict:
@@ -586,13 +686,13 @@ def test_mcp_config_instala_skill_por_defecto_idempotente_y_respeta_personalizac
     assert f"client {client}:" in out1
     assert "state=installed" in out1
     stamps = {rel: (dest / rel).stat().st_mtime_ns
-              for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+              for rel in INSTALLED_SKILL_FILES}
 
     assert novus_cli.main(["mcp-config", client]) == 0
     out2 = capsys.readouterr().out
     assert "state=unchanged" in out2
     assert stamps == {rel: (dest / rel).stat().st_mtime_ns
-                      for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+                      for rel in INSTALLED_SKILL_FILES}
 
     for name, content in markers.items():
         assert (client_home / name).read_bytes() == content
@@ -753,13 +853,13 @@ def test_skill_install_to_destino_exacto_funciona(monkeypatch, tmp_path, capsys)
     out = capsys.readouterr().out
     assert "Skill instalado" in out
     stamps = {rel: (dest / rel).stat().st_mtime_ns
-              for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+              for rel in INSTALLED_SKILL_FILES}
 
     assert novus_cli.main(["skill", "install", "--to", str(dest)]) == 0
     out2 = capsys.readouterr().out
     assert "ya estaba instalado" in out2
     assert stamps == {rel: (dest / rel).stat().st_mtime_ns
-                      for rel in ["SKILL.md", *(f"references/{n}.md" for n in REFERENCE_NAMES)]}
+                      for rel in INSTALLED_SKILL_FILES}
 
 
 # --- Fase 2: fallback MCP, manual completo y detección de versión ------------
@@ -803,7 +903,8 @@ def test_contrato_paridad_estructural_es_en():
     orders = {}
     for lang in ("es", "en"):
         full = novus_skill.contract_text("all", lang)
-        orders[lang] = re.findall(r"^## ([a-z]+)[ \t]*$", full, re.MULTILINE)
+        orders[lang] = re.findall(r"^## ([a-z]+(?:-[a-z]+)*)[ \t]*$", full,
+                                  re.MULTILINE)
         assert orders[lang] == list(novus_skill.SECTIONS), lang
         assert find_forbidden(full) == [], (lang, find_forbidden(full))
     assert orders["es"] == orders["en"]

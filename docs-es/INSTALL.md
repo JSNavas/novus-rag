@@ -422,8 +422,11 @@ shell. Las variables `NOVUS_*` en un registro siguen funcionando y ganan al fich
 En clientes compatibles (`codex`, `claude`, `opencode`), `mcp-config` instala la skill preferente
 `novus-rag` por defecto en la ruta exacta del cliente sin sobrescribir personalizaciones ni
 modificar tus flujos; `--no-skill` la omite y guarda esa preferencia. `novus-rag skill install --to
-<destino>` instala la copia exacta cuando se pide. La skill es una fuente única ES/EN versionada y
-los clientes sin skills usan `novus_rag_contract()` como respaldo; una versión desfasada entre
+<destino>` instala la copia exacta cuando se pide. La skill viene de una fuente única versionada en inglés para la skill, el brief
+`client-brief.md`, las instrucciones, las descripciones MCP y `novus_rag_contract` por sección
+cuando falte o esté desfasada; las guías humanas siguen en ES/EN y los mensajes a la persona
+usuaria en su idioma, y la fuente operativa única evita cargar traducciones duplicadas. Los
+clientes sin skills usan `novus_rag_contract()` como respaldo; una versión desfasada entre
 skill, manual y contrato se avisa como obsoleta.
 
 La instalación de la skill nunca se ejecuta en un postinstall ni al arrancar el MCP, y nunca edita

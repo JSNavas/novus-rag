@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import novus_config as cfg
 import novus_embeddings
+import novus_skill
 
 if TYPE_CHECKING:   # importlib.resources.abc (3.11+); only for the annotations
     from importlib.resources.abc import Traversable
@@ -427,8 +428,9 @@ def config_get(key: str):
 #
 # The skill travels as package data (`skills/novus-rag`) and the client setup
 # copies it into ONE explicit destination directory. Both functions keep the
-# same rules: inspection only reads; the eleven required files are all read
-# from the source before the first write; nothing is written outside the
+# same rules: inspection only reads; every required file (SKILL.md plus each
+# reference in novus_skill.SECTIONS) is all read from the source before the
+# first write; nothing is written outside the
 # destination; a destination that is a symlink, holds one, or is reached
 # through a symlinked parent (or `..`) is never followed; an existing file is
 # never overwritten, even in a race; and a failure cleans up only what that
@@ -437,10 +439,9 @@ def config_get(key: str):
 # edited file is never altered. Neither function raises on a permission
 # problem: the configuration continues without the skill and gets the reason.
 
-_SKILL_REFERENCES = (
-    "queries", "literal", "gaps", "freshness", "evidence", "review",
-    "multi", "memory", "packaging", "installation",
-)
+# Single manifest: every reference comes from novus_skill.SECTIONS, so the
+# installer can never drift from the manual's section list.
+_SKILL_REFERENCES = tuple(n for n in novus_skill.SECTIONS if n != "overview")
 _SKILL_FILES = ("SKILL.md",) + tuple(f"references/{n}.md" for n in _SKILL_REFERENCES)
 
 # The macOS system aliases a temp destination legitimately sits under: they
@@ -472,7 +473,7 @@ def _skill_path_guard(dest: Path) -> str | None:
 
 
 def _skill_read_source(source: Traversable) -> tuple[dict, str | None]:
-    """Reads the eleven required files from `source`: all of them or none.
+    """Reads every required file from `source`: all of them or none.
 
     Returns ({relative path: bytes}, None) for a complete skill, otherwise
     ({}, reason) naming the files the package does not provide.
@@ -531,7 +532,7 @@ def _skill_destination_state(dest: Path, data: dict) -> tuple[str, str]:
     """Read-only comparison of `dest` with the packaged skill (status, reason).
 
     A destination with a symlink anywhere, or with anything that is not an
-    exact copy of the eleven files, is `custom`: it is reported and never
+    exact copy of the required files, is `custom`: it is reported and never
     touched. Nothing here writes.
     """
     try:
@@ -696,8 +697,9 @@ def inspect_skill(destination: str | Path, source: Traversable) -> dict:
 def install_skill(destination: str | Path, source: Traversable) -> dict:
     """Copies the packaged skill into `destination` (the explicit final directory).
 
-    Only SKILL.md and the ten `references/*.md` files are copied, and all of
-    them are read from `source` before the first byte is written. An existing
+    Only SKILL.md and every `references/*.md` listed in novus_skill.SECTIONS
+    are copied, and all of them are read from `source` before the first byte is
+    written. An existing
     destination that is not an exact copy stays intact (`custom`), an exact one
     is `unchanged`, an incomplete source is `unavailable`, and a write failure
     cleans up only what this call created. It never raises: the configuration

@@ -6,6 +6,7 @@ caller's cancellation, while that caller still sees CancelledError instead of a
 second guide being started in a cancelled task.
 """
 import asyncio
+import inspect
 import os
 import sys
 
@@ -63,7 +64,8 @@ async def test_cancelled_builder_wakes_waiters_and_drops_registry(guide_build_st
     monkeypatch.setattr(M, "analyze_feature", blocked)
 
     async def call():
-        return await M.analyze_implementation_task("cancelled builder", ["example-app"])
+        return await inspect.unwrap(M.analyze_implementation_task)(
+            "cancelled builder", ["example-app"])
 
     clave = M._guide_cache_key("cancelled builder", ["example-app"])
     builder = asyncio.create_task(call())

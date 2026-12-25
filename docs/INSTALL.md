@@ -419,9 +419,12 @@ without a shell. `NOVUS_*` variables in a registration still work and win over t
 For compatible clients (`codex`, `claude`, `opencode`), `mcp-config` installs the preferred
 `novus-rag` skill by default at the client's exact path without overwriting customizations or
 changing your flows; `--no-skill` skips it and saves that preference. `novus-rag skill install --to
-<destination>` installs the exact copy on request. The skill is a single versioned ES/EN source, and
-clients without skills use `novus_rag_contract()` as fallback; a mismatch between skill, manual and
-contract versions is reported as outdated.
+<destination>` installs the exact copy on request. The skill comes from a single versioned source in English for the skill, the
+`client-brief.md` brief, the instructions, the MCP descriptions and `novus_rag_contract` by
+section when it is missing or outdated; the human guides stay in ES/EN and user-facing
+messages in the user's language, and the single operational source avoids loading
+duplicate translations. Clients without skills use `novus_rag_contract()` as fallback; a
+mismatch between skill, manual and contract versions is reported as outdated.
 
 Skill installation never runs in a postinstall or at MCP startup, and never edits `AGENTS.md`,
 `CLAUDE.md`, `.cursorrules`, custom client configurations or your personal skill.

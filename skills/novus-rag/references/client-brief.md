@@ -1,4 +1,4 @@
-# Client Brief — NOVUS RAG (EN)
+# Client Brief — NOVUS RAG
 
 ## 1. Purpose
 
@@ -32,7 +32,7 @@ Follow this order and stop at the first step that supplies the required evidence
 - With sufficient evidence already delivered: 0 additional MCP retrieval calls and 0 generations.
 - With partial evidence that requires cache lookup: 1 MCP retrieval call (`get_cached_context`) and 0 generations.
 - Literal lookup with a known path or symbol: 0 generations.
-- Identical concurrent requests share 1 generation.
+- Goal: identical concurrent requests share 1 generation. This is the intended objective, not a guaranteed promise.
 - Review is counted as a separate operation and is not discounted from the above counts.
 - `CACHE_MISS` is a valid structured response. It does not authorize regenerating anything implicitly or running hidden searches; the client decides the next bounded query or accepts the GAP.
 - A GAP states the exact pending query, the scope tested and the limitation. Do not repeat the same query in a loop and do not invent paths, tables or contracts.

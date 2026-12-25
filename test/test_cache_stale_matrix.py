@@ -237,7 +237,7 @@ def test_get_cached_context_mcp_respeta_presupuesto_y_fallos_sin_trabajo_implici
     tmp_path, monkeypatch
 ):
     scope = _local_scope(tmp_path)
-    monkeypatch.setattr(M, "_context_runtime_scope", lambda projects: scope)
+    monkeypatch.setattr(M, "_context_runtime_scope", lambda projects, **_kw: scope)
     cid = _save(scope)
     assert cid
     hit = json.loads(asyncio.run(M.get_cached_context(cid)))
@@ -259,11 +259,12 @@ def test_get_cached_context_mcp_respeta_presupuesto_y_fallos_sin_trabajo_implici
     monkeypatch.setattr(M, "_task_memory", boom)
     for call in (
         lambda: M.get_cached_context(cid, sections=["missing"]),
-        lambda: M.get_cached_context(cid, max_tokens=1),
         lambda: M.get_cached_context("ctx_" + "0" * 64),
     ):
         res = json.loads(asyncio.run(call()))
         assert res["status"] == "CACHE_MISS"
+    with pytest.raises(ValueError, match="MIN_RESPONSE_TOKENS"):
+        asyncio.run(M.get_cached_context(cid, max_tokens=1))
 
 
 def test_fallos_cuota_permiso_corrupto_y_lock_huerfano_no_dejan_temporales(tmp_path,

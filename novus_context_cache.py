@@ -20,6 +20,15 @@ Cache directory: by default entries are stored under
 overrides that directory; it is resolved at call time so tests and benchmarks
 can isolate the cache in a temporary path without touching the real
 ``~/.novus-rag``.
+
+Response budget contract: ``max_tokens`` bounds the complete serialized JSON
+response, including hits and ``CACHE_MISS`` envelopes. The minimum supported
+response budget is ``MIN_RESPONSE_TOKENS`` (the compact
+``{"status":"CACHE_MISS","reason":"BUDGET_TOO_SMALL"}`` envelope). Requesting a
+smaller, negative or non-integer budget raises ``ValueError`` explicitly; it is
+never answered with an over-budget payload. Misses serialized under a budget
+use the compact ``format_miss_response`` helper, which drops metadata and only
+whole ``missing`` items, never cutting a name or citation in half.
 """
 from __future__ import annotations
 
@@ -508,6 +517,16 @@ def estimate_tokens(text: str) -> int:
     if not text:
         return 0
     return max(1, (len(text) + 3) // 4)
+
+
+MIN_RESPONSE_TOKENS = estimate_tokens(
+    json.dumps(
+        {"status": "CACHE_MISS", "reason": "BUDGET_TOO_SMALL"},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+)
 
 
 def _as_timestamp(now) -> float:
@@ -1110,6 +1129,13 @@ def save_context(
 
 
 def _miss(reason: str, context_id, missing=None, foundation: str | None = None) -> dict:
+    """Build a full CACHE_MISS envelope (counted once as a miss).
+
+    The returned dict is not budgeted by itself: when a response budget is
+    requested, serialize it through :func:`format_miss_response` with
+    ``max_tokens`` so ``MIN_RESPONSE_TOKENS`` is enforced and the serialized
+    envelope never exceeds the requested budget.
+    """
     _inc("miss")
     text = foundation or CACHE_MISS_REASONS.get(reason) or "CACHE_MISS"
     return {
@@ -1119,6 +1145,140 @@ def _miss(reason: str, context_id, missing=None, foundation: str | None = None) 
         "missing": list(missing or []),
         "foundation": text,
     }
+
+
+def _check_response_budget(max_tokens) -> int:
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
+        raise ValueError(  # noqa: TRY004 - contract requires ValueError
+            f"max_tokens={max_tokens!r} must be an integer >= "
+            f"MIN_RESPONSE_TOKENS={MIN_RESPONSE_TOKENS} (minimum supported budget "
+            f"is {MIN_RESPONSE_TOKENS})"
+        )
+    if max_tokens < MIN_RESPONSE_TOKENS:
+        raise ValueError(
+            f"max_tokens={max_tokens} is below MIN_RESPONSE_TOKENS="
+            f"{MIN_RESPONSE_TOKENS}; minimum supported budget is "
+            f"{MIN_RESPONSE_TOKENS} tokens"
+        )
+    return max_tokens
+
+
+def format_miss_response(
+    context_id,
+    reason,
+    *,
+    missing=None,
+    foundation=None,
+    max_tokens=None,
+) -> str:
+    """Serialize a CACHE_MISS envelope, optionally under a strict budget.
+
+    With ``max_tokens is None`` the output is the canonical non-compact JSON
+    with ``status``, ``reason``, ``context_id``, ``missing`` and ``foundation``.
+    With a budget, ``max_tokens`` must be an integer >= ``MIN_RESPONSE_TOKENS``
+    (smaller, negative or non-integer values raise ``ValueError``). The output
+    is compact JSON whose ``estimate_tokens`` is guaranteed to be <= budget:
+    ``foundation`` is dropped first, then complete trailing ``missing`` items
+    are omitted (adding ``missing_omitted`` only if it fits), and finally
+    optional metadata is dropped while preserving a valid
+    ``{"status":"CACHE_MISS","reason":...}`` envelope. If the reason itself
+    cannot fit, the minimal ``BUDGET_TOO_SMALL`` envelope is returned.
+    """
+    if max_tokens is not None:
+        max_tokens = _check_response_budget(max_tokens)
+
+    missing_list = list(missing or [])
+    reason_text = reason if isinstance(reason, str) and reason else "BUDGET_TOO_SMALL"
+    foundation_text = foundation or CACHE_MISS_REASONS.get(reason_text) or "CACHE_MISS"
+
+    if max_tokens is None:
+        payload = {
+            "status": "CACHE_MISS",
+            "reason": reason_text,
+            "context_id": context_id,
+            "missing": missing_list,
+            "foundation": foundation_text,
+        }
+        return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+    def _compact(payload: dict) -> str:
+        return json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def _fit(payload: dict) -> str | None:
+        try:
+            text = _compact(payload)
+        except (TypeError, ValueError):
+            return None
+        if estimate_tokens(text) > max_tokens:
+            return None
+        try:
+            decoded = json.loads(text)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(decoded, dict) or decoded.get("status") != "CACHE_MISS":
+            return None
+        if not isinstance(decoded.get("reason"), str) or not decoded["reason"]:
+            return None
+        return text
+
+    full = {
+        "status": "CACHE_MISS",
+        "reason": reason_text,
+        "context_id": context_id,
+        "missing": missing_list,
+        "foundation": foundation_text,
+    }
+    text = _fit(full)
+    if text is not None:
+        return text
+
+    base = {
+        "status": "CACHE_MISS",
+        "reason": reason_text,
+        "context_id": context_id,
+    }
+
+    # 1) Drop foundation; keep all missing items.
+    candidate = dict(base)
+    candidate["missing"] = missing_list
+    text = _fit(candidate)
+    if text is not None:
+        return text
+
+    # 2) Omit complete trailing missing items, never cutting one in half.
+    total = len(missing_list)
+    for kept_count in range(total - 1, -1, -1):
+        kept = missing_list[:kept_count]
+        omitted_count = total - kept_count
+        with_count = dict(base)
+        with_count["missing"] = kept
+        with_count["missing_omitted"] = omitted_count
+        text = _fit(with_count)
+        if text is not None:
+            return text
+        without_count = dict(base)
+        without_count["missing"] = kept
+        text = _fit(without_count)
+        if text is not None:
+            return text
+
+    # 3) Drop optional metadata while keeping a valid CACHE_MISS envelope.
+    for candidate in (
+        {"status": "CACHE_MISS", "reason": reason_text, "context_id": context_id},
+        {"status": "CACHE_MISS", "reason": reason_text},
+    ):
+        text = _fit(candidate)
+        if text is not None:
+            return text
+
+    # The minimal BUDGET_TOO_SMALL envelope always fits because
+    # MIN_RESPONSE_TOKENS <= max_tokens.
+    return _compact({"status": "CACHE_MISS", "reason": "BUDGET_TOO_SMALL"})
 
 
 def _validate_entry_dict(entries, field: str) -> None:
@@ -1210,7 +1370,17 @@ def get_context(
     max_tokens=None,
     now=None,
 ) -> dict:
-    """Read and filter stored context only. Never generates or calls models."""
+    """Read and filter stored context only. Never generates or calls models.
+
+    ``max_tokens`` here is the entry-selection budget: complete stored entries
+    are included while their summed token estimate fits, and any omitted entry
+    is reported in ``omitted`` / ``omitted_sections`` / ``omitted_symbols``
+    (never partially included). Serialized response budgets must be at least
+    ``MIN_RESPONSE_TOKENS``: the response layer enforces the whole serialized
+    envelope with :func:`format_miss_response` for misses and rejects a
+    non-integer or below-minimum requested budget explicitly with ``ValueError``
+    rather than answering over budget.
+    """
     with _io_lock():
         if not isinstance(context_id, str) or not _CONTEXT_ID_RE.match(context_id):
             return _miss("UNKNOWN_CONTEXT", context_id)
@@ -1353,6 +1523,8 @@ def get_context(
         included_sections = {}
         included_symbols = {}
         omitted = []
+        omitted_sections = []
+        omitted_symbols = []
         used = 0
         for kind, name, entry in flattened:
             cost = entry["tokens"]
@@ -1364,6 +1536,10 @@ def get_context(
                 used += cost
             else:
                 omitted.append(name)
+                if kind == "section":
+                    omitted_sections.append(name)
+                else:
+                    omitted_symbols.append(name)
         if budget is not None and flattened and not included_sections and not included_symbols:
             return _miss(
                 "BUDGET_TOO_SMALL",
@@ -1397,6 +1573,8 @@ def get_context(
             "tokens": used,
             "truncated": bool(omitted),
             "omitted": omitted,
+            "omitted_sections": omitted_sections,
+            "omitted_symbols": omitted_symbols,
             "freshness": record["freshness"],
         }
 

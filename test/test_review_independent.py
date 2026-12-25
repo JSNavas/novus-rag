@@ -13,7 +13,6 @@ import pytest
 
 import novus_config
 import novus_mcp as M
-from tool_docs_es import TOOL_DOCS_ES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -145,10 +144,11 @@ def test_signature_and_docs_have_root_and_no_ticket():
     en_doc = ""
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "review_change":
-            en_doc = ast.get_docstring(node, clean=False) or ""
-    es_doc = TOOL_DOCS_ES["review_change"]
-    assert en_doc and es_doc
-    for doc in (en_doc, es_doc, M.review_change.__doc__ or ""):
+            en_doc = ast.get_docstring(node, clean=True) or ""
+    assert en_doc
+    # The catalog the client receives is that real docstring: no ES copy.
+    assert M.review_change.__doc__ == en_doc
+    for doc in (en_doc, M.review_change.__doc__ or ""):
         assert "root" in doc
         assert "ticket" not in doc
 

@@ -104,7 +104,6 @@ py-modules = [
     "qa_review",
     "rag_evidence",
     "task_resolver",
-    "tool_docs_es",
 ]
 packages = ["extractors", "novus_rag_skill"]
 package-dir = { "novus_rag_skill" = "skills/novus-rag" }

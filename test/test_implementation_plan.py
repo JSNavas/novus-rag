@@ -230,7 +230,7 @@ def test_tool_is_registered_and_helpers_are_not():
     with open(n.__file__) as source:
         src = source.read()
     i = src.index("async def analyze_implementation_task(")
-    assert "@mcp.tool(" in src[i - 160:i]
+    assert "@mcp.tool(" in src[i - 400:i]
     j = src.index("def _normalize_ip_path(")
     assert "@mcp.tool()" not in src[j - 40:j]
 

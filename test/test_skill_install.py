@@ -5,25 +5,27 @@ destination, repetition, personalization, symlinks, partial failure, incomplete
 source and a concurrent writer.
 """
 import os
+import re
 from pathlib import Path
 
 import pytest
 
 import novus_setup
+import novus_skill
 
-REFERENCES = ("queries", "literal", "gaps", "freshness", "evidence",
-              "review", "multi", "memory", "packaging", "installation")
+# Single manifest: the simulated package and every assertion come from the
+# same list the manual publishes (novus_skill.SECTIONS).
+REFERENCES = tuple(n for n in novus_skill.SECTIONS if n != "overview")
 FILES = ("SKILL.md",) + tuple(f"references/{n}.md" for n in REFERENCES)
 
 SKILL_MD = """---
 name: novus-rag
-description: "guía preferente de consulta y evidencia"
+description: "Preferred query and evidence guide"
 metadata:
-  version: '1.0.0'
+  version: '1.1.0'
 ---
 
-## ES
-Guía preferente de NOVUS RAG.
+Query the indexed map with NOVUS RAG.
 """
 
 
@@ -81,7 +83,7 @@ def test_install_creates_the_destination_and_only_the_skill(tmp_path):
     dest = tmp_path / "skills" / "novus-rag"
     r = novus_setup.install_skill(dest, src)
     assert r["status"] == "installed" and r["path"] == str(dest)
-    assert r["version"] == "1.0.0" and r["reason"]
+    assert r["version"] == "1.1.0" and r["reason"]
     assert sorted(p.name for p in dest.iterdir()) == ["SKILL.md", "references"]
     assert _files(dest) == _files(src)
     assert {p.name for p in tmp_path.iterdir()} == {
@@ -96,7 +98,7 @@ def test_install_into_an_existing_empty_directory(tmp_path):
     dest = tmp_path / "dest"
     dest.mkdir()
     r = novus_setup.install_skill(dest, src)
-    assert r["status"] == "installed" and r["version"] == "1.0.0"
+    assert r["status"] == "installed" and r["version"] == "1.1.0"
     assert _files(dest) == _files(src)
 
 
@@ -109,7 +111,7 @@ def test_repetition_is_idempotent_and_never_rewrites(tmp_path):
     second = novus_setup.install_skill(dest, src)
     third = novus_setup.inspect_skill(dest, src)
     assert first["status"] == second["status"] == third["status"] == "unchanged"
-    assert first["version"] == second["version"] == third["version"] == "1.0.0"
+    assert first["version"] == second["version"] == third["version"] == "1.1.0"
     assert {rel: (dest / rel).stat().st_mtime_ns for rel in FILES} == stamps
 
 
@@ -253,7 +255,7 @@ def test_a_traversable_source_installs_like_a_path(tmp_path):
     src = _source(tmp_path)
     dest = tmp_path / "dest"
     r = novus_setup.install_skill(dest, _FakeTraversable(src))
-    assert r["status"] == "installed" and r["version"] == "1.0.0"
+    assert r["status"] == "installed" and r["version"] == "1.1.0"
     assert _files(dest) == _files(src)
     assert novus_setup.inspect_skill(dest, _FakeTraversable(src))["status"] == "unchanged"
 
@@ -311,3 +313,28 @@ def test_a_real_write_failure_after_creation_cleans_up(tmp_path, monkeypatch):
     assert r["status"] == "unavailable" and "I/O error" in r["reason"]
     assert not dest.exists() and not (tmp_path / "dest").exists()   # no partial SKILL.md
     assert opened and all(h.closed for h in opened)                 # no descriptor left open
+
+
+def test_the_installer_manifest_is_the_single_section_list():
+    """One manifest: the installer delivers exactly what novus_skill.SECTIONS declares."""
+    assert novus_setup._SKILL_REFERENCES == REFERENCES
+    assert novus_setup._SKILL_FILES == FILES
+    assert "client-brief" in novus_setup._SKILL_REFERENCES
+    assert FILES == ("SKILL.md",) + tuple(
+        f"references/{n}.md" for n in novus_skill.SECTIONS if n != "overview")
+
+
+def test_the_real_skill_installs_into_a_temp_destination_and_every_link_resolves(tmp_path):
+    """The packaged skill (real files) installs whole and every reference link is real."""
+    src = novus_skill.skill_root()
+    dest = tmp_path / "novus-rag"
+    r = novus_setup.install_skill(dest, src)
+    assert r["status"] == "installed", r["reason"]
+    assert r["version"] == novus_skill.skill_version()
+    assert _files(dest) == _files(src)                    # every manifest file delivered
+    skill_md = (dest / "SKILL.md").read_text(encoding="utf-8")
+    links = re.findall(r"\]\((references/[^)\s]+\.md)\)", skill_md)
+    assert set(links) == set(FILES[1:])                   # every reference linked from SKILL.md
+    for link in links:
+        assert (dest / link).is_file(), link              # and every link is a real file
+    assert novus_setup.inspect_skill(dest, src)["status"] == "unchanged"

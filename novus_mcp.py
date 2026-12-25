@@ -535,30 +535,26 @@ def _language_output() -> str:
 
 # instructions= travels in the MCP protocol initialize: the client receives it
 # once per session, without depending on files in the project. Keep it to a
-# short orientation in the configured language: clients truncate instructions
-# (Claude Code at ~4,100 chars), and the full reference is the manual served
-# by novus_rag_contract(), which has no such limit.
+# short orientation in English — the initialize payload, the tool catalog and
+# the manual are English in every configuration — because clients truncate
+# instructions (Claude Code at ~4,100 chars). The full reference is the manual
+# served by novus_rag_contract(), which has no such limit: ask it for the one
+# section needed, only when the current manual is not in hand yet, so the
+# context is never duplicated here.
 def _mcp_instructions() -> str:
-    """Minimal initialize instructions: language, manual version, pointers."""
-    es = _language_output() == "es"
+    """Minimal initialize instructions: English, manual version, section pointer."""
     try:
         from novus_skill import skill_version
         version = skill_version()
     except (ImportError, ValueError):
         version = ""  # skill not installed yet: ship without the version tag
     tag = f" v{version}" if version else ""
-    if es:
-        return (
-            f"NOVUS RAG — manual de referencia{tag}. Antes de usar las herramientas, "
-            "si aún no tienes el manual vigente, llama a novus_rag_contract() una vez. "
-            "Orienta cada consulta al mapa indexado, cita la evidencia como ruta:línea "
-            "y ten en cuenta la frescura del índice y los recortes declarados."
-        )
     return (
         f"NOVUS RAG — reference manual{tag}. Before using the tools, "
-        "if you do not have the current manual yet, call novus_rag_contract() once. "
-        "Orient each query at the indexed map, cite evidence as path:line, and mind "
-        "index freshness and declared truncations."
+        "if you do not have the current manual yet, call novus_rag_contract() "
+        "once for the section you need. Orient each query at the indexed map, "
+        "cite evidence as path:line, and mind index freshness and declared "
+        "truncations."
     )
 
 
@@ -882,13 +878,6 @@ def _language_directive() -> str:
             "Keep the section headings (### …), markers in brackets and code exactly as written in "
             "this template: they are parsed afterwards.")
 
-
-def _doc_language(fn):
-    """With output.language = "es", the tool description seen by the agent is in Spanish."""
-    if _language_output() == "es":
-        from tool_docs_es import TOOL_DOCS_ES
-        fn.__doc__ = TOOL_DOCS_ES.get(fn.__name__, fn.__doc__)
-    return fn
 
 def _get_table():
     global _db, _table, _table_version
@@ -7964,8 +7953,9 @@ def _local_cache_label() -> str:
 def _search_cache_request(projects, query, type_filter, *, mode: str,
                           intent: str | None = None, candidates=None,
                           depth: str = "normal", full: bool = False,
-                          extra: dict | None = None) -> dict | None:
-    """Deterministic local context-cache request for single/multi searches.
+                          extra: dict | None = None,
+                          layer: str = "local") -> dict | None:
+    """Deterministic local/common context-cache request for single/multi searches.
 
     The context_id depends only on the normalized query, effective parameters,
     versions, index state and scope (never on generated content). Returns
@@ -7981,7 +7971,11 @@ def _search_cache_request(projects, query, type_filter, *, mode: str,
         })
         if not proj_list:
             proj_list = [os.path.basename(os.getcwd()) or "unknown"]
-        scope = _context_runtime_scope(proj_list)
+        git_paths = (
+            _context_git_paths(os.getcwd())
+            if _context_git is _DEFAULT_CONTEXT_GIT else None)
+        scope = _context_runtime_scope(
+            proj_list, layer=layer, _context_paths=git_paths)
         params = {
             "tool": "search_novus_knowledge",
             "mode": str(mode or ""),
@@ -8017,9 +8011,131 @@ def _search_cache_request(projects, query, type_filter, *, mode: str,
             "config_version": config_version,
             "scope": scope,
             "context_id": context_id,
+            "layer": scope.get("layer", layer),
+            "_context_paths": git_paths,
         }
     except Exception:
         return None
+
+
+def _common_layer_eligible(request: dict | None) -> bool:
+    """True when a local request is pure immutable index evidence.
+
+    Only proven complete indexes (``status == "ok"``) without local memory
+    data may be shared through the common layer; anything else stays local.
+    """
+    if not isinstance(request, dict):
+        return False
+    scope = request.get("scope") or {}
+    indexes = scope.get("indexes") or {}
+    if not indexes or any(
+        not isinstance(meta, dict) or meta.get("status") != "ok"
+        for meta in indexes.values()
+    ):
+        return False
+    return scope.get("memory") == "disabled"
+
+
+def _search_common_cache_request(request: dict | None) -> dict | None:
+    """Build the common-layer twin of a local search request when eligible.
+
+    Never raises: an unproven/unauthorized common scope simply disables reuse
+    on the common layer and leaves the local path intact.
+    """
+    if not _common_layer_eligible(request):
+        return None
+    try:
+        import novus_context_cache as cc
+
+        params = request["params"]
+        proj_list = params.get("projects") or []
+        scope = _context_runtime_scope(
+            proj_list, layer="common",
+            _context_paths=request.get("_context_paths"))
+        context_id = cc.compute_context_id(
+            query=request["query"],
+            params=params,
+            contract_version=request["contract_version"],
+            config_version=request["config_version"],
+            scope=scope,
+            sections=["answer"],
+            symbols=None,
+            token_budget=None,
+        )
+        return {
+            "query": request["query"],
+            "params": params,
+            "contract_version": request["contract_version"],
+            "config_version": request["config_version"],
+            "scope": scope,
+            "context_id": context_id,
+            "layer": "common",
+        }
+    except Exception:
+        return None
+
+
+def _cache_lookup(local_request: dict | None,
+                  common_request: dict | None = None) -> tuple[str | None, dict | None]:
+    """Read local first, then the common layer; returns (content, hit_request)."""
+    hit = _local_cache_get(local_request)
+    if hit:
+        return hit, local_request
+    if common_request is not None:
+        hit = _local_cache_get(common_request)
+        if hit:
+            return hit, common_request
+    return None, None
+
+
+def _cache_save_layered(local_request: dict | None,
+                        common_request: dict | None,
+                        content: str) -> str | None:
+    """Save local (returned id) and additionally the immutable common twin."""
+    cid = _local_cache_save(local_request, content)
+    common_cid = None
+    if common_request is not None:
+        common_cid = _local_cache_save(common_request, content)
+    return cid or common_cid
+
+
+def _flight_key_for(tool: str, *parts) -> str:
+    """Deterministic in-process single-flight key from the request inputs."""
+    try:
+        encoded = json.dumps(
+            [tool, *parts], ensure_ascii=False, sort_keys=True, default=str)
+    except Exception:
+        encoded = f"{tool}:{parts!r}"
+    return f"{tool}:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _tool_flight_key(name: str, *args, **kwargs) -> str:
+    """Deterministic single-flight key for a tool call's effective inputs."""
+    try:
+        parts = [os.getcwd(), *args]
+        for key in sorted(kwargs):
+            value = kwargs[key]
+            if isinstance(value, (list, tuple, set)):
+                value = sorted(str(item) for item in value)
+            parts.append((key, value))
+        return _flight_key_for(name, *parts)
+    except Exception:
+        return ""
+
+
+def _single_flight_tool(key_builder):
+    """Wrap an async tool body so identical concurrent calls share one run."""
+    def decorator(fn):
+        @functools.wraps(fn)
+        async def wrapped(*args, **kwargs):
+            key = key_builder(*args, **kwargs)
+            if not key:
+                return await fn(*args, **kwargs)
+            import novus_context_cache as cc
+            return await cc.async_single_flight(
+                key, lambda: fn(*args, **kwargs))
+        return wrapped
+    return decorator
 
 
 def _local_cache_get(request: dict | None) -> str | None:
@@ -9485,7 +9601,6 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
 @mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
-@_doc_language
 async def search_novus_knowledge(query: str, type_filter: str = "auto",
                                  projects: list[str] | str | None = None,
                                  candidates: int | None = None,
@@ -9656,7 +9771,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             f"mode={_mode_label} timeout={novus_deadlines.label(_timeout_total)}"
         )
 
-        # === LOCAL CONTEXT CACHE: check BEFORE processing ===
+        # === LOCAL COMMON CONTEXT CACHE: check BEFORE processing ===
         # Deterministic id from query/params/scope/index; never touches Engram
         # and never calls models or embeddings.
         _cache_req = _search_cache_request(
@@ -9664,14 +9779,16 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             intent=_sub_intent, candidates=candidates, depth=depth,
             full=False,
         )
+        _cache_common_req = _search_common_cache_request(_cache_req)
         _cache_tag_pre = (_cache_req or {}).get("context_id") or ""
-        _cached = None if not _cache_req else _local_cache_get(_cache_req)
+        _cached, _cached_req = _cache_lookup(_cache_req, _cache_common_req)
         if _cached:
             # Old entries can still carry the baked-in "verificada solo para
             # ... desde este worktree" claim. Drop only that notice on read;
             # an unrecognisable marker makes this a miss, never a guess.
             _cached = _drop_legacy_multi_notice(_cached)
         if _cached:
+            _cache_tag_pre = (_cached_req or {}).get("context_id") or _cache_tag_pre
             # P2.6 — throttle: cascades of instant cache hits hang the
             # VS Code client. 800ms gives it room to draw the previous
             # answer before receiving the next one.
@@ -9700,111 +9817,159 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
             return _con_nota(_nota_intent_multi,
                              _cap_multi_project_answer(_cached_answer, _valid))
 
-        try:
-            results = await _await_model(
-                asyncio.gather(*[
-                    _run_single(query, type_filter, p, _timeout_each,
-                                 map_only=_sub_map_only, intent=_sub_intent,
-                                 todos=list(_valid), candidates=candidates,
-                                 depth=depth)
-                    for p in _valid
-                ]),
-                _timeout_total,
-            )
-            # Combine answers into a single block with per-project headers.
-            sections = []
-            for proj, resp in results:
-                sections.append(
-                    f"\n═══════════════════════════════════════════════════════\n"
-                    f"📂 PROYECTO: {proj}\n"
-                    f"═══════════════════════════════════════════════════════\n"
-                    f"{resp}"
-                )
+        import novus_context_cache as _cc
 
-            # P1.3 — CROSS-PROJECT CALLS section: only makes sense in
-            # MAP mode. In compact intent mode each block already comes
-            # filtered to a single section — adding cross_calls would confuse.
-            _cross_block = "" if _use_intent_mode else await _build_cross_project_section(_valid)
-
-            # Build combined answer
-            if _use_intent_mode:
-                _mode_line = (
-                    f"⚙️ Modo: intent={_sub_intent} — cada bloque trae SOLO esa sección por\n"
-                    f"   proyecto (no MAPA completo). Para el mapa arquitectónico, relanza\n"
-                    f"   sin keyword de intent compacto (snippets/deps/urls/tables/gaps).\n"
-                )
-            else:
-                _mode_line = (
-                    "⚙️ Modo: MAPA arquitectónico (sin snippets). Para ver código de un\n"
-                    "   método específico, haz una query single al proyecto correspondiente.\n"
-                )
-            # The freshness notice is PRESENTATION, not payload: it describes
-            # the worktree where the answer is delivered, never claims a
-            # cwd-based guarantee, and is regenerated on every call (see the
-            # CACHED branch). It must never be stored.
-            _multi_notice = _freshness_multi_notice(_valid)
-            payload = (
-                f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | FRESH PARCIAL | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_mode_label}]\n"
-                + _mode_line
-                + f"📂 Proyectos: {_valid}\n"
-                + "".join(sections)
-                + _cross_block
+        def _multi_cached_answer(text: str, tag: str) -> str:
+            _mode = (f"intent={_sub_intent}" if _sub_intent else "MAPA")
+            _tip = (
+                f"💡 Modo intent={_sub_intent}: cada bloque trae SOLO esa sección por proyecto."
+                if _sub_intent else
+                "💡 Si necesitas snippets de código, haz una query SINGLE al proyecto correspondiente."
             )
-            # V-f10 — the split happens where the project blocks are known,
-            # so the cap never cuts the second project out. The outer layer
-            # applies the same cap again as a last line of defence.
-            _uncapped = payload
-            payload = _cap_multi_project_answer(payload, _valid)
-            _cap_trimmed = payload != _uncapped
-
-            # === LOCAL CONTEXT CACHE AUTO-SAVE (non-blocking for the caller) ===
-            # Guard the ORIGINAL payload, badges included: a warning (STALE,
-            # OTRA RAMA, age) or a failure in any block means no write is
-            # attempted. A trimmed map is a skeleton and is not cached either.
-            # Only when health is proven do we strip claims from a COPY and
-            # save that; the caller's answer keeps every badge and detail.
-            _save_attempted = _is_cacheable_multi_payload(payload) and not _cap_trimmed
-            _saved = False
-            _saved_cid = None
-            if _save_attempted:
-                _cached_payload = _strip_freshness_claims(payload)
-                _saved_cid = _local_cache_save(_cache_req, _cached_payload)
-                _saved = bool(_saved_cid)
-            if _saved:
-                _save_note = "✅ Cacheado en caché local (próxima query similar lo usará)"
-                _cache_ref = f"   context_id: {_saved_cid}\n"
-            elif _save_attempted:
-                _save_note = "⚠️ Caché local save falló (sin caché, próxima query repetirá el multi)"
-                _cache_ref = ""
-            else:
-                # A guard rejection is not a failed save: no write was tried.
-                _save_note = ("ℹ️ No cacheado: respuesta no apta para caché "
-                              "(no se intentó guardar; no es un fallo de save)")
-                _cache_ref = ""
-            combined = _multi_notice + payload + (
-                f"\n\n═══════════════════════════════════════════════════════\n"
-                f"💾 {_save_note}\n"
-                + _cache_ref +
-                f"═══════════════════════════════════════════════════════"
+            return (
+                f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | {_local_cache_label()} | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_mode}]\n"
+                + _freshness_multi_notice(_valid)
+                + f"⚙️ Mapa recuperado de la caché local (context_id: {tag}). Sin llamar al RAG.\n"
+                + f"📂 Proyectos: {_valid}\n\n"
+                + f"{text}\n\n"
+                + f"{_tip}"
             )
-            combined = _cap_multi_project_answer(combined, _valid)
+
+        async def _multi_generate() -> dict:
+            # Double check inside the single-flight leader: another caller (or
+            # a previous build) may have published the entry meanwhile.
+            _again, _again_req = _cache_lookup(_cache_req, _cache_common_req)
+            if _again:
+                _again = _drop_legacy_multi_notice(_again)
+                if _again:
+                    return {
+                        "cached": _again,
+                        "cid": (_again_req or {}).get("context_id") or "",
+                    }
+            try:
+                results = await _await_model(
+                    asyncio.gather(*[
+                        _run_single(query, type_filter, p, _timeout_each,
+                                     map_only=_sub_map_only, intent=_sub_intent,
+                                     todos=list(_valid), candidates=candidates,
+                                     depth=depth)
+                        for p in _valid
+                    ]),
+                    _timeout_total,
+                )
+                # Combine answers into a single block with per-project headers.
+                sections = []
+                for proj, resp in results:
+                    sections.append(
+                        f"\n═══════════════════════════════════════════════════════\n"
+                        f"📂 PROYECTO: {proj}\n"
+                        f"═══════════════════════════════════════════════════════\n"
+                        f"{resp}"
+                    )
+
+                # P1.3 — CROSS-PROJECT CALLS section: only makes sense in
+                # MAP mode. In compact intent mode each block already comes
+                # filtered to a single section — adding cross_calls would confuse.
+                _cross_block = ("" if _use_intent_mode
+                                else await _build_cross_project_section(_valid))
+
+                # Build combined answer
+                if _use_intent_mode:
+                    _mode_line = (
+                        f"⚙️ Modo: intent={_sub_intent} — cada bloque trae SOLO esa sección por\n"
+                        f"   proyecto (no MAPA completo). Para el mapa arquitectónico, relanza\n"
+                        f"   sin keyword de intent compacto (snippets/deps/urls/tables/gaps).\n"
+                    )
+                else:
+                    _mode_line = (
+                        "⚙️ Modo: MAPA arquitectónico (sin snippets). Para ver código de un\n"
+                        "   método específico, haz una query single al proyecto correspondiente.\n"
+                    )
+                # The freshness notice is PRESENTATION, not payload: it describes
+                # the worktree where the answer is delivered, never claims a
+                # cwd-based guarantee, and is regenerated on every call (see the
+                # CACHED branch). It must never be stored.
+                _multi_notice = _freshness_multi_notice(_valid)
+                payload = (
+                    f"🌐 [NOVUS RAG MULTI-PROYECTO {NOVUS_RAG_VERSION} | FRESH PARCIAL | proyectos: {', '.join(_valid)} | type={type_filter} | mode={_mode_label}]\n"
+                    + _mode_line
+                    + f"📂 Proyectos: {_valid}\n"
+                    + "".join(sections)
+                    + _cross_block
+                )
+                # V-f10 — the split happens where the project blocks are known,
+                # so the cap never cuts the second project out. The outer layer
+                # applies the same cap again as a last line of defence.
+                _uncapped = payload
+                payload = _cap_multi_project_answer(payload, _valid)
+                _cap_trimmed = payload != _uncapped
+
+                # === LOCAL CONTEXT CACHE AUTO-SAVE (non-blocking for the caller) ===
+                # Guard the ORIGINAL payload, badges included: a warning (STALE,
+                # OTRA RAMA, age) or a failure in any block means no write is
+                # attempted. A trimmed map is a skeleton and is not cached either.
+                # Only when health is proven do we strip claims from a COPY and
+                # save that; the caller's answer keeps every badge and detail.
+                _save_attempted = _is_cacheable_multi_payload(payload) and not _cap_trimmed
+                _saved = False
+                _saved_cid = None
+                if _save_attempted:
+                    _cached_payload = _strip_freshness_claims(payload)
+                    _saved_cid = _cache_save_layered(
+                        _cache_req, _cache_common_req, _cached_payload)
+                    _saved = bool(_saved_cid)
+                if _saved:
+                    _save_note = "✅ Cacheado en caché local (próxima query similar lo usará)"
+                    _cache_ref = f"   context_id: {_saved_cid}\n"
+                elif _save_attempted:
+                    _save_note = "⚠️ Caché local save falló (sin caché, próxima query repetirá el multi)"
+                    _cache_ref = ""
+                else:
+                    # A guard rejection is not a failed save: no write was tried.
+                    _save_note = ("ℹ️ No cacheado: respuesta no apta para caché "
+                                  "(no se intentó guardar; no es un fallo de save)")
+                    _cache_ref = ""
+                combined = _multi_notice + payload + (
+                    f"\n\n═══════════════════════════════════════════════════════\n"
+                    f"💾 {_save_note}\n"
+                    + _cache_ref +
+                    f"═══════════════════════════════════════════════════════"
+                )
+                combined = _cap_multi_project_answer(combined, _valid)
+                _dt = time.perf_counter() - _t0
+                _mcp_log(f"DONE  multi query='{_q_short}' dt={_dt:.1f}s len={len(combined)} projects={_n}")
+                return {"combined": combined}
+            except asyncio.TimeoutError:
+                _dt = time.perf_counter() - _t0
+                _label = novus_deadlines.label(_timeout_total)
+                _mcp_log(f"TIMEOUT multi query='{_q_short}' dt={_dt:.1f}s timeout={_label}")
+                return {"raw": (
+                    f"⚠️ [RAG MULTI TIMEOUT {_label}] {_n} proyectos en paralelo. "
+                    f"Reduce la lista o usa type_filter más específico.")}
+            except asyncio.CancelledError:
+                # P10-B — client cancellation is NOT disguised as a timeout or
+                # a critical error: it is propagated to whoever cancelled the task.
+                raise
+            except Exception as e:
+                _dt = time.perf_counter() - _t0
+                _mcp_log(f"ERROR multi query='{_q_short}' dt={_dt:.1f}s exc={_safe_failure_signature(e)}")
+                return {"raw": _failure_notice("Error Crítico multi")}
+
+        _multi_flight_key = (
+            (_cache_req or {}).get("context_id")
+            or _flight_key_for("search-multi", _valid, query, type_filter))
+        _multi_out = await _cc.async_single_flight(_multi_flight_key, _multi_generate)
+        if "raw" in _multi_out:
+            return _multi_out["raw"]
+        if "cached" in _multi_out:
+            if _CACHE_HIT_THROTTLE_MS:
+                await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
             _dt = time.perf_counter() - _t0
-            _mcp_log(f"DONE  multi query='{_q_short}' dt={_dt:.1f}s len={len(combined)} projects={_n}")
-            return _con_nota(_nota_intent_multi, combined)
-        except asyncio.TimeoutError:
-            _dt = time.perf_counter() - _t0
-            _label = novus_deadlines.label(_timeout_total)
-            _mcp_log(f"TIMEOUT multi query='{_q_short}' dt={_dt:.1f}s timeout={_label}")
-            return (f"⚠️ [RAG MULTI TIMEOUT {_label}] {_n} proyectos en paralelo. "
-                    f"Reduce la lista o usa type_filter más específico.")
-        except asyncio.CancelledError:
-            # P10-B — client cancellation is NOT disguised as a timeout or
-            # a critical error: it is propagated to whoever cancelled the task.
-            raise
-        except Exception as e:
-            _dt = time.perf_counter() - _t0
-            _mcp_log(f"ERROR multi query='{_q_short}' dt={_dt:.1f}s exc={_safe_failure_signature(e)}")
-            return _failure_notice("Error Crítico multi")
+            _cid = _multi_out.get("cid") or _cache_tag_pre
+            _mcp_log(f"DONE  multi CACHED query='{_q_short}' dt={_dt:.1f}s context_id={_cid}")
+            return _con_nota(_nota_intent_multi, _cap_multi_project_answer(
+                _multi_cached_answer(_multi_out["cached"], _cid), _valid))
+        return _con_nota(_nota_intent_multi, _multi_out["combined"])
 
     # === SINGLE (no projects, or 1 explicit project) ===
     # No deadline by default: only an explicit query_timeout bounds the call.
@@ -9848,14 +10013,19 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     # background continuation runs, and a cached partial answer would keep
     # claiming incompleteness after the index is complete.
     _sem_note = _semantic_partial_note(_single_proj) if _single_proj else ""
-    # LOCAL CONTEXT CACHE check: deterministic id from query/params/scope/index,
+    # LOCAL/COMMON CONTEXT CACHE check: deterministic id from query/params/scope/index,
     # no Engram subprocess, no model or embedding call on a hit.
     _cache_req = _search_cache_request(
         [_single_proj], query, type_filter, mode="single",
         intent=_intent, candidates=candidates, depth=depth, full=False,
     )
+    _cache_common_req = _search_common_cache_request(_cache_req)
     _single_tag = (_cache_req or {}).get("context_id") or ""
-    _cached = None if _sem_note else _local_cache_get(_cache_req)
+    _cached = None
+    if not _sem_note:
+        _cached, _cached_req = _cache_lookup(_cache_req, _cache_common_req)
+        if _cached:
+            _single_tag = (_cached_req or {}).get("context_id") or _single_tag
     if _cached:
         # P2.6 — throttle: see the multi block above for rationale.
         if _CACHE_HIT_THROTTLE_MS:
@@ -9871,29 +10041,88 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         ))
 
     try:
-        result = await _await_model(
-            _search_novus_knowledge_inner(query, type_filter, projects, intent=_intent,
-                                          candidates=candidates, depth=depth),
-            _timeout,
-        )
-        # V11.9.123 — normalize BEFORE auto-save: the cache inherits the
-        # titled section and future reads look consistent even when the
-        # model on the active route omits the header.
-        result = _normalize_section(result, _intent)
-        if _is_model_fallback_candidate(result):
-            _fallback = await _literal_map_fallback(query, _single_proj)
-            if _fallback:
-                _mcp_log(f"MAP_FALLBACK query='{_q_short}' project={_single_proj}")
-                result = _fallback
-        _dt = time.perf_counter() - _t0
-        _hdr = result.split("\n")[0][:90] if result else "(vacío)"
-        _mcp_log(f"DONE  query='{_q_short}' dt={_dt:.1f}s len={len(result)} hdr='{_hdr}'")
-        # LOCAL CONTEXT CACHE save (P0.2: only useful answers — no errors,
-        # NO_DATA, timeouts or unknown-project messages). A partial-coverage
-        # answer is not cacheable: it describes a moving index.
-        _saved_cid = None
-        if _is_cacheable_response(result) and not _sem_note:
-            _saved_cid = _local_cache_save(_cache_req, result)
+        import novus_context_cache as _cc
+
+        def _single_cached_text(text: str, tag: str) -> str:
+            return (
+                f"⚡ [NOVUS RAG SINGLE | {_local_cache_label()} | project={_single_proj} | type={type_filter}]\n"
+                f"⚙️ Respuesta recuperada de la caché local (context_id: {tag}). Sin llamar al RAG.\n\n"
+                f"{_normalize_section(text, _intent)}"
+            )
+
+        async def _single_generate() -> dict:
+            if not _sem_note:
+                _again, _again_req = _cache_lookup(_cache_req, _cache_common_req)
+                if _again:
+                    return {
+                        "cached": _again,
+                        "cid": (_again_req or {}).get("context_id") or _single_tag,
+                    }
+            try:
+                result = await _await_model(
+                    _search_novus_knowledge_inner(query, type_filter, projects, intent=_intent,
+                                                  candidates=candidates, depth=depth),
+                    _timeout,
+                )
+                # V11.9.123 — normalize BEFORE auto-save: the cache inherits the
+                # titled section and future reads look consistent even when the
+                # model on the active route omits the header.
+                result = _normalize_section(result, _intent)
+                if _is_model_fallback_candidate(result):
+                    _fallback = await _literal_map_fallback(query, _single_proj)
+                    if _fallback:
+                        _mcp_log(f"MAP_FALLBACK query='{_q_short}' project={_single_proj}")
+                        result = _fallback
+                _dt = time.perf_counter() - _t0
+                _hdr = result.split("\n")[0][:90] if result else "(vacío)"
+                _mcp_log(f"DONE  query='{_q_short}' dt={_dt:.1f}s len={len(result)} hdr='{_hdr}'")
+                # LOCAL CONTEXT CACHE save (P0.2: only useful answers — no errors,
+                # NO_DATA, timeouts or unknown-project messages). A partial-coverage
+                # answer is not cacheable: it describes a moving index.
+                _saved_cid = None
+                if _is_cacheable_response(result) and not _sem_note:
+                    _saved_cid = _cache_save_layered(
+                        _cache_req, _cache_common_req, result)
+                return {"result": result, "cid": _saved_cid}
+            except asyncio.TimeoutError:
+                _dt = time.perf_counter() - _t0
+                _label = novus_deadlines.label(_timeout)
+                _mcp_log(f"TIMEOUT query='{_q_short}' dt={_dt:.1f}s timeout={_label}")
+                return {"raw": (
+                    f"⚠️ [RAG TIMEOUT {_label}] Query demasiado amplia. Usa type_filter "
+                    f"más específico o query más corta.")}
+            except asyncio.CancelledError:
+                # P10-B — client cancellation is propagated; it is not a timeout or
+                # an error that should be turned into an answer.
+                raise
+            except Exception as e:
+                _dt = time.perf_counter() - _t0
+                _mcp_log(f"ERROR query='{_q_short}' dt={_dt:.1f}s exc={_safe_failure_signature(e)}")
+                _fallback = await _literal_map_fallback(query, _single_proj)
+                if _fallback:
+                    _mcp_log(f"MAP_FALLBACK query='{_q_short}' project={_single_proj}")
+                    return {"fallback": _fallback}
+                return {"failure": True}
+
+        _single_flight_key = (
+            (_cache_req or {}).get("context_id")
+            or _flight_key_for("search-single", _single_proj, query, type_filter))
+        _out = await _cc.async_single_flight(_single_flight_key, _single_generate)
+        if "cached" in _out:
+            if _CACHE_HIT_THROTTLE_MS:
+                await asyncio.sleep(_CACHE_HIT_THROTTLE_MS / 1000)
+            _dt = time.perf_counter() - _t0
+            _mcp_log(f"DONE  CACHED query='{_q_short}' dt={_dt:.1f}s context_id={_out['cid']}")
+            return _con_nota(
+                _nota_intent, _single_cached_text(_out["cached"], _out["cid"]))
+        if "raw" in _out:
+            return _out["raw"]
+        if "fallback" in _out:
+            return _con_nota(_nota_intent, _out["fallback"])
+        if _out.get("failure"):
+            return _failure_notice("Error Crítico")
+        result = _out["result"]
+        _saved_cid = _out.get("cid")
         if _saved_cid:
             result = _with_context_id_line(result, _saved_cid)
         # The language notice goes in the header and is not cached: it asks to repeat the
@@ -9904,23 +10133,11 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
         if _sem_note:
             result = _con_nota(_sem_note, result)
         return _con_nota(_nota_intent, result)
-    except asyncio.TimeoutError:
-        _dt = time.perf_counter() - _t0
-        _label = novus_deadlines.label(_timeout)
-        _mcp_log(f"TIMEOUT query='{_q_short}' dt={_dt:.1f}s timeout={_label}")
-        return (f"⚠️ [RAG TIMEOUT {_label}] Query demasiado amplia. Usa type_filter "
-                f"más específico o query más corta.")
     except asyncio.CancelledError:
-        # P10-B — client cancellation is propagated; it is not a timeout or
-        # an error that should be turned into an answer.
         raise
     except Exception as e:
         _dt = time.perf_counter() - _t0
         _mcp_log(f"ERROR query='{_q_short}' dt={_dt:.1f}s exc={_safe_failure_signature(e)}")
-        _fallback = await _literal_map_fallback(query, _single_proj)
-        if _fallback:
-            _mcp_log(f"MAP_FALLBACK query='{_q_short}' project={_single_proj}")
-            return _con_nota(_nota_intent, _fallback)
         return _failure_notice("Error Crítico")
 
 
@@ -9993,50 +10210,42 @@ async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
 
 
 @mcp.tool(annotations=_hints(True))
-@_doc_language
 async def novus_rag_contract(section: str | None = None) -> str:
     """Returns the current novus-rag skill manual as the operational reference.
 
-    The manual is versioned and contains the sections overview, queries, literal,
-    gaps, freshness, evidence, review, multi, memory, packaging and installation.
-    Its header carries the skill version (NOVUS RAG <version>). The MCP
-    `instructions` field is a short orientation because clients truncate long
-    text.
+    The manual is versioned and English in every configuration; it contains the
+    sections overview, queries, literal, gaps, freshness, evidence, review,
+    multi, memory, packaging, installation and client-brief. Its header carries
+    the skill version (NOVUS RAG <version>). The MCP `instructions` field is a
+    short orientation because clients truncate long text.
 
     Args:
         section: optional section name from the index. Without it the whole manual
-            is returned. An unknown section name returns the localized list of
-            available sections.
+            is returned. An unknown section name returns the list of available
+            sections.
 
     Returns:
-        The versioned manual text in the configured output language, or the
-        localized index when the section is unknown. The content comes from the
-        bundled skill resources (es/en)."""
-    # The manual is the skill itself (novus_skill): serve its versioned text
-    # in the configured output language. An unknown section is not an error
-    # for the caller — it gets the localized index of section names instead.
-    lang = "es" if _language_output() == "es" else "en"
+        The versioned manual text, or the English index when the section is
+        unknown. The content comes from the bundled skill resources."""
+    # The manual is the skill itself (novus_skill): serve its versioned English
+    # text whatever the output language is — the tool traffic is English by
+    # design, so the human-facing language never reaches this path. An unknown
+    # section is not an error for the caller — it gets the index of section
+    # names instead.
     try:
         from novus_skill import SECTIONS, contract_text
     except ImportError:
-        if lang == "es":
-            return ("⚠️ El manual de la skill novus-rag no está disponible en esta "
-                    "instalación (falta el módulo novus_skill).")
         return ("⚠️ The novus-rag skill manual is not available in this "
                 "installation (the novus_skill module is missing).")
     wanted = section or "all"
     if wanted != "all" and wanted not in SECTIONS:
         idx = "\n".join(f"  - {name}" for name in SECTIONS)
-        if lang == "es":
-            return (f"⚠️ No hay ninguna sección que coincida con {section!r}.\n\n"
-                    f"Secciones disponibles:\n{idx}")
         return (f"⚠️ No section matches {section!r}.\n\nAvailable sections:\n{idx}")
-    return contract_text(wanted, lang)
+    return contract_text(wanted, "en")
 
 
 @mcp.tool(annotations=_hints(False, True))
 @_i18n.in_language
-@_doc_language
 async def list_indexed_projects() -> str:
     """Lists the projects indexed in the RAG with their indexed branches.
 
@@ -19446,7 +19655,6 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
     return notice
 
 @mcp.tool(annotations=_hints(True))
-@_doc_language
 async def get_cached_context(context_id: str,
                              sections: list[str] | None = None,
                              symbols: list[str] | None = None,
@@ -19456,54 +19664,118 @@ async def get_cached_context(context_id: str,
     Returns only stored content and metadata, or a structured CACHE_MISS. It
     never generates text, calls a model or embeddings, indexes, reads Engram or
     runs external tools. Filters select stored sections/symbols and max_tokens
-    bounds the complete serialized JSON response.
+    bounds the complete serialized JSON response — hits and every CACHE_MISS
+    envelope alike. The minimum supported budget is
+    `novus_context_cache.MIN_RESPONSE_TOKENS` (the compact
+    `{"status":"CACHE_MISS","reason":"BUDGET_TOO_SMALL"}` envelope); a smaller,
+    negative or non-integer max_tokens raises an explicit `ValueError` instead
+    of returning an over-budget response. Truncated hits omit whole entries
+    only, declare `omitted`, and include a deterministic `recovery`
+    (`sections`/`symbols`/`max_tokens`) when it fits in the budget.
 
     Args:
         context_id: opaque id returned by an analysis tool (`ctx_...`).
         sections: optional list of stored section names to include.
         symbols: optional list of stored symbol names to include.
-        max_tokens: optional strict token budget for the whole JSON response.
+        max_tokens: optional strict token budget for the whole JSON response
+            (integer >= MIN_RESPONSE_TOKENS).
 
     Returns:
         A JSON string with status "hit" and context_id, sections, symbols,
-        content, citations, tokens, truncated, omitted and freshness; or a JSON
-        CACHE_MISS with status, reason, context_id, missing and foundation."""
-    try:
-        import novus_context_cache as cc
+        content, citations, tokens, truncated, omitted and freshness (plus
+        recovery when truncated); or a JSON CACHE_MISS with status, reason,
+        context_id, missing and foundation (plus missing_omitted when trimmed).
 
+    Raises:
+        ValueError: max_tokens is non-integer or below MIN_RESPONSE_TOKENS."""
+    import novus_context_cache as cc
+
+    budget_limit = None
+    if max_tokens is not None:
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
+            raise ValueError(
+                f"max_tokens={max_tokens!r} must be an integer >= "
+                f"MIN_RESPONSE_TOKENS={cc.MIN_RESPONSE_TOKENS} (minimum "
+                f"supported budget is {cc.MIN_RESPONSE_TOKENS})"
+            )
+        if max_tokens < cc.MIN_RESPONSE_TOKENS:
+            raise ValueError(
+                f"max_tokens={max_tokens} is below MIN_RESPONSE_TOKENS="
+                f"{cc.MIN_RESPONSE_TOKENS}; minimum supported budget is "
+                f"{cc.MIN_RESPONSE_TOKENS} tokens"
+            )
+        budget_limit = max_tokens
+
+    try:
         hint = cc.context_scope_hint(context_id)
         if hint is None:
-            return _cache_miss_json(context_id, "UNKNOWN_CONTEXT")
-        expected_scope = _context_runtime_scope(hint.get("projects") or [])
+            return _cache_miss_json(
+                context_id, "UNKNOWN_CONTEXT", max_tokens=budget_limit)
+        layer = hint.get("layer") or "local"
+        expected_scope = _context_runtime_scope(
+            hint.get("projects") or [], layer=layer)
 
-        if max_tokens is None:
+        if budget_limit is None:
             result = cc.get_context(
                 context_id, expected_scope,
                 sections=sections, symbols=symbols, max_tokens=None)
             if result.get("status") == "hit":
+                result.pop("omitted_sections", None)
+                result.pop("omitted_symbols", None)
                 return _serialize_context_hit(result)
-            return json.dumps(result, ensure_ascii=False, sort_keys=True)
+            return _cache_miss_json(
+                result.get("context_id", context_id),
+                result.get("reason", "UNKNOWN_CONTEXT"),
+                missing=result.get("missing"),
+                foundation=result.get("foundation"),
+                max_tokens=None,
+            )
 
-        try:
-            budget_limit = int(max_tokens)
-        except (TypeError, ValueError):
-            return _cache_miss_json(context_id, "BUDGET_TOO_SMALL")
-        if budget_limit < 0:
-            return _cache_miss_json(context_id, "BUDGET_TOO_SMALL")
+        def _hit_text(result: dict, omitted_sections: list,
+                      omitted_symbols: list, *, include_recovery: bool) -> str:
+            payload = dict(result)
+            payload.pop("omitted_sections", None)
+            payload.pop("omitted_symbols", None)
+            if include_recovery and result.get("truncated"):
+                payload["recovery"] = {
+                    "sections": list(omitted_sections),
+                    "symbols": list(omitted_symbols),
+                    "max_tokens": budget_limit,
+                }
+            return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
         budget = budget_limit
         last_hit = None
-        for _ in range(64):
+        for _ in range(128):
             result = cc.get_context(
                 context_id, expected_scope,
                 sections=sections, symbols=symbols, max_tokens=budget)
             if result.get("status") != "hit":
-                return json.dumps(result, ensure_ascii=False, sort_keys=True)
+                return _cache_miss_json(
+                    result.get("context_id", context_id),
+                    result.get("reason", "UNKNOWN_CONTEXT"),
+                    missing=result.get("missing"),
+                    foundation=result.get("foundation"),
+                    max_tokens=budget_limit,
+                )
             last_hit = result
-            text = _serialize_context_hit(result)
+            omitted_sections = list(result.get("omitted_sections") or [])
+            omitted_symbols = list(result.get("omitted_symbols") or [])
+            text = _hit_text(
+                result, omitted_sections, omitted_symbols,
+                include_recovery=True)
             if cc.estimate_tokens(text) <= budget_limit:
                 return text
-            excess = cc.estimate_tokens(text) - budget_limit
+            if result.get("truncated"):
+                text_no_recovery = _hit_text(
+                    result, omitted_sections, omitted_symbols,
+                    include_recovery=False)
+                if cc.estimate_tokens(text_no_recovery) <= budget_limit:
+                    return text_no_recovery
+                measured = text_no_recovery
+            else:
+                measured = text
+            excess = cc.estimate_tokens(measured) - budget_limit
             next_budget = budget - max(1, excess)
             if next_budget < 0:
                 break
@@ -19516,15 +19788,18 @@ async def get_cached_context(context_id: str,
                 + list(last_hit.get("omitted") or [])
             )
         return _cache_miss_json(
-            context_id, "BUDGET_TOO_SMALL", missing=missing)
+            context_id, "BUDGET_TOO_SMALL", missing=missing,
+            max_tokens=budget_limit)
     except Exception:
-        return _cache_miss_json(context_id, "UNKNOWN_CONTEXT")
+        return _cache_miss_json(
+            context_id, "UNKNOWN_CONTEXT", max_tokens=budget_limit)
 
 
 @mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
-@_doc_language
+@_single_flight_tool(
+    lambda *a, **k: _tool_flight_key("analyze_implementation_task", *a, **k))
 async def analyze_implementation_task(
     task: str,
     projects: list[str] | str | None = None,
@@ -21253,7 +21528,6 @@ def _filter_unrelated_domain(chunks: list[dict], seed_paths: list[str],
 
 @mcp.tool(annotations=_hints(False))
 @_i18n.in_language
-@_doc_language
 async def remember(kind: str, title: str, project: str | None = None, detail: str = "",
                    status: str | None = None, plan: str | None = None, until: str | None = None,
                    why: str | None = None, rule: str | None = None, role: str | None = None,
@@ -21308,7 +21582,6 @@ async def remember(kind: str, title: str, project: str | None = None, detail: st
 
 @mcp.tool(annotations=_hints(False, destructive=True))
 @_i18n.in_language
-@_doc_language
 async def forget(kind: str, title: str, project: str | None = None) -> str:
     """Removes an entry from the project's memory (Engram).
 
@@ -21357,7 +21630,6 @@ def _warm_subtask_guides(project: str, queries: list[str]) -> None:
 
 @mcp.tool(annotations=_hints(True))
 @_i18n.in_language
-@_doc_language
 async def project_memory(project: str | None = None, query: str | None = None) -> str:
     """Returns the project's memory stored in Engram.
 
@@ -21717,7 +21989,6 @@ async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict],
 @mcp.tool(annotations=_hints(False))
 @_with_directive
 @_i18n.in_language
-@_doc_language
 async def verify_task(ticket: str | None = None, checks: list[dict] | dict | None = None,
                       project: str | None = None, root: str | None = None) -> str:
     """Verifies a ticket or a voluntary probe against its executable probe and records the result.
@@ -21902,7 +22173,6 @@ def _validate_review_root(root, project: str | None = None) -> str:
 @mcp.tool(annotations=_hints(False))
 @_with_directive
 @_i18n.in_language
-@_doc_language
 async def review_change(paths: list[str] | str, project: str | None = None,
                         root: str | None = None) -> str:
     """Reviews edited files and returns verification evidence and warnings.
@@ -22154,14 +22424,366 @@ def _context_git(args: list[str], cwd: str | None = None) -> str | None:
         return None
 
 
+_DEFAULT_CONTEXT_GIT = _context_git
+
+
+def _context_commondir_id(gitdir: str) -> str:
+    """Resolve *gitdir*'s common dir (``commondir`` file) without spawning git."""
+    try:
+        common_file = os.path.join(gitdir, "commondir")
+        if os.path.isfile(common_file):
+            with open(common_file, encoding="utf-8",
+                      errors="surrogateescape") as fh:
+                raw = fh.read().strip()
+            if raw:
+                if not os.path.isabs(raw):
+                    raw = os.path.join(gitdir, raw)
+                return os.path.realpath(raw)
+        return os.path.realpath(gitdir)
+    except Exception:
+        return os.path.realpath(gitdir)
+
+
+def _context_git_paths(cwd: str | None = None) -> dict | None:
+    """Pure-Python walk to locate the repo's worktree root, gitdir and repo_id.
+
+    Returns None when *cwd* is not inside a git worktree (caller falls back to
+    ``_context_git``). Uses 0 subprocesses and resolves ``.git`` dirs, linked
+    worktree ``.git`` files and a ``commondir`` file exactly like git does.
+    """
+    try:
+        current = os.path.realpath(cwd or os.getcwd())
+        while True:
+            dot_git = os.path.join(current, ".git")
+            if os.path.isdir(dot_git):
+                worktree_root = os.path.realpath(current)
+                gitdir = os.path.realpath(dot_git)
+                return {
+                    "worktree_root": worktree_root,
+                    "gitdir": gitdir,
+                    "repo_id": _context_commondir_id(gitdir),
+                }
+            if os.path.isfile(dot_git):
+                with open(dot_git, encoding="utf-8",
+                          errors="surrogateescape") as fh:
+                    line = fh.readline().strip()
+                if not line.startswith("gitdir:"):
+                    return None
+                raw = line[len("gitdir:"):].strip()
+                if not raw:
+                    return None
+                if not os.path.isabs(raw):
+                    raw = os.path.join(current, raw)
+                gitdir = os.path.realpath(raw)
+                worktree_root = os.path.realpath(current)
+                return {
+                    "worktree_root": worktree_root,
+                    "gitdir": gitdir,
+                    "repo_id": _context_commondir_id(gitdir),
+                }
+            parent = os.path.dirname(current)
+            if parent == current:
+                return None
+            current = parent
+    except Exception:
+        return None
+
+
+def _context_untracked_fingerprint(status: str | None) -> str:
+    """Bounded content hash of the untracked files listed by ``git status -uall``.
+
+    Two states with the same ``git status`` output but different file contents
+    must produce different local scopes, so the contents (not the names) are
+    hashed, with a fixed per-file and total bound so a huge untracked tree can
+    never stall the scope build.
+    """
+    if not isinstance(status, str) or not status:
+        return ""
+    paths = sorted({
+        line[3:].strip()
+        for line in status.splitlines()
+        if line.startswith("??") and len(line) > 3 and line[3:].strip()
+    })
+    if not paths:
+        return ""
+    try:
+        digest = hashlib.sha256()
+        root = os.getcwd()
+        for rel in paths[:200]:
+            full = os.path.join(root, rel)
+            digest.update(rel.encode("utf-8", "surrogateescape"))
+            digest.update(b"\0")
+            if not os.path.isfile(full):
+                digest.update(b"missing\0")
+                continue
+            file_hash = hashlib.sha256()
+            size = 0
+            with open(full, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > 1_048_576:
+                        file_hash.update(b"...truncated...")
+                        break
+                    file_hash.update(chunk)
+            digest.update(file_hash.hexdigest().encode("ascii"))
+            digest.update(b"\0")
+        return "sha256:" + digest.hexdigest()
+    except Exception:
+        return "unknown"
+
+
+def _context_parse_status_v2(output: str):
+    """Parse ``git status --porcelain=v2 --branch -uall -z`` output.
+
+    Returns ``(head, branch, staged_any, unstaged, untracked)`` where
+    *unstaged* is a list of ``(xy, path)`` pairs and *untracked* is a list of
+    paths.
+    """
+    head = ""
+    branch = ""
+    staged_any = False
+    unstaged: list[tuple[str, str]] = []
+    untracked: list[str] = []
+    nul = "\0" in output
+    tokens = output.split("\0") if nul else output.splitlines()
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if not tok:
+            continue
+        if tok.startswith("# "):
+            if tok.startswith("# branch.oid "):
+                oid = tok[len("# branch.oid "):].strip()
+                head = "" if oid in ("(initial)", "") else oid
+            elif tok.startswith("# branch.head "):
+                name = tok[len("# branch.head "):].strip()
+                branch = "HEAD" if name == "(detached)" else name
+            continue
+        kind = tok[0]
+        xy = ""
+        path = ""
+        if kind == "?":
+            path = tok[2:] if len(tok) > 2 and tok[1] == " " else ""
+            if path:
+                untracked.append(path)
+            continue
+        if kind == "1":
+            parts = tok.split(" ", 8)
+            if len(parts) >= 9:
+                xy, path = parts[1], parts[8]
+        elif kind == "2":
+            parts = tok.split(" ", 9)
+            if len(parts) >= 10:
+                xy, path = parts[1], parts[9]
+            if nul and i < len(tokens):
+                i += 1  # original path token
+        elif kind == "u":
+            parts = tok.split(" ", 10)
+            if len(parts) >= 11:
+                xy, path = parts[1], parts[10]
+        if len(xy) >= 2:
+            x, y = xy[0], xy[1]
+            if x != ".":
+                staged_any = True
+            if y != "." and path:
+                unstaged.append((xy, path))
+    return head, branch, staged_any, unstaged, untracked
+
+
+def _context_worktree_fingerprint(root: str,
+                                  entries: list[tuple[str, str]]) -> str:
+    """Bounded content hash for unstaged tracked files and untracked files.
+
+    Replaces ``git diff`` / untracked hashing with pure Python reads. Same
+    bounds as ``_context_untracked_fingerprint``: up to 200 entries and 1 MiB
+    per file, so a huge worktree can never stall scope construction.
+    """
+    if not entries:
+        return ""
+    try:
+        digest = hashlib.sha256()
+        for code, rel in sorted(set(entries))[:200]:
+            digest.update(code.encode("utf-8", "surrogateescape"))
+            digest.update(b"\0")
+            digest.update(rel.encode("utf-8", "surrogateescape"))
+            digest.update(b"\0")
+            full = os.path.join(root, rel)
+            if not os.path.isfile(full):
+                digest.update(b"missing\0")
+                continue
+            try:
+                digest.update(str(os.stat(full).st_mode).encode("ascii"))
+            except Exception:
+                pass
+            digest.update(b"\0")
+            file_hash = hashlib.sha256()
+            size = 0
+            with open(full, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > 1_048_576:
+                        file_hash.update(b"...truncated...")
+                        break
+                    file_hash.update(chunk)
+            digest.update(file_hash.hexdigest().encode("ascii"))
+            digest.update(b"\0")
+        return "sha256:" + digest.hexdigest()
+    except Exception:
+        return "unknown"
+
+
+def _context_fast_local_git_state(git_paths: dict) -> dict | None:
+    """Build local git state with at most 1 ``git`` subprocess in a clean repo.
+
+    One ``git status --porcelain=v2 --branch -uall -z`` gives HEAD, branch and
+    every tracked/staged/untracked line. Unstaged and untracked contents are
+    hashed in Python; ``git diff --cached`` only runs when a staged change
+    exists. Returns None when the status query fails (caller falls back).
+    """
+    if _context_git is not _DEFAULT_CONTEXT_GIT:
+        return None
+    status_out = _context_git(
+        ["status", "--porcelain=v2", "--branch", "-uall", "-z"])
+    if not isinstance(status_out, str):
+        return None
+    head, branch, staged_any, unstaged, untracked = _context_parse_status_v2(
+        status_out)
+    root = git_paths["worktree_root"]
+    entries = list(unstaged) + [("??", path) for path in untracked]
+    diff_fp = _context_worktree_fingerprint(root, entries)
+    staged = _context_git(["diff", "--cached", "--no-ext-diff"]) if staged_any else ""
+    return {
+        "worktree_root": root,
+        "gitdir": git_paths["gitdir"],
+        "head": head,
+        "branch": branch,
+        "status": status_out,
+        "diff": diff_fp,
+        "staged": staged,
+        "untracked": ",".join(sorted(set(untracked))[:200]),
+    }
+
+
+_CONTEXT_WORKTREES_CACHE: dict[tuple[str, int], list[str]] = {}
+_CONTEXT_WORKTREES_CACHE_MAX = 64
+
+
+def _clear_worktrees_cache() -> None:
+    """Drop cached authorized-worktree lists (used by tests)."""
+    _CONTEXT_WORKTREES_CACHE.clear()
+
+
+def _context_authorized_worktrees(worktree_root: str, repo_id: str) -> list[str]:
+    """Realpath of the worktrees proven to share *repo_id*'s git common dir.
+
+    With the default ``_context_git`` reads ``git worktree list`` and each
+    worktree's common dir in pure Python (0 subprocesses), validating every
+    candidate with ``_context_git_paths``. If ``_context_git`` is
+    monkeypatched, preserves the original subprocess flow. Any failure returns
+    just the caller's worktree: authorization is never granted without proof.
+    """
+    try:
+        root = os.path.realpath(worktree_root)
+        if _context_git is not _DEFAULT_CONTEXT_GIT:
+            out = _context_git(["worktree", "list", "--porcelain"])
+            if not isinstance(out, str) or not out.strip():
+                return [root]
+            candidates: list[str] = []
+            for line in out.splitlines():
+                if line.startswith("worktree "):
+                    path = line[len("worktree "):].strip()
+                    if path:
+                        real = os.path.realpath(path)
+                        if real not in candidates:
+                            candidates.append(real)
+            authorized: list[str] = []
+            for path in candidates[:50]:
+                raw = _context_git(["rev-parse", "--git-common-dir"], cwd=path)
+                if not isinstance(raw, str) or not raw.strip():
+                    continue
+                common = raw.strip()
+                if not os.path.isabs(common):
+                    common = os.path.join(path, common)
+                if os.path.realpath(common) == repo_id:
+                    authorized.append(path)
+            if not authorized or root not in authorized:
+                return [root]
+            return sorted(authorized)
+
+        info = _context_git_paths(root)
+        if not info or info.get("repo_id") != repo_id:
+            return [root]
+        authorized: list[str] = []
+        seen: set[str] = set()
+        candidates: list[str] = []
+        repo_path = os.path.realpath(repo_id)
+        wt_dir = os.path.join(repo_path, "worktrees")
+        try:
+            mtime_ns = os.stat(wt_dir).st_mtime_ns
+        except Exception:
+            mtime_ns = -1
+        cache_key = (repo_path, mtime_ns)
+        cached = _CONTEXT_WORKTREES_CACHE.get(cache_key)
+        if cached is not None:
+            return list(cached) if root in cached else [root]
+        if os.path.basename(repo_path) == ".git":
+            candidates.append(os.path.dirname(repo_path))
+        try:
+            entries = sorted(os.listdir(wt_dir))[:49] if os.path.isdir(wt_dir) else []
+        except Exception:
+            entries = []
+        for name in entries:
+            gd_file = os.path.join(wt_dir, name, "gitdir")
+            try:
+                with open(gd_file, encoding="utf-8",
+                          errors="surrogateescape") as fh:
+                    wt_git = fh.read().strip()
+            except Exception:
+                continue
+            if not wt_git:
+                continue
+            if not os.path.isabs(wt_git):
+                wt_git = os.path.join(wt_dir, name, wt_git)
+            candidates.append(os.path.dirname(os.path.realpath(wt_git)))
+        for cand in candidates[:50]:
+            real = os.path.realpath(cand)
+            if real in seen:
+                continue
+            seen.add(real)
+            if real == root:
+                authorized.append(real)
+                continue
+            cinfo = _context_git_paths(real)
+            if cinfo and cinfo.get("repo_id") == repo_id:
+                authorized.append(real)
+        if root not in authorized:
+            return [root]
+        result = sorted(authorized)
+        if len(_CONTEXT_WORKTREES_CACHE) >= _CONTEXT_WORKTREES_CACHE_MAX:
+            _CONTEXT_WORKTREES_CACHE.clear()
+        _CONTEXT_WORKTREES_CACHE[cache_key] = result
+        return list(result)
+    except Exception:
+        return [os.path.realpath(worktree_root)]
+
+
 def _context_runtime_scope(projects, *, layer: str = "local",
-                           authorized_worktrees=None) -> dict:
+                           authorized_worktrees=None,
+                           _context_paths=None) -> dict:
     """Build a valid local/common scope from current deterministic state.
 
     Only local metadata is read: index stamps/status, output config, deadline
     signature, non-secret embedding provider/model, permissions and git state.
-    Memory is a constant marker (never reads Engram), unless
-    ``novus_config.memory_enabled()`` exists and is true.
+    Memory is the real content fingerprint when ``novus_config.memory_enabled()``
+    is true (``novus_memory.fingerprint``), and the constant ``"disabled"``
+    marker with zero Engram/SQLite access when it is not.
     """
     import getpass
 
@@ -22232,27 +22854,47 @@ def _context_runtime_scope(projects, *, layer: str = "local",
     try:
         memory_enabled = getattr(novus_config, "memory_enabled", None)
         if callable(memory_enabled) and memory_enabled():
-            memory = "enabled"
+            try:
+                import novus_memory as _novus_memory
+                memory = _novus_memory.fingerprint(proj_list)
+            except Exception:
+                memory = "enabled"
     except Exception:
         memory = "disabled"
 
     cwd = os.getcwd()
-    top = _context_git(["rev-parse", "--show-toplevel"])
-    if isinstance(top, str) and top.strip():
-        worktree_root = os.path.realpath(top.strip())
-    else:
-        worktree_root = os.path.realpath(cwd)
+    fast_git = _context_git is _DEFAULT_CONTEXT_GIT
+    git_paths = _context_paths if fast_git and isinstance(_context_paths, dict) else None
+    if fast_git and git_paths is None:
+        git_paths = _context_git_paths(cwd)
 
     if layer == "common":
-        common = _context_git(["rev-parse", "--git-common-dir"])
-        if isinstance(common, str) and common.strip():
-            raw = common.strip()
-            if not os.path.isabs(raw):
-                raw = os.path.join(worktree_root, raw)
-            repo_id = os.path.realpath(raw)
-        else:
+        if fast_git and git_paths is None:
+            worktree_root = os.path.realpath(cwd)
             repo_id = worktree_root
-        authorized = authorized_worktrees if authorized_worktrees is not None else [worktree_root]
+            authorized = (authorized_worktrees
+                          if authorized_worktrees is not None
+                          else [worktree_root])
+        else:
+            if fast_git and git_paths is not None:
+                worktree_root = git_paths["worktree_root"]
+                repo_id = git_paths["repo_id"]
+            else:
+                top = _context_git(["rev-parse", "--show-toplevel"])
+                if isinstance(top, str) and top.strip():
+                    worktree_root = os.path.realpath(top.strip())
+                else:
+                    worktree_root = os.path.realpath(cwd)
+                common = _context_git(["rev-parse", "--git-common-dir"])
+                if isinstance(common, str) and common.strip():
+                    raw = common.strip()
+                    if not os.path.isabs(raw):
+                        raw = os.path.join(worktree_root, raw)
+                    repo_id = os.path.realpath(raw)
+                else:
+                    repo_id = worktree_root
+            authorized = authorized_worktrees if authorized_worktrees is not None else (
+                _context_authorized_worktrees(worktree_root, repo_id))
         return cc.make_common_scope(
             user=user,
             repo_id=repo_id,
@@ -22264,25 +22906,72 @@ def _context_runtime_scope(projects, *, layer: str = "local",
             permissions=permissions,
         )
 
-    gitdir_raw = (
-        _context_git(["rev-parse", "--absolute-git-dir"])
-        or _context_git(["rev-parse", "--git-dir"])
-    )
-    if isinstance(gitdir_raw, str) and gitdir_raw.strip():
-        raw = gitdir_raw.strip()
-        if not os.path.isabs(raw):
-            raw = os.path.join(worktree_root, raw)
-        gitdir = os.path.realpath(raw)
-    else:
+    non_git = fast_git and git_paths is None
+    fast_state = None
+    if not non_git:
+        fast_state = (
+            _context_fast_local_git_state(git_paths)
+            if fast_git and git_paths is not None else None)
+    if non_git:
+        worktree_root = os.path.realpath(cwd)
         gitdir = os.path.realpath(os.path.join(worktree_root, ".git"))
-
-    branch_raw = _context_git(["rev-parse", "--abbrev-ref", "HEAD"])
-    branch = branch_raw.strip() if isinstance(branch_raw, str) else ""
-    status = _context_git(["status", "--porcelain"])
-    if isinstance(status, str):
-        dirty = "sha256:" + hashlib.sha256(status.encode("utf-8")).hexdigest()
+        branch = ""
+        dirty = "non-git"
+    elif fast_state is not None:
+        worktree_root = fast_state["worktree_root"]
+        gitdir = fast_state["gitdir"]
+        branch = fast_state["branch"]
+        status = fast_state["status"]
+        diff = fast_state["diff"]
+        staged = fast_state["staged"]
+        head = fast_state["head"]
+        untracked = fast_state["untracked"]
     else:
-        dirty = "unknown"
+        top = _context_git(["rev-parse", "--show-toplevel"])
+        if isinstance(top, str) and top.strip():
+            worktree_root = os.path.realpath(top.strip())
+        else:
+            worktree_root = os.path.realpath(cwd)
+        gitdir_raw = (
+            _context_git(["rev-parse", "--absolute-git-dir"])
+            or _context_git(["rev-parse", "--git-dir"])
+        )
+        if isinstance(gitdir_raw, str) and gitdir_raw.strip():
+            raw = gitdir_raw.strip()
+            if not os.path.isabs(raw):
+                raw = os.path.join(worktree_root, raw)
+            gitdir = os.path.realpath(raw)
+        else:
+            gitdir = os.path.realpath(os.path.join(worktree_root, ".git"))
+
+        branch_raw = _context_git(["rev-parse", "--abbrev-ref", "HEAD"])
+        branch = branch_raw.strip() if isinstance(branch_raw, str) else ""
+        status = _context_git(["status", "--porcelain", "-uall"])
+        if not isinstance(status, str):
+            status = None
+        diff = _context_git(["diff", "--no-ext-diff"])
+        staged = _context_git(["diff", "--cached", "--no-ext-diff"])
+        head_raw = _context_git(["rev-parse", "HEAD"])
+        head = head_raw.strip() if isinstance(head_raw, str) else ""
+        untracked = _context_untracked_fingerprint(status)
+    if not non_git:
+        if status is None and diff is None and staged is None and not head:
+            dirty = "unknown"
+        else:
+            # HEAD + local content (tracked, staged and untracked) in one canonical
+            # digest: two states with the same `git status` but different file
+            # contents must never share a local scope.
+            local_state = {
+                "head": head,
+                "status": status or "",
+                "diff": diff or "",
+                "staged": staged or "",
+                "untracked": untracked or "",
+            }
+            dirty = "sha256:" + hashlib.sha256(
+                json.dumps(local_state, ensure_ascii=False, sort_keys=True,
+                           default=str).encode("utf-8")
+            ).hexdigest()
 
     return cc.make_local_scope(
         user=user,
@@ -22361,17 +23050,17 @@ def _with_context_id_line(text: str, context_id: str | None) -> str:
     )
 
 
-def _cache_miss_json(context_id, reason: str, missing=None, foundation=None) -> str:
+def _cache_miss_json(context_id, reason: str, missing=None, foundation=None,
+                     max_tokens=None) -> str:
     import novus_context_cache as cc
 
-    payload = {
-        "status": "CACHE_MISS",
-        "reason": reason,
-        "context_id": context_id,
-        "missing": list(missing or []),
-        "foundation": foundation or cc.CACHE_MISS_REASONS.get(reason) or "CACHE_MISS",
-    }
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return cc.format_miss_response(
+        context_id,
+        reason,
+        missing=missing,
+        foundation=foundation,
+        max_tokens=max_tokens,
+    )
 
 
 def _serialize_context_hit(result: dict) -> str:
@@ -22484,7 +23173,8 @@ async def _analyze_literal_bundle(feature_name: str, project: str,
 @mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
-@_doc_language
+@_single_flight_tool(
+    lambda *a, **k: _tool_flight_key("analyze_feature", *a, **k))
 async def analyze_feature(feature_name: str,
                           projects: list[str] | str | None = None,
                           mode: str = "map",

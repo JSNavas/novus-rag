@@ -60,10 +60,14 @@ cd novus-rag && ./install.sh
 `install.sh` crea los venvs bajo `~/.novus-rag` (Python 3.13 con `uv`), instala `requirements.txt`,
 instala `graphify` en su propio venv (`~/.novus-rag/.graphify-venv/`), enlaza
 `novus-rag` en `~/.local/bin` y lanza `novus-rag init`, un
-**asistente interactivo** que pregunta idioma, proveedor de LLM, claves, embeddings y workspace (sin
-terminal interactiva escribe la plantilla comentada). También pregunta por los extras opcionales de
-abajo, incluso cuando conservas tu configuración; la pregunta de Engram solo aparece cuando la
-memoria ya está activada explícitamente (`[memory] enabled = true`).
+**asistente interactivo** que pregunta idioma, proveedor de LLM, claves, embeddings, workspace y si
+activar la memoria Engram (`[memory] enabled = true/false`; sin terminal interactiva escribe la
+plantilla comentada). También pregunta por los extras opcionales de abajo, incluso cuando conservas
+tu configuración. En una instalación nueva la memoria queda desactivada por defecto (`n`); si la
+configuración existente ya tenía `[memory] enabled = true`, Enter la conserva activada y responder
+que no la apaga. Cuando la memoria está activada y falta el binario `engram`, `extras` pregunta
+aparte si instalarlo (por defecto No) y solo entonces usa Homebrew o Go; con la memoria desactivada
+no se pregunta nada de Engram ni se toca nada.
 
 - **Hooks de git** (recomendado): un `pre-commit` global que ejecuta `novus-rag review --staged` (el
   compilador del proyecto y su propio patrón de nombres sobre las líneas que cambiaste; un ❌
@@ -74,8 +78,9 @@ memoria ya está activada explícitamente (`[memory] enabled = true`).
   `core.hooksPath` local (husky), la instalación lo detecta y escribe el bloque `post-commit` en
   `.husky/post-commit`: los hooks propios del proyecto siguen intactos y no se fija ningún
   `core.hooksPath` global. `novus-rag hooks status|uninstall`.
-- **Engram** (memoria entre chats, opt-in): se instala con Homebrew o Go si falta, solo después de
-  activar `[memory] enabled = true`. Ver [ENGRAM.md](ENGRAM.md).
+- **Engram** (memoria entre chats, opt-in): el asistente puede activar `[memory] enabled = true`;
+  si falta el binario `engram`, `extras` pregunta aparte (por defecto No) antes de instalarlo con
+  Homebrew o Go. Ver [ENGRAM.md](ENGRAM.md).
 
 El asistente no pregunta por un workflow de Novus ni por subagentes: el MCP es una herramienta
 técnica neutral. La memoria del proyecto es opt-in (`[memory] enabled = false` es el valor por
@@ -524,8 +529,11 @@ Actívala explícitamente con `[memory] enabled = true`; los datos antiguos qued
 reindexado es independiente. Su estado se ve en `novus-rag status` y `novus-rag doctor`.
 
 Activada, el agente guarda y lee la memoria del proyecto con `remember`, `forget` y
-`project_memory`, así que **no hace falta el MCP de Engram**: solo el binario `engram` (se instala con
-Homebrew o Go al activar la memoria). Registra el MCP propio de Engram solo si además quieres sus
+`project_memory`, así que **no hace falta el MCP de Engram**: solo el binario `engram`.
+`novus-rag init` pregunta si activar la memoria (desactivada por defecto en una instalación nueva;
+Enter conserva un `[memory] enabled = true` existente y responder que no la apaga); cuando la memoria
+está activada y falta `engram`, `extras` pregunta aparte si instalarlo (por defecto No) y solo
+entonces usa Homebrew o Go. Registra el MCP propio de Engram solo si además quieres sus
 herramientas de memoria genéricas.
 
 > **Por qué `-u`**: `stdout`/`stderr` sin buffer. Sin él, Python acumula las respuestas largas y el
@@ -723,7 +731,10 @@ ni se cambia. La memoria sigue desactivada por defecto (`[memory] enabled = fals
 no se toca; con las dos variables de Engram y `[memory] enabled = true` en la config de esta demo, la
 memoria vive también en el directorio de la demo.
 
-Engram es opcional. Instálalo con `brew install gentleman-programming/tap/engram` o
+Engram es opcional. `novus-rag init` pregunta si activar la memoria (desactivada por defecto en una
+instalación nueva; Enter conserva un `[memory] enabled = true` existente y responder que no la
+apaga) y, solo cuando la memoria está activada y falta el binario, `extras` pregunta aparte si
+instalarlo con Homebrew o Go (por defecto No). Instálalo con `brew install gentleman-programming/tap/engram` o
 `go install github.com/Gentleman-Programming/engram/cmd/engram@latest` y activa la memoria
 explícitamente con `[memory] enabled = true`; sin él el RAG funciona igual. Ver [ENGRAM.md](ENGRAM.md).
 

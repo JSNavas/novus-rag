@@ -876,6 +876,7 @@ def review_env(tmp_path, monkeypatch):
     import task_resolver
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "home"))
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_get_table", lambda: None)
@@ -892,10 +893,10 @@ def review_env(tmp_path, monkeypatch):
 
 def test_review_change_keeps_static_review_and_runs_no_probe(review_env, monkeypatch):
     def _boom(*_a, **_k):
-        raise AssertionError("review_change must not run probes or track attempts")
+        raise AssertionError("review_change must not write or run probes without one")
 
-    monkeypatch.setattr(P, "load_probe", _boom)
     monkeypatch.setattr(P, "record_result", _boom)
+    monkeypatch.setattr(P, "save_probe", _boom)
     monkeypatch.setattr(review_env, "_probe_check_runner", _boom)
 
     out = asyncio.run(review_env.review_change(["a.py"], project="proj"))

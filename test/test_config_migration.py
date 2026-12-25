@@ -199,7 +199,7 @@ def test_new_cli_template_has_memory_optin_and_no_retired_sections(monkeypatch, 
     novus_config.load_state.cache_clear()
 
 
-def test_reconfiguring_old_config_drops_retired_sections_without_new_steps(monkeypatch, tmp_path):
+def test_reconfiguring_old_config_drops_retired_sections_and_asks_memory_default_off(monkeypatch, tmp_path):
     config, _ = _isolate(monkeypatch, tmp_path, OLD_CONFIG + '\n[pack]\nignore_extra = ["**/old/**"]\n')
     prompts = []
 
@@ -227,5 +227,7 @@ def test_reconfiguring_old_config_drops_retired_sections_without_new_steps(monke
     for retired in ("workflow", "executor", "ejecutor", "sub-agent", "subagente",
                     "max_parallel", "evidence", "solo/multi"):
         assert retired not in joined, retired
-    assert not any("Engram" in p for p in prompts)
+    # The installer now asks about Engram explicitly; legacy workflow.memory does not opt in,
+    # so the default answer keeps it disabled (already asserted above).
+    assert any("Engram" in p for p in prompts)
     novus_config.load_state.cache_clear()

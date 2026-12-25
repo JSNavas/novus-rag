@@ -28,7 +28,10 @@ def env(tmp_path, monkeypatch):
     workspace.mkdir()
     (workspace / "a.py").write_text("x = 1\n", encoding="utf-8")
     monkeypatch.chdir(workspace)
+    monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(novus_config, "output_language", lambda: "es")
+    import novus_probes as P
+    monkeypatch.setattr(P, "PROBES_ROOT", str(tmp_path / "probes"))
     import qa_review
     import task_resolver
 
@@ -139,18 +142,35 @@ def test_signature_and_docs_have_root_and_no_ticket():
     assert "ticket" not in params
     assert "root" in params
     assert params["root"].default is None
+    assert "probe" in params
+    assert params["probe"].default is None
+    vparams = inspect.signature(M.verify_task).parameters
+    assert "ticket" not in vparams
+    assert "probe" in vparams
+    assert vparams["probe"].default is None
+    assert vparams["root"].default is None
 
     tree = ast.parse((ROOT / "novus_mcp.py").read_text(encoding="utf-8"))
     en_doc = ""
+    verify_doc = ""
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "review_change":
             en_doc = ast.get_docstring(node, clean=True) or ""
-    assert en_doc
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "verify_task":
+            verify_doc = ast.get_docstring(node, clean=True) or ""
+    assert en_doc and verify_doc
     # The catalog the client receives is that real docstring: no ES copy.
     assert M.review_change.__doc__ == en_doc
+    assert M.verify_task.__doc__ == verify_doc
     for doc in (en_doc, M.review_change.__doc__ or ""):
         assert "root" in doc
+        assert "probe" in doc
         assert "ticket" not in doc
+    for doc in (verify_doc, M.verify_task.__doc__ or ""):
+        assert "probe" in doc
+        assert "root" in doc
+        assert "ticket" not in doc
+    assert "ticket" not in inspect.getsource(M.verify_task)
 
 
 def test_ticket_argument_is_not_accepted(env):
@@ -175,27 +195,37 @@ def test_works_without_orchestrator_or_memory(env, monkeypatch):
 
 
 def test_no_attempt_limit_probe_or_orchestrator_in_source():
+    assert M.MAX_INTENTS == 3
+    old_name = "MAX_" + "INTENTOS"
+    assert not hasattr(M, old_name)
     source = inspect.getsource(M.review_change)
-    for forbidden in ("MAX_INTENTOS", "count_attempt", "update_index", "orchestrator",
-                      "load_probe", "record_result", "_run_probe_bridge", "_probes",
-                      "ticket"):
+    for forbidden in (old_name, "count_attempt", "update_index", "orchestrator",
+                      "novus_memory", "ticket"):
         assert forbidden not in source, forbidden
+    assert old_name not in inspect.getsource(M)
 
 
 def test_never_touches_probe_storage(env, monkeypatch):
     import novus_probes as P
 
-    def _boom(*_a, **_k):
-        raise AssertionError("review_change must not run probes")
+    loaded = []
 
-    monkeypatch.setattr(P, "load_probe", _boom)
+    def _load(proj, probe_id):
+        loaded.append((proj, probe_id))
+
+    def _boom(*_a, **_k):
+        raise AssertionError("review_change must not write or run probes")
+
+    monkeypatch.setattr(P, "load_probe", _load)
     monkeypatch.setattr(P, "record_result", _boom)
     monkeypatch.setattr(P, "save_probe", _boom)
+    monkeypatch.setattr(M, "_probe_check_runner", _boom)
     probes_root = env.tmp / "probes"
     monkeypatch.setattr(P, "PROBES_ROOT", str(probes_root))
     out = asyncio.run(M.review_change(["a.py"], project="proj"))
     assert "[VERIFY_OK]" in out
     assert "SONDA" not in out
+    assert loaded == [("proj", "__voluntary__")]
     assert not probes_root.exists()
 
 
@@ -251,7 +281,7 @@ def test_static_checks_severities_and_changed_lines_are_preserved(env, monkeypat
     assert env.calls["qa"][0][0] == os.path.realpath(str(env.workspace))
     assert "ticket" not in out.lower()
     assert "SONDA" not in out
-    assert "Intento" not in out
+    assert "_Intento 1 de 3._" in out
 
 
 def test_missing_path_is_reported_without_running_checks(env):
@@ -259,3 +289,137 @@ def test_missing_path_is_reported_without_running_checks(env):
     assert "No se pudo leer" in out
     assert env.calls["verify"] == []
     assert env.calls["task"] == []
+
+
+def save_probe(env, probe_id, checks, **extra):
+    import novus_probes as P
+    probe = P.new_probe(
+        "proj", probe_id, checks, index_version="proj:main:test",
+        workdir=str(env.workspace), **extra)
+    P.save_probe("proj", probe)
+    return P
+
+
+def _cmd(run, expect=""):
+    return {"kind": "command", "run": run, "expect": expect}
+
+
+def test_review_runs_explicit_probe_automatically_and_passes(env):
+    P = save_probe(env, "TASK-OK", [_cmd("true")])
+    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="TASK-OK"))
+    assert "## Sonda de la tarea" in out
+    assert "✅ SONDA OK" in out
+    assert "❌ SONDA FALLIDA" not in out
+    assert "Intento" not in out
+    assert P.attempts("proj", "TASK-OK") == 1
+
+
+def test_review_probe_failure_counts_and_reaches_attempt_limit(env):
+    import json
+    from pathlib import Path
+
+    P = save_probe(env, "LIMIT", [_cmd("exit 1")])
+    for n in (1, 2):
+        out = asyncio.run(M.review_change(["a.py"], project="proj", probe="LIMIT"))
+        assert "❌ SONDA FALLIDA" in out
+        assert f"_Intento {n} de 3._" in out
+        assert "Límite de intentos" not in out
+        assert P.attempts("proj", "LIMIT") == n
+
+    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="LIMIT"))
+    assert "❌ SONDA FALLIDA" in out
+    assert "⛔ **Límite de intentos (3/3)**" in out
+    assert "deja de editar" in out
+    assert "Devuelve estos hallazgos al planificador." in out
+    assert "memoria" not in out.lower()
+    assert P.attempts("proj", "LIMIT") == 3
+
+    attempts_path = Path(M._review_attempts_path())
+    assert attempts_path == env.tmp / "home" / "cache" / "review_attempts.json"
+    data = json.loads(attempts_path.read_text(encoding="utf-8"))
+    assert data["proj:LIMIT"]["n"] == 3
+    assert isinstance(data["proj:LIMIT"]["t"], float)
+
+    # A clean pass resets the counter and removes the key.
+    P.save_probe("proj", P.new_probe(
+        "proj", "LIMIT", [_cmd("true")], index_version="proj:main:test",
+        workdir=str(env.workspace)))
+    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="LIMIT"))
+    assert "✅ SONDA OK" in out
+    assert "Intento" not in out
+    assert "Límite de intentos" not in out
+    data = json.loads(attempts_path.read_text(encoding="utf-8"))
+    assert "proj:LIMIT" not in data
+
+    # The next failure starts again from 1.
+    P.save_probe("proj", P.new_probe(
+        "proj", "LIMIT", [_cmd("exit 1")], index_version="proj:main:test",
+        workdir=str(env.workspace)))
+    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="LIMIT"))
+    assert "_Intento 1 de 3._" in out
+
+
+def test_review_stale_and_blocked_probe_are_warned_and_counted(env, monkeypatch):
+    P = save_probe(env, "STALE", [{"kind": "index", "run": "where", "expect": "x"}])
+    monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:newer")
+    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="STALE"))
+    assert "⛔ SONDA BLOQUEADA u obsoleta" in out
+    assert "_Intento 1 de 3._" in out
+    assert P.attempts("proj", "STALE") == 0
+
+    save_probe(env, "BLOCKED", [_cmd("true")])
+    P.record_result("proj", "BLOCKED", {
+        "passed": False, "blocked": True,
+        "evidence": [{"kind": "command", "ok": False, "reason": "legacy block"}],
+    })
+    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="BLOCKED"))
+    assert "⛔ SONDA BLOQUEADA u obsoleta" in out
+    assert "_Intento 1 de 3._" in out
+    assert P.attempts("proj", "BLOCKED") == 1  # not re-run
+
+
+def test_review_missing_probe_warns_without_failing(env):
+    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="NO-EXISTE"))
+    assert "## Sonda de la tarea" in out
+    assert "_sin sonda: define una con verify_task(...)_" in out
+    assert "Intento" not in out
+    assert "Límite de intentos" not in out
+
+
+def test_review_runs_saved_voluntary_probe_automatically(env):
+    P = save_probe(env, "__voluntary__", [_cmd("true")])
+    out = asyncio.run(M.review_change(["a.py"], project="proj"))
+    assert "## Sonda de la tarea" in out
+    assert "✅ SONDA OK" in out
+    assert P.attempts("proj", "__voluntary__") == 1
+
+
+def test_review_verify_skip_is_not_a_failure(env, monkeypatch):
+    async def verify_skip(_path):
+        return "⚠️ [VERIFY_SKIP | file=a.py | reason=verifier_not_installed]"
+
+    monkeypatch.setattr(M, "verify_file", verify_skip)
+    out = asyncio.run(M.review_change(["a.py"], project="proj"))
+    assert "VERIFY_SKIP" in out
+    assert "Intento" not in out
+    assert "Límite de intentos" not in out
+
+
+def test_review_static_pass_resets_file_key_attempts(env, monkeypatch):
+    async def verify_fail(_path):
+        return "[VERIFY_FAILED]\nbad"
+
+    monkeypatch.setattr(M, "verify_file", verify_fail)
+    out = asyncio.run(M.review_change(["a.py"], project="proj"))
+    assert "_Intento 1 de 3._" in out
+
+    async def verify_ok(_path):
+        return "[VERIFY_OK]"
+
+    monkeypatch.setattr(M, "verify_file", verify_ok)
+    out = asyncio.run(M.review_change(["a.py"], project="proj"))
+    assert "Intento" not in out
+
+    monkeypatch.setattr(M, "verify_file", verify_fail)
+    out = asyncio.run(M.review_change(["a.py"], project="proj"))
+    assert "_Intento 1 de 3._" in out

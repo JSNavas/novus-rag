@@ -149,9 +149,10 @@ REQUIRED_PHRASES: dict[str, tuple[str, ...]] = {
                   "`novus-rag index`", "do not run"),
     "evidence": ("`ruta/archivo.py:123`", "Evidence:", "Inference:",
                  "Cache state:"),
-    "review": ("independently", "no ticket", "no plan", "validated root",
-               "voluntary", "`review_change`", "`verify_task`", "`SKIP`",
-               "`PASS`", "does not credit", "person's approval"),
+    "review": ("independently", "no plan", "validated root",
+               "voluntary", "`review_change`", "`verify_task`", "`probe`",
+               "MAX_INTENTS = 3", "`SKIP`", "`PASS`", "does not credit",
+               "person's approval"),
     "multi": ("`list_indexed_projects()`", "Before a multi-project search",
               "`projects=[...]`"),
     "memory": ("disabled by default", "opt-in",
@@ -482,7 +483,7 @@ SAMPLE_CLEAN = """Query the indexed map with NOVUS RAG. Read only the reference
 relevant; do not load all by default. Memory is disabled by default and its
 activation is opt-in: the skill does not call memory without a user decision.
 Review the paths inside the validated root with
-`review_change(["src/payments/process.py"])`, with no ticket and no plan.
+`review_change(["src/payments/process.py"], probe="fix-payment")`, with no plan registry.
 """
 SAMPLE_LINKS = (
     "Lee [escape](../../secreto.md), [absoluta](/etc/passwd), "
@@ -502,6 +503,7 @@ Contenido de traducción duplicado sin contrato operativo.
 """
 SAMPLE_NO_TOOL = "La consulta no invoca ninguna herramienta registrada."
 SAMPLE_REVIEW_WITH_TICKET = '["src/payments/process.py"], ticket="PAY-1"'
+SAMPLE_REVIEW_WITH_PROBE = '["src/payments/process.py"], probe="fix-payment"'
 
 
 def test_negativo_mandatos_detectados_en_es_y_en():
@@ -561,9 +563,12 @@ def test_negativo_review_change_con_ticket_es_rechazado():
 
     signature = inspect.signature(novus_mcp.review_change)
     assert "ticket" not in signature.parameters
+    assert "probe" in signature.parameters
     with pytest.raises(AssertionError, match="ticket"):
         validate_invoked_example("review_change", SAMPLE_REVIEW_WITH_TICKET,
                                  signature)
+    validate_invoked_example("review_change", SAMPLE_REVIEW_WITH_PROBE,
+                             signature)
     validate_invoked_example("review_change",
                              '["src/payments/process.py"]', signature)
 

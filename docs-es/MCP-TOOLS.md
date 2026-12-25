@@ -250,7 +250,7 @@ Observado (mismo prompt, 4 corridas): la cadena en serie de 5 búsquedas tardaba
 de LLM. La salida de ejemplo de arriba es de un proyecto más pequeño (`dt=32.0s`), así que no son la
 misma ejecución.
 
-## `review_change(paths, project=None, root=None)` — la única revisión tras editar
+## `review_change(paths, project=None, root=None, probe=None)` — la única revisión tras editar
 
 Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llamada, cuatro partes:
 
@@ -308,30 +308,38 @@ Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llama
 Cada comprobación se puede quitar, y puedes añadir reglas propias: ver "Tus propias comprobaciones de
 la revisión" en [INSTALL.md](INSTALL.md).
 
-`review_change` no necesita ticket ni plan: pasa las rutas editadas dentro de la raíz validada del
+`review_change` no necesita registro externo ni plan: pasa las rutas editadas dentro de la raíz validada del
 proyecto (`root`) y, si el nombre es ambiguo, `project`. Las rutas relativas se resuelven contra esa
-raíz validada, no pueden escaparse de ella, corre las mismas comprobaciones estáticas que el review
-de la CLI y no implica paso de sonda ni escritura en memoria.
+raíz validada, no pueden escaparse de ella (symlinks incluidos) y corre las mismas comprobaciones
+estáticas que el review de la CLI (compilador/linter, patrón de nombres del proyecto y
+`[[review.rules]]`, convenciones de Engram, seguridad, llamadores/tests y documentación). Si se pasa
+`probe="id"`, o si existe una sonda guardada `__voluntary__`, `review_change` ejecuta esa sonda
+guardada de `verify_task` como parte de la misma revisión, registra el resultado y añade
+`## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA`; una sonda fallida cuenta como fallo.
+Un contador local de fallos consecutivos (`MAX_INTENTS = 3`, TTL 24 h, por proyecto y sonda o por
+ficheros si no hay sonda) se reinicia con un pase limpio; al tercer fallo consecutivo añade
+`⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` y
+devuelve los hallazgos a la sesión que llama. No guarda planes ni registros externos ni escribe en memoria.
 
 Los mismos patrones salen como **"✍️ Cómo nombrar lo que crees"** en
 `analyze_implementation_task` y en las convenciones de `analyze_feature`, para que el agente nombre
 bien antes de escribir.
 
-## `verify_task(ticket=None, checks=None, project=None, root=None)` — verificación voluntaria
+## `verify_task(probe=None, checks=None, project=None, root=None)` — verificación voluntaria
 
-Define y ejecuta una sonda ejecutable opcional sin plan y sin acceso a la memoria del proyecto. Sin
-`ticket` usa el identificador local reservado `__voluntary__`; con `checks=[{kind, run, expect}]`
-guarda la línea base (la primera ejecución debe fallar), y sin `checks` ejecuta la sonda guardada.
-Tipos: `command` (salida 0 + marcador), `index` (respuesta de una query al RAG), `answer` (respuesta
-de feature sin código del modelo ni error crítico) y `approval` (solo una persona). Devuelve
-PASS / FAIL / SKIP o un error exacto; `n` cuenta todas las ejecuciones solo como información y un
-fallo nunca bloquea ni impide volver a ejecutar la sonda. Todo PASS salvo la aprobación humana
-genuina de una sonda exclusivamente `approval` lleva un aviso: un FAIL registrado solo dice que una
-ejecución falló, así que ningún PASS es certeza ni cobertura por tipo. En frontend se verifica
-comportamiento (test, loader, action, state), no píxeles: se rechazan las comparaciones de
-snapshot/pixel y las sondas solo de build/lint. Define la sonda antes de trabajar y confirma que
-falla, o usa una sonda solo de `approval` para un veredicto humano. No existe el comando CLI
-`novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
+Define y ejecuta una sonda ejecutable opcional sin plan y sin acceso a la memoria del proyecto.
+`probe` es un identificador local opcional; sin él, `verify_task` usa el identificador local
+reservado `__voluntary__`. Con `checks=[{kind, run, expect}]` guarda la línea base (la primera
+ejecución debe fallar), y sin `checks` ejecuta la sonda guardada. Tipos: `command` (salida 0 +
+marcador), `index` (respuesta de una query al RAG), `answer` (respuesta de feature sin código del
+modelo ni error crítico) y `approval` (solo una persona). Devuelve PASS / FAIL / SKIP o un error
+exacto; `SKIP` no cuenta como `PASS` y un fallo nunca bloquea ni impide volver a ejecutar la sonda.
+Todo PASS salvo la aprobación humana genuina de una sonda exclusivamente `approval` lleva un aviso:
+un FAIL registrado solo dice que una ejecución falló, así que ningún PASS es certeza ni cobertura
+por tipo. En frontend se verifica comportamiento (test, loader, action, state), no píxeles: se
+rechazan las comparaciones de snapshot/pixel y las sondas solo de build/lint. Define la sonda antes
+de trabajar y confirma que falla, o usa una sonda solo de `approval` para un veredicto humano. No
+existe el comando CLI `novus-rag verify`: usa `novus-rag task` para la guía y esta tool para la sonda.
 
 La raíz se valida antes de ejecutar: `root` debe existir, ser un directorio, quedar dentro del
 espacio permitido y no salir por un symlink. Sin `root`, solo se usa el directorio actual cuando su
@@ -341,11 +349,12 @@ las de `command` leen el disco y conservan su línea base. Una petición o aviso
 directorio del servidor, y `verify_task` nunca crea, actualiza ni lee planes o memoria.
 
 La recuperación también es voluntaria: pasa la raíz existente o un directorio de trabajo explícito
-dentro de ella y redefina la sonda con `checks`. El contador de intentos es informativo, así que
-redefinir nunca bloquea por intentos. Una sonda legacy sin registro de fallos informa su historial
-como desconocido en vez de inventarlo, y una sonda sin raíz válida devuelve un error exacto antes de
-ejecutar nada. No pongas un recuento variable en `expect` (`pass 9` deja de existir al añadir un
-décimo test): asegura el exit 0 o un marcador estable.
+dentro de ella y redefina la sonda con `checks`. Un fallo de `verify_task` nunca bloquea reintentos,
+así que redefinir nunca bloquea por intentos; el tope `MAX_INTENTS = 3` es de `review_change`. Una
+sonda legacy sin registro de fallos informa su historial como desconocido en vez de inventarlo, y
+una sonda sin raíz válida devuelve un error exacto antes de ejecutar nada. No pongas un recuento
+variable en `expect` (`pass 9` deja de existir al añadir un décimo test): asegura el exit 0 o un
+marcador estable.
 
 ## `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` — lectura de caché local
 

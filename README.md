@@ -134,7 +134,7 @@ Gap:
 bench-api declares no route for GET /orders/{id}/shipment, so the gateway call has no backend equivalent; Shipment.status and trackingNumber exist in the shipments table but are not surfaced through any order-detail contract.
 ```
 
-After editing, `review_change(paths, project=None, root=None)` runs the project's compiler/linter and checks naming, security, and untouched callers/tests on a validated root, with no ticket. `verify_task(ticket=None, checks=None, project=None, root=None)` is a voluntary executable probe with no plan or memory access; it returns PASS/FAIL/SKIP or an exact error without blocking by attempts. Analysis tools may return a `context_id` for `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)`.
+After edit, `review_change(paths, project=None, root=None, probe=None)` runs the project's compiler/linter and checks naming, security, and untouched callers/tests on a validated root, with no external record; with `probe` or a saved `__voluntary__` probe it also runs it, appends `## Sonda de la tarea` (`✅ SONDA OK` / `❌ SONDA FALLIDA`), counts a failure and applies the local `MAX_INTENTS = 3` consecutive-failure cap without storing plans or external records or writing memory. `verify_task(probe=None, checks=None, project=None, root=None)` is a voluntary executable probe with no plan or memory access; it returns PASS/FAIL/SKIP or an exact error, `SKIP` is not `PASS`, a failure never blocks retries, and the attempt cap belongs only to `review_change`. Analysis tools may return a `context_id` for `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)`.
 
 <!-- mcp-name: io.github.JSNavas/novus-rag -->
 
@@ -242,7 +242,7 @@ Operating limits 15/5/2 and delegation belong to the client or T3, never to the 
 <details>
 <summary><b>Memory details (Engram)</b></summary>
 
-Engram stores tasks and their state, postponements, decisions, user conventions, and project relations. Project memory is opt-in: `[memory] enabled = false` by default, and while disabled there is zero Engram access (no read, write, subprocess, binary or SQLite access). Enable it explicitly with `[memory] enabled = true`; old data stays intact, reindexing is independent, memory hooks are no-ops while disabled, and the state is visible in `novus-rag status` and `novus-rag doctor`. Novus Rag then reads and writes it via `remember`, `forget`, and `project_memory` (optional `brew install gentleman-programming/tap/engram`). See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md).
+Engram stores tasks and their state, postponements, decisions, user conventions, and project relations. Project memory is opt-in: `[memory] enabled = false` by default, and while disabled there is zero Engram access (no read, write, subprocess, binary or SQLite access). Enable it explicitly with `[memory] enabled = true` (`novus-rag init` asks, default off on a new install); old data stays intact, reindexing is independent, memory hooks are no-ops while disabled, and the state is visible in `novus-rag status` and `novus-rag doctor`. Novus Rag then reads and writes it via `remember`, `forget`, and `project_memory` (optional `brew install gentleman-programming/tap/engram`). See [docs/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs/ENGRAM.md).
 
 </details>
 

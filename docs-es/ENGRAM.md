@@ -13,8 +13,12 @@ desactivada hay acceso cero a Engram —sin lectura, escritura, subproceso, bina
 `remember`, `forget` y `project_memory` devuelven un aviso; los hooks de memoria no hacen nada.
 
 Actívala explícitamente con `[memory] enabled = true`. Los datos antiguos de Engram quedan intactos y
-el reindexado es independiente de la memoria; tener la skill instalada no activa Engram. El estado se
-ve en `novus-rag status` y `novus-rag doctor`.
+el reindexado es independiente de la memoria; tener la skill instalada no activa Engram. `novus-rag init`
+pregunta si activarla: en una instalación nueva la memoria queda desactivada por defecto (`n`), si la
+configuración existente ya tenía `[memory] enabled = true` Enter la conserva activada y responder que
+no la apaga. Cuando la memoria está activada y falta el binario `engram`, `extras` pregunta aparte si
+instalarlo (por defecto No) y solo entonces usa Homebrew o Go; con la memoria desactivada no se
+pregunta nada de Engram ni se toca nada. El estado se ve en `novus-rag status` y `novus-rag doctor`.
 
 ## Novus Rag es el cerebro, Engram la memoria
 

@@ -59,6 +59,7 @@ T = {
         "keep": "Se parte de tu configuración actual: Enter conserva cada valor y lo que no se pregunta no se toca.",
         "hooks": "¿Instalar los hooks de git? (recomendado)\n  · pre-commit: revisa compilador y patrones del proyecto antes de cada commit\n  · post-merge: reindexa al mergear y cierra las tareas hechas\n  Solo actúan en proyectos indexados; en el resto no hacen nada. (S/n)",
         "engram": "¿Activar la memoria entre chats con Engram? Guarda tareas, decisiones y tus conventions. (s/N)",
+        "engram_install": "La memoria Engram está activada pero falta el binario `engram`. ¿Instalarlo ahora con Homebrew/Go? (s/N)",
         "engram_ok": "✅ Engram instalado: la memoria del proyecto queda activa.",
         "engram_manual": "ℹ️  Instala Engram a mano y vuelve a lanzar `novus-rag init`: https://github.com/Gentleman-Programming/engram",
         "engram_already": "✅ Engram ya está instalado: memoria del proyecto activa.",
@@ -96,6 +97,7 @@ T = {
         "keep": "Starting from your current configuration: Enter keeps each value and anything not asked is left untouched.",
         "hooks": "Install the git hooks? (recommended)\n  · pre-commit: checks the compiler and the project's patterns before each commit\n  · post-merge: re-indexes on merge and closes finished tasks\n  They only act in indexed projects; anywhere else they do nothing. (Y/n)",
         "engram": "Turn on memory across chats with Engram? It keeps tasks, decisions and your conventions. (y/N)",
+        "engram_install": "Engram memory is enabled but the `engram` binary is missing. Install it now with Homebrew/Go? (y/N)",
         "engram_ok": "✅ Engram installed: the project memory is on.",
         "engram_manual": "ℹ️  Install Engram by hand and run `novus-rag init` again: https://github.com/Gentleman-Programming/engram",
         "engram_already": "✅ Engram is already installed: project memory on.",
@@ -338,6 +340,12 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     if not rv:
         data.pop("review", None)
 
+    # Engram project memory: off by default on new installs; an existing opt-in is
+    # kept when reconfiguring unless the user answers no.
+    had_memory = (previous.get("memory") or {}).get("enabled") is True
+    memory = preguntar(t["engram"], "s" if had_memory else "n")
+    data.setdefault("memory", {})["enabled"] = _yes(memory)
+
     data.setdefault("workspace", {})["name"] = preguntar(t["workspace"], (previous.get("workspace") or {}).get("name", "default"))
     if not previous:
         data.setdefault("mcp", {}).setdefault("transport", "stdio")
@@ -379,7 +387,7 @@ def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> N
     if shutil.which("engram"):
         salida(t["engram_already"])
         return
-    if not _yes(preguntar(t["engram"], "n")):
+    if not _yes(preguntar(t["engram_install"], "n")):
         return
     if instalar_engram:
         ok = instalar_engram()

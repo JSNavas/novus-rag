@@ -237,7 +237,7 @@ Observed (identical prompt, 4 runs): the serial pipeline of 5 searches took
 110s; `analyze_feature` takes 70s (**-36%**) with **1** MCP call instead of 5, at the same LLM cost.
 The sample output above is from a smaller project (`dt=32.0s`), so the two numbers are not the same run.
 
-## `review_change(paths, project=None, root=None)` — the one check after editing
+## `review_change(paths, project=None, root=None, probe=None)` — the one check after editing
 
 Mandatory after every edit and before declaring a task done. One call, four parts:
 
@@ -295,23 +295,31 @@ Mandatory after every edit and before declaring a task done. One call, four part
 Each check can be turned off, and you can add your own rules: see "Your own review checks" in
 [INSTALL.md](INSTALL.md).
 
-`review_change` needs no ticket and no plan: pass the edited paths inside the project's validated
+`review_change` needs no external record or plan: pass the edited paths inside the project's validated
 `root` and, if the name is ambiguous, `project`. Relative paths resolve against that validated root,
-paths cannot escape it, the same static checks run as the CLI review, and no probe step or memory
-write is involved.
+paths cannot escape it (symlinks included), and the same static checks run as the CLI review
+(compiler/linter, project naming pattern and `[[review.rules]]`, Engram conventions, security,
+callers/tests and documentation). If `probe="id"` is passed, or a saved `__voluntary__` probe exists,
+`review_change` runs that saved `verify_task` probe as part of the same review, records the result
+and appends `## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`; a failed probe counts as a
+failure. A local consecutive-failure counter (`MAX_INTENTS = 3`, TTL 24 h, keyed by project and
+probe, or by files when there is no probe) resets on a clean pass; at the third consecutive failure
+it adds `⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.`
+and returns the findings to the calling session. It stores no plans or external records and writes no memory.
 
 The same patterns appear as **"✍️ How to name what you create"** in `analyze_implementation_task`
 and in the conventions of `analyze_feature`, so the agent names things right before writing them.
 
-## `verify_task(ticket=None, checks=None, project=None, root=None)` — voluntary verification
+## `verify_task(probe=None, checks=None, project=None, root=None)` — voluntary verification
 
-Defines and runs an optional executable probe with no plan and no access to project memory. With no
-`ticket` it uses the reserved local identifier `__voluntary__`; with `checks=[{kind, run, expect}]`
-it stores the baseline (the first run must fail), and without `checks` it runs the saved probe. Kinds:
+Defines and runs an optional executable probe with no plan and no access to project memory. `probe`
+is an optional local identifier; without it `verify_task` uses the reserved local identifier
+`__voluntary__`. With `checks=[{kind, run, expect}]` it stores the baseline (the first run must
+fail), and without `checks` it runs the saved probe. Kinds:
 `command` (exit 0 + marker), `index` (RAG query answer), `answer` (feature answer with no model code
 or critical error) and `approval` (a person only). It returns PASS / FAIL / SKIP or an exact error;
-`n` counts every execution as information only and a failure never blocks or prevents running the
-probe again. Every PASS except a genuine human verdict on an approval-only probe carries a warning:
+`SKIP` does not count as `PASS`, and a failure never blocks or prevents running the probe again.
+Every PASS except a genuine human verdict on an approval-only probe carries a warning:
 a recorded FAIL only says a run failed, so no PASS is certainty or per-kind coverage. For frontend,
 behaviour is verified (test, loader, action, state), never pixels: snapshot/pixel comparisons and
 build/lint-only probes are rejected. Define the probe before working and confirm it fails, or use an
@@ -326,11 +334,11 @@ read the disk and keep their baseline. A prompt or notice never falls back to th
 `verify_task` never creates, updates or reads plans or memory.
 
 Recovery is voluntary too: pass the existing root or an explicit working directory inside it and
-redefine the probe with `checks`. The attempt counter is informational, so redefining never blocks
-for attempts. A legacy probe without a failure record reports its history as unknown instead of
-inventing it, and a probe missing a valid root returns an exact error before executing anything. Do
-not put a changing count in `expect` (`pass 9` stops existing when a tenth test is added): assert
-exit 0 or a stable marker.
+redefine the probe with `checks`. A failed `verify_task` run never blocks retries, so redefining
+never blocks for attempts; the `MAX_INTENTS = 3` cap belongs to `review_change`. A legacy probe
+without a failure record reports its history as unknown instead of inventing it, and a probe missing
+a valid root returns an exact error before executing anything. Do not put a changing count in
+`expect` (`pass 9` stops existing when a tenth test is added): assert exit 0 or a stable marker.
 
 ## `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` — local cache read
 

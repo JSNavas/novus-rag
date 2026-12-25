@@ -54,11 +54,11 @@ Deciding the flow, the order of work and which agent does what is the user's dec
 | Review and probes | Runs `review_change` and `verify_task` | Asks for review and decides whether to continue |
 | Orchestration | Nothing: retired | Plans, delegates and applies its own limits |
 
-`analyze_implementation_task` resolves a task without imposing a plan; `review_change` reviews files without a ticket.
+`analyze_implementation_task` resolves a task without imposing a plan; `review_change` reviews files without an external record.
 
 ## Review and probes
 
-`review_change(paths, project=None, root=None)` reviews edited files with a validated root and needs no ticket. `verify_task(ticket=None, checks=None, project=None, root=None)` runs an optional probe; without a ticket it uses the reserved local identifier `__voluntary__`. Probe results are PASS / FAIL / SKIP style evidence and a failure never blocks a later attempt.
+`review_change(paths, project=None, root=None, probe=None)` reviews edited files with a validated root and needs no external record. With `probe="id"` or a saved `__voluntary__` probe it also runs that saved probe, appends `## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`, and counts a failure; its local `MAX_INTENTS = 3` consecutive-failure cap (24 h TTL, per project and probe or per files without a probe) resets on a clean pass and, at the third failure, adds `⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` without persisting plans or external records or writing memory. `verify_task(probe=None, checks=None, project=None, root=None)` runs an optional probe with `probe` as an optional local identifier; without it, it uses the reserved local identifier `__voluntary__`. Probe results are PASS / FAIL / SKIP style evidence, `SKIP` is not `PASS`, and a failure never blocks a later attempt of `verify_task` (the 3-attempt cap belongs to `review_change`).
 
 ## Without Engram
 

@@ -374,8 +374,8 @@ REQUIRED_CONCEPTS = {
     ),
     "ARCHITECTURE.md": tuple(sorted(CURRENT_MCP_TOOLS)),
     "PROJECT-NAMES.md": (
-        "review_change(paths, project=None, root=None)",
-        "verify_task(ticket=None, checks=None, project=None, root=None)",
+        "review_change(paths, project=None, root=None, probe=None)",
+        "verify_task(probe=None, checks=None, project=None, root=None)",
         "[memory] enabled = false",
     ),
 }

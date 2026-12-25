@@ -87,10 +87,16 @@ están instalados; es plomería de git, no ficheros versionados del proyecto.
 
 El contrato neutral es técnico, no una capa de orquestación: las herramientas devuelven evidencia del
 índice como `ruta:línea` con un fragmento verificable, estado de frescura del índice y estado de
-caché. `review_change(paths, project=None, root=None)` ejecuta sus comprobaciones estáticas con raíz
-validada y sin ticket, y `verify_task(ticket=None, checks=None, project=None, root=None)` es una
-sonda voluntaria sin plan ni acceso a memoria que devuelve PASS/FAIL/SKIP o un error exacto sin
-bloqueo por intentos. Las herramientas de análisis pueden devolver un `context_id`;
+caché. `review_change(paths, project=None, root=None, probe=None)` ejecuta sus comprobaciones
+estáticas completas con raíz validada y sin registro externo; con `probe` o una sonda guardada `__voluntary__`
+también ejecuta esa sonda, añade `## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA` y
+cuenta un fallo, con un tope local de fallos consecutivos `MAX_INTENTS = 3` (TTL 24 h, por proyecto y
+sonda o por ficheros sin sonda) que se reinicia con un pase limpio y, al tercer fallo, añade
+`⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` sin
+guardar planes ni registros externos ni escribir memoria. `verify_task(probe=None, checks=None, project=None,
+root=None)` es una sonda voluntaria sin plan ni acceso a memoria que devuelve PASS/FAIL/SKIP o un
+error exacto; `SKIP` no cuenta como `PASS`, un fallo nunca bloquea reintentos y el tope de intentos
+pertenece solo a `review_change`. Las herramientas de análisis pueden devolver un `context_id`;
 `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` lee secciones/símbolos
 guardados dentro de un presupuesto de tokens de toda la respuesta y nunca ejecuta trabajo implícito.
 `CACHE_MISS` tiene motivos estables `UNKNOWN_CONTEXT`, `EXPIRED`, `INDEX_CHANGED`,

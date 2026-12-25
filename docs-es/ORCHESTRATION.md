@@ -54,11 +54,11 @@ Decidir el flujo, el orden del trabajo y qué agente hace cada cosa es decisión
 | Revisión y sondas | Ejecuta `review_change` y `verify_task` | Pide revisión y decide si continuar |
 | Orquestación | Nada: retirada | Planifica, delega y aplica sus propios límites |
 
-`analyze_implementation_task` resuelve una tarea sin imponer un plan; `review_change` revisa ficheros sin ticket.
+`analyze_implementation_task` resuelve una tarea sin imponer un plan; `review_change` revisa ficheros sin registro externo.
 
 ## Revisión y sondas
 
-`review_change(paths, project=None, root=None)` revisa ficheros editados con una raíz validada y no necesita ticket. `verify_task(ticket=None, checks=None, project=None, root=None)` ejecuta una sonda opcional; sin ticket usa el identificador local reservado `__voluntary__`. Los resultados de sonda son evidencia tipo PASS / FAIL / SKIP y un fallo nunca bloquea un intento posterior.
+`review_change(paths, project=None, root=None, probe=None)` revisa ficheros editados con una raíz validada y no necesita registro externo. Con `probe="id"` o una sonda guardada `__voluntary__` también ejecuta esa sonda, añade `## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA` y cuenta un fallo; su tope local de fallos consecutivos `MAX_INTENTS = 3` (TTL 24 h, por proyecto y sonda o por ficheros sin sonda) se reinicia con un pase limpio y, al tercer fallo, añade `⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` sin persistir planes ni registros externos ni escribir memoria. `verify_task(probe=None, checks=None, project=None, root=None)` ejecuta una sonda opcional con `probe` como identificador local opcional; sin él usa el identificador local reservado `__voluntary__`. Los resultados de sonda son evidencia tipo PASS / FAIL / SKIP, `SKIP` no es `PASS` y un fallo nunca bloquea un intento posterior de `verify_task` (el tope de 3 es de `review_change`).
 
 ## Sin Engram
 

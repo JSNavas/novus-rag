@@ -81,9 +81,15 @@ installed; those are git plumbing, not versioned project files.
 
 The neutral contract is technical, not an orchestration layer: tools return index evidence as
 `path:line` with a verifiable fragment, index freshness state and cache state. `review_change(paths,
-project=None, root=None)` runs its static checks with a validated root and no ticket, and
-`verify_task(ticket=None, checks=None, project=None, root=None)` is a voluntary probe with no plan or
-memory access that returns PASS/FAIL/SKIP or an exact error without blocking by attempts. Analysis
+project=None, root=None, probe=None)` runs its full static checks with a validated root and no
+external record; with `probe` or a saved `__voluntary__` probe it also runs that saved probe, appends
+`## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`, and counts a failure, with a local
+`MAX_INTENTS = 3` consecutive-failure cap (24 h TTL, per project and probe or per files without a
+probe) that resets on a clean pass and, at the third failure, adds `⛔ **Límite de intentos (n/3)**:
+deja de editar. Devuelve estos hallazgos al planificador.` without storing plans or external records or
+writing memory. `verify_task(probe=None, checks=None, project=None, root=None)` is a voluntary probe
+with no plan or memory access that returns PASS/FAIL/SKIP or an exact error; `SKIP` does not count as
+`PASS`, a failure never blocks retries, and the attempt cap belongs only to `review_change`. Analysis
 tools may return a `context_id`; `get_cached_context(context_id, sections=None, symbols=None,
 max_tokens=None)` reads stored sections/symbols within a whole-response token budget and never runs
 implicit work. `CACHE_MISS` has stable reasons `UNKNOWN_CONTEXT`, `EXPIRED`, `INDEX_CHANGED`,

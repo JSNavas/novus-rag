@@ -21986,12 +21986,73 @@ async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict],
     return None
 
 
+MAX_INTENTS = 3
+_REVIEW_ATTEMPTS_TTL = 24 * 60 * 60
+
+
+def _review_attempts_path() -> str:
+    """Local review attempt counter file, resolved dynamically from the user dir."""
+    return os.path.join(_cfg._user_dir(), "cache", "review_attempts.json")
+
+
+def _review_attempts_load() -> dict:
+    try:
+        with open(_review_attempts_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 - counter failures never break a review
+        return {}
+
+
+def _review_attempts_save(data: dict) -> None:
+    tmp_path = ""
+    try:
+        path = _review_attempts_path()
+        folder = os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".review-attempts-", suffix=".tmp", dir=folder)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp_path, path)
+    except Exception:  # noqa: BLE001 - counter failures never break a review
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _bump_review_attempt(key: str, failed: bool) -> int:
+    """Count consecutive review failures for key; a clean pass resets it to 0."""
+    now = time.time()
+    fresh: dict = {}
+    for entry_key, entry in _review_attempts_load().items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            stamp = float(entry.get("t") or 0)
+            count = int(entry.get("n") or 0)
+        except (TypeError, ValueError):
+            continue
+        if count > 0 and now - stamp <= _REVIEW_ATTEMPTS_TTL:
+            fresh[entry_key] = {"n": count, "t": stamp}
+    if not failed:
+        if key in fresh:
+            fresh.pop(key, None)
+            _review_attempts_save(fresh)
+        return 0
+    count = int(fresh.get(key, {}).get("n") or 0) + 1
+    fresh[key] = {"n": count, "t": now}
+    _review_attempts_save(fresh)
+    return count
+
+
 @mcp.tool(annotations=_hints(False))
 @_with_directive
 @_i18n.in_language
-async def verify_task(ticket: str | None = None, checks: list[dict] | dict | None = None,
+async def verify_task(probe: str | None = None, checks: list[dict] | dict | None = None,
                       project: str | None = None, root: str | None = None) -> str:
-    """Verifies a ticket or a voluntary probe against its executable probe and records the result.
+    """Verifies a probe against its executable checks and records the result.
 
     A probe is a baseline of checks stored per project and identifier. Each check has
     a `kind` and its own `run`/`expect`:
@@ -22001,8 +22062,8 @@ async def verify_task(ticket: str | None = None, checks: list[dict] | dict | Non
         `Error Crítico`, at most 40,000 bytes and containing `expect`.
       - `approval`: always fails until a human approves; it never passes by itself.
 
-    `ticket` is optional: when omitted or empty, the probe is stored under the
-    reserved local identifier `__voluntary__`, with no plan or ticket required.
+    `probe` is optional: when omitted or empty, the probe is stored under the
+    reserved local identifier `__voluntary__`, with no external record required.
     The probe is always available and never reads or writes project memory. The first call with `checks` stores the probe
     and reports that the first run must fail (a probe is not evidence by itself).
     Later calls run it and record the result: `n` counts every execution, passing
@@ -22025,8 +22086,8 @@ async def verify_task(ticket: str | None = None, checks: list[dict] | dict | Non
     `index`/`answer` probes go stale on a reindex.
 
     Args:
-        ticket: optional ticket or probe identifier; omitted or empty uses the
-            reserved local identifier `__voluntary__`.
+        probe: optional probe identifier; omitted or empty uses the reserved
+            local identifier `__voluntary__`.
         checks: optional list or dict defining the probe checks.
         project: optional project name; defaults to the validated root's basename.
         root: optional root directory for the probe; it must exist, be a
@@ -22040,9 +22101,9 @@ async def verify_task(ticket: str | None = None, checks: list[dict] | dict | Non
         missing/stale or a frontend check is rejected."""
     import novus_probes as _p
 
-    local_ticket = str(ticket).strip() if ticket is not None else ""
-    if not local_ticket:
-        local_ticket = _VOLUNTARY_TICKET
+    local_probe = str(probe).strip() if probe is not None else ""
+    if not local_probe:
+        local_probe = _VOLUNTARY_TICKET
     try:
         root_dir = _validate_probe_root(root, project)
     except ValueError as _e:
@@ -22050,45 +22111,46 @@ async def verify_task(ticket: str | None = None, checks: list[dict] | dict | Non
     proj = project or os.path.basename(root_dir)
     _record_telemetry("verify_task", proj)
     title = str(checks.get("title") or "") if isinstance(checks, dict) else ""
-    probe = _p.load_probe(proj, local_ticket)
+    probe = _p.load_probe(proj, local_probe)
 
     # Passing `checks` always (re)defines the baseline: a corrected probe must
     # reset its attempts instead of silently reusing the broken one.
     if probe is None or checks:
         if not checks:
             if probe is None:
-                return (f"⚠️ El ticket `{local_ticket}` no tiene sonda. Define una con "
-                        f"`verify_task(\"{local_ticket}\", checks=[{{kind, run, expect}}])`; "
-                        "sin sonda nadie puede declararlo terminado.")
+                return (f"⚠️ El probe `{local_probe}` no tiene sonda. Define una con "
+                        f"`verify_task(probe=\"{local_probe}\", "
+                        "checks=[{kind, run, expect}])`; "
+                        "sin sonda nadie puede declararla terminada.")
             stale, current = _probe_is_stale(probe, proj)
-            return (f"⛔ SONDA OBSOLETA para `{local_ticket}`: el índice cambió "
+            return (f"⛔ SONDA OBSOLETA para `{local_probe}`: el índice cambió "
                     f"(`{probe.get('index_version')}` → `{current}`). "
                     "Vuelve a definirla con `checks` para basarla en el índice actual.")
         try:
             _checks_list = checks if isinstance(checks, list) else [checks]
             _frontend_problem = await _frontend_probe_problem(
-                proj, local_ticket, _checks_list, root=root_dir)
+                proj, local_probe, _checks_list, root=root_dir)
             if _frontend_problem:
                 return _frontend_problem
-            failed = _p.new_probe(proj, local_ticket, checks, title=title,
+            failed = _p.new_probe(proj, local_probe, checks, title=title,
                                   index_version=_probe_index_version(proj),
-                                  workdir=_probe_workdir(proj, local_ticket, root_dir))
+                                  workdir=_probe_workdir(proj, local_probe, root_dir))
         except ValueError as exc:
-            return f"⚠️ Sonda no creada para `{local_ticket}`: {exc}"
+            return f"⚠️ Sonda no creada para `{local_probe}`: {exc}"
         _p.save_probe(proj, failed)
         kinds = ", ".join(c["kind"] for c in failed["checks"])
-        return (f"✅ Sonda creada para `{local_ticket}` ({kinds}). La primera ejecución debe FALLAR: "
+        return (f"✅ Sonda creada para `{local_probe}` ({kinds}). La primera ejecución debe FALLAR: "
                 "una sonda sin ejecutar no demuestra nada. Vuelve a llamar a "
-                f"`verify_task(\"{local_ticket}\")` cuando el trabajo esté hecho.")
+                f"`verify_task(probe=\"{local_probe}\")` cuando el trabajo esté hecho.")
 
     checks_list = probe.get("checks") or []
     if not checks_list:
-        return (f"⚠️ La sonda de `{local_ticket}` no tiene comprobaciones. Redefínela con "
-                "`verify_task(ticket, checks=[...])`.")
+        return (f"⚠️ La sonda de `{local_probe}` no tiene comprobaciones. Redefínela con "
+                "`verify_task(probe, checks=[...])`.")
 
     stale, current = _probe_is_stale(probe, proj)
     if stale:
-        return (f"⛔ BLOCKED — SONDA OBSOLETA para `{local_ticket}`: el índice cambió "
+        return (f"⛔ BLOCKED — SONDA OBSOLETA para `{local_probe}`: el índice cambió "
                 f"(`{probe.get('index_version')}` → `{current}`). Vuelve a definirla con "
                 "`checks`; no se ejecuta contra un índice distinto al que la basó.")
 
@@ -22106,15 +22168,15 @@ async def verify_task(ticket: str | None = None, checks: list[dict] | dict | Non
     n = int(probe.get("attempts") or 0) + 1
     recorded = dict(result)
     recorded["blocked"] = False
-    probe = _p.record_result(proj, local_ticket, recorded)
-    _record_probe_telemetry("probe_run", proj, local_ticket, bool(result.get("passed")))
+    probe = _p.record_result(proj, local_probe, recorded)
+    _record_probe_telemetry("probe_run", proj, local_probe, bool(result.get("passed")))
 
-    header = (f"# Sonda — {local_ticket} ({proj})\n\n"
+    header = (f"# Sonda — {local_probe} ({proj})\n\n"
               f"_{len(checks_list)} comprobación(es), intento {n}._\n\n")
     body = "\n".join(_probe_evidence_lines(result.get("evidence") or [])) + "\n"
     if result.get("passed"):
         return header + _probe_pass_report(probe, result.get("evidence") or []) + "\n\n" + body
-    return (header + "❌ **FAIL** — la sonda no pasa; el ticket NO está terminado.\n\n" + body)
+    return (header + "❌ **FAIL** — la sonda no pasa; no está terminada.\n\n" + body)
 
 
 def _validate_review_root(root, project: str | None = None) -> str:
@@ -22174,7 +22236,7 @@ def _validate_review_root(root, project: str | None = None) -> str:
 @_with_directive
 @_i18n.in_language
 async def review_change(paths: list[str] | str, project: str | None = None,
-                        root: str | None = None) -> str:
+                        root: str | None = None, probe: str | None = None) -> str:
     """Reviews edited files and returns verification evidence and warnings.
 
     Per file it runs:
@@ -22199,6 +22261,8 @@ async def review_change(paths: list[str] | str, project: str | None = None,
          docs-es/X.md counterpart (or vice versa), and subcommands not covered by
          novus_help.py. Warnings only, never VERIFY_FAILED; skipped silently when
          the doc does not exist.
+      6. A saved probe, when one is indicated or a voluntary probe exists: its
+         result is evidence and a probe failure counts as a review failure.
 
     Args:
         paths: files to review, relative to the root (or absolute paths inside it).
@@ -22206,6 +22270,9 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         root: optional root directory used to resolve and validate paths; defaults
             to the current working directory. It must exist, be a directory and
             stay inside the allowed workspace.
+        probe: optional probe identifier; when given, the saved probe with that
+            identifier is run automatically and its result is reported. When
+            omitted, a saved voluntary probe runs if present.
 
     Returns:
         Per-file verification results, naming and rule warnings, security findings
@@ -22277,6 +22344,83 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         verif.append(await verify_file(abs_p))
     text_value = (cab + "## Compilación / linter\n\n" + "\n".join(v.strip() for v in verif)
              + "\n\n## Patrón y reglas del proyecto\n\n" + "\n".join(hallazgos) + "\n")
+    # Saved probe: run it automatically and count a failure as a review failure.
+    requested_probe = str(probe).strip() if probe is not None else ""
+    active_probe = ""
+    sonda_fallo = False
+    sonda_section = ""
+    candidate = None
+    try:
+        if requested_probe:
+            saved = _probes.load_probe(proj, requested_probe)
+            if saved and saved.get("checks"):
+                candidate = saved
+                active_probe = requested_probe
+            else:
+                sonda_section = ("\n## Sonda de la tarea\n\n"
+                                 "_sin sonda: define una con verify_task(...)_\n")
+        else:
+            saved = _probes.load_probe(proj, _VOLUNTARY_TICKET)
+            if saved and saved.get("checks"):
+                candidate = saved
+                active_probe = _VOLUNTARY_TICKET
+    except Exception as _e:  # noqa: BLE001 - probe storage must never break a review
+        _mcp_log(f"probe lookup failed: {_e}")
+    if candidate is not None:
+        last_result = candidate.get("last_result") or {}
+        if _probe_is_stale(candidate, proj)[0] or last_result.get("blocked"):
+            sonda_fallo = True
+            sonda_section = ("\n## Sonda de la tarea\n\n"
+                             "⛔ SONDA BLOQUEADA u obsoleta: no se vuelve a ejecutar. "
+                             "Redefínela con "
+                             f"`verify_task(probe=\"{active_probe}\", checks=[...])`.\n")
+        else:
+            workdir_problem = _probe_saved_workdir_problem(candidate, root)
+            if workdir_problem:
+                probe_result = {"passed": False, "evidence": [
+                    {"kind": "probe", "ok": False, "reason": workdir_problem}]}
+            else:
+                run_probe = dict(candidate)
+                if run_probe.get("workdir"):
+                    expanded = os.path.expanduser(str(run_probe["workdir"]))
+                    candidate_dir = (expanded if os.path.isabs(expanded)
+                                     else os.path.join(root, expanded))
+                    run_probe["workdir"] = os.path.realpath(candidate_dir)
+                try:
+                    probe_result = await _run_probe_bridge(proj, run_probe)
+                except Exception as _e:  # noqa: BLE001 - a probe that cannot run fails
+                    probe_result = {"passed": False, "evidence": [
+                        {"kind": "probe", "ok": False, "reason": f"error: {_e}"}]}
+            recorded = dict(probe_result)
+            recorded["blocked"] = False
+            try:
+                _probes.record_result(proj, active_probe, recorded)
+            except Exception as _e:  # noqa: BLE001 - recording must not break a review
+                _mcp_log(f"probe record failed: {_e}")
+            sonda_section = "\n## Sonda de la tarea\n\n"
+            if probe_result.get("passed"):
+                sonda_section += ("✅ SONDA OK\n"
+                                  + "\n".join(_probe_evidence_lines(
+                                      probe_result.get("evidence") or [])) + "\n")
+            else:
+                sonda_fallo = True
+                sonda_section += ("❌ SONDA FALLIDA\n"
+                                  + "\n".join(_probe_evidence_lines(
+                                      probe_result.get("evidence") or [])) + "\n")
+    text_value += sonda_section
+    fallo = (any(h.startswith("- ❌") for h in hallazgos)
+             or any("VERIFY_FAILED" in v for v in verif) or sonda_fallo)
+    file_key = hashlib.sha256("|".join(sorted(archivos)).encode()).hexdigest()[:16]
+    attempt_key = f"{proj}:{active_probe}" if active_probe else f"{proj}:{file_key}"
+    try:
+        attempts = _bump_review_attempt(attempt_key, fallo)
+        if fallo and attempts >= MAX_INTENTS:
+            text_value += (f"\n⛔ **Límite de intentos ({attempts}/{MAX_INTENTS})**: "
+                           "deja de editar. Devuelve estos hallazgos al planificador.\n")
+        elif fallo:
+            text_value += f"\n_Intento {attempts} de {MAX_INTENTS}._\n"
+    except Exception as _e:  # noqa: BLE001 - attempt counting must not break a review
+        _mcp_log(f"review attempt counting failed: {_e}")
     return text_value
 
 

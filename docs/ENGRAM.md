@@ -13,8 +13,12 @@ zero Engram access — no read, write, subprocess, binary or SQLite access — a
 and `project_memory` return a notice; memory hooks are no-ops.
 
 Enable it explicitly with `[memory] enabled = true`. Old Engram data stays intact and reindexing is
-independent of memory; having the skill installed does not enable Engram. The state is visible in
-`novus-rag status` and `novus-rag doctor`.
+independent of memory; having the skill installed does not enable Engram. `novus-rag init` asks
+whether to enable it: on a new install memory is off by default (`n`), if the existing config already
+had `[memory] enabled = true` Enter keeps it enabled, and answering no turns it off. When memory is
+enabled and the `engram` binary is missing, `extras` asks separately whether to install it (default
+No) and only then uses Homebrew or Go; with memory disabled nothing about Engram is asked or touched.
+The state is visible in `novus-rag status` and `novus-rag doctor`.
 
 ## Novus Rag is the brain, Engram is the memory
 

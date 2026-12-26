@@ -210,6 +210,25 @@ def test_sanitize_demo_output_keeps_relative_citations_and_demo_projects():
     assert "<demo>" in safe
 
 
+def test_sanitize_demo_output_keeps_src_citation_when_repo_is_src(monkeypatch):
+    repo = "/tmp/private-checkout/src"
+    monkeypatch.setattr(novus_cli, "REPO", repo)
+    monkeypatch.setattr(novus_cli.cfg, "workspace", lambda: PRIVATE_PROJECT)
+    text = (
+        f"Traceback (most recent call last):\n"
+        f'  File "{repo}/src/app.py", line 42, in main\n'
+        f"{PRIVATE_PROJECT} at {PRIVATE_HOME}/Projects/{PRIVATE_PROJECT}\n"
+        "src/app.py:42\n"
+    )
+    safe = novus_cli._sanitize_demo_output(text, "/tmp/private-demo")
+    assert "src/app.py:42" in safe
+    assert repo not in safe and "/tmp/" not in safe
+    assert PRIVATE_HOME not in safe
+    assert PRIVATE_PROJECT not in safe
+    assert "Traceback" in safe
+    assert "<novus>" in safe and "<home>" in safe
+
+
 def test_demo_real_child_hides_home_and_installed_checkout_name(monkeypatch, capsys):
     import sys
 

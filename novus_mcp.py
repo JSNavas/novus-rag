@@ -691,8 +691,8 @@ _summarizer_sem = asyncio.Semaphore(llm.parallel_limit(8))
 # the new HEAD and refused to answer —"the branch moved"— over a fresh index,
 # for the 5 minutes after every commit. Reindexing did not cure it (the answer
 # never touched LanceDB); only killing the process did.
-# The dataset version is the exact detector: if it changed, the cache describes
-# another index and is discarded whole.
+# Changing the version invalidates the cache: it describes another index.
+# A reused version (drop+recreate) also needs the on-disk fingerprint.
 _db = None
 _table = None
 _table_version = None

@@ -480,9 +480,21 @@ for name, content in markers.items():
 assert personal.read_text(encoding="utf-8") == "# personal\\n"
 
 # Client without skill support keeps the novus_rag_contract() fallback notice.
-rc, out, _err = run(["mcp-config", "cursor", "--home", str(client_home)])
+import json
+rc, out, err = run(["mcp-config", "cursor", "--home", str(client_home)])
 assert rc == 0
-assert "novus_rag_contract" in out, out
+assert "novus_rag_contract" in err, err
+repo_dir = os.path.dirname(os.path.abspath(novus_cli.__file__))
+expected = {
+    "mcpServers": {
+        "novus-rag": {
+            "command": cfg.python_exe(),
+            "args": ["-u", os.path.join(repo_dir, "novus_mcp.py")],
+            "env": {"HOME": str(account_home)},
+        }
+    }
+}
+assert json.loads(out) == expected, out
 assert not (client_home / ".cursor").exists()
 """,
         lang="en",

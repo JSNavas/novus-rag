@@ -2411,6 +2411,7 @@ def cmd_doctor(_a=None) -> int:
 
 
 _DEMO_SAFE_TOKENS = ("bench-api", "bench-web")
+_DEMO_GENERIC_REPO_TOKENS = ("src",)
 
 
 def _sanitize_demo_output(text: str, dest: str) -> str:
@@ -2449,7 +2450,8 @@ def _sanitize_demo_output(text: str, dest: str) -> str:
             line = re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(workspace_name)}(?![A-Za-z0-9_-])",
                           "<workspace>", line)
         repo_name = os.path.basename(repo)
-        if repo_name and repo_name not in _DEMO_SAFE_TOKENS:
+        if (repo_name and repo_name not in _DEMO_SAFE_TOKENS
+                and repo_name not in _DEMO_GENERIC_REPO_TOKENS):
             line = re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(repo_name)}(?![A-Za-z0-9_-])",
                           "<novus>", line, flags=re.IGNORECASE)
         # Catch any other absolute path left over (home, tmp, arbitrary user

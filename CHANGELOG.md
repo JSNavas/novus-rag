@@ -2,7 +2,7 @@
 
 ## [11.9.251] — 2026-12-26
 
-- Skill self-sufficiency: RAG skill now states using RAG to understand/plan before exploring and how to hand context_id/evidence across sessions or agents for cache reuse, without a separate orchestration skill.
+- Skill self-sufficiency: RAG skill now states using RAG to understand/plan before exploring and how to hand context_id/evidence across sessions or agents; the skill handoff covers cache reuse, `review_change`, `verify_task`/acceptance probes, and `remember` continuation detail, without a separate orchestration skill.
 - Continuation points: the bundled skill and docs now instruct saving each subtask as a task with a continuation detail and resuming from project_memory; project_memory shows bounded task detail.
 - Skill and memory routing: the skill starts with the RAG/memory call before the filesystem and pending subtasks resume with memory plus analyze_implementation_task; project_memory no longer reports Engram missing before the database exists.
 - Sync uses only the native Python packer (`novus_pack.pack_files` via `index_project`); Node/repomix is no longer required.

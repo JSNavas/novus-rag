@@ -17,6 +17,6 @@ Query the indexed map with NOVUS RAG. Use NOVUS RAG to understand the project an
 - Known path or symbol: call `search_novus_knowledge` with `literal=True`.
 - After editing: call `review_change` and fix every finding.
 - After each subtask: call `remember` (see memory).
-- When work is split across sessions or agents, include the existing `context_id` and retrieved evidence in each agent prompt so it can reuse cached context via `get_cached_context` instead of repeating queries.
+- When work is split across sessions or agents, include the existing `context_id` and retrieved evidence in each agent prompt; have each agent follow this skill: reuse cached context via `get_cached_context` before new retrieval, call `review_change` after edits and fix findings, use `verify_task` for any defined acceptance probe (`SKIP` is not `PASS`), and save or update its `remember` task continuation detail before finishing.
 
 - [queries](references/queries.md) · [literal](references/literal.md) · [gaps](references/gaps.md) · [freshness](references/freshness.md) · [evidence](references/evidence.md) · [review](references/review.md) · [multi](references/multi.md) · [memory](references/memory.md) · [packaging](references/packaging.md) · [installation](references/installation.md) · [client-brief](references/client-brief.md)

@@ -19,6 +19,8 @@ Use `context_id` returned earlier by an analysis tool (format `ctx_...`) only if
 
 Cache handoff: when work is split across sessions or agents, the agent that already queried includes the existing `context_id` and the retrieved evidence in the prompt given to the next agent. That agent treats them as conversation evidence and calls `get_cached_context(context_id=..., sections=..., symbols=..., max_tokens=...)` before new retrieval; it never invents a `context_id`. If the cache returns `CACHE_MISS` (including `SCOPE_MISMATCH`), it follows the evidence priority order and only then performs the bounded query it needs.
 
+Handoff beyond cache: the agent that already queried also includes in the next agent's prompt: follow this skill, reuse cached context via `get_cached_context` before new retrieval, call `review_change` after edits and fix findings, use `verify_task` for any defined acceptance probe (record the baseline and never count `SKIP` as `PASS`), and save or update `remember` with the continuation point of its task or subtask.
+
 ## 5. Evidence priority order
 
 Follow this order and stop at the first step that supplies the required evidence:

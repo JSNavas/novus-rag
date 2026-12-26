@@ -172,6 +172,9 @@ def test_seccion_context_identifiers_handoff_de_cache():
     for token in (
         "context_id", "get_cached_context", "CACHE_MISS", "SCOPE_MISMATCH",
         "Cache handoff", "across sessions or agents", "never invents",
+        "Handoff beyond cache", "follow this skill", "get_cached_context",
+        "review_change", "verify_task", "SKIP", "PASS", "remember",
+        "continuation point", "subtask",
     ):
         assert token in section4, f"falta en sección 4: {token!r}"
 

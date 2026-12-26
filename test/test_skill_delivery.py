@@ -509,11 +509,16 @@ def test_skill_instruye_usar_rag_para_entender_planificar_y_handoff_de_cache():
         "Use NOVUS RAG to understand the project and plan before exploring or "
         "editing files."
     ) in text
-    assert (
+    handoff = (
         "When work is split across sessions or agents, include the existing "
-        "`context_id` and retrieved evidence in each agent prompt so it can reuse "
-        "cached context via `get_cached_context` instead of repeating queries."
-    ) in text
+        "`context_id` and retrieved evidence in each agent prompt; have each "
+        "agent follow this skill: reuse cached context via `get_cached_context` "
+        "before new retrieval, call `review_change` after edits and fix "
+        "findings, use `verify_task` for any defined acceptance probe "
+        "(`SKIP` is not `PASS`), and save or update its `remember` task "
+        "continuation detail before finishing."
+    )
+    assert handoff in text
 
 
 def test_memory_resume_before_any_file_read_and_pending_subtask_uses_rag():

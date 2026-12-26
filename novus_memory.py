@@ -36,6 +36,7 @@ import novus_config as cfg
 KINDS = ("task", "decision", "convention", "relation")
 STATUSES = ("pending", "in_progress", "done", "postponed", "cancelled", "blocked")
 _STATE_TITLE = "📌 Estado al último push"
+_TASK_DETAIL_MAX = 800
 _CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 
@@ -426,6 +427,17 @@ def user_rules(project: str) -> dict[str, str]:
     return out
 
 
+def _task_detail_line(task: dict) -> str:
+    """Normalized, bounded task detail for project_memory ('' when there is none)."""
+    raw = task.get("detail") or ""
+    text = re.sub(r"\s+", " ", raw).strip()
+    if not text:
+        return ""
+    if len(text) > _TASK_DETAIL_MAX:
+        text = text[: _TASK_DETAIL_MAX - 1].rstrip() + "…"
+    return f"  ↳ {text}"
+
+
 def state(project: str, text: str | None = None) -> str:
     """Where we left it: the live state first, then tasks by status, decisions, conventions and
     relations. The done history is capped: the agent of a new session needs the present, not the
@@ -467,6 +479,9 @@ def state(project: str, text: str | None = None) -> str:
                                      f"ficheros: {t['files']}" if t.get("files") else "") if x]
                 out.append(f"- {t['title']} ({t.get('date') or t['updated'][:10]})"
                            + (f" — {'; '.join(extra)}" if extra else ""))
+                detail_line = _task_detail_line(t)
+                if detail_line:
+                    out.append(detail_line)
             out.append("")
     for kind, label in (("decision", "## 📌 Decisiones"), ("convention", "## ✍️ Convenciones del usuario (mandan)"),
                       ("relation", "## 🔗 Relaciones entre proyectos")):

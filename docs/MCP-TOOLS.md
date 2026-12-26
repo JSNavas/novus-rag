@@ -383,6 +383,11 @@ visible in `novus-rag status` and `novus-rag doctor`.
 See [ENGRAM.md](ENGRAM.md): what you decide (tasks, postponements, conventions, relations) lives in
 Engram and comes back in every new chat; your conventions win over the measured pattern.
 
+`project_memory` shows each task's bounded `detail` (up to 800 characters, `…` when shortened;
+without a query, only the last 5 `done` tasks). Continuation points are stored as `kind="task"`
+entries with `detail`, `plan` and `status`; the `novus-rag` skill's `references/memory.md` describes
+the protocol when `[memory] enabled = true`.
+
 ## `search_novus_knowledge(query, type_filter="auto", projects=None)`
 
 Asking for a whole file (`"show me the snippet of notes.routes.ts"`) returns that file's blocks with

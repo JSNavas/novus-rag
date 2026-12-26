@@ -403,6 +403,11 @@ hooks de memoria no hacen nada mientras está desactivada y el estado se ve en `
 Ver [ENGRAM.md](ENGRAM.md): lo que decides (tareas, aplazamientos, convenciones, relaciones) vive en
 Engram y vuelve en cada chat nuevo; tus convenciones ganan al patrón medido.
 
+`project_memory` muestra el `detail` acotado de cada tarea (hasta 800 caracteres, `…` si se recorta;
+sin query, solo las 5 últimas `done`). Los puntos de continuación se guardan como entradas
+`kind="task"` con `detail`, `plan` y `status`; `references/memory.md` de la skill `novus-rag` describe
+el protocolo cuando `[memory] enabled = true`.
+
 ## `search_novus_knowledge(query, type_filter="auto", projects=None)`
 
 Pedir un fichero entero (`"show me the snippet of notes.routes.ts"`) devuelve los bloques de ese

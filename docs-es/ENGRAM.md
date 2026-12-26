@@ -30,7 +30,7 @@ cada chat nuevo. Novus Rag lo guarda en Engram con tres tools:
 |---|---|
 | `remember(kind, title, ...)` | El agente guarda lo que decides sin que se lo pidas: una **tarea** y su estado (`pending`, `in_progress`, `done`, `postponed` con `until` y `why`, `cancelled`), una **decisión**, una **convención** que dictas (`rule=lang=en`, `verb.delete=remove`, `table_lang=es`…) o una **relación** entre proyectos (`role=front`, `with_project=shop-api`). Mismo proyecto y título = la misma entrada: una tarea se cierra guardándola otra vez con `status="done"`. |
 | `forget(kind, title)` | Cuando retiras algo ("olvida eso", "ya no va") el agente lo borra. La memoria es del RAG y la mantiene verdadera solo: actualiza las entradas cuando cambias de idea y cierra las tareas al terminarlas. |
-| `project_memory(project, query?)` | Dónde nos quedamos: tareas por estado, decisiones, tus convenciones y relaciones. El agente la llama al empezar un chat nuevo y cuando preguntas si algo se hizo. |
+| `project_memory(project, query?)` | Dónde nos quedamos: tareas por estado, decisiones, tus convenciones y relaciones. Cada tarea muestra su `detail` acotado (hasta 800 caracteres, `…` si se recorta); sin query, las tareas `done` se limitan a las 5 últimas. El agente la llama al empezar un chat nuevo y cuando preguntas si algo se hizo. |
 
 Y la memoria se usa donde importa:
 
@@ -64,6 +64,25 @@ Mientras la memoria está desactivada (por defecto) o Engram no está instalado,
 | **Buenas prácticas** | `#NombreProyecto-BEST-PRACTICES`: convenciones del proyecto |
 | **Contexto de sesión** | Qué se hizo en la sesión anterior, qué quedó pendiente |
 
+### Puntos de continuación
+
+Cuando la memoria está activada, una tarea larga puede continuar en una sesión nueva sin la conversación anterior. Al empezar o retomar, llama a `project_memory(project)` (y/o usa el bloque de memoria que devuelven `analyze_implementation_task` o `analyze_feature`) antes de planificar: lee las tareas `in_progress` y `pending` y el `detail` de las tareas `done` recientes, y continúa desde la primera subtarea sin terminar sin repetir lo que ya está hecho.
+
+Cada subtarea es una entrada `kind="task"` con el mismo `plan="<plan>"`, un título estable `title="<plan> · S<N>: <subtítulo>"` y estado `pending`, `in_progress`, `done`, `postponed` o `cancelled`; `files=[...]` cuando aplica. Mismo proyecto + kind + título = la misma entrada, que se actualiza al guardarla otra vez. Cuando una subtarea termina o se pausa, actualiza esa misma entrada con `remember` y su `detail` como punto de continuación legible:
+
+```text
+PUNTO DE CONTINUACIÓN
+- Objetivo / plan:
+- Checklist: [x] ... / [ ] ...
+- Hecho y dónde se quedó:
+- Hallazgos / decisiones / trampas:
+- Ficheros / commits:
+- Comandos / pruebas y resultado:
+- Siguiente paso:
+```
+
+El detail puede escribirse en el idioma del usuario. Ejemplo: un plan de 10 subtareas; tras 3 hechas, esas 3 entradas done conservan su detail y las 7 restantes siguen `pending`. Una sesión nueva llama a `project_memory(project)` al empezar y continúa por la primera subtarea `pending` o `in_progress` con todo el contexto. Si la memoria está desactivada, no llames a `remember` ni a `project_memory` ni asumas que existe memoria guardada.
+
 ### Configuración en Claude Code
 
 **Opcional.** Cuando la memoria está activada (`[memory] enabled = true`), Novus Rag expone `remember`, `forget` y `project_memory` y usa el binario `engram`, así que no necesitas el MCP propio de Engram para el RAG. Regístralo solo si además quieres las herramientas genéricas de Engram (`mem_search`, resúmenes de sesión, etc.).
@@ -94,7 +113,8 @@ Engram corre como servidor MCP. Para no aprobar cada llamada a mano, permite sus
 ### Flujo RAG + Engram (en cada sesión)
 
 ```
-Al empezar una consulta:
+Al empezar una consulta (solo con [memory] enabled = true):
+  · project_memory(project)              → dónde nos quedamos: tareas abiertas y detail reciente de las hechas
   · Tarea de feature completa (≥2 secciones):
       1. analyze_feature("<nombre>")  → secciones en paralelo (business +
          conventions + architecture + deps + snippets)
@@ -109,8 +129,8 @@ Al terminar la sesión:
 ```
 
 `mem_search` y `mem_session_summary` son del MCP **opcional** de Engram. La misma memoria ya está
-disponible desde Novus Rag con `project_memory`, `remember` y `forget`; registra el MCP de Engram solo
-si además quieres sus herramientas genéricas.
+disponible desde Novus Rag con las tools del MCP `project_memory`, `remember` y `forget` (solo con
+`[memory] enabled = true`); registra el MCP de Engram solo si además quieres sus herramientas genéricas.
 
 El contrato del agente (`novus_rules.py`, entregado por el MCP) hace de `analyze_feature` la ruta por
 defecto: una llamada en vez de una cadena de búsquedas en serie.

@@ -112,7 +112,7 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     "evidence": set(),
     "review": {"review_change", "verify_task"},
     "multi": {"list_indexed_projects", "search_novus_knowledge"},
-    "memory": set(),
+    "memory": {"remember", "project_memory"},
     "packaging": set(),
     "installation": {"novus_rag_contract"},
 }
@@ -236,6 +236,8 @@ TOOL_NAMES: tuple[str, ...] = (
     "verify_task",
     "list_indexed_projects",
     "novus_rag_contract",
+    "remember",
+    "project_memory",
 )
 
 _CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -465,6 +467,14 @@ def test_memory_desactivada_por_defecto_y_opt_in():
     text = read_doc(REFERENCES_DIR / "memory.md")
     assert "opt-in" in text
     assert "disabled by default" in text
+
+
+def test_memory_protocolo_de_punto_de_continuacion():
+    text = read_doc(REFERENCES_DIR / "memory.md")
+    for phrase in ("[memory] enabled = true", "PUNTO DE CONTINUACIÓN",
+                   "project_memory", "detail", "plan", "pending"):
+        assert phrase in text, f"memory.md falta: {phrase!r}"
+    assert "10 subtasks" in text and "7 remaining" in text
 
 
 # --- Pruebas negativas con textos de ejemplo -------------------------------

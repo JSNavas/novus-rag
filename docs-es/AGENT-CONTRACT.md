@@ -214,14 +214,16 @@ El MCP infiere el tipo automáticamente si la query contiene estas palabras:
 **Caso 0 — tarea del tablero (ticket real, en lenguaje natural):**
 
 ```python
-project_memory()                                                    # chat nuevo: dónde nos quedamos (solo con memoria activada)
+project_memory(project="<proyecto>")                                # chat nuevo: dónde nos quedamos (solo con memoria activada)
 analyze_implementation_task("<texto del ticket>", projects=[...])  # plan de cambio con evidencia (+ 🧠 memoria, ⛔ paradas)
 # ... editar ...
 review_change(["src/.../archivo.ts", ...])                          # compilador + patrón de nombres + reglas, tras cada edición
-remember(kind="task", title="<la tarea>", status="done")            # solo con [memory] enabled = true
+remember(kind="task", title="<plan> · S1: <subtítulo>", plan="<plan>", status="done",
+         detail="PUNTO DE CONTINUACIÓN\n- Objetivo: ...", files=["src/.../archivo.ts"])  # solo con [memory] enabled = true
+# al entregar o pausar una subtarea, actualiza la misma tarea; project_memory muestra su detail al retomar
 ```
 
-El `pre-commit` de git hace la misma revisión sobre las líneas cambiadas, haga el commit el agente que sea.
+El `pre-commit` de git hace la misma revisión sobre las líneas cambiadas, haga el commit el agente que sea. Tras cada subtarea entregada o pausada (o al cerrar la tarea), `remember` actualiza la misma tarea con `plan`, `status` y su `detail`; ese detalle queda visible en `project_memory` al retomar en un chat nuevo.
 
 **Caso A — tarea de feature completa (≥2 secciones del catálogo):**
 

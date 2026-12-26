@@ -200,14 +200,16 @@ The MCP infers the type automatically when the query contains these keywords:
 **Case 0 — a real ticket, in natural language:**
 
 ```python
-project_memory()                                              # new chat: where we left it (only with memory enabled)
+project_memory(project="<project>")                           # new chat: where we left it (only with memory enabled)
 analyze_implementation_task("<ticket text>", projects=[...])  # change plan with evidence (+ 🧠 memory, ⛔ stops)
 # ... edit ...
 review_change(["src/.../file.ts", ...])                        # compiler + naming pattern + rules, after every edit
-remember(kind="task", title="<the task>", status="done")       # only with [memory] enabled = true
+remember(kind="task", title="<plan> · S1: <subtitle>", plan="<plan>", status="done",
+         detail="PUNTO DE CONTINUACIÓN\n- Objetivo: ...", files=["src/.../file.ts"])  # only with [memory] enabled = true
+# after a subtask is delivered or paused, update the same task; project_memory shows its detail on resume
 ```
 
-The git `pre-commit` runs the same review on the changed lines, whatever agent commits.
+The git `pre-commit` runs the same review on the changed lines, whatever agent commits. After each delivered or paused subtask (or when closing the task), `remember` updates the same task with `plan`, `status` and its `detail`; that detail stays visible in `project_memory` when a new chat resumes.
 
 **Case A — full feature task (≥2 sections of the catalog):**
 

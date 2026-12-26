@@ -81,6 +81,37 @@ def test_status_puts_status_first_and_trims_done_items(engram):
     assert "Hecha 6" in out and "Hecha 0" not in out           # the done archive is trimmed to the last 5
 
 
+def test_state_shows_task_continuation_detail(engram):
+    engram("task", "Plan A · S1: setup",
+           "STATUS: done\nPLAN: Plan A\nDATE: 2026-11-27\n\n"
+           "PUNTO DE CONTINUACIÓN\n- Objetivo: plan A\n- Siguiente paso: S2")
+    engram("task", "Plan A · S2: endpoint",
+           "STATUS: in_progress\nPLAN: Plan A\nDATE: 2026-11-27\n\n"
+           "PUNTO DE CONTINUACIÓN\n- Hecho: esquema listo")
+    engram("task", "Plan A · S3: tests", "STATUS: pending\nPLAN: Plan A\nDATE: 2026-11-27")
+    out = memory.state("shop-api")
+    assert "PUNTO DE CONTINUACIÓN - Objetivo: plan A - Siguiente paso: S2" in out
+    assert "PUNTO DE CONTINUACIÓN - Hecho: esquema listo" in out
+    assert "Plan A · S3: tests" in out
+    assert out.count("↳") == 2
+    lines = out.splitlines()
+    idx = next(i for i, line in enumerate(lines) if "Plan A · S3: tests" in line)
+    assert "↳" not in lines[idx]
+    assert idx + 1 >= len(lines) or "↳" not in lines[idx + 1]
+
+
+def test_state_truncates_long_task_detail_with_ellipsis(engram):
+    long_detail = "PUNTO DE CONTINUACIÓN " + ("- paso " * 300)
+    engram("task", "Tarea larga", f"STATUS: pending\nDATE: 2026-11-27\n\n{long_detail}")
+    out = memory.state("shop-api")
+    assert "PUNTO DE CONTINUACIÓN" in out and "…" in out
+    assert long_detail not in out
+    detail_lines = [line for line in out.splitlines() if "↳" in line]
+    assert len(detail_lines) == 1
+    shown = detail_lines[0].split("↳", 1)[1].strip()
+    assert len(shown) <= 800 and shown.endswith("…")
+
+
 def test_warns_about_regression_when_done_work_fails(engram):
     engram("task", "Reordenar tareas arrastrando",
            "STATUS: done\nCOMMIT: 7c77f3d50fde84dc66fa803176572dbf5e6dcdf2\n"

@@ -477,6 +477,26 @@ def test_memory_protocolo_de_punto_de_continuacion():
     assert "10 subtasks" in text and "7 remaining" in text
 
 
+def test_skill_start_here_route_before_exploring():
+    text = read_doc(SKILL_FILE)
+    assert "## Start here" in text
+    start = text.split("## Start here", 1)[1]
+    for tool in ("analyze_implementation_task", "review_change", "analyze_feature",
+                 "search_novus_knowledge", "project_memory", "remember"):
+        assert f"`{tool}`" in start, f"SKILL.md Start here falta `{tool}`"
+    assert "before any shell, grep or file read" in start
+    assert "Do not read files or run shell or grep before the first RAG or memory call" in start
+    assert "literal=True" in start
+    assert "`map`" in start and "`full`" in start
+
+
+def test_memory_resume_before_any_file_read_and_pending_subtask_uses_rag():
+    text = read_doc(REFERENCES_DIR / "memory.md")
+    assert "before any file read" in text
+    assert "analyze_implementation_task" in text
+    assert "saved plan" in text
+
+
 # --- Pruebas negativas con textos de ejemplo -------------------------------
 
 SAMPLE_MANDATES_ES = (

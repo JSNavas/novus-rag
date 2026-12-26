@@ -1,4 +1,5 @@
 """Project memory in Engram: tasks, decisions, the user's conventions and relations."""
+import os
 import sqlite3
 
 import pytest
@@ -196,6 +197,34 @@ def test_without_engram_everything_is_empty(tmp_path, monkeypatch):
     try:
         assert memory.read("x") == [] and memory.task_warning("x", "algo") == ""
     finally:
+        novus_config.load_state.cache_clear()
+
+
+def test_available_with_installed_engram_and_missing_db_does_not_create_it(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    config = home / "config.toml"
+    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv("NOVUS_HOME", str(home))
+    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
+    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
+    novus_config.load_state.cache_clear()
+    monkeypatch.delenv("NOVUS_ENGRAM_DB", raising=False)
+    data_dir = tmp_path / "engram-data"
+    monkeypatch.setenv("ENGRAM_DATA_DIR", str(data_dir))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "engram"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    memory._CACHE.clear()
+    try:
+        assert memory.available() is True
+        assert memory.state("shop-api").startswith("_Sin memoria")
+        assert not (data_dir / "engram.db").exists()
+    finally:
+        memory._CACHE.clear()
         novus_config.load_state.cache_clear()
 
 

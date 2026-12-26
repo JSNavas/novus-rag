@@ -1,4 +1,4 @@
-One query expresses one intent. Preserve the real spelling of exact class, method or symbol names as they appear in the code or the index; do not impose PascalCase or any other conversion —for example, a valid `type_filter` such as `business_rule` is passed as-is, in snake_case—. The intent keyword is optional: without it, the query resolves as a free search; with an explicit `type_filter`, that filter sets the intent.
+For an implementation or change task, start with `analyze_implementation_task` before exploring; for a known path or symbol use `search_novus_knowledge` with `literal=True`; for a broad feature question use `analyze_feature` in `map` mode first. One query expresses one intent. Preserve the real spelling of exact class, method or symbol names as they appear in the code or the index; do not impose PascalCase or any other conversion —for example, a valid `type_filter` such as `business_rule` is passed as-is, in snake_case—. The intent keyword is optional: without it, the query resolves as a free search; with an explicit `type_filter`, that filter sets the intent.
 
 Usual intents (keyword in English):
 

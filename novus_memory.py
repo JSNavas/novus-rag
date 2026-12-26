@@ -67,7 +67,7 @@ def _run_engram(args: list[str], timeout: int = 30) -> subprocess.CompletedProce
 def available() -> bool:
     if not _enabled():
         return False
-    return bool(shutil.which("engram")) and os.path.exists(_db_path())
+    return bool(shutil.which("engram"))
 
 
 def slug(text: str) -> str:

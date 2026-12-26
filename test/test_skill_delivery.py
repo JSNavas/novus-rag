@@ -479,13 +479,24 @@ def test_memory_protocolo_de_punto_de_continuacion():
 
 def test_skill_start_here_route_before_exploring():
     text = read_doc(SKILL_FILE)
-    assert "## Start here" in text
-    start = text.split("## Start here", 1)[1]
+    heading = "## Start here — before any filesystem or git command"
+    assert heading in text
+    start = text.split(heading, 1)[1]
     for tool in ("analyze_implementation_task", "review_change", "analyze_feature",
                  "search_novus_knowledge", "project_memory", "remember"):
         assert f"`{tool}`" in start, f"SKILL.md Start here falta `{tool}`"
-    assert "before any shell, grep or file read" in start
-    assert "Do not read files or run shell or grep before the first RAG or memory call" in start
+    first_action = (
+        "**First action:** do not run shell, git status, ls, find, read, glob or "
+        "grep before this first call. Only loading this skill may happen before it."
+    )
+    assert first_action in start
+    for command in ("shell", "git status", "ls", "find", "read", "glob", "grep"):
+        assert command in first_action
+    assert (
+        "call `project_memory` first; then, before editing a pending subtask, "
+        "call `analyze_implementation_task`."
+    ) in start
+    assert "`analyze_implementation_task` first, before any shell, grep or file read" in start
     assert "literal=True" in start
     assert "`map`" in start and "`full`" in start
 

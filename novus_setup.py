@@ -11,7 +11,9 @@ parameters keep their Spanish names because novus_cli.py and test/test_novus_set
 """
 from __future__ import annotations
 
+import copy
 import getpass
+import hashlib
 import os
 import re
 import sys
@@ -193,9 +195,21 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     if interactivo is None:
         interactivo = sys.stdin.isatty()
     if not interactivo:
-        data = {k: dict(v) for k, v in cfg.DEFAULTS.items() if isinstance(v, dict) and v}
-        # Explicit provider in the generated file: OpenCode when a key exists,
-        # free local otherwise. Never a config that fails on the first call.
+        previous = cfg._load_toml(cfg.USER_CONFIG)
+        if os.path.exists(cfg.USER_CONFIG):
+            # No configuration was requested: leave the existing file
+            # byte-for-byte intact (comments, [workflow], other sections and
+            # nested rules included) and report the data it declares.
+            cfg.load_state.cache_clear()
+            salida(T["en"]["nothing"])
+            return copy.deepcopy(previous)
+        data = {k: copy.deepcopy(v) for k, v in cfg.DEFAULTS.items()
+                if isinstance(v, dict) and v}
+        for _legacy in cfg.LEGACY_SECTIONS:
+            data.pop(_legacy, None)
+        # Explicit provider in the generated file when there is no previous
+        # choice: OpenCode when a key exists, free local otherwise. Never lose
+        # an existing configuration (including its embeddings) without asking.
         has_key = (any(k.startswith("OPENCODE_API_KEY") for k in cfg.secrets())
                    or any(os.getenv(k) for k in (
                        "OPENCODE_API_KEY_3", "OPENCODE_API_KEY",
@@ -203,6 +217,7 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
                        "NOVUS_EMBED_API_KEY")))
         data["embeddings"] = {"provider": "opencode" if has_key else "nomic-local"}
         write_toml(cfg.USER_CONFIG, data)
+        cfg.load_state.cache_clear()
         salida(T["en"]["no_tty"].format(c=cfg.USER_CONFIG))
         return data
 
@@ -344,7 +359,7 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     # kept when reconfiguring unless the user answers no.
     had_memory = (previous.get("memory") or {}).get("enabled") is True
     memory = preguntar(t["engram"], "s" if had_memory else "n")
-    data.setdefault("memory", {})["enabled"] = _yes(memory)
+    data.setdefault("memory", {})["enabled"] = _yes(memory, default=had_memory)
 
     data.setdefault("workspace", {})["name"] = preguntar(t["workspace"], (previous.get("workspace") or {}).get("name", "default"))
     if not previous:
@@ -360,8 +375,11 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     return data
 
 
-def _yes(r: str) -> bool:
-    return (r or "s").strip().lower() in ("s", "si", "sí", "y", "yes")
+def _yes(r: str, default: bool = False) -> bool:
+    value = "" if r is None else str(r).strip()
+    if not value:
+        return default
+    return value.lower() in ("s", "si", "sí", "y", "yes")
 
 
 def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> None:
@@ -374,7 +392,7 @@ def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> N
     import subprocess
     if os.environ.get("NOVUS_NO_EXTRAS") and not (instalar_hooks or instalar_engram):
         return
-    if _yes(preguntar(t["hooks"], "s")):
+    if _yes(preguntar(t["hooks"], "s"), default=True):
         if instalar_hooks:
             instalar_hooks()
         else:
@@ -387,7 +405,7 @@ def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> N
     if shutil.which("engram"):
         salida(t["engram_already"])
         return
-    if not _yes(preguntar(t["engram_install"], "n")):
+    if not _yes(preguntar(t["engram_install"], "n"), default=False):
         return
     if instalar_engram:
         ok = instalar_engram()
@@ -451,6 +469,39 @@ def config_get(key: str):
 # installer can never drift from the manual's section list.
 _SKILL_REFERENCES = tuple(n for n in novus_skill.SECTIONS if n != "overview")
 _SKILL_FILES = ("SKILL.md",) + tuple(f"references/{n}.md" for n in _SKILL_REFERENCES)
+
+# Complete content fingerprints of previously published official copies
+# (SKILL.md plus every references/*.md, including the variants older
+# installers copied). Version metadata alone is never trusted: an edited copy
+# that keeps an old version string does not match and stays `custom`.
+_SKILL_PREVIOUS_FINGERPRINTS = frozenset({
+    "b969d0b3b459c5a59c058d9d7588535285002d4f7161e4a8469e2a454df74cf3",
+    "a771be8c4d495cf1907ca572985706bfaf5ed41a72eb5d6a01b2deb2e14a494b",
+    "c8ce609eb1ffaf2d8a9254f9ba6a3fd0d182feca38d3fc3a94e35d0259ce602e",
+    "806317a0d463986b073facae1788efcce99d7d98e892a7576d7a1a0bf3d95fee",
+    "d019d46396a41bc9d7c9d0ceb77df2b7382fc56b4c4c6c6bf75d43503f446130",
+    "b3054537e9436e05ca5d11d4abaf9600601a54c369ecd5e2e22634ff7811735b",
+})
+
+_SKILL_OUTDATED_REASON = (
+    "copia oficial obsoleta: hay una actualización disponible y no se "
+    "sobrescribe. Consérvala como respaldo y exporta la skill nueva a un "
+    "directorio nuevo con `novus-rag skill install --to <directorio-nuevo>`; "
+    "respaldo de contrato: novus_rag_contract()."
+)
+
+
+def _skill_fingerprint(files: dict[str, bytes]) -> str:
+    """Complete deterministic fingerprint of a skill file map."""
+    digest = hashlib.sha256()
+    for rel in sorted(files):
+        name = rel.encode("utf-8")
+        content = files[rel]
+        digest.update(len(name).to_bytes(4, "big"))
+        digest.update(name)
+        digest.update(len(content).to_bytes(8, "big"))
+        digest.update(content)
+    return digest.hexdigest()
 
 # The macOS system aliases a temp destination legitimately sits under: they
 # are symlinks, but they resolve to their canonical location, so a parent
@@ -574,6 +625,12 @@ def _skill_destination_state(dest: Path, data: dict) -> tuple[str, str]:
                 found[rel] = sub.read_bytes()
     except OSError as e:
         return "custom", f"the destination cannot be read ({e.strerror}); left untouched"
+    if set(found) == set(_SKILL_FILES):
+        changed = sorted(rel for rel in _SKILL_FILES if found[rel] != data[rel])
+        if not changed:
+            return "unchanged", "the destination already holds this exact skill"
+    if _skill_fingerprint(found) in _SKILL_PREVIOUS_FINGERPRINTS:
+        return "outdated", _SKILL_OUTDATED_REASON
     extra = sorted(set(found) - set(_SKILL_FILES))
     if extra:
         return "custom", f"unexpected files: {', '.join(extra)}; left untouched"

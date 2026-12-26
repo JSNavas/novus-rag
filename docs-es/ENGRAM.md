@@ -10,7 +10,9 @@ bugs encontrados y las convenciones acordadas. Es opcional y está desactivado p
 
 La memoria del proyecto es opt-in: `[memory] enabled = false` es el valor por defecto. Mientras está
 desactivada hay acceso cero a Engram —sin lectura, escritura, subproceso, binario ni SQLite— y
-`remember`, `forget` y `project_memory` devuelven un aviso; los hooks de memoria no hacen nada.
+`remember`, `forget` y `project_memory` devuelven un aviso; `memory add`, `memory done` y
+`memory forget` de la CLI salen con error y no escriben nada, `memory show` solo imprime el aviso y
+los hooks de memoria no hacen nada.
 
 Actívala explícitamente con `[memory] enabled = true`. Los datos antiguos de Engram quedan intactos y
 el reindexado es independiente de la memoria; tener la skill instalada no activa Engram. `novus-rag init`
@@ -28,11 +30,11 @@ cada chat nuevo. Novus Rag lo guarda en Engram con tres tools:
 
 | Tool | Qué hace |
 |---|---|
-| `remember(kind, title, ...)` | El agente guarda lo que decides sin que se lo pidas: una **tarea** y su estado (`pending`, `in_progress`, `done`, `postponed` con `until` y `why`, `cancelled`), una **decisión**, una **convención** que dictas (`rule=lang=en`, `verb.delete=remove`, `table_lang=es`…) o una **relación** entre proyectos (`role=front`, `with_project=shop-api`). Mismo proyecto y título = la misma entrada: una tarea se cierra guardándola otra vez con `status="done"`. |
-| `forget(kind, title)` | Cuando retiras algo ("olvida eso", "ya no va") el agente lo borra. La memoria es del RAG y la mantiene verdadera solo: actualiza las entradas cuando cambias de idea y cierra las tareas al terminarlas. |
-| `project_memory(project, query?)` | Dónde nos quedamos: tareas por estado, decisiones, tus convenciones y relaciones. Cada tarea muestra su `detail` acotado (hasta 800 caracteres, `…` si se recorta); sin query, las tareas `done` se limitan a las 5 últimas. El agente la llama al empezar un chat nuevo y cuando preguntas si algo se hizo. |
+| `remember(kind, title, ...)` | Cuando decides usar la memoria, el agente guarda lo que decides: una **tarea** y su estado (`pending`, `in_progress`, `done`, `postponed` con `until` y `why`, `cancelled`), una **decisión**, una **convención** que dictas (`rule=lang=en`, `verb.delete=remove`, `table_lang=es`…) o una **relación** entre proyectos (`role=front`, `with_project=shop-api`). Mismo proyecto y título = la misma entrada: una tarea se cierra guardándola otra vez con `status="done"`. |
+| `forget(kind, title)` | Cuando retiras algo ("olvida eso", "ya no va"), puedes decidir borrarlo. La memoria es del RAG y puede mantenerse verdadera a petición: las entradas pueden actualizarse cuando cambias de idea y las tareas cerrarse al terminarlas. |
+| `project_memory(project, query?)` | Dónde nos quedamos: tareas por estado, decisiones, tus convenciones y relaciones. Cada tarea muestra su `detail` acotado (hasta 800 caracteres, `…` si se recorta); sin query, las tareas `done` se limitan a las 5 últimas. Puedes llamarla cuando decidas consultar memoria, por ejemplo al empezar un chat nuevo o cuando preguntas si algo se hizo. |
 
-Y la memoria se usa donde importa:
+Cuando la memoria está activada y decides usarla, se usa donde importa:
 
 - `analyze_implementation_task` y `analyze_feature` empiezan con **🧠 Memoria del proyecto** cuando
   la tarea coincide con algo recordado. Una tarea aplazada, hecha o cancelada hace que la guía diga
@@ -66,9 +68,9 @@ Mientras la memoria está desactivada (por defecto) o Engram no está instalado,
 
 ### Puntos de continuación
 
-Cuando la memoria está activada, una tarea larga puede continuar en una sesión nueva sin la conversación anterior. Al empezar o retomar, llama a `project_memory(project)` (y/o usa el bloque de memoria que devuelven `analyze_implementation_task` o `analyze_feature`) antes de planificar: lee las tareas `in_progress` y `pending` y el `detail` de las tareas `done` recientes, y continúa desde la primera subtarea sin terminar sin repetir lo que ya está hecho.
+Cuando la memoria está activada y decides usarla, una tarea larga puede continuar en una sesión nueva sin la conversación anterior. Puedes llamar a `project_memory(project)` (y/o usar el bloque de memoria que devuelven `analyze_implementation_task` o `analyze_feature`) cuando decidas retomar desde memoria: lee las tareas `in_progress` y `pending` y el `detail` de las tareas `done` recientes, y continúa desde la primera subtarea sin terminar sin repetir lo que ya está hecho. Consultar memoria es opcional; nada obliga a llamarla antes de shell, antes de planificar ni tras cada subtarea.
 
-Cada subtarea es una entrada `kind="task"` con el mismo `plan="<plan>"`, un título estable `title="<plan> · S<N>: <subtítulo>"` y estado `pending`, `in_progress`, `done`, `postponed` o `cancelled`; `files=[...]` cuando aplica. Mismo proyecto + kind + título = la misma entrada, que se actualiza al guardarla otra vez. Cuando una subtarea termina o se pausa, actualiza esa misma entrada con `remember` y su `detail` como punto de continuación legible:
+Cada subtarea puede ser una entrada `kind="task"` con el mismo `plan="<plan>"`, un título estable `title="<plan> · S<N>: <subtítulo>"` y estado `pending`, `in_progress`, `done`, `postponed` o `cancelled`; `files=[...]` cuando aplica. Mismo proyecto + kind + título = la misma entrada, que se actualiza al guardarla otra vez. Cuando decidas guardar o actualizar una entrada de subtarea, puedes llamar a `remember` con su `detail` como punto de continuación legible:
 
 ```text
 PUNTO DE CONTINUACIÓN
@@ -81,7 +83,7 @@ PUNTO DE CONTINUACIÓN
 - Siguiente paso:
 ```
 
-El detail puede escribirse en el idioma del usuario. Ejemplo: un plan de 10 subtareas; tras 3 hechas, esas 3 entradas done conservan su detail y las 7 restantes siguen `pending`. Una sesión nueva llama a `project_memory(project)` al empezar y continúa por la primera subtarea `pending` o `in_progress` con todo el contexto. Si la memoria está desactivada, no llames a `remember` ni a `project_memory` ni asumas que existe memoria guardada.
+El detail puede escribirse en el idioma del usuario. Ejemplo: un plan de 10 subtareas; tras 3 hechas, esas 3 entradas done conservan su detail y las 7 restantes siguen `pending`. Una sesión nueva puede decidir llamar a `project_memory(project)` y continuar por la primera subtarea `pending` o `in_progress` con todo el contexto. Si la memoria está desactivada, no llames a `remember` ni a `project_memory` ni asumas que existe memoria guardada.
 
 ### Configuración en Claude Code
 

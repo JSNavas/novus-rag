@@ -66,16 +66,16 @@ def skill_version() -> str:
     return match.group(1).strip()
 
 
-def contract_text(section: str = "all", lang: str = "en") -> str:
+def contract_text(section: str = "overview", lang: str = "en") -> str:
     """Return the ``NOVUS RAG`` header with the version plus the requested bodies.
 
-    ``section`` is ``"all"`` — every section in :data:`SECTIONS` order, joined
-    once into a single string — or one entry of :data:`SECTIONS`. The manual is
-    English-only, so ``lang`` only accepts ``"en"`` and its compatible alias
-    ``"es"``, both returning the same English body; any other language, unknown
-    section or path traversal raises ``ValueError``. ``overview`` is the body of
-    ``SKILL.md`` (front matter excluded), the other sections are the body of
-    their ``references/<name>.md``.
+    ``section`` defaults to ``"overview"`` — the body of ``SKILL.md`` (front
+    matter excluded) — and ``"all"`` explicitly requests every section in
+    :data:`SECTIONS` order, joined once into a single string. Any other entry
+    of :data:`SECTIONS` returns the body of its ``references/<name>.md``. The
+    manual is English-only, so ``lang`` only accepts ``"en"`` and its
+    compatible alias ``"es"``, both returning the same English body; any other
+    language, unknown section or path traversal raises ``ValueError``.
     """
     _validate(section, lang)
     root = skill_root()

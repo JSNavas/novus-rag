@@ -24,8 +24,13 @@ def _inspect(states, calls, versions=None):
             return {"status": "missing", "path": path, "version": None,
                     "reason": "ausente"}
         version = (versions or {}).get(path, "2.1")
+        reason = state
+        if state == "outdated":
+            reason = ("copia oficial obsoleta; actualización disponible; "
+                      "exporta la nueva a un directorio nuevo con "
+                      "`novus-rag skill install --to <directorio-nuevo>`")
         return {"status": state, "path": path, "version": version,
-                "reason": state}
+                "reason": reason}
     return inspect_fn
 
 
@@ -291,6 +296,107 @@ def test_format_never_claims_external_copies_deactivated(tmp_path):
     out_en = S.format_skill_status(res, lang="en", memory_enabled=False)
     assert "copias externas desactivadas" not in out_es
     assert "external copies deactivated" not in out_en
+
+
+def test_outdated_copy_reports_update_without_current_channel_or_writing(tmp_path):
+    path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, calls = _run("claude", tmp_path, states={path: "outdated"},
+                      versions={path: "1.1.0"})
+    assert res["status"] == "outdated"
+    assert res["path"] == path
+    assert res["version"] == "1.1.0"
+    assert res["channel"] == S.CONTRACT_CHANNEL
+    assert res["channel"] != S.SKILL_CHANNEL
+    assert res["activation_verified"] is False
+    assert "actualización" in res["reason"]
+    assert "novus-rag skill install --to" in res["reason"]
+    assert not _installs(calls)
+    out_es = S.format_skill_status(res, lang="es", memory_enabled=False)
+    assert "actualización disponible" in out_es
+    assert "canal=novus_rag_contract" in out_es
+
+
+def test_format_outdated_es_gives_actionable_backup_and_new_path(tmp_path):
+    path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, _ = _run("claude", tmp_path, states={path: "outdated"},
+                  versions={path: "1.1.0"})
+    out = S.format_skill_status(res, lang="es", memory_enabled=False)
+    assert "respaldo" in out
+    assert "novus-rag skill install --to" in out
+    assert "nueva ruta" in out
+    assert "no se sobrescribe" in out
+    assert "canal=novus_rag_contract" in out
+    assert "no comprobable" in out
+
+
+def test_format_outdated_en_gives_actionable_backup_and_new_path(tmp_path):
+    path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, _ = _run("claude", tmp_path, states={path: "outdated"},
+                  versions={path: "1.1.0"})
+    out = S.format_skill_status(res, lang="en", memory_enabled=False)
+    assert "backup" in out
+    assert "novus-rag skill install --to" in out
+    assert "new path" in out and "new directory" in out
+    assert "not overwritten" in out
+    assert "channel=novus_rag_contract" in out
+    assert "not verifiable" in out
+
+
+def test_format_no_skill_keeps_opt_out_and_never_claims_auto_activation(tmp_path):
+    path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, _ = _run("claude", tmp_path, states={path: "installed"},
+                  enabled=False, install=False)
+    out_es = S.format_skill_status(res, lang="es", memory_enabled=False)
+    out_en = S.format_skill_status(res, lang="en", memory_enabled=False)
+    assert "desactivada" in out_es and "conservada" in out_es
+    assert "activación automática" not in out_es
+    assert "no comprobable" in out_es
+    assert "disabled" in out_en and "kept" in out_en
+    assert "not activated automatically" in out_en
+    assert "not verifiable" in out_en
+
+
+def test_no_skill_with_existing_copy_respects_opt_out_without_deleting(tmp_path):
+    path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, calls = _run("claude", tmp_path, states={path: "installed"},
+                      enabled=False, install=False)
+    assert res["status"] == "installed"
+    assert res["path"] == path
+    assert res["channel"] == S.CONTRACT_CHANNEL
+    assert "desactivada" in res["reason"]
+    assert "conservada" in res["reason"]
+    assert not _installs(calls)
+    inspects = [c for c in calls if c[0] == "inspect"]
+    assert len(inspects) == 1
+
+
+def test_outdated_and_installed_same_version_are_ambiguous_duplicates(tmp_path):
+    codex_path = str(tmp_path / ".agents" / "skills" / "novus-rag")
+    claude_path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, calls = _run(
+        "opencode", tmp_path,
+        states={codex_path: "installed", claude_path: "outdated"},
+        versions={codex_path: "2.1", claude_path: "2.1"},
+    )
+    assert res["status"] == "custom"
+    assert res["path"] is None
+    assert res["channel"] == S.CONTRACT_CHANNEL
+    assert "copias" in res["reason"]
+    assert not _installs(calls)
+
+
+def test_duplicate_outdated_copies_are_ambiguous_and_never_reused(tmp_path):
+    codex_path = str(tmp_path / ".agents" / "skills" / "novus-rag")
+    claude_path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, calls = _run(
+        "opencode", tmp_path,
+        states={codex_path: "outdated", claude_path: "outdated"},
+        versions={codex_path: "1.1.0", claude_path: "1.1.0"},
+    )
+    assert res["status"] == "custom"
+    assert res["path"] is None
+    assert res["channel"] == S.CONTRACT_CHANNEL
+    assert not _installs(calls)
 
 
 def test_module_never_reads_home_or_environment(tmp_path, monkeypatch):

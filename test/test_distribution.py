@@ -26,7 +26,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_VERSION = "11.9.251"
-EXPECTED_SKILL_VERSION = "1.1.0"
+EXPECTED_SKILL_VERSION = "1.2.0"
 SKILL_REFERENCES = (
     "queries",
     "literal",
@@ -249,12 +249,12 @@ assert novus_skill.skill_version() in instructions
 root = Path(str(novus_skill.skill_root())).resolve()
 assert root == (site / "novus_rag_skill").resolve(), root
 assert (root / "SKILL.md").is_file()
-assert novus_skill.skill_version() == "1.1.0"
+assert novus_skill.skill_version() == "1.2.0"
 full = novus_skill.contract_text("all", "es")
 english = novus_skill.contract_text("all", "en")
 # The user-facing ES language never rewrites the English technical contract.
 assert full == english
-assert full.startswith("NOVUS RAG 1.1.0")
+assert full.startswith("NOVUS RAG 1.2.0")
 assert novus_skill.contract_text("client-brief", "es") == novus_skill.contract_text(
     "client-brief", "en")
 try:
@@ -280,7 +280,7 @@ source = novus_skill.skill_root()
 assert novus_setup.inspect_skill(dest, source)["status"] == "missing"
 installed = novus_setup.install_skill(dest, source)
 assert installed["status"] == "installed"
-assert installed["version"] == "1.1.0"
+assert installed["version"] == "1.2.0"
 expected_files = {"SKILL.md"} | {
     f"references/{name}.md" for name in (
         "queries", "literal", "gaps", "freshness", "evidence", "review",
@@ -291,7 +291,7 @@ actual_files = {
 }
 assert actual_files == expected_files, actual_files
 inspected = novus_setup.inspect_skill(dest, source)
-assert inspected["status"] == "unchanged" and inspected["version"] == "1.1.0"
+assert inspected["status"] == "unchanged" and inspected["version"] == "1.2.0"
 assert novus_setup.install_skill(dest, source)["status"] == "unchanged"
 # Simulated customization in its own copy: ``dest`` must stay pristine for the
 # byte-exact checkout/wheel/install parity asserted after this script.
@@ -348,6 +348,22 @@ for rel in (".claude/skills/novus-rag", ".agents/skills/novus-rag",
     mcp_source = (site / "novus_mcp.py").read_text(encoding="utf-8")
     assert "install_skill" not in mcp_source
     assert "postinstall" not in mcp_source.lower()
+
+
+def test_clean_install_contract_default_overview(installed_wheel, tmp_path):
+    site = installed_wheel
+    _run_installed(
+        site,
+        tmp_path,
+        """
+import novus_skill
+
+assert novus_skill.contract_text() == novus_skill.contract_text("overview")
+assert novus_skill.contract_text().startswith("NOVUS RAG 1.2.0")
+assert "Query the indexed map with NOVUS RAG" in novus_skill.contract_text()
+""",
+        lang="en",
+    )
 
 
 def test_installed_cli_entry_point_skill_install(installed_wheel, tmp_path):
@@ -501,9 +517,9 @@ M._engram_seeds = boom
 M.subprocess.run = boom
 M._get_table = boom
 
-contract = asyncio.run(M.novus_rag_contract())
-assert contract.startswith("NOVUS RAG 1.1.0")
-assert "## memory" in contract and "## installation" in contract
+full = asyncio.run(M.novus_rag_contract("all"))
+assert full.startswith("NOVUS RAG 1.2.0")
+assert "## memory" in full and "## installation" in full
 
 miss = json.loads(asyncio.run(M.get_cached_context("ctx_" + "0" * 64)))
 assert miss["status"] == "CACHE_MISS"
@@ -517,6 +533,26 @@ assert "No projects indexed yet" in listed, listed
 assert not (tmp / "context-cache").exists() or not any(
     (tmp / "context-cache").iterdir()
 )
+""",
+        lang="en",
+    )
+
+
+def test_installed_technical_search_default_contract_overview(
+    installed_wheel, tmp_path
+):
+    site = installed_wheel
+    _run_installed(
+        site,
+        tmp_path,
+        """
+import asyncio
+import novus_mcp as M
+
+contract = asyncio.run(M.novus_rag_contract())
+assert contract.startswith("NOVUS RAG 1.2.0")
+assert "Query the indexed map with NOVUS RAG" in contract
+assert "## memory" not in contract
 """,
         lang="en",
     )

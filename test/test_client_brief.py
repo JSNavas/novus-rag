@@ -1,11 +1,12 @@
 """Pruebas del brief de cliente NOVUS RAG (``client-brief.md``), herméticas y sin red/modelo.
 
-El contrato operativo v1.1.0 es único y en inglés: no hay `client-brief.es.md`
+El contrato operativo v1.2.0 es único y en inglés: no hay `client-brief.es.md`
 ni secciones ES/EN que traducir ni duplicar. Se validan las firmas reales de
 las herramientas usadas en el ejemplo con AST (sin ejecutar los snippets y
 omitiendo el pseudocódigo), el orden de prioridad de la evidencia, los
 conceptos de respuesta, la ausencia de mandatos prohibidos, la ausencia de
-estructura duplicada, que GAP y CACHE_MISS no induzcan bucles ni trabajo
+estructura duplicada, que el handoff sea una sugerencia opcional con
+`path:line` y `context_id`, que GAP y CACHE_MISS no induzcan bucles ni trabajo
 oculto, y un circuito mínimo contado con ``async_single_flight``.
 """
 from __future__ import annotations
@@ -49,6 +50,18 @@ FORBIDDEN_BRIEF_PATTERNS = (
     (
         r"\bautom[aá]ticamente\b|\bautomatically\b|activaci[oó]n autom[aá]tica|"
         r"\bautomatic activation\b|auto-?activ|obligatory memory|must use the memory"
+    ),
+    (
+        r"\bfirst action\b|\bprimera acci[oó]n\b|\bshell\b|\bgit status\b|"
+        r"\bdo not run (?:shell|git|ls|find|read|glob|grep)\b|"
+        r"\bbefore any (?:shell|filesystem|file read|git)\b|"
+        r"\bls, find, read, glob or grep\b"
+    ),
+    (
+        r"\bload this skill\b|\bfollow this skill\b|\btell each agent\b|"
+        r"\bhave each agent\b|\bthen have it\b|\bbefore new retrieval\b|"
+        r"\bthe agent that already queried includes\b|"
+        r"\bThat agent treats them as conversation evidence and calls\b"
     ),
 )
 
@@ -171,12 +184,17 @@ def test_seccion_context_identifiers_handoff_de_cache():
     section4 = text.split("## 4. Context identifiers", 1)[1].split("## 5.", 1)[0]
     for token in (
         "context_id", "get_cached_context", "CACHE_MISS", "SCOPE_MISMATCH",
-        "Cache handoff", "across sessions or agents", "never invents",
-        "Handoff beyond cache", "follow this skill", "get_cached_context",
-        "review_change", "verify_task", "SKIP", "PASS", "remember",
+        "Cache handoff", "optional", "across sessions or agents", "path:line",
+        "never invent", "Handoff beyond cache", "not a requirement",
+        "review_change", "verify_task", "SKIP", "PASS", "remember", "opt-in",
         "continuation point", "subtask",
     ):
         assert token in section4, f"falta en sección 4: {token!r}"
+    for mandate in (
+        "load this skill", "follow this skill", "first action",
+        "tell each agent", "have each agent", "before new retrieval",
+    ):
+        assert mandate not in section4, f"sección 4 impone: {mandate!r}"
 
 
 def test_sin_mandatos_prohibidos_en_brief():
@@ -229,6 +247,8 @@ def test_circuito_de_evidencia_conteos_sin_red_ni_modelo():
             self.mcp_retrieval_calls = 0
             self.generations = 0
             self.reviews = 0
+            self.probes = 0
+            self.memory_calls = 0
 
         def from_conversation(self, evidence):
             return evidence
@@ -241,6 +261,9 @@ def test_circuito_de_evidencia_conteos_sin_red_ni_modelo():
             self.mcp_retrieval_calls += 1
             return {"status": "hit", "literal": known_path_or_symbol}
 
+        def accept_gap(self, pending_query):
+            return {"status": "GAP", "pending_query": pending_query}
+
         async def bounded_query(self, key, work):
             async def build():
                 self.generations += 1
@@ -251,6 +274,16 @@ def test_circuito_de_evidencia_conteos_sin_red_ni_modelo():
         def separate_review(self, paths):
             self.reviews += 1
             return {"status": "reviewed", "paths": list(paths)}
+
+        def voluntary_probe(self, paths):
+            self.probes += 1
+            return {"status": "SKIP", "voluntary": True, "paths": list(paths)}
+
+        def memory(self, enabled):
+            if not enabled:
+                return None
+            self.memory_calls += 1
+            return "memory"
 
     async def scenario():
         circuit = EvidenceCircuit()
@@ -269,7 +302,22 @@ def test_circuito_de_evidencia_conteos_sin_red_ni_modelo():
         assert literal["status"] == "hit"
         assert circuit.mcp_retrieval_calls == calls_before + 1
         assert circuit.generations == 0
-        # 4) Solicitudes concurrentes idénticas comparten 1 generación.
+        # 4) Un GAP aceptado no dispara llamadas ni generaciones extra.
+        gap = circuit.accept_gap("exact pending query")
+        assert gap["status"] == "GAP"
+        assert circuit.mcp_retrieval_calls == calls_before + 1
+        assert circuit.generations == 0
+        # 5) Sonda voluntaria y memoria opt-in fuera del circuito de retrieval.
+        probe = circuit.voluntary_probe(["src/ejemplo/servicio.py"])
+        assert probe == {
+            "status": "SKIP",
+            "voluntary": True,
+            "paths": ["src/ejemplo/servicio.py"],
+        }
+        assert circuit.probes == 1
+        assert circuit.memory(False) is None
+        assert circuit.memory_calls == 0
+        # 6) Solicitudes concurrentes idénticas comparten 1 generación.
         concurrent = EvidenceCircuit()
 
         async def work():
@@ -282,7 +330,7 @@ def test_circuito_de_evidencia_conteos_sin_red_ni_modelo():
         )
         assert first == second == {"status": "generated"}
         assert concurrent.generations == 1
-        # 5) La revisión es operación separada y no se descuenta de las cifras.
+        # 7) La revisión es operación separada y no se descuenta de las cifras.
         retrieval_before = circuit.mcp_retrieval_calls
         generations_before = circuit.generations
         reviewed = circuit.separate_review(["src/ejemplo/servicio.py"])

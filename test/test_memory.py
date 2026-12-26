@@ -169,6 +169,66 @@ def test_state_on_push_records_what_was_pushed(tmp_path, monkeypatch, engram):
     assert "PENDIENTE: Tarea pendiente" in saved["detail"]
 
 
+def test_state_on_push_first_push_zero_remote_reads_bounded_history(tmp_path, monkeypatch, engram):
+    import json as _json
+    import subprocess as _sp
+
+    def git(*a):
+        return _sp.run(["git", *a], cwd=tmp_path, capture_output=True, text=True, check=False)
+    git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t")
+    for i in range(8):
+        (tmp_path / f"f{i}.txt").write_text(str(i))
+        git("add", "-A"); git("commit", "-qm", f"feat: commit {i}")
+    head = git("rev-parse", "HEAD").stdout.strip()
+    hashes = tmp_path / "hashes.json"
+    hashes.write_text(_json.dumps({"shop-api::main": {}}))
+    monkeypatch.setattr(novus_config, "hashes_path", lambda: str(hashes))
+    saved = {}
+    monkeypatch.setattr(memory, "save", lambda *a, **k: saved.update(title=a[2], detail=a[3]) or "#9")
+    calls = []
+    real_run = _sp.run
+
+    def spy(cmd, *a, **k):
+        calls.append(list(cmd))
+        return real_run(cmd, *a, **k)
+    monkeypatch.setattr(memory.subprocess, "run", spy)
+    detail = memory.state_on_push(f"refs/heads/main {head} refs/heads/main {'0' * 40}\n",
+                                  str(tmp_path), proyecto="shop-api")
+    log_calls = [c for c in calls if "log" in c]
+    assert len(log_calls) == 1
+    assert "--max-count=6" in log_calls[0]
+    assert not any("0" * 40 in arg and ".." in arg for arg in log_calls[0])
+    assert saved["title"] == "📌 Estado al último push"
+    assert "`main` (realidad compartida): feat: commit 7" in detail
+    assert "feat: commit 2" in detail and "feat: commit 1" not in detail
+
+
+def test_state_on_push_skips_exact_deletion_and_keeps_nonzero_prefix(tmp_path, monkeypatch, engram):
+    saved = {}
+    monkeypatch.setattr(memory, "save", lambda *a, **k: saved.update(title=a[2], detail=a[3]) or "#9")
+    calls = []
+
+    class R:
+        stdout = "abc1234 feat: real commit\n"
+        returncode = 0
+
+    def run_fake(cmd, *a, **k):
+        calls.append(list(cmd))
+        return R()
+    monkeypatch.setattr(memory.subprocess, "run", run_fake)
+    # Exact deletion: all-zero local SHA is skipped without running git or saving.
+    assert memory.state_on_push(f"refs/heads/main {'0' * 40} refs/heads/main {'1' * 40}\n",
+                                str(tmp_path), proyecto="shop-api") == ""
+    assert calls == [] and saved == {}
+    # A real SHA that merely starts with 0000 is not a deletion.
+    local = "0000" + "a" * 36
+    base = "1" * 40
+    detail = memory.state_on_push(f"refs/heads/main {local} refs/heads/main {base}\n",
+                                  str(tmp_path), proyecto="shop-api")
+    assert len(calls) == 1 and f"{base}..{local}" in calls[0]
+    assert "`main`" in detail and "feat: real commit" in detail
+
+
 def test_user_convention_wins_over_measured_pattern(engram):
     # A Spanish project migrating to English: the user says new code goes in English.
     engram("convention", "Código nuevo en inglés", "RULE: lang=en; verb.delete=remove")

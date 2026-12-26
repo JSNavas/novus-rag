@@ -400,3 +400,141 @@ def test_cli_command_docs_keep_key_concepts_in_both_languages():
         assert (concept in en) == (concept in es), (
             f"COMMANDS docs drift on {concept!r}: EN={concept in en} ES={concept in es}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Neutral review/retry and explicit opt-in memory documentation
+# ---------------------------------------------------------------------------
+
+LIVE_DOCS = (
+    ROOT / "README.md",
+    ROOT / "README.es.md",
+    DOCS / "AGENT-CONTRACT.md",
+    DOCS_ES / "AGENT-CONTRACT.md",
+    DOCS / "MCP-TOOLS.md",
+    DOCS_ES / "MCP-TOOLS.md",
+    DOCS / "COMMANDS.md",
+    DOCS_ES / "COMMANDS.md",
+    DOCS / "ORCHESTRATION.md",
+    DOCS_ES / "ORCHESTRATION.md",
+    DOCS / "ENGRAM.md",
+    DOCS_ES / "ENGRAM.md",
+    DOCS / "INSTALL.md",
+    DOCS_ES / "INSTALL.md",
+)
+
+STALE_DOC_PHRASES = (
+    "MAX_INTENTS",
+    "n/3",
+    "Límite de intentos",
+    "third consecutive failure",
+    "tercer fallo consecutivo",
+    "at the third failure",
+    "al tercer fallo",
+    "attempt cap",
+    "tope de intentos",
+    "tope de 3",
+    "deja de editar",
+    "Devuelve estos hallazgos al planificador",
+    "routes these findings to the planner",
+    "Mandatory after every edit",
+    "Obligatoria tras cada edición",
+    "after every edit",
+    "tras cada edición",
+    "without being asked",
+    "sin que se lo pidas",
+    "The agent calls it when a new chat starts",
+    "El agente la llama al empezar un chat nuevo",
+    "At the start or when resuming, call",
+    "Al empezar o retomar, llama",
+    "When a subtask finishes or pauses, update",
+    "Cuando una subtarea termina o se pausa, actualiza",
+    "A new session calls",
+    "Una sesión nueva llama",
+    "before planning: read",
+    "antes de planificar: lee",
+    "starts with the RAG/memory call before the filesystem",
+    "instruct saving each subtask",
+)
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_live_docs_have_no_stale_retry_stop_or_mandatory_memory_mandates():
+    for path in LIVE_DOCS:
+        text = _flat(path.read_text(encoding="utf-8"))
+        for phrase in STALE_DOC_PHRASES:
+            assert phrase not in text, (
+                f"{path.relative_to(ROOT)}: stale mandate or wording still present: {phrase!r}"
+            )
+
+
+def test_live_docs_keep_review_scope_and_staged_review_semantics():
+    review_docs = {
+        ROOT / "README.md", ROOT / "README.es.md",
+        DOCS / "AGENT-CONTRACT.md", DOCS_ES / "AGENT-CONTRACT.md",
+        DOCS / "MCP-TOOLS.md", DOCS_ES / "MCP-TOOLS.md",
+        DOCS / "COMMANDS.md", DOCS_ES / "COMMANDS.md",
+        DOCS / "ORCHESTRATION.md", DOCS_ES / "ORCHESTRATION.md",
+    }
+    for path in LIVE_DOCS:
+        text = _flat(path.read_text(encoding="utf-8"))
+        if path in review_docs:
+            assert "REVIEW_INCOMPLETE" in text, (
+                f"{path.relative_to(ROOT)}: missing REVIEW_INCOMPLETE scope"
+            )
+            assert "VERIFY_OK" in text, (
+                f"{path.relative_to(ROOT)}: missing per-file VERIFY_OK semantics"
+            )
+            assert any(phrase in text for phrase in (
+                "no cap", "without a cap", "sin tope", "no tiene tope",
+            )), f"{path.relative_to(ROOT)}: missing informative counter/no-cap wording"
+        if path == DOCS / "COMMANDS.md":
+            for concept in ("--staged", "VERIFY_SKIP", "staged_content_differs",
+                            "Git index", "REVIEW_INCOMPLETE", "VERIFY_OK"):
+                assert concept in text, f"{path.relative_to(ROOT)}: missing {concept!r}"
+        elif path == DOCS_ES / "COMMANDS.md":
+            for concept in ("--staged", "VERIFY_SKIP", "staged_content_differs",
+                            "índice de Git", "REVIEW_INCOMPLETE", "VERIFY_OK"):
+                assert concept in text, f"{path.relative_to(ROOT)}: missing {concept!r}"
+
+
+def test_live_docs_state_memory_is_explicit_opt_in_only():
+    expected = {
+        ROOT / "README.md": ("opt-in", "choose to use"),
+        ROOT / "README.es.md": ("opt-in", "decides usarla"),
+        DOCS / "ENGRAM.md": ("opt-in", "you choose to use", "nothing requires"),
+        DOCS_ES / "ENGRAM.md": ("opt-in", "decides usarla", "nada obliga"),
+        DOCS / "INSTALL.md": ("opt-in", "voluntary", "explicit-only"),
+        DOCS_ES / "INSTALL.md": ("opt-in", "voluntario", "solo explícito"),
+    }
+    for path, concepts in expected.items():
+        text = _flat(path.read_text(encoding="utf-8"))
+        for concept in concepts:
+            assert concept in text, (
+                f"{path.relative_to(ROOT)}: explicit opt-in memory missing {concept!r}"
+            )
+
+
+def test_current_changelog_section_reflects_final_review_and_skill_state():
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    match = re.search(r"(?ms)^## \[11\.9\.251\][^\n]*\n(.*?)(?=^## |\Z)", text)
+    assert match, "missing [11.9.251] CHANGELOG section"
+    section = _flat(match.group(1))
+    for stale in ("MAX_INTENTS", "n/3", "Límite de intentos", "deja de editar",
+                  "before the filesystem", "instruct saving each subtask",
+                  "Devuelve estos hallazgos al planificador"):
+        assert stale not in section, (
+            f"CHANGELOG [11.9.251] still has stale wording: {stale!r}"
+        )
+    for concept in (
+        "287 tokens", "tiktoken 0.14.0", "o200k_base",
+        "REVIEW_INCOMPLETE", "VERIFY_OK", "--staged", "VERIFY_SKIP",
+        "staged_content_differs", "same version", "permissions",
+        "section='all'", "overview", "explicit opt-in only", "voluntary and explicit-only",
+    ):
+        assert concept in section, (
+            f"CHANGELOG [11.9.251] missing final 1.2.0 detail: {concept!r}"
+        )

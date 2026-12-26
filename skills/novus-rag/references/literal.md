@@ -2,6 +2,6 @@ Use `literal=True` when you already know the path or symbol and want the indexed
 
 - With a symbol: `search_novus_knowledge("show me the snippet of process.py.ProcessPayment in src/payments/process.py", literal=True)` returns only the body that declares that symbol.
 - Without a symbol, with a path: it returns the indexed bodies of that path.
-- If you know neither path nor symbol, the first query goes without `literal` and finds the location; the concrete body is requested afterwards with `literal=True`.
+- If you know neither path nor symbol, an exploratory query can go without `literal` to locate it; the concrete body can then be requested with `literal=True`.
 
 Do not ask for a summary when you need a checkable fragment: literal mode delivers the indexed text as-is. Do not use `literal=True` to explore an unknown area, because it needs a starting path or symbol.

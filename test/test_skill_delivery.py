@@ -3,14 +3,14 @@
 Cubren solo el contenido de `skills/novus-rag/SKILL.md`, sus 10 referencias
 (`references/{queries,literal,gaps,freshness,evidence,review,multi,memory,
 packaging,installation}.md`) y el brief único `references/client-brief.md`
-del contrato operativo en inglés v1.1.0: metadata de nombre y versión,
+del contrato operativo en inglés v1.2.0: metadata de nombre y versión,
 guía operativa sin secciones de traducción ES/EN duplicadas, enlaces válidos
 sin traversal y sin duplicados, ausencia de mandatos de roles/planes/
-delegación, de presupuesto de exploración y de activación automática de
-memoria, preservación de los ejemplos literales y del GAP, revisión
-independiente, distinción SKIP/PASS y validación AST de los ejemplos
-invocados contra las firmas reales de `novus_mcp.py` (sin ejecutarlos y
-omitindo el pseudocódigo).
+delegación, de presupuesto de exploración, de primera acción o shell, de
+workflow impuesto y de activación automática de memoria, preservación de los
+ejemplos literales y del GAP, revisión independiente, sonda voluntaria,
+distinción SKIP/PASS y validación AST de los ejemplos invocados contra las
+firmas reales de `novus_mcp.py` (sin ejecutarlos y omitiendo el pseudocódigo).
 
 No tocan el MCP, el instalador ni los recursos, y no prueban integración.
 Las pruebas negativas usan textos de ejemplo, sin depender del entorno ni
@@ -99,6 +99,24 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, str], ...] = (
             r"obligatory memory|must use the memory"
         ),
     ),
+    (
+        "orden de shell o primera acción",
+        (
+            r"\bfirst action\b|\bprimera acci[oó]n\b|\bshell\b|\bgit status\b|"
+            r"\bdo not run (?:shell|git|ls|find|read|glob|grep)\b|"
+            r"\bbefore any (?:shell|filesystem|file read|git)\b|"
+            r"\bls, find, read, glob or grep\b"
+        ),
+    ),
+    (
+        "workflow impuesto o handoff obligatorio",
+        (
+            r"\bload this skill\b|\bfollow this skill\b|\btell each agent\b|"
+            r"\bhave each agent\b|\bthen have it\b|\bbefore new retrieval\b|"
+            r"\bthe agent that already queried includes\b|"
+            r"\bThat agent treats them as conversation evidence and calls\b"
+        ),
+    ),
 )
 ALL_FORBIDDEN_LABELS = [label for label, _ in FORBIDDEN_PATTERNS]
 
@@ -151,8 +169,8 @@ REQUIRED_PHRASES: dict[str, tuple[str, ...]] = {
                  "Cache state:"),
     "review": ("independently", "no plan", "validated root",
                "voluntary", "`review_change`", "`verify_task`", "`probe`",
-               "MAX_INTENTS = 3", "`SKIP`", "`PASS`", "does not credit",
-               "person's approval"),
+               "informative", "no cap", "`REVIEW_INCOMPLETE`", "`VERIFY_OK`",
+               "`SKIP`", "`PASS`", "does not credit", "person's approval"),
     "multi": ("`list_indexed_projects()`", "Before a multi-project search",
               "`projects=[...]`"),
     "memory": ("disabled by default", "opt-in",
@@ -350,13 +368,13 @@ def test_skill_metadata_nombre_y_version():
     assert block is not None, "SKILL.md sin frontmatter"
     assert frontmatter_field(block, "name") == "novus-rag"
     version = frontmatter_field(block, "version")
-    assert version == "1.1.0", f"metadata.version esperada 1.1.0: {version!r}"
+    assert version == "1.2.0", f"metadata.version esperada 1.2.0: {version!r}"
     description = frontmatter_field(block, "description") or ""
     assert "NOVUS RAG" in description and "index" in description, (
         "la descripción no describe el mapa indexado en inglés"
     )
-    assert "Use NOVUS RAG to understand the project and plan code changes" in description
-    assert "query the indexed map" in description
+    assert "Use NOVUS RAG" in description
+    assert "indexed project map" in description
 
 
 def test_skill_guia_operativa_en_ingles_sin_traduccion_duplicada():
@@ -365,7 +383,14 @@ def test_skill_guia_operativa_en_ingles_sin_traduccion_duplicada():
     assert "Query the indexed map with NOVUS RAG" in text
     assert "Read only the reference you need" in text
     assert "novus_rag_contract()" in text and "fallback" in text
+    assert "overview by default" in text and '"all"' in text
     assert "declare GAPs" in text
+    assert "0 additional MCP calls" in text
+    assert "get_cached_context" in text
+    assert "literal=True" in text
+    assert "review_change" in text and "voluntary" in text and "verify_task" in text
+    assert "memory is opt-in only" in text
+    assert "path:line" in text
 
 
 def test_skill_enlaces_validos_sin_traversal():
@@ -463,6 +488,16 @@ def test_review_independiente_y_distincion_skip_pass():
     assert "`SKIP`" in text and "`PASS`" in text
     assert "does not credit a `PASS`" in text
     assert "person's approval" in text
+    assert "`REVIEW_INCOMPLETE`" in text
+    assert "`VERIFY_OK`" in text
+
+
+def test_negativo_review_sin_tope_de_intentos_ni_orden_de_parada():
+    text = read_doc(REFERENCES_DIR / "review.md")
+    assert "MAX_INTENTS" not in text
+    for forced in ("third consecutive failure", "Límite de intentos",
+                   "stop editing", "stop notice", "n/3"):
+        assert forced not in text, f"review.md no debe imponer parada: {forced!r}"
 
 
 def test_memory_desactivada_por_defecto_y_opt_in():
@@ -479,66 +514,59 @@ def test_memory_protocolo_de_punto_de_continuacion():
     assert "10 subtasks" in text and "7 remaining" in text
 
 
-def test_skill_start_here_route_before_exploring():
+def test_skill_orientacion_neutral_sin_primera_accion_ni_ordenes_de_shell():
     text = read_doc(SKILL_FILE)
-    heading = "## Start here — before any filesystem or git command"
-    assert heading in text
-    start = text.split(heading, 1)[1]
-    for tool in ("analyze_implementation_task", "review_change", "analyze_feature",
-                 "search_novus_knowledge", "project_memory", "remember"):
-        assert f"`{tool}`" in start, f"SKILL.md Start here falta `{tool}`"
-    first_action = (
-        "**First action:** do not run shell, git status, ls, find, read, glob or "
-        "grep before this first call. Only loading this skill may happen before it."
-    )
-    assert first_action in start
-    for command in ("shell", "git status", "ls", "find", "read", "glob", "grep"):
-        assert command in first_action
-    assert (
-        "call `project_memory` first; then, before editing a pending subtask, "
-        "call `analyze_implementation_task`."
-    ) in start
-    assert "`analyze_implementation_task` first, before any shell, grep or file read" in start
-    assert "literal=True" in start
-    assert "`map`" in start and "`full`" in start
+    assert "First action" not in text
+    assert "before any filesystem or git command" not in text
+    for term in ("Prefer existing evidence", "0 additional MCP calls",
+                 "get_cached_context", "literal=True", "declare GAPs",
+                 "review_change", "voluntary", "verify_task", "opt-in only",
+                 "overview by default", '"all"', "path:line"):
+        assert term in text, f"SKILL.md falta: {term!r}"
+    for command in ("shell", "git status", "glob", "grep"):
+        assert command not in text
+    assert re.search(r"\bls\b", text) is None
+    assert re.search(r"\bfind\b", text) is None
 
 
-def test_skill_instruye_usar_rag_para_entender_planificar_y_handoff_de_cache():
+def test_skill_handoff_path_line_sin_exigir_primera_accion_ni_workflow():
     text = read_doc(SKILL_FILE)
-    assert (
-        "Use NOVUS RAG to understand the project and plan before exploring or "
-        "editing files."
-    ) in text
-    handoff = (
-        "When work is split across sessions or agents, include the existing "
-        "`context_id` and retrieved evidence in each agent prompt; have each "
-        "agent follow this skill: reuse cached context via `get_cached_context` "
-        "before new retrieval, call `review_change` after edits and fix "
-        "findings, use `verify_task` for any defined acceptance probe "
-        "(`SKIP` is not `PASS`), and save or update its `remember` task "
-        "continuation detail before finishing."
-    )
-    assert handoff in text
+    assert "Cite `path:line` evidence" in text
+    for phrase in ("tell each agent", "have each agent", "load this skill",
+                   "follow this skill", "first action", "context_id"):
+        assert phrase not in text, f"SKILL.md no debe imponer: {phrase!r}"
 
 
-def test_memory_resume_before_any_file_read_and_pending_subtask_uses_rag():
+def test_memory_opt_in_sin_ordenes_de_shell_ni_plan_impuesto():
     text = read_doc(REFERENCES_DIR / "memory.md")
-    assert "before any file read" in text
+    assert "disabled by default" in text and "opt-in" in text
+    assert "before any file read" not in text
+    assert "shell" not in text and "grep" not in text
     assert "analyze_implementation_task" in text
     assert "saved plan" in text
+    assert "Optional task entries" in text
+    assert "PUNTO DE CONTINUACIÓN" in text
 
 
 # --- Pruebas negativas con textos de ejemplo -------------------------------
 
 SAMPLE_MANDATES_ES = (
     "Delega esta subtarea al planificador con un plan obligatorio; usa un "
-    "presupuesto de exploración de 15 minutos y activa la memoria "
-    "automáticamente, con uso obligatorio de memoria."
+    "presupuesto de exploración de 15 minutos, no ejecutes shell y activa la "
+    "memoria automáticamente, con uso obligatorio de memoria. Tell each agent "
+    "to load this skill as the first action and follow this skill."
 )
 SAMPLE_MANDATES_EN = (
     "Delegate this subtask to the planner with a mandatory plan; use an "
-    "exploration budget of 15 minutes and memory is automatically enabled, "
-    "with obligatory memory use."
+    "exploration budget of 15 minutes, do not run shell and memory is "
+    "automatically enabled, with obligatory memory use. Tell each agent to load "
+    "this skill as the first action and follow this skill."
+)
+SAMPLE_FIRST_ACTION = (
+    "**First action:** do not run shell, git status, ls, find, read, glob or grep "
+    "before this first call. The agent that already queried includes the existing "
+    "context_id and calls get_cached_context before new retrieval; tell each agent "
+    "to load this skill as its first action and follow this skill."
 )
 SAMPLE_CLEAN = """Query the indexed map with NOVUS RAG. Read only the reference
 relevant; do not load all by default. Memory is disabled by default and its
@@ -570,6 +598,12 @@ SAMPLE_REVIEW_WITH_PROBE = '["src/payments/process.py"], probe="fix-payment"'
 def test_negativo_mandatos_detectados_en_es_y_en():
     assert find_forbidden(SAMPLE_MANDATES_ES) == ALL_FORBIDDEN_LABELS
     assert find_forbidden(SAMPLE_MANDATES_EN) == ALL_FORBIDDEN_LABELS
+
+
+def test_negativo_primera_accion_shell_y_handoff_obligatorio_detectados():
+    found = find_forbidden(SAMPLE_FIRST_ACTION)
+    assert "orden de shell o primera acción" in found
+    assert "workflow impuesto o handoff obligatorio" in found
 
 
 def test_negativo_texto_limpio_no_produce_falsos_positivos():

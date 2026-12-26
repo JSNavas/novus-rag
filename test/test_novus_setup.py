@@ -206,6 +206,34 @@ def test_non_interactive_wizard_never_enables_memory(monkeypatch, tmp_path):
     assert cfg._load_toml(cfg.USER_CONFIG).get("memory", {}).get("enabled") is not True
 
 
+def test_non_interactive_existing_file_is_not_rewritten_and_returns_its_data(monkeypatch, tmp_path):
+    setup, cfg = _environment(monkeypatch, tmp_path)
+    os.makedirs(cfg.USER_DIR, exist_ok=True)
+    original = (
+        "# keep this comment\n"
+        "[output]\n"
+        'language = "es" # inline comment\n'
+        "[workflow]\n"
+        "memory = true\n"
+        "[llm]\n"
+        'provider = "opencode"\n'
+        'model = "opencode-go/hy4-flash"\n'
+        "[llm.rules]\n"
+        'nested = "keep"\n'
+        "[pack]\n"
+        'ignore_extra = ["**/legacy/**"]\n'
+    )
+    Path(cfg.USER_CONFIG).write_text(original)
+    before = Path(cfg.USER_CONFIG).read_bytes()
+    data = setup.assistant(interactivo=False)
+    assert Path(cfg.USER_CONFIG).read_bytes() == before
+    assert Path(cfg.USER_CONFIG).read_text() == original
+    assert data == cfg._load_toml(cfg.USER_CONFIG)
+    assert data["workflow"]["memory"] is True
+    assert data["output"]["language"] == "es"
+    assert data["llm"]["rules"]["nested"] == "keep"
+
+
 def test_new_interactive_install_memory_disabled_by_default(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     monkeypatch.setenv("NOVUS_NO_EXTRAS", "1")

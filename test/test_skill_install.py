@@ -22,7 +22,7 @@ SKILL_MD = """---
 name: novus-rag
 description: "Preferred query and evidence guide"
 metadata:
-  version: '1.1.0'
+  version: '1.2.0'
 ---
 
 Query the indexed map with NOVUS RAG.
@@ -83,7 +83,7 @@ def test_install_creates_the_destination_and_only_the_skill(tmp_path):
     dest = tmp_path / "skills" / "novus-rag"
     r = novus_setup.install_skill(dest, src)
     assert r["status"] == "installed" and r["path"] == str(dest)
-    assert r["version"] == "1.1.0" and r["reason"]
+    assert r["version"] == "1.2.0" and r["reason"]
     assert sorted(p.name for p in dest.iterdir()) == ["SKILL.md", "references"]
     assert _files(dest) == _files(src)
     assert {p.name for p in tmp_path.iterdir()} == {
@@ -98,7 +98,7 @@ def test_install_into_an_existing_empty_directory(tmp_path):
     dest = tmp_path / "dest"
     dest.mkdir()
     r = novus_setup.install_skill(dest, src)
-    assert r["status"] == "installed" and r["version"] == "1.1.0"
+    assert r["status"] == "installed" and r["version"] == "1.2.0"
     assert _files(dest) == _files(src)
 
 
@@ -111,7 +111,7 @@ def test_repetition_is_idempotent_and_never_rewrites(tmp_path):
     second = novus_setup.install_skill(dest, src)
     third = novus_setup.inspect_skill(dest, src)
     assert first["status"] == second["status"] == third["status"] == "unchanged"
-    assert first["version"] == second["version"] == third["version"] == "1.1.0"
+    assert first["version"] == second["version"] == third["version"] == "1.2.0"
     assert {rel: (dest / rel).stat().st_mtime_ns for rel in FILES} == stamps
 
 
@@ -255,7 +255,7 @@ def test_a_traversable_source_installs_like_a_path(tmp_path):
     src = _source(tmp_path)
     dest = tmp_path / "dest"
     r = novus_setup.install_skill(dest, _FakeTraversable(src))
-    assert r["status"] == "installed" and r["version"] == "1.1.0"
+    assert r["status"] == "installed" and r["version"] == "1.2.0"
     assert _files(dest) == _files(src)
     assert novus_setup.inspect_skill(dest, _FakeTraversable(src))["status"] == "unchanged"
 
@@ -338,3 +338,94 @@ def test_the_real_skill_installs_into_a_temp_destination_and_every_link_resolves
     for link in links:
         assert (dest / link).is_file(), link              # and every link is a real file
     assert novus_setup.inspect_skill(dest, src)["status"] == "unchanged"
+
+
+OLD_SKILL_MD = SKILL_MD.replace("'1.2.0'", "'1.1.0'") + "\nOld official wording.\n"
+
+
+def _old_copy(dest: Path) -> dict:
+    """Write a complete simulated previous official copy; return its bytes."""
+    (dest / "references").mkdir(parents=True, exist_ok=True)
+    (dest / "SKILL.md").write_text(OLD_SKILL_MD, encoding="utf-8")
+    for name in REFERENCES:
+        (dest / "references" / f"{name}.md").write_text(
+            f"# {name}\n", encoding="utf-8")
+    return {rel: (dest / rel).read_bytes() for rel in FILES}
+
+
+def _mark_previous(monkeypatch, files: dict) -> None:
+    known = set(novus_setup._SKILL_PREVIOUS_FINGERPRINTS)
+    known.add(novus_setup._skill_fingerprint(files))
+    monkeypatch.setattr(novus_setup, "_SKILL_PREVIOUS_FINGERPRINTS",
+                        frozenset(known))
+
+
+def test_an_official_previous_copy_is_outdated_and_never_overwritten(
+        tmp_path, monkeypatch):
+    src = _source(tmp_path)
+    dest = tmp_path / "dest"
+    old_files = _old_copy(dest)
+    _mark_previous(monkeypatch, old_files)
+    before = _tree(dest)
+    r_inspect = novus_setup.inspect_skill(dest, src)
+    r_install = novus_setup.install_skill(dest, src)
+    for r in (r_inspect, r_install):
+        assert r["status"] == "outdated"
+        assert r["version"] == "1.1.0"
+        assert "actualización" in r["reason"]
+        assert "respaldo" in r["reason"]
+        assert "directorio nuevo" in r["reason"]
+        assert "novus-rag skill install --to" in r["reason"]
+        assert "novus_rag_contract()" in r["reason"]
+    assert _tree(dest) == before
+
+
+def test_an_edited_old_version_copy_is_custom_not_outdated(
+        tmp_path, monkeypatch):
+    src = _source(tmp_path)
+    dest = tmp_path / "dest"
+    old_files = _old_copy(dest)
+    _mark_previous(monkeypatch, old_files)
+    (dest / "references" / "gaps.md").write_text("# mine\n", encoding="utf-8")
+    before = _tree(dest)
+    r_inspect = novus_setup.inspect_skill(dest, src)
+    r_install = novus_setup.install_skill(dest, src)
+    assert r_inspect["status"] == r_install["status"] == "custom"
+    assert r_inspect["version"] == "1.1.0"
+    assert _tree(dest) == before
+
+
+def test_same_version_alone_does_not_make_a_copy_official(tmp_path):
+    src = _source(tmp_path)
+    dest = tmp_path / "dest"
+    assert novus_setup.install_skill(dest, src)["status"] == "installed"
+    (dest / "SKILL.md").write_text(
+        SKILL_MD.replace("Preferred query and evidence guide", "my guide"),
+        encoding="utf-8")
+    before = _tree(dest)
+    r_inspect = novus_setup.inspect_skill(dest, src)
+    r_install = novus_setup.install_skill(dest, src)
+    assert r_inspect["status"] == r_install["status"] == "custom"
+    assert r_inspect["version"] == "1.2.0"
+    assert "differs from the packaged skill" in r_inspect["reason"]
+    assert _tree(dest) == before
+
+
+def test_a_symlinked_old_official_copy_is_custom_not_outdated(
+        tmp_path, monkeypatch):
+    src = _source(tmp_path)
+    dest = tmp_path / "dest"
+    old_files = _old_copy(dest)
+    _mark_previous(monkeypatch, old_files)
+    real = tmp_path / "real-skill.md"
+    real.write_text(OLD_SKILL_MD, encoding="utf-8")
+    (dest / "SKILL.md").unlink()
+    (dest / "SKILL.md").symlink_to(real)
+    before = {p.name: p.is_symlink() for p in dest.iterdir()}
+    r_inspect = novus_setup.inspect_skill(dest, src)
+    r_install = novus_setup.install_skill(dest, src)
+    for r in (r_inspect, r_install):
+        assert r["status"] == "custom"
+        assert "symlink" in r["reason"]
+    assert real.read_text(encoding="utf-8") == OLD_SKILL_MD
+    assert {p.name: p.is_symlink() for p in dest.iterdir()} == before

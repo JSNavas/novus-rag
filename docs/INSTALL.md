@@ -423,10 +423,12 @@ without a shell. `NOVUS_*` variables in a registration still work and win over t
 
 For compatible clients (`codex`, `claude`, `opencode`), `mcp-config` installs the preferred
 `novus-rag` skill by default at the client's exact path without overwriting customizations or
-changing your flows; `--no-skill` skips it and saves that preference. `novus-rag skill install --to
-<destination>` installs the exact copy on request. The skill comes from a single versioned source in English for the skill, the
+changing your flows; `--no-skill` skips it and saves that preference. A previous skill with different
+content is never overwritten: `novus-rag skill install --to <destination>` exports the exact copy into
+a new destination folder. The skill comes from a single versioned source in English for the skill, the
 `client-brief.md` brief, the instructions, the MCP descriptions and `novus_rag_contract` by
-section when it is missing or outdated; the human guides stay in ES/EN and user-facing
+section when it is missing or outdated; `novus_rag_contract()` with no arguments returns the
+overview and `section='all'` the complete manual. The human guides stay in ES/EN and user-facing
 messages in the user's language, and the single operational source avoids loading
 duplicate translations. Clients without skills use `novus_rag_contract()` as fallback; a
 mismatch between skill, manual and contract versions is reported as outdated.
@@ -523,8 +525,9 @@ access (no read, write, subprocess, binary or SQLite access), `remember`, `forge
 `[memory] enabled = true`; old data stays intact and reindexing is independent. Its state is visible
 in `novus-rag status` and `novus-rag doctor`.
 
-When enabled, the agent saves and reads the project memory through `remember`, `forget` and
-`project_memory`, so **no Engram MCP is needed**: only the `engram` binary. `novus-rag init` asks
+When enabled, you can choose to use project memory through `remember`, `forget` and
+`project_memory`; using memory is voluntary and explicit-only, so **no Engram MCP is needed**: only
+the `engram` binary. `novus-rag init` asks
 whether to enable memory (off by default on a new install; Enter keeps an existing
 `[memory] enabled = true`, and answering no turns it off); when memory is enabled and `engram` is
 missing, `extras` asks separately whether to install it (default No) and uses Homebrew or Go only

@@ -11,7 +11,7 @@ El antiguo orquestador que guardaba planes, asignaba tickets y seguía subagente
 - Sin registro de planes, numeración de tickets ni estado de subtareas en Novus.
 - Sin herencia de tickets, sin preparación de guías para tickets y sin escrituras de memoria desde los hooks.
 - El MCP expone solo las tools neutrales vigentes, incluidas `search_novus_knowledge`, `analyze_implementation_task`, `analyze_feature`, `review_change`, `verify_task` y `get_cached_context`.
-- La skill `novus-rag` es la guía operativa preferente para clientes compatibles; `novus_rag_contract()` sigue siendo el respaldo en clientes sin skills.
+- La skill `novus-rag` es la guía operativa preferente para clientes compatibles; `novus_rag_contract()` sigue siendo el respaldo en clientes sin skills: sin argumentos devuelve el overview, un nombre de sección devuelve esa sección y `section='all'` devuelve el manual completo. Los clientes compatibles instalan la skill sin sobrescribir una skill previa con contenido distinto, y `novus-rag skill install --to <destino>` exporta la copia exacta a una carpeta de destino nueva.
 
 ## Migración compatible de configuración
 
@@ -58,7 +58,7 @@ Decidir el flujo, el orden del trabajo y qué agente hace cada cosa es decisión
 
 ## Revisión y sondas
 
-`review_change(paths, project=None, root=None, probe=None)` revisa ficheros editados con una raíz validada y no necesita registro externo. Con `probe="id"` o una sonda guardada `__voluntary__` también ejecuta esa sonda, añade `## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA` y cuenta un fallo; su tope local de fallos consecutivos `MAX_INTENTS = 3` (TTL 24 h, por proyecto y sonda o por ficheros sin sonda) se reinicia con un pase limpio y, al tercer fallo, añade `⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` sin persistir planes ni registros externos ni escribir memoria. `verify_task(probe=None, checks=None, project=None, root=None)` ejecuta una sonda opcional con `probe` como identificador local opcional; sin él usa el identificador local reservado `__voluntary__`. Los resultados de sonda son evidencia tipo PASS / FAIL / SKIP, `SKIP` no es `PASS` y un fallo nunca bloquea un intento posterior de `verify_task` (el tope de 3 es de `review_change`).
+`review_change(paths, project=None, root=None, probe=None)` revisa ficheros editados con una raíz validada y no necesita registro externo. Con `probe="id"` o una sonda guardada `__voluntary__` también ejecuta esa sonda, añade `## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA` e informa cuántos fallos consecutivos hubo; su contador local de fallos consecutivos (TTL 24 h, por proyecto y sonda o por ficheros sin sonda) se reinicia con un pase limpio, no tiene tope y nunca bloquea reintentos ni obliga a parar (el cliente decide si reintenta). Informa `REVIEW_INCOMPLETE` cuando se omitieron, saltaron o fallaron comprobaciones, y un `VERIFY_OK` local es por fichero y nunca aprobación global. No se envía nada a un planificador, y los hallazgos vuelven a la sesión que llama sin persistir planes ni registros externos ni escribir memoria. `verify_task(probe=None, checks=None, project=None, root=None)` ejecuta una sonda opcional con `probe` como identificador local opcional; sin él usa el identificador local reservado `__voluntary__`. Los resultados de sonda son evidencia tipo PASS / FAIL / SKIP, `SKIP` no es `PASS` y un fallo nunca bloquea un intento posterior de `verify_task` (el contador informativo es solo de `review_change`).
 
 ## Sin Engram
 

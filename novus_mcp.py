@@ -550,11 +550,11 @@ def _mcp_instructions() -> str:
         version = ""  # skill not installed yet: ship without the version tag
     tag = f" v{version}" if version else ""
     return (
-        f"NOVUS RAG — reference manual{tag}. Before using the tools, "
-        "if you do not have the current manual yet, call novus_rag_contract() "
-        "once for the section you need. Orient each query at the indexed map, "
-        "cite evidence as path:line, and mind index freshness and declared "
-        "truncations."
+        f"NOVUS RAG — reference manual{tag}. Optional help: "
+        "novus_rag_contract() returns the overview; pass a section name or "
+        "'all' for more when you need the current manual. Orient each query "
+        "at the indexed map, cite evidence as path:line, and mind index "
+        "freshness and declared truncations."
     )
 
 
@@ -10220,9 +10220,9 @@ async def novus_rag_contract(section: str | None = None) -> str:
     short orientation because clients truncate long text.
 
     Args:
-        section: optional section name from the index. Without it the whole manual
-            is returned. An unknown section name returns the list of available
-            sections.
+        section: optional section name from the index. Without it the overview
+            is returned. Pass "all" for the whole manual. An unknown section
+            name returns the list of available sections.
 
     Returns:
         The versioned manual text, or the English index when the section is
@@ -10237,7 +10237,7 @@ async def novus_rag_contract(section: str | None = None) -> str:
     except ImportError:
         return ("⚠️ The novus-rag skill manual is not available in this "
                 "installation (the novus_skill module is missing).")
-    wanted = section or "all"
+    wanted = section or "overview"
     if wanted != "all" and wanted not in SECTIONS:
         idx = "\n".join(f"  - {name}" for name in SECTIONS)
         return (f"⚠️ No section matches {section!r}.\n\nAvailable sections:\n{idx}")
@@ -21094,13 +21094,32 @@ def _changed_lines(abs_path: str) -> set[int] | None:
     committed, in the last commit that touched it. None = new or untracked file (judge it all)."""
     d = os.path.dirname(abs_path)
     def g(*a):
-        r = subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, check=False)
+        try:
+            r = subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, check=False)
+        except Exception:  # noqa: BLE001 - a broken Git must not filter findings away
+            return None
         return r.stdout if r.returncode == 0 else None
-    if g("ls-files", "--error-unmatch", abs_path) is None:
+    if g("ls-files", "--error-unmatch", "--", abs_path) is None:
         return None
-    diff = g("diff", "-U0", "--no-color", "HEAD", "--", abs_path) or ""
+    diff = g("diff", "-U0", "--no-color", "HEAD", "--", abs_path)
+    if diff is None:
+        return None
     if not diff.strip():
-        diff = g("diff", "-U0", "--no-color", "HEAD~1", "HEAD", "--", abs_path) or ""
+        # A clean working tree falls back to the last commit that touched this file.
+        # With active local changes elsewhere, an untouched file has nothing to review:
+        # its historical debt is not part of this change.
+        active = g("diff", "--name-only", "-z", "HEAD", "--")
+        if active is None:
+            return None
+        if active:
+            return set()
+        commit = g("log", "-1", "--format=%H", "--", abs_path)
+        if commit is None or not commit.strip():
+            return None
+        diff = g("show", "--root", "--format=", "--unified=0", "--no-color",
+                 commit.strip(), "--", abs_path)
+        if diff is None or not diff.strip():
+            return None
     if "new file mode" in diff:
         return None
     out: set[int] = set()
@@ -21988,6 +22007,14 @@ async def _frontend_probe_problem(project: str, ticket: str, checks: list[dict],
 
 MAX_INTENTS = 3
 _REVIEW_ATTEMPTS_TTL = 24 * 60 * 60
+_REVIEW_ATTEMPTS_LOCK_TIMEOUT = 2.0
+
+import errno as _errno
+import fcntl as _fcntl
+import threading as _threading
+from contextlib import contextmanager as _contextmanager
+
+_REVIEW_ATTEMPTS_THREAD_LOCK = _threading.Lock()
 
 
 def _review_attempts_path() -> str:
@@ -21995,56 +22022,118 @@ def _review_attempts_path() -> str:
     return os.path.join(_cfg._user_dir(), "cache", "review_attempts.json")
 
 
-def _review_attempts_load() -> dict:
+@_contextmanager
+def _review_attempts_lock():
+    """Serialize read-modify-write across threads and processes with a bounded wait."""
+    timeout = max(0.0, float(_REVIEW_ATTEMPTS_LOCK_TIMEOUT))
+    deadline = time.monotonic() + timeout
+    if not _REVIEW_ATTEMPTS_THREAD_LOCK.acquire(timeout=timeout):
+        raise TimeoutError("timed out waiting for review attempts lock")
+    fd = -1
+    locked = False
     try:
-        with open(_review_attempts_path(), encoding="utf-8") as fh:
-            data = json.load(fh)
+        path = _review_attempts_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        while True:
+            try:
+                _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError as exc:
+                if exc.errno not in (_errno.EACCES, _errno.EAGAIN):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        "timed out waiting for review attempts file lock") from exc
+                time.sleep(min(0.01, remaining))
+        yield fd
+    finally:
+        if fd >= 0:
+            if locked:
+                try:
+                    _fcntl.flock(fd, _fcntl.LOCK_UN)
+                except OSError as exc:
+                    _mcp_log(f"review attempts unlock failed: {type(exc).__name__}")
+            try:
+                os.close(fd)
+            except OSError as exc:
+                _mcp_log(f"review attempts close failed: {type(exc).__name__}")
+        _REVIEW_ATTEMPTS_THREAD_LOCK.release()
+
+
+def _review_attempts_read_fd(fd: int) -> dict:
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        data = json.loads(raw.decode("utf-8")) if raw else {}
         return data if isinstance(data, dict) else {}
     except Exception:  # noqa: BLE001 - counter failures never break a review
         return {}
 
 
-def _review_attempts_save(data: dict) -> None:
-    tmp_path = ""
+def _review_attempts_write_fd(fd: int, data: dict) -> None:
+    payload = json.dumps(data).encode("utf-8")
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.ftruncate(fd, 0)
+    view = memoryview(payload)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("short write updating review attempts")
+        view = view[written:]
+    os.fsync(fd)
+
+
+def _review_attempts_load() -> dict:
     try:
-        path = _review_attempts_path()
-        folder = os.path.dirname(path)
-        os.makedirs(folder, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(prefix=".review-attempts-", suffix=".tmp", dir=folder)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh)
-        os.replace(tmp_path, path)
+        if not os.path.exists(_review_attempts_path()):
+            return {}
+        with _review_attempts_lock() as fd:
+            return _review_attempts_read_fd(fd)
     except Exception:  # noqa: BLE001 - counter failures never break a review
-        if tmp_path:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+        return {}
+
+
+def _review_attempts_save(data: dict) -> None:
+    try:
+        with _review_attempts_lock() as fd:
+            _review_attempts_write_fd(fd, data)
+    except Exception:  # noqa: BLE001 - counter failures never break a review
+        pass
 
 
 def _bump_review_attempt(key: str, failed: bool) -> int:
     """Count consecutive review failures for key; a clean pass resets it to 0."""
     now = time.time()
-    fresh: dict = {}
-    for entry_key, entry in _review_attempts_load().items():
-        if not isinstance(entry, dict):
-            continue
-        try:
-            stamp = float(entry.get("t") or 0)
-            count = int(entry.get("n") or 0)
-        except (TypeError, ValueError):
-            continue
-        if count > 0 and now - stamp <= _REVIEW_ATTEMPTS_TTL:
-            fresh[entry_key] = {"n": count, "t": stamp}
-    if not failed:
-        if key in fresh:
-            fresh.pop(key, None)
-            _review_attempts_save(fresh)
-        return 0
-    count = int(fresh.get(key, {}).get("n") or 0) + 1
-    fresh[key] = {"n": count, "t": now}
-    _review_attempts_save(fresh)
-    return count
+    with _review_attempts_lock() as fd:
+        fresh: dict = {}
+        for entry_key, entry in _review_attempts_read_fd(fd).items():
+            if not isinstance(entry, dict):
+                continue
+            try:
+                stamp = float(entry.get("t") or 0)
+                count = int(entry.get("n") or 0)
+            except (TypeError, ValueError):
+                continue
+            if count > 0 and now - stamp <= _REVIEW_ATTEMPTS_TTL:
+                fresh[entry_key] = {"n": count, "t": stamp}
+        if not failed:
+            if key in fresh:
+                fresh.pop(key, None)
+                _review_attempts_write_fd(fd, fresh)
+            return 0
+        count = int(fresh.get(key, {}).get("n") or 0) + 1
+        fresh[key] = {"n": count, "t": now}
+        _review_attempts_write_fd(fd, fresh)
+        return count
 
 
 @mcp.tool(annotations=_hints(False))
@@ -22120,8 +22209,7 @@ async def verify_task(probe: str | None = None, checks: list[dict] | dict | None
             if probe is None:
                 return (f"⚠️ El probe `{local_probe}` no tiene sonda. Define una con "
                         f"`verify_task(probe=\"{local_probe}\", "
-                        "checks=[{kind, run, expect}])`; "
-                        "sin sonda nadie puede declararla terminada.")
+                        "checks=[{kind, run, expect}])`.")
             stale, current = _probe_is_stale(probe, proj)
             return (f"⛔ SONDA OBSOLETA para `{local_probe}`: el índice cambió "
                     f"(`{probe.get('index_version')}` → `{current}`). "
@@ -22303,18 +22391,51 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         except OSError:
             missing_items.append(pth)
     if not archivos:
-        return "⚠️ No se pudo leer ninguno de los ficheros indicados: " + ", ".join(missing_items)
-    hallazgos = await asyncio.get_running_loop().run_in_executor(
-        None, _tr.revisar, _get_table(), proj, archivos)
+        return ("⚠️ No se pudo leer ninguno de los ficheros indicados: "
+                + ", ".join(missing_items) + " [REVIEW_INCOMPLETE]")
+    incompletos: list[str] = []
+    hallazgos: list[str] = []
+    try:
+        tabla = _get_table()
+    except Exception as _e:  # index unavailable: keep local checks running
+        _mcp_log(f"review index unavailable: {type(_e).__name__}")
+        incompletos.append("índice no disponible (no se aplicaron reglas del proyecto ni análisis de impacto)")
+    else:
+        try:
+            resultado = await asyncio.get_running_loop().run_in_executor(
+                None, _tr.revisar, tabla, proj, archivos)
+            if not isinstance(resultado, list):
+                raise TypeError("task_resolver returned a non-list")
+            hallazgos = resultado
+            if any("no está indexado" in str(h) for h in resultado):
+                incompletos.append(
+                    "proyecto no está indexado (no se aplicaron reglas del proyecto ni análisis de impacto)")
+        except Exception as _e:  # measured local checks still stand
+            _mcp_log(f"task_resolver failed: {type(_e).__name__}")
+            incompletos.append("revisor del proyecto falló (no se aplicaron reglas del proyecto ni análisis de impacto)")
+            hallazgos = []
     try:
         import qa_review as _qa
         _qa_h = await asyncio.get_running_loop().run_in_executor(None, _qa.revisar, root, archivos)
-        hallazgos = [h for h in hallazgos if not h.startswith("- ✅")] + _qa_h or hallazgos
+        if not isinstance(_qa_h, list):
+            raise TypeError("qa_review returned a non-list")
     except Exception as _e:  # the measured rules still stand without these checks
-        _mcp_log(f"qa_review failed: {_e}")
+        _mcp_log(f"qa_review failed: {type(_e).__name__}")
+        incompletos.append("motor QA no disponible (comprobaciones locales de QA no ejecutadas)")
+        _qa_h = []
+    _res_hallazgos = hallazgos
+    hallazgos = [h for h in _res_hallazgos if not h.startswith("- ✅")] + _qa_h
+    if (not hallazgos and not incompletos and not missing_items
+            and any(h.startswith("- ✅") for h in _res_hallazgos)):
+        hallazgos = _res_hallazgos
     # Only what changed is judged, like the pre-commit: old code nobody touched is not noise
     # for the agent to "fix" (measured: old columns of db.ts flagged in a review).
-    cambiadas = {rel: _changed_lines(rel if os.path.isabs(rel) else os.path.join(root, rel)) for rel in archivos}
+    try:
+        cambiadas = {rel: _changed_lines(rel if os.path.isabs(rel) else os.path.join(root, rel)) for rel in archivos}
+    except Exception as _e:  # Git/diff failure: judge every line instead of hiding findings
+        _mcp_log(f"review changed lines failed: {type(_e).__name__}")
+        incompletos.append("no se pudo consultar Git (se revisaron todas las líneas)")
+        cambiadas = {rel: None for rel in archivos}
 
     import naming as _nm
     # Where each method starts, per file: a callers warning belongs to a method whose span changed.
@@ -22332,16 +22453,40 @@ async def review_change(paths: list[str] | str, project: str | None = None,
             sig = next((x for x in inicios.get(m.group(1), []) if x > ln), 10 ** 9)
             return any(ln <= c < sig for c in toc)
         return ln in toc
-    hallazgos = [h for h in hallazgos if _in_change(h)] or ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]
-    cab = (f"# Revisión del cambio — {proj}\n\n_{len(archivos)} fichero(s) contra las reglas del proyecto "
-           "(medidas sobre todo el índice) y su mapa de impacto._\n\n")
-    if missing_items:
-        cab += "⚠️ No leídos: " + ", ".join(f"`{f}`" for f in missing_items) + "\n\n"
+    hallazgos = [h for h in hallazgos if _in_change(h)]
     # The compiler/linter runs here too: one tool to call after editing, not two.
     verif = []
     for rel in archivos:
         abs_p = rel if os.path.isabs(rel) else os.path.join(root, rel)
-        verif.append(await verify_file(abs_p))
+        try:
+            v = await verify_file(abs_p)
+        except Exception as _e:
+            _mcp_log(f"verify_file failed: {type(_e).__name__}")
+            incompletos.append("verificador falló para al menos un archivo")
+            v = (f"⚠️ [VERIFY_SKIP | file={rel} | reason=verifier_error]\n"
+                 "_el verificador falló antes de completar la comprobación._\n")
+        verif.append(v)
+    verify_skips = [rel for rel, v in zip(archivos, verif) if "VERIFY_SKIP" in v]
+    if not hallazgos:
+        if not incompletos and not missing_items and not verify_skips:
+            hallazgos = ["- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes."]
+        else:
+            hallazgos = ["- ⚠️ Revisión parcial ([REVIEW_INCOMPLETE]): no todas las comprobaciones pudieron completarse."]
+    cab = (f"# Revisión del cambio — {proj}\n\n_{len(archivos)} fichero(s) contra las reglas del proyecto "
+           "(medidas sobre todo el índice) y su mapa de impacto._\n\n")
+    if missing_items:
+        cab += "⚠️ No leídos: " + ", ".join(f"`{f}`" for f in missing_items) + "\n"
+    motivos = []
+    if missing_items:
+        motivos.append("faltan archivos por leer")
+    motivos.extend(incompletos)
+    if verify_skips:
+        motivos.append("VERIFY_SKIP en " + ", ".join(f"`{r}`" for r in verify_skips)
+                       + " (verificación no ejecutada)")
+    if motivos:
+        cab += ("⚠️ [REVIEW_INCOMPLETE] " + "; ".join(motivos)
+                + ". Resultado parcial: no es una aprobación global.\n")
+    cab += "\n"
     text_value = (cab + "## Compilación / linter\n\n" + "\n".join(v.strip() for v in verif)
              + "\n\n## Patrón y reglas del proyecto\n\n" + "\n".join(hallazgos) + "\n")
     # Saved probe: run it automatically and count a failure as a review failure.
@@ -22414,11 +22559,8 @@ async def review_change(paths: list[str] | str, project: str | None = None,
     attempt_key = f"{proj}:{active_probe}" if active_probe else f"{proj}:{file_key}"
     try:
         attempts = _bump_review_attempt(attempt_key, fallo)
-        if fallo and attempts >= MAX_INTENTS:
-            text_value += (f"\n⛔ **Límite de intentos ({attempts}/{MAX_INTENTS})**: "
-                           "deja de editar. Devuelve estos hallazgos al planificador.\n")
-        elif fallo:
-            text_value += f"\n_Intento {attempts} de {MAX_INTENTS}._\n"
+        if fallo:
+            text_value += f"\n_Intento {attempts}._\n"
     except Exception as _e:  # noqa: BLE001 - attempt counting must not break a review
         _mcp_log(f"review attempt counting failed: {_e}")
     return text_value
@@ -22509,19 +22651,50 @@ def _strip_false_injection_gaps(text: str) -> str:
         "dependencia resuelta por props/context/hooks/store", text)
 
 
-def _analyze_cache_dataset_version(project: str) -> str:
-    """Dataset version of the index, or the index stamp when it is not exposed.
+def _analyze_cache_dataset_version(projects) -> str | None:
+    """Effective index generation for every project in an analyze request.
 
-    The version is the exact detector: if the index was rewritten, cached text
-    describes another index and must not be served.
+    A bare dataset version is not enough: dropping and recreating the table
+    reuses version 1, so cached text from the previous index would be served as
+    current. Combine the version with the stable index stamp/generation (which
+    include the on-disk dataset fingerprint and newest ``indexed_at``) for all
+    involved projects. Return None when every signal is unavailable: a stable
+    placeholder key would let an unevidenced report be reused and persisted.
     """
+    if isinstance(projects, str):
+        project_list = [projects]
+    else:
+        project_list = [
+            str(p).strip() for p in (projects or [])
+            if isinstance(p, str) and p.strip()
+        ]
+    project_list = sorted(set(project_list))
     try:
         _v = _dataset_version(_get_table())
     except Exception:  # noqa: BLE001 - no index or version is not an error here
         _v = None
-    if _v is None:
-        return f"stamp:{_index_stamp([project])}"
-    return f"v:{_v}"
+    try:
+        _stamp = _index_stamp(project_list)
+        _stamp = str(_stamp) if _stamp else ""
+    except Exception:  # noqa: BLE001 - fall back to the raw generation below
+        _stamp = ""
+    try:
+        _gen = _index_generation()
+    except Exception:  # noqa: BLE001 - no readable generation is declared
+        _gen = None
+    if _v is None and not _stamp and _gen is None:
+        return None
+    version_part = f"v:{_v}" if _v is not None else "v:unavailable"
+    stamp_part = f"stamp:{_stamp}" if _stamp else "stamp:unavailable"
+    if _gen is None:
+        gen_part = "gen:unavailable"
+    else:
+        try:
+            gen_part = "gen:" + json.dumps(
+                _gen, ensure_ascii=False, sort_keys=True, default=str)
+        except Exception:  # noqa: BLE001 - non-JSON generation is still stable
+            gen_part = "gen:" + repr(_gen)
+    return f"{version_part}|{stamp_part}|{gen_part}"
 
 
 def _analyze_cache_key(feature_name: str, project: str,
@@ -22918,6 +23091,99 @@ def _context_authorized_worktrees(worktree_root: str, repo_id: str) -> list[str]
         return [os.path.realpath(worktree_root)]
 
 
+def _context_path_permissions(path: str) -> list:
+    """Bounded effective-permission state of one relevant path (never raises).
+
+    Only metadata/access probes are read: no directory walk and no subprocess.
+    Missing/error states are explicit so a later permission fix changes the
+    fingerprint instead of reusing a stale scope.
+    """
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return ["missing"]
+    except OSError as exc:
+        return ["error", getattr(exc, "errno", None)]
+    access = 0
+    for bit, flag in ((4, os.R_OK), (2, os.W_OK), (1, os.X_OK)):
+        try:
+            try:
+                ok = os.access(path, flag, effective_ids=True)
+            except (TypeError, NotImplementedError):
+                ok = os.access(path, flag)
+        except OSError:
+            ok = False
+        if ok:
+            access |= bit
+    return [
+        "present",
+        int(st.st_mode & 0o7777),
+        int(st.st_uid),
+        int(st.st_gid),
+        access,
+    ]
+
+
+def _context_permissions_fingerprint(layer: str, *, worktree_root=None,
+                                     gitdir=None, repo_id=None,
+                                     authorized_worktrees=None) -> str:
+    """Fingerprint of local permissions relevant to the index and worktree.
+
+    The common layer hashes the shared index, repo common dir and every
+    authorized worktree (sorted), so switching between authorized worktrees
+    keeps the same common scope while any permission change invalidates it.
+    Any unexpected failure returns a non-reusable token (conservative).
+    """
+    try:
+        entries: list[list] = []
+        index_paths = []
+        try:
+            db_path = str(DB_PATH)
+        except Exception:  # noqa: BLE001 - missing config is declared below
+            db_path = ""
+        if db_path:
+            index_paths = [
+                db_path,
+                os.path.join(db_path, "code_index.lance"),
+                os.path.join(db_path, "code_index.lance", "_versions"),
+            ]
+        else:
+            index_paths = ["<unconfigured-index>"]
+        for path in index_paths:
+            entries.append(["index", path, _context_path_permissions(path)])
+        if layer == "common":
+            if repo_id:
+                entries.append([
+                    "repo", str(repo_id),
+                    _context_path_permissions(str(repo_id)),
+                ])
+            roots = sorted({
+                str(path) for path in (authorized_worktrees or []) if path
+            })
+            for root in roots:
+                entries.append([
+                    "worktree", root, _context_path_permissions(root),
+                ])
+        else:
+            if worktree_root:
+                entries.append([
+                    "worktree", str(worktree_root),
+                    _context_path_permissions(str(worktree_root)),
+                ])
+            if gitdir:
+                entries.append([
+                    "gitdir", str(gitdir),
+                    _context_path_permissions(str(gitdir)),
+                ])
+        payload = {"scope": layer, "entries": entries}
+        return hashlib.sha256(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                       default=str).encode("utf-8")
+        ).hexdigest()
+    except Exception:  # noqa: BLE001 - unknown permissions must not hit cache
+        return f"unavailable:{time.time_ns()}"
+
+
 def _context_runtime_scope(projects, *, layer: str = "local",
                            authorized_worktrees=None,
                            _context_paths=None) -> dict:
@@ -22982,7 +23248,6 @@ def _context_runtime_scope(projects, *, layer: str = "local",
         or "unknown"
     )
     embeddings = {"provider": str(embed_provider), "model": str(embed_model)}
-    permissions = {"scope": layer}
 
     try:
         user = (
@@ -23039,6 +23304,14 @@ def _context_runtime_scope(projects, *, layer: str = "local",
                     repo_id = worktree_root
             authorized = authorized_worktrees if authorized_worktrees is not None else (
                 _context_authorized_worktrees(worktree_root, repo_id))
+        permissions = {
+            "scope": layer,
+            "effective": _context_permissions_fingerprint(
+                layer,
+                repo_id=repo_id,
+                authorized_worktrees=authorized,
+            ),
+        }
         return cc.make_common_scope(
             user=user,
             repo_id=repo_id,
@@ -23117,6 +23390,14 @@ def _context_runtime_scope(projects, *, layer: str = "local",
                            default=str).encode("utf-8")
             ).hexdigest()
 
+    permissions = {
+        "scope": layer,
+        "effective": _context_permissions_fingerprint(
+            layer,
+            worktree_root=worktree_root,
+            gitdir=gitdir,
+        ),
+    }
     return cc.make_local_scope(
         user=user,
         indexes=indexes,
@@ -23418,15 +23699,29 @@ async def analyze_feature(feature_name: str,
     # Same feature + same project + same branch + same index = same report.
     # The build takes minutes (D6: 88.6 s and 119.4 s for the same query);
     # a repeated call inside the same MCP process costs a dict lookup.
-    _cache_version = _analyze_cache_dataset_version(_project_hint)
-    _cache_key = _analyze_cache_key(
-        feature_name, _project_hint, _scope_branch, _cache_version,
-        extra=",".join([_mode, ",".join(sorted(_requested or ()))]
-                       + _cross_projects))
+    _cache_version = _analyze_cache_dataset_version(_ctx_feature_projects)
+    _cache_key = (
+        _analyze_cache_key(
+            feature_name, _project_hint, _scope_branch, _cache_version,
+            extra=",".join([_mode, ",".join(sorted(_requested or ()))]
+                           + _cross_projects))
+        if _cache_version else None
+    )
     # A cache hit is real work too: without a span here a repeated feature
     # reported total_ms=0 and disappeared from `novus_latency_summary`.
     with _latency_span("cache"):
-        _cached = _analyze_cache_get(_cache_key)
+        _cached = _analyze_cache_get(_cache_key) if _cache_key else None
+    if _cached is not None:
+        # Never re-label cached text as current if the index generation moved
+        # between computing the key and reading it: drop it and rebuild.
+        try:
+            _current_version = _analyze_cache_dataset_version(
+                _ctx_feature_projects)
+        except Exception:  # noqa: BLE001 - unknown state is not a valid hit
+            _current_version = None
+        if _current_version != _cache_version:
+            _ANALYZE_FEATURE_CACHE.pop(_cache_key, None)
+            _cached = None
     if _cached is not None:
         _mcp_log(
             f"ANALYZE_FEATURE_CACHE hit feature='{_q_short}' "
@@ -23465,9 +23760,19 @@ async def analyze_feature(feature_name: str,
             f"DONE  analyze_feature feature='{_q_short}' mode=map "
             f"dt={_dt_map:.2f}s rows={_n_rows} sections={_n_secs}"
         )
-        _analyze_cache_put(_cache_key, _map_answer)
-        return _store_and_annotate_feature(
-            _map_answer, feature_name, _ctx_feature_projects, _mode, _requested)
+        # Revalidate after the build: an index that moved meanwhile must not
+        # retain this report or receive a freshly minted context_id.
+        try:
+            _current_version = _analyze_cache_dataset_version(
+                _ctx_feature_projects)
+        except Exception:  # noqa: BLE001 - unknown state is not safe to save
+            _current_version = None
+        if _cache_version and _current_version == _cache_version:
+            _analyze_cache_put(_cache_key, _map_answer)
+            return _store_and_annotate_feature(
+                _map_answer, feature_name, _ctx_feature_projects, _mode,
+                _requested)
+        return _map_answer
 
     if _scope_branch:
         from rag_evidence import resolve_feature_scope
@@ -24938,9 +25243,18 @@ async def analyze_feature(feature_name: str,
         # A degraded report (subqueries that never answered) is not cached:
         # the next call must be able to rebuild it.
         if not sections_fallidas:
-            _analyze_cache_put(_cache_key, _final)
-            _final = _store_and_annotate_feature(
-                _final, feature_name, _ctx_feature_projects, _mode, _requested)
+            # Revalidate after the build: an index that moved meanwhile must
+            # not retain this report or receive a freshly minted context_id.
+            try:
+                _current_version = _analyze_cache_dataset_version(
+                    _ctx_feature_projects)
+            except Exception:  # noqa: BLE001 - unknown state is not safe to save
+                _current_version = None
+            if _cache_version and _current_version == _cache_version:
+                _analyze_cache_put(_cache_key, _final)
+                _final = _store_and_annotate_feature(
+                    _final, feature_name, _ctx_feature_projects, _mode,
+                    _requested)
         return _final
 
 

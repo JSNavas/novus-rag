@@ -10,7 +10,8 @@ agreed conventions. It is optional and disabled by default: Novus Rag works with
 
 Project memory is opt-in: `[memory] enabled = false` is the default. While it is disabled there is
 zero Engram access — no read, write, subprocess, binary or SQLite access — and `remember`, `forget`
-and `project_memory` return a notice; memory hooks are no-ops.
+and `project_memory` return a notice; the CLI `memory add`, `memory done` and `memory forget` exit
+with an error and write nothing, `memory show` only prints the notice, and memory hooks are no-ops.
 
 Enable it explicitly with `[memory] enabled = true`. Old Engram data stays intact and reindexing is
 independent of memory; having the skill installed does not enable Engram. `novus-rag init` asks
@@ -28,11 +29,11 @@ new chat. Novus Rag keeps that in Engram through three tools:
 
 | Tool | What it does |
 |---|---|
-| `remember(kind, title, ...)` | The agent saves what you decide, without being asked: a **task** and its state (`pending`, `in_progress`, `done`, `postponed` with `until` and `why`, `cancelled`), a **decision**, a **convention** you dictate (`rule=lang=en`, `verb.delete=remove`, `table_lang=es`…) or a **relation** between projects (`role=front`, `with_project=shop-api`). Same project and title = the same entry, so a task is closed by saving it again with `status="done"`. |
-| `forget(kind, title)` | When you take something back ("forget that", "not any more") the agent removes it. The memory belongs to the RAG and it keeps it true on its own: it updates entries when you change your mind and closes tasks when they are done. |
-| `project_memory(project, query?)` | Where you left it: tasks by state, decisions, your conventions and relations. Each task shows its bounded `detail` (up to 800 characters, `…` when shortened); without a query, done tasks are limited to the last 5. The agent calls it when a new chat starts and whenever you ask whether something was done. |
+| `remember(kind, title, ...)` | When you choose to use memory, the agent saves what you decide: a **task** and its state (`pending`, `in_progress`, `done`, `postponed` with `until` and `why`, `cancelled`), a **decision**, a **convention** you dictate (`rule=lang=en`, `verb.delete=remove`, `table_lang=es`…) or a **relation** between projects (`role=front`, `with_project=shop-api`). Same project and title = the same entry, so a task is closed by saving it again with `status="done"`. |
+| `forget(kind, title)` | When you take something back ("forget that", "not any more"), you can choose to remove it. Memory belongs to the RAG and can be kept true on request: entries can be updated when you change your mind and tasks closed when they are done. |
+| `project_memory(project, query?)` | Where you left it: tasks by state, decisions, your conventions and relations. Each task shows its bounded `detail` (up to 800 characters, `…` when shortened); without a query, done tasks are limited to the last 5. You can call it when you choose to consult memory, for example when a new chat starts or whenever you ask whether something was done. |
 
-And the memory is used where it matters:
+When memory is enabled and you choose to use it, it is used where it matters:
 
 - `analyze_implementation_task` and `analyze_feature` start with **🧠 Project memory** when the task
   matches something remembered. A postponed, done or cancelled task makes the guide say
@@ -66,9 +67,9 @@ While memory is disabled (the default) or Engram is not installed, all of this i
 
 ### Continuation points
 
-When memory is enabled, a long task can continue in a new session without the previous conversation. At the start or when resuming, call `project_memory(project)` (and/or use the memory block returned by `analyze_implementation_task` or `analyze_feature`) before planning: read the `in_progress` and `pending` tasks and the `detail` of the recent `done` tasks, then continue from the first unfinished subtask without repeating what is already done.
+When memory is enabled and you choose to use it, a long task can continue in a new session without the previous conversation. You can call `project_memory(project)` (and/or use the memory block returned by `analyze_implementation_task` or `analyze_feature`) when you choose to resume from memory: read the `in_progress` and `pending` tasks and the `detail` of the recent `done` tasks, then continue from the first unfinished subtask without repeating what is already done. Consulting memory is optional; nothing requires calling it before shell, before planning or after every subtask.
 
-Each subtask is a `kind="task"` entry with the same `plan="<plan>"`, a stable `title="<plan> · S<N>: <subtitle>"` and status `pending`, `in_progress`, `done`, `postponed` or `cancelled`; `files=[...]` when it applies. Same project + kind + title = the same entry, updated by saving it again. When a subtask finishes or pauses, update that same entry with `remember` and its `detail` as a readable continuation point:
+Each subtask can be a `kind="task"` entry with the same `plan="<plan>"`, a stable `title="<plan> · S<N>: <subtitle>"` and status `pending`, `in_progress`, `done`, `postponed` or `cancelled`; `files=[...]` when it applies. Same project + kind + title = the same entry, updated by saving it again. When you choose to save or update a subtask entry, you can call `remember` with its `detail` as a readable continuation point:
 
 ```text
 PUNTO DE CONTINUACIÓN
@@ -81,7 +82,7 @@ PUNTO DE CONTINUACIÓN
 - Siguiente paso:
 ```
 
-The detail may be written in the user's language. Example: a plan with 10 subtasks; after 3 are done, those 3 done entries keep their detail and the 7 remaining stay `pending`. A new session calls `project_memory(project)` at the start and continues from the first `pending` or `in_progress` subtask with all the context. When memory is disabled, do not call `remember` or `project_memory` and do not assume any stored memory exists.
+The detail may be written in the user's language. Example: a plan with 10 subtasks; after 3 are done, those 3 done entries keep their detail and the 7 remaining stay `pending`. A new session can choose to call `project_memory(project)` and continue from the first `pending` or `in_progress` subtask with all the context. When memory is disabled, do not call `remember` or `project_memory` and do not assume any stored memory exists.
 
 ### Setup in Claude Code
 

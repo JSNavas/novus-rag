@@ -87,11 +87,19 @@ def test_sections_match_the_agreed_contract():
     assert isinstance(version, str) and version.strip()
 
 
-def test_tool_serves_the_full_manual_in_english_in_both_languages(monkeypatch):
-    """Without arguments: the whole manual once, English in both settings."""
+def test_tool_serves_the_overview_in_english_in_both_languages(monkeypatch):
+    """Without arguments: the overview, English in both settings."""
     for lang in ("es", "en"):
         _set_lang(monkeypatch, lang)
         out = _run()
+        assert out == S.contract_text("overview", "en")
+        assert out.startswith(f"NOVUS RAG {S.skill_version()}")
+
+
+def test_tool_serves_the_full_manual_with_explicit_all(monkeypatch):
+    for lang in ("es", "en"):
+        _set_lang(monkeypatch, lang)
+        out = _run("all")
         assert out == S.contract_text("all", "en")
         assert out.startswith(f"NOVUS RAG {S.skill_version()}")
 
@@ -190,8 +198,9 @@ def test_mcp_instructions_are_a_minimal_orientation(monkeypatch):
             assert marker not in text.casefold(), (lang, marker)
         assert "path:line" in text and "freshness" in text
         assert "truncations" in text
-        assert "Before using the tools" in text
-        assert "current manual" in text
-        assert "section you need" in text  # one section, never the whole manual
+        assert "Optional help" in text
+        assert "overview" in text
+        assert "'all'" in text
+        assert "Before using the tools" not in text
     assert len(seen) == 1  # one English orientation in both configurations
     assert seen == {wired}

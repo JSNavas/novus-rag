@@ -250,9 +250,9 @@ Observado (mismo prompt, 4 corridas): la cadena en serie de 5 búsquedas tardaba
 de LLM. La salida de ejemplo de arriba es de un proyecto más pequeño (`dt=32.0s`), así que no son la
 misma ejecución.
 
-## `review_change(paths, project=None, root=None, probe=None)` — la única revisión tras editar
+## `review_change(paths, project=None, root=None, probe=None)` — una revisión independiente tras editar
 
-Obligatoria tras cada edición y antes de dar una tarea por terminada. Una llamada, cuatro partes:
+Independiente y opcional tras una edición; puede llamarse antes de dar una tarea por terminada. Una llamada, cuatro partes:
 
 1. **Compilador / linter** del proyecto sobre cada fichero (`tsc`, `eslint`, `phpstan`, `ruff`, o `mypy` si falta `ruff`):
    `[VERIFY_OK]`, `[VERIFY_FAILED]` con los errores tal cual, o `[VERIFY_SKIP] reason=…` (un
@@ -316,10 +316,12 @@ estáticas que el review de la CLI (compilador/linter, patrón de nombres del pr
 `probe="id"`, o si existe una sonda guardada `__voluntary__`, `review_change` ejecuta esa sonda
 guardada de `verify_task` como parte de la misma revisión, registra el resultado y añade
 `## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA`; una sonda fallida cuenta como fallo.
-Un contador local de fallos consecutivos (`MAX_INTENTS = 3`, TTL 24 h, por proyecto y sonda o por
-ficheros si no hay sonda) se reinicia con un pase limpio; al tercer fallo consecutivo añade
-`⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` y
-devuelve los hallazgos a la sesión que llama. No guarda planes ni registros externos ni escribe en memoria.
+Un contador local de fallos consecutivos (TTL 24 h, por proyecto y sonda o por ficheros si no hay
+sonda) informa cuántos fallos consecutivos hubo; un pase limpio lo reinicia, no tiene tope y nunca
+bloquea reintentos ni obliga a parar. El cliente decide si reintenta. Informa `REVIEW_INCOMPLETE`
+cuando se omitieron, saltaron o fallaron comprobaciones, y un `VERIFY_OK` local es por fichero y
+nunca aprobación global. No se envía nada a un planificador: los hallazgos vuelven a la sesión que
+llama. No guarda planes ni registros externos ni escribe en memoria.
 
 Los mismos patrones salen como **"✍️ Cómo nombrar lo que crees"** en
 `analyze_implementation_task` y en las convenciones de `analyze_feature`, para que el agente nombre
@@ -350,7 +352,8 @@ directorio del servidor, y `verify_task` nunca crea, actualiza ni lee planes o m
 
 La recuperación también es voluntaria: pasa la raíz existente o un directorio de trabajo explícito
 dentro de ella y redefina la sonda con `checks`. Un fallo de `verify_task` nunca bloquea reintentos,
-así que redefinir nunca bloquea por intentos; el tope `MAX_INTENTS = 3` es de `review_change`. Una
+así que redefinir nunca bloquea por intentos; el contador informativo de fallos consecutivos es solo
+de `review_change`. Una
 sonda legacy sin registro de fallos informa su historial como desconocido en vez de inventarlo, y
 una sonda sin raíz válida devuelve un error exacto antes de ejecutar nada. No pongas un recuento
 variable en `expect` (`pass 9` deja de existir al añadir un décimo test): asegura el exit 0 o un
@@ -389,7 +392,10 @@ usada, siempre con el `context_id`.
 Lo que el índice no sostiene se declara como GAP con la consulta pendiente exacta, el alcance
 probado y la limitación; nunca repitas la consulta en bucle ni inventes rutas, tablas, dependencias
 o símbolos. El manual versionado es la skill `novus-rag` o `novus_rag_contract()` para clientes sin
-skills.
+skills: sin argumentos devuelve el overview, un nombre de sección devuelve esa sección y
+`section='all'` devuelve el manual completo. El cliente controla su propio flujo y sus reintentos: con
+evidencia suficiente ya entregada no se hacen llamadas adicionales de recuperación, la lectura de
+caché se usa solo cuando falta evidencia y `verify_task` es una sonda voluntaria.
 
 ## `remember(...)` y `project_memory(...)` — la memoria del proyecto
 

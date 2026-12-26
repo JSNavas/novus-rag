@@ -11,7 +11,7 @@ The former orchestrator that stored plans, assigned tickets and tracked sub-agen
 - No plan registry, ticket numbering or subtask state in Novus.
 - No ticket inheritance, no guide warming for tickets and no memory writes from hooks.
 - The MCP exposes only the current neutral tools, including `search_novus_knowledge`, `analyze_implementation_task`, `analyze_feature`, `review_change`, `verify_task` and `get_cached_context`.
-- The skill `novus-rag` is the preferred operational guide for compatible clients; `novus_rag_contract()` remains the fallback in clients without skills.
+- The skill `novus-rag` is the preferred operational guide for compatible clients; `novus_rag_contract()` remains the fallback in clients without skills: with no arguments it returns the overview, a section name returns that section and `section='all'` returns the complete manual. Compatible clients install the skill without overwriting a previous skill with different content, and `novus-rag skill install --to <destination>` exports the exact copy into a new destination folder.
 
 ## Migration-compatible configuration
 
@@ -58,7 +58,7 @@ Deciding the flow, the order of work and which agent does what is the user's dec
 
 ## Review and probes
 
-`review_change(paths, project=None, root=None, probe=None)` reviews edited files with a validated root and needs no external record. With `probe="id"` or a saved `__voluntary__` probe it also runs that saved probe, appends `## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`, and counts a failure; its local `MAX_INTENTS = 3` consecutive-failure cap (24 h TTL, per project and probe or per files without a probe) resets on a clean pass and, at the third failure, adds `⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` without persisting plans or external records or writing memory. `verify_task(probe=None, checks=None, project=None, root=None)` runs an optional probe with `probe` as an optional local identifier; without it, it uses the reserved local identifier `__voluntary__`. Probe results are PASS / FAIL / SKIP style evidence, `SKIP` is not `PASS`, and a failure never blocks a later attempt of `verify_task` (the 3-attempt cap belongs to `review_change`).
+`review_change(paths, project=None, root=None, probe=None)` reviews edited files with a validated root and needs no external record. With `probe="id"` or a saved `__voluntary__` probe it also runs that saved probe, appends `## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`, and reports how many consecutive failures occurred; its local consecutive-failure counter (24 h TTL, per project and probe or per files without a probe) resets on a clean pass, has no cap and never blocks retries or mandates stopping (the client decides whether to retry). It reports `REVIEW_INCOMPLETE` when checks were skipped, omitted or failed, and a local `VERIFY_OK` is per file and never global approval. Nothing is routed to a planner, and the findings return to the calling session without persisting plans or external records or writing memory. `verify_task(probe=None, checks=None, project=None, root=None)` runs an optional probe with `probe` as an optional local identifier; without it, it uses the reserved local identifier `__voluntary__`. Probe results are PASS / FAIL / SKIP style evidence, `SKIP` is not `PASS`, and a failure never blocks a later attempt of `verify_task` (the informative counter belongs only to `review_change`).
 
 ## Without Engram
 

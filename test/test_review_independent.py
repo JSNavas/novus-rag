@@ -281,7 +281,7 @@ def test_static_checks_severities_and_changed_lines_are_preserved(env, monkeypat
     assert env.calls["qa"][0][0] == os.path.realpath(str(env.workspace))
     assert "ticket" not in out.lower()
     assert "SONDA" not in out
-    assert "_Intento 1 de 3._" in out
+    assert "_Intento 1._" in out
 
 
 def test_missing_path_is_reported_without_running_checks(env):
@@ -314,30 +314,27 @@ def test_review_runs_explicit_probe_automatically_and_passes(env):
     assert P.attempts("proj", "TASK-OK") == 1
 
 
-def test_review_probe_failure_counts_and_reaches_attempt_limit(env):
+def test_review_probe_failure_counts_informatively_without_blocking(env):
     import json
     from pathlib import Path
 
     P = save_probe(env, "LIMIT", [_cmd("exit 1")])
-    for n in (1, 2):
+    total = 5
+    for n in range(1, total + 1):
         out = asyncio.run(M.review_change(["a.py"], project="proj", probe="LIMIT"))
         assert "❌ SONDA FALLIDA" in out
-        assert f"_Intento {n} de 3._" in out
-        assert "Límite de intentos" not in out
+        assert f"_Intento {n}._" in out
+        assert "de 3" not in out
+        for forbidden in ("Límite de intentos", "deja de editar", "planificador",
+                          "Devuelve estos hallazgos"):
+            assert forbidden not in out
+        assert "memoria" not in out.lower()
         assert P.attempts("proj", "LIMIT") == n
-
-    out = asyncio.run(M.review_change(["a.py"], project="proj", probe="LIMIT"))
-    assert "❌ SONDA FALLIDA" in out
-    assert "⛔ **Límite de intentos (3/3)**" in out
-    assert "deja de editar" in out
-    assert "Devuelve estos hallazgos al planificador." in out
-    assert "memoria" not in out.lower()
-    assert P.attempts("proj", "LIMIT") == 3
 
     attempts_path = Path(M._review_attempts_path())
     assert attempts_path == env.tmp / "home" / "cache" / "review_attempts.json"
     data = json.loads(attempts_path.read_text(encoding="utf-8"))
-    assert data["proj:LIMIT"]["n"] == 3
+    assert data["proj:LIMIT"]["n"] == total
     assert isinstance(data["proj:LIMIT"]["t"], float)
 
     # A clean pass resets the counter and removes the key.
@@ -356,7 +353,8 @@ def test_review_probe_failure_counts_and_reaches_attempt_limit(env):
         "proj", "LIMIT", [_cmd("exit 1")], index_version="proj:main:test",
         workdir=str(env.workspace)))
     out = asyncio.run(M.review_change(["a.py"], project="proj", probe="LIMIT"))
-    assert "_Intento 1 de 3._" in out
+    assert "_Intento 1._" in out
+    assert {p.name for p in attempts_path.parent.iterdir()} == {"review_attempts.json"}
 
 
 def test_review_stale_and_blocked_probe_are_warned_and_counted(env, monkeypatch):
@@ -364,7 +362,7 @@ def test_review_stale_and_blocked_probe_are_warned_and_counted(env, monkeypatch)
     monkeypatch.setattr(M, "_probe_index_version", lambda *a, **k: "proj:main:newer")
     out = asyncio.run(M.review_change(["a.py"], project="proj", probe="STALE"))
     assert "⛔ SONDA BLOQUEADA u obsoleta" in out
-    assert "_Intento 1 de 3._" in out
+    assert "_Intento 1._" in out
     assert P.attempts("proj", "STALE") == 0
 
     save_probe(env, "BLOCKED", [_cmd("true")])
@@ -374,7 +372,7 @@ def test_review_stale_and_blocked_probe_are_warned_and_counted(env, monkeypatch)
     })
     out = asyncio.run(M.review_change(["a.py"], project="proj", probe="BLOCKED"))
     assert "⛔ SONDA BLOQUEADA u obsoleta" in out
-    assert "_Intento 1 de 3._" in out
+    assert "_Intento 1._" in out
     assert P.attempts("proj", "BLOCKED") == 1  # not re-run
 
 
@@ -411,7 +409,7 @@ def test_review_static_pass_resets_file_key_attempts(env, monkeypatch):
 
     monkeypatch.setattr(M, "verify_file", verify_fail)
     out = asyncio.run(M.review_change(["a.py"], project="proj"))
-    assert "_Intento 1 de 3._" in out
+    assert "_Intento 1._" in out
 
     async def verify_ok(_path):
         return "[VERIFY_OK]"
@@ -422,4 +420,71 @@ def test_review_static_pass_resets_file_key_attempts(env, monkeypatch):
 
     monkeypatch.setattr(M, "verify_file", verify_fail)
     out = asyncio.run(M.review_change(["a.py"], project="proj"))
-    assert "_Intento 1 de 3._" in out
+    assert "_Intento 1._" in out
+
+
+def test_review_attempts_are_atomic_across_threads(env):
+    from concurrent.futures import ThreadPoolExecutor
+
+    key = "proj:threads"
+
+    def worker(_index):
+        return [M._bump_review_attempt(key, True) for _ in range(25)]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        batches = list(pool.map(worker, range(8)))
+    counts = sorted(n for batch in batches for n in batch)
+    assert counts == list(range(1, 201))
+    assert M._review_attempts_load()[key]["n"] == 200
+    cache = env.tmp / "home" / "cache"
+    assert {p.name for p in cache.iterdir()} == {"review_attempts.json"}
+
+
+def test_review_attempts_are_atomic_across_processes(env):
+    import subprocess
+    import sys
+
+    script = (
+        "import novus_mcp as M\n"
+        "for _ in range(15):\n"
+        "    M._bump_review_attempt('proj:procs', True)\n"
+    )
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", script], cwd=str(ROOT),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for _ in range(5)
+    ]
+    for proc in procs:
+        stdout, stderr = proc.communicate(timeout=60)
+        assert proc.returncode == 0, (stdout, stderr)
+    assert M._review_attempts_load()["proj:procs"]["n"] == 75
+    cache = env.tmp / "home" / "cache"
+    assert {p.name for p in cache.iterdir()} == {"review_attempts.json"}
+
+
+def test_review_attempts_lock_wait_is_bounded_and_leaves_no_residue(env, monkeypatch):
+    import threading
+    import time
+
+    monkeypatch.setattr(M, "_REVIEW_ATTEMPTS_LOCK_TIMEOUT", 0.15)
+    errors = []
+
+    def contender():
+        try:
+            M._bump_review_attempt("proj:timeout", True)
+        except TimeoutError as exc:
+            errors.append(exc)
+
+    started = time.monotonic()
+    with M._review_attempts_lock():
+        thread = threading.Thread(target=contender)
+        thread.start()
+        thread.join(timeout=5)
+    elapsed = time.monotonic() - started
+    assert not thread.is_alive()
+    assert len(errors) == 1
+    assert 0.1 <= elapsed < 2.0
+    cache = env.tmp / "home" / "cache"
+    assert {p.name for p in cache.iterdir()} == {"review_attempts.json"}
+    assert M._review_attempts_load() == {}

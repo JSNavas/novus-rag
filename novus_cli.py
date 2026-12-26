@@ -1067,8 +1067,11 @@ def cmd_mcp_config(a) -> int:
 def cmd_skill_install(a) -> dict:
     """`novus-rag skill install --to <destino>`: install the bundled skill into the exact
     destination directory (no subdirectory added, no preferences or any other route written).
-    Returns the result dict: `installed` / `unchanged` on success, `custom` / `unavailable` /
-    `missing` on error (nothing overwritten), plus `path`, `version` and `reason`."""
+    Returns the result dict: `installed` / `unchanged` on success, `custom` / `outdated` /
+    `unavailable` / `missing` on error (nothing overwritten), plus `path`, `version` and
+    `reason`. `outdated` means the installed copy is too old to be updated in place without
+    overwriting it: the old copy and its backup stay as they are and installing elsewhere is
+    the way forward (exit code 2, it did not install)."""
     es = cfg.output_language() == "es"
     destino = str(getattr(a, "to", "") or "")
     if not destino.strip():
@@ -1103,7 +1106,7 @@ def cmd_skill_install(a) -> dict:
                 "reason": f"install_skill -> {type(res).__name__}"}
     salida = {"status": res.get("status"), "path": res.get("path") or destino,
               "version": res.get("version"), "reason": res.get("reason")}
-    if salida["status"] not in ("installed", "unchanged", "custom", "unavailable", "missing"):
+    if salida["status"] not in ("installed", "unchanged", "custom", "outdated", "unavailable", "missing"):
         salida = {**salida, "status": "unavailable",
                   "reason": salida["reason"] or f"status={salida['status']!r}"}
     estado, p, ver = salida["status"], salida["path"], salida["version"]
@@ -1117,6 +1120,20 @@ def cmd_skill_install(a) -> dict:
     elif estado == "custom":
         print(f"⛔ {p} ya tiene contenido propio: no se sobrescribe. ({motivo})" if es
               else f"⛔ {p} already has its own content: nothing overwritten. ({motivo})", file=sys.stderr)
+    elif estado == "outdated":
+        # Not an install: the old copy stays intact with its backup, nothing is overwritten.
+        # `motivo` is installer text and Spanish-only, so the English branch never interpolates it.
+        destino_nuevo = "novus-rag skill install --to <carpeta-nueva>"
+        if es:
+            print(f"⚠️ El skill de {p}{extra} está desactualizado ({motivo}). No se sobrescribe: "
+                  f"la copia antigua quedó intacta y su respaldo, conservado. Exporta la versión nueva "
+                  f"a otra carpeta con `{destino_nuevo}`. Mientras tanto, novus_rag_contract() sigue disponible.",
+                  file=sys.stderr)
+        else:
+            print(f"⚠️ Skill at {p}{extra} is outdated. Nothing was overwritten: your old copy is intact "
+                  f"and its backup kept. Export the new version to a separate folder with "
+                  f"`novus-rag skill install --to <new-folder>`. Meanwhile novus_rag_contract() stays available.",
+                  file=sys.stderr)
     elif estado == "missing":
         print(f"⛔ No se encontró el skill: {motivo}" if es else f"⛔ Skill not found: {motivo}",
               file=sys.stderr)
@@ -1733,15 +1750,31 @@ def cmd_indexed(_a) -> int:
     return 0 if filas else 1
 
 
+def _diff_header_path(raw: str) -> str | None:
+    """Path of a `+++ ` diff header, including spaces/quoted Git names."""
+    raw = raw.rstrip("\t")
+    if raw == "/dev/null":
+        return None
+    if raw.startswith('"'):
+        import ast
+        try:
+            raw = ast.literal_eval(raw)
+        except (SyntaxError, ValueError):
+            raw = raw.strip('"')
+    return raw[2:] if raw.startswith("b/") else None
+
+
 def _added_lines(raiz: str, staged: bool) -> dict[str, set[int]]:
     """Added/changed line numbers per file, from the diff: old lines are not judged again."""
-    args = ["git", "diff", "-U0", "--no-color"] + (["--cached"] if staged else ["HEAD"])
-    out = subprocess.run(args, cwd=raiz, capture_output=True, text=True, check=False).stdout
+    args = ["git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color",
+            "--src-prefix=a/", "--dst-prefix=b/"] + (["--cached"] if staged else ["HEAD"])
+    out = subprocess.run(args, cwd=raiz, capture_output=True, text=True,
+                         encoding="utf-8", errors="surrogateescape", check=False).stdout
     res: dict[str, set[int]] = {}
     actual = None
     for linea in out.splitlines():
         if linea.startswith("+++ "):
-            actual = linea[6:] if linea.startswith("+++ b/") else None
+            actual = _diff_header_path(linea[4:])
             if actual:
                 res.setdefault(actual, set())
         elif linea.startswith("@@") and actual:
@@ -1755,9 +1788,98 @@ def _added_lines(raiz: str, staged: bool) -> dict[str, set[int]]:
 def _staged_paths(raiz: str) -> list[str]:
     """Paths staged for the commit (added/copied/modified/renamed, never deleted)."""
     out = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
         cwd=raiz, capture_output=True, text=True, check=False).stdout
-    return [x.strip() for x in out.splitlines() if x.strip()]
+    return [x for x in out.split("\0") if x]
+
+
+def _repo_relpath(raiz: str, path: str) -> str | None:
+    """Repository-relative POSIX path, or None when it escapes the repo."""
+    rel = path
+    if os.path.isabs(rel):
+        try:
+            rel = os.path.relpath(rel, raiz)
+        except ValueError:
+            return None
+    rel = rel.replace(os.sep, "/")
+    while rel.startswith("./"):
+        rel = rel[2:]
+    if not rel or rel == ".." or rel.startswith(("../", "/")):
+        return None
+    return rel
+
+
+def _git_index_entry(raiz: str, path: str) -> tuple[bytes | None, str | None]:
+    """(blob bytes, mode) from the Git index, read without touching the working tree."""
+    rel = _repo_relpath(raiz, path)
+    if rel is None:
+        return None, None
+    ls = subprocess.run(["git", "ls-files", "--stage", "-z", "--", rel],
+                        cwd=raiz, capture_output=True, check=False)
+    if ls.returncode != 0:
+        return None, None
+    want = rel.encode("utf-8", errors="surrogateescape")
+    mode = None
+    for entry in ls.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, sep, name = entry.partition(b"\t")
+        if not sep or name != want:
+            continue
+        parts = meta.split()
+        if len(parts) >= 3 and parts[2] == b"0":
+            mode = parts[0].decode("ascii", errors="ignore")
+            break
+    if mode is None:
+        return None, None
+    blob = subprocess.run(["git", "cat-file", "-p", f":{rel}"],
+                          cwd=raiz, capture_output=True, check=False)
+    if blob.returncode != 0:
+        return None, None
+    return blob.stdout, mode
+
+
+def _disk_matches_blob(raiz: str, path: str, blob: bytes) -> bool:
+    """True only when the working-tree path is a regular file with exactly the index bytes."""
+    import stat
+    rel = _repo_relpath(raiz, path)
+    if rel is None:
+        return False
+    cur = raiz
+    for part in rel.split("/"):
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return False
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(cur, flags)
+    except OSError:
+        return False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return False
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            return fh.read() == blob
+    except OSError:
+        return False
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError as exc:
+                logging.getLogger(__name__).debug(
+                    "No se pudo cerrar el descriptor del archivo revisado: %s",
+                    type(exc).__name__)
+
+
+def _staged_verify_skip(path: str) -> str:
+    """Do not attribute disk compiler results to an index blob that differs from disk."""
+    return (f"⚠️ [VERIFY_SKIP | file={path} | reason=staged_content_differs]\n"
+            "El contenido preparado en el índice difiere del archivo en disco; "
+            "no se usan resultados del compilador del disco para el índice.\n"
+            "El cambio NO fue verificado. Declarar este SKIP al usuario.")
 
 
 def _task_probe(probes, project: str, title: str) -> dict | None:
@@ -1888,7 +2010,21 @@ def cmd_review(a) -> int:
     raiz, proyecto, _rama = r
     os.chdir(raiz)
     nuevas = _added_lines(raiz, a.staged)
-    ficheros = list(a.paths) or [f for f in nuevas if f.endswith(_CODE_EXT) and os.path.exists(f)]
+
+    def es_entorno(ruta: str) -> bool:
+        return bool(re.match(r"\.env($|\.)", os.path.basename(ruta))
+                    and not re.search(r"example|template|sample|dist", ruta))
+
+    entorno = {f: "" for f in nuevas if es_entorno(f)}
+    if a.paths:
+        ficheros = list(a.paths)
+    elif a.staged:
+        ficheros = [f for f in nuevas if f.endswith(_CODE_EXT)]
+    else:
+        ficheros = [f for f in nuevas if f.endswith(_CODE_EXT) and os.path.exists(f)]
+    # Never read or pass sensitive .env contents: qa_review flags them by name.
+    entorno.update({f: "" for f in ficheros if es_entorno(f)})
+    ficheros = [f for f in ficheros if not es_entorno(f)]
     sonda_pendiente = (_probe_gate_findings(raiz, proyecto, _staged_paths(raiz))
                        if a.staged else [])
     if a.staged:
@@ -1896,20 +2032,37 @@ def cmd_review(a) -> int:
             telemetry.record("staged_review", project=proyecto, kind="fs")
         except (ImportError, OSError, ValueError, TypeError) as e:
             print(f"⚠️ telemetría: no se pudo registrar staged_review: {e}", file=sys.stderr)
-    if not ficheros and not sonda_pendiente:
+    if not ficheros and not sonda_pendiente and not entorno:
         return 0
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         import novus_mcp
         import task_resolver as tr
         contenidos = {}
-        for f in ficheros:
-            with open(f, encoding="utf-8", errors="ignore") as fh:
-                contenidos[f] = fh.read()
-        hallazgos = tr.revisar(_table(), proyecto, contenidos)
-        verif = [asyncio.run(novus_mcp.verify_file(os.path.abspath(f))) for f in ficheros]
+        index_entries: dict[str, tuple[bytes | None, str | None]] = {}
+        if a.staged:
+            for f in ficheros:
+                raw, mode = _git_index_entry(raiz, f)
+                index_entries[f] = (raw, mode)
+                if raw is not None:
+                    contenidos[f] = raw.decode("utf-8", errors="ignore")
+        else:
+            for f in ficheros:
+                with open(f, encoding="utf-8", errors="ignore") as fh:
+                    contenidos[f] = fh.read()
+        hallazgos = (tr.revisar(_table(), proyecto, contenidos)
+                     if ficheros or sonda_pendiente else [])
+        if a.staged:
+            verif = []
+            for f in ficheros:
+                raw, mode = index_entries.get(f, (None, None))
+                if (raw is None or mode not in ("100644", "100755")
+                        or not _disk_matches_blob(raiz, f, raw)):
+                    verif.append(_staged_verify_skip(f))
+                else:
+                    verif.append(asyncio.run(novus_mcp.verify_file(os.path.abspath(f))))
+        else:
+            verif = [asyncio.run(novus_mcp.verify_file(os.path.abspath(f))) for f in ficheros]
         import qa_review
-        entorno = {f: "" for f in nuevas if re.match(r"\.env($|\.)", os.path.basename(f))
-                   and not re.search(r"example|template|sample|dist", f)}
         hallazgos = ([h for h in hallazgos if not h.startswith("- ✅")]
                      + qa_review.revisar(raiz, {**contenidos, **entorno}, rama=True)) or hallazgos
     import i18n
@@ -1987,6 +2140,11 @@ def cmd_memory(a) -> int:
             except (OSError, ValueError):
                 pass
         print(_memory_disabled_cli_message(lang))
+        if accion in ("add", "done", "forget"):
+            print("No se escribió nada: activa [memory] enabled = true para usar esta orden."
+                  if lang == "es" else
+                  "Nothing was written: enable [memory] enabled = true to use this command.")
+            return 1
         return 0
     import novus_memory as memory
     r = _repo()

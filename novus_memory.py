@@ -602,11 +602,16 @@ def state_on_push(refs: str, raiz: str, proyecto: str | None = None) -> str:
         if not m:
             continue
         local_sha, ref, sha_base = m.group(2), m.group(3), m.group(4)
-        if local_sha.startswith("0000") or not ref.startswith("refs/heads/"):
+        if not ref.startswith("refs/heads/") or set(local_sha) == {"0"}:
             continue                       # branch or tag deletion: it does not change the code state
         branch = ref[len("refs/heads/"):]
-        log = subprocess.run(["git", "-C", raiz, "log", "--format=%h %s", f"{sha_base}..{local_sha}"],
-                             capture_output=True, text=True, timeout=15, check=False).stdout or ""
+        if set(sha_base) == {"0"}:
+            # First push of the branch: there is no remote base to range from, and
+            # walking the whole history is unbounded. Read only the newest commits.
+            log_cmd = ["git", "-C", raiz, "log", "--format=%h %s", "--max-count=6", local_sha]
+        else:
+            log_cmd = ["git", "-C", raiz, "log", "--format=%h %s", f"{sha_base}..{local_sha}"]
+        log = subprocess.run(log_cmd, capture_output=True, text=True, timeout=15, check=False).stdout or ""
         topics = [(ln.split(" ", 1)[0], ln.split(" ", 1)[1]) for ln in log.splitlines() if ln.strip()]
         if topics:
             branches.append((branch, topics))

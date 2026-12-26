@@ -40,7 +40,7 @@ silencio lo esencial: la regla del filesystem, Ronda 2 y el compiler-in-the-loop
 | Canal | Qué lleva | Límite |
 |---|---|---|
 | `instructions` del `initialize` | `CORE_CONTRACT` — 2.808 chars: filesystem vs RAG, qué tool usar, keywords de intent, subagentes, paralelo para consultas independientes | ~4.100 chars, por eso el núcleo cabe entero |
-| Tool `novus_rag_contract(section=None)` | `AGENT_CONTRACT` — las 802 líneas completas, o una sección suelta | Ninguno: viaja en el cuerpo de una respuesta |
+| Tool `novus_rag_contract(section=None)` | `AGENT_CONTRACT` — el overview por defecto, una sección suelta por nombre, o `section='all'` para el manual completo | Ninguno: viaja en el cuerpo de una respuesta |
 | `TOOL_DIRECTIVE` | Pie de cada respuesta del RAG, 515 chars | El único que el modelo no puede no leer |
 
 El pie se añade con un decorador (`_with_directive`) **debajo** de `@mcp.tool()`
@@ -58,6 +58,7 @@ cualquier subagente:
 
 Funciona con contexto corto: `novus_rag_contract(section="COMPILER-IN-THE-LOOP")`
 devuelve esa sección y nada más.
+Sin argumentos devuelve el overview; `section="all"` devuelve el manual completo.
 Un nombre que no existe devuelve el índice de las 29 secciones.
 
 Coste real de conectar el servidor a un agente que **no** va a usar el RAG:
@@ -87,16 +88,19 @@ están instalados; es plomería de git, no ficheros versionados del proyecto.
 
 El contrato neutral es técnico, no una capa de orquestación: las herramientas devuelven evidencia del
 índice como `ruta:línea` con un fragmento verificable, estado de frescura del índice y estado de
-caché. `review_change(paths, project=None, root=None, probe=None)` ejecuta sus comprobaciones
+caché. El cliente controla su propio flujo y sus reintentos: con evidencia suficiente ya entregada no
+se hacen llamadas adicionales de recuperación; la lectura de caché (`get_cached_context`) se usa solo
+cuando falta evidencia, y `verify_task` es una sonda voluntaria, nunca un paso impuesto.
+`review_change(paths, project=None, root=None, probe=None)` ejecuta sus comprobaciones
 estáticas completas con raíz validada y sin registro externo; con `probe` o una sonda guardada `__voluntary__`
-también ejecuta esa sonda, añade `## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA` y
-cuenta un fallo, con un tope local de fallos consecutivos `MAX_INTENTS = 3` (TTL 24 h, por proyecto y
-sonda o por ficheros sin sonda) que se reinicia con un pase limpio y, al tercer fallo, añade
-`⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.` sin
-guardar planes ni registros externos ni escribir memoria. `verify_task(probe=None, checks=None, project=None,
-root=None)` es una sonda voluntaria sin plan ni acceso a memoria que devuelve PASS/FAIL/SKIP o un
-error exacto; `SKIP` no cuenta como `PASS`, un fallo nunca bloquea reintentos y el tope de intentos
-pertenece solo a `review_change`. Las herramientas de análisis pueden devolver un `context_id`;
+también ejecuta esa sonda, añade `## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA` e
+informa cuántos fallos consecutivos hubo (TTL 24 h, por proyecto y sonda o por ficheros sin sonda) sin
+tope ni obligación de parar; el cliente decide si reintenta. Informa `REVIEW_INCOMPLETE` cuando se
+omitieron, saltaron o fallaron comprobaciones, y un `VERIFY_OK` local es por fichero y nunca aprobación
+global. No guarda planes ni registros externos ni escribe memoria. `verify_task(probe=None,
+checks=None, project=None, root=None)` es una sonda voluntaria sin plan ni acceso a memoria que
+devuelve PASS/FAIL/SKIP o un error exacto; `SKIP` no cuenta como `PASS` y un fallo nunca bloquea
+reintentos. Las herramientas de análisis pueden devolver un `context_id`;
 `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` lee secciones/símbolos
 guardados dentro de un presupuesto de tokens de toda la respuesta y nunca ejecuta trabajo implícito.
 `CACHE_MISS` tiene motivos estables `UNKNOWN_CONTEXT`, `EXPIRED`, `INDEX_CHANGED`,
@@ -110,8 +114,10 @@ la skill, el brief `client-brief.md`, las instrucciones, las descripciones MCP y
 `novus_rag_contract` por sección cuando falte o esté desfasada, que se instala por defecto al
 configurar clientes compatibles (`codex`, `claude`, `opencode`), sin sobrescribir
 personalizaciones ni modificar flujos; las guías humanas siguen en ES/EN y los mensajes a la
-persona usuaria en su idioma, y la fuente operativa única evita cargar traducciones duplicadas. `novus-rag skill install --to <destino>` instala la copia
-exacta cuando se pide. Los clientes sin skills usan `novus_rag_contract()` como respaldo, y una
+persona usuaria en su idioma, y la fuente operativa única evita cargar traducciones duplicadas. Una
+skill previa con contenido distinto nunca se sobrescribe: `novus-rag skill install --to <destino>`
+exporta la copia exacta a una carpeta de destino nueva. Los clientes sin skills usan
+`novus_rag_contract()` como respaldo, y una
 versión desfasada entre skill, manual y contrato se detecta como obsoleta.
 
 La instalación y el sync nunca editan `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, configuraciones
@@ -214,16 +220,16 @@ El MCP infiere el tipo automáticamente si la query contiene estas palabras:
 **Caso 0 — tarea del tablero (ticket real, en lenguaje natural):**
 
 ```python
-project_memory(project="<proyecto>")                                # chat nuevo: dónde nos quedamos (solo con memoria activada)
-analyze_implementation_task("<texto del ticket>", projects=[...])  # plan de cambio con evidencia (+ 🧠 memoria, ⛔ paradas)
+project_memory(project="<proyecto>")                                # opcional: solo con memoria activada y si decides usarla
+analyze_implementation_task("<texto del ticket>", projects=[...])  # plan de cambio con evidencia
 # ... editar ...
-review_change(["src/.../archivo.ts", ...])                          # compilador + patrón de nombres + reglas, tras cada edición
+review_change(["src/.../archivo.ts", ...])                          # revisión opcional: compilador + patrón de nombres + reglas
 remember(kind="task", title="<plan> · S1: <subtítulo>", plan="<plan>", status="done",
-         detail="PUNTO DE CONTINUACIÓN\n- Objetivo: ...", files=["src/.../archivo.ts"])  # solo con [memory] enabled = true
-# al entregar o pausar una subtarea, actualiza la misma tarea; project_memory muestra su detail al retomar
+         detail="PUNTO DE CONTINUACIÓN\n- Objetivo: ...", files=["src/.../archivo.ts"])  # opcional; solo con [memory] enabled = true
+# opcional: project_memory puede mostrar el detail guardado al retomar desde memoria
 ```
 
-El `pre-commit` de git hace la misma revisión sobre las líneas cambiadas, haga el commit el agente que sea. Tras cada subtarea entregada o pausada (o al cerrar la tarea), `remember` actualiza la misma tarea con `plan`, `status` y su `detail`; ese detalle queda visible en `project_memory` al retomar en un chat nuevo.
+El `pre-commit` de git hace la misma revisión sobre las líneas cambiadas, haga el commit el agente que sea. Cuando `[memory] enabled = true` y decides usar la memoria, `remember` puede guardar una tarea con `plan`, `status` y su `detail`, que queda visible en `project_memory` al retomar en un chat nuevo; usar memoria es opcional y nunca obliga antes de usar shell, planificar ni tras una subtarea.
 
 **Caso A — tarea de feature completa (≥2 secciones del catálogo):**
 

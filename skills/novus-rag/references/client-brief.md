@@ -17,13 +17,13 @@ Minimum evidence: the definition of `Servicio.validar`, its direct callers and a
 
 Use `context_id` returned earlier by an analysis tool (format `ctx_...`) only if it already appears in the conversation. If no `context_id` exists, do not invent one: skip the cache step and continue with the next priority step.
 
-Cache handoff: when work is split across sessions or agents, the agent that already queried includes the existing `context_id` and the retrieved evidence in the prompt given to the next agent. That agent treats them as conversation evidence and calls `get_cached_context(context_id=..., sections=..., symbols=..., max_tokens=...)` before new retrieval; it never invents a `context_id`. If the cache returns `CACHE_MISS` (including `SCOPE_MISMATCH`), it follows the evidence priority order and only then performs the bounded query it needs.
+Cache handoff (optional): when work is split across sessions or agents, sharing the existing `context_id` and retrieved evidence with `path:line` in the next prompt is an optional suggestion; never invent a `context_id`. If a shared `context_id` is available, `get_cached_context(context_id=..., sections=..., symbols=..., max_tokens=...)` can retrieve partial or complete cached context when useful. If the cache returns `CACHE_MISS` (including `SCOPE_MISMATCH`), the evidence priority order remains available and the client decides any next bounded query.
 
-Handoff beyond cache: the agent that already queried also includes in the next agent's prompt: follow this skill, reuse cached context via `get_cached_context` before new retrieval, call `review_change` after edits and fix findings, use `verify_task` for any defined acceptance probe (record the baseline and never count `SKIP` as `PASS`), and save or update `remember` with the continuation point of its task or subtask.
+Handoff beyond cache (optional): sharing review or probe context is also a suggestion, not a requirement. `review_change` can be used independently; `verify_task` is voluntary and a `SKIP` never counts as `PASS`; `remember` applies only when memory is opt-in, and a continuation point or subtask note can be shared if useful. These handoff notes are optional suggestions.
 
 ## 5. Evidence priority order
 
-Follow this order and stop at the first step that supplies the required evidence:
+Prefer this order and stop once the required evidence is supplied:
 
 1. Evidence already delivered in the conversation.
 2. Partial or complete cached context via `get_cached_context(context_id=..., sections=..., symbols=..., max_tokens=...)`.
@@ -55,7 +55,7 @@ Priority. Delivered evidence, then cache, then literal, then bounded query, then
 Token cap. max_tokens=4000 for the cached read.
 Query 1. get_cached_context(context_id="ctx_ejemplo", sections=["code"], symbols=["Servicio.validar"], max_tokens=4000)
 Query 2. search_novus_knowledge(query="Servicio.validar", type_filter="code", projects=["ejemplo"], candidates=10, depth="normal", literal=True, max_bytes=24000, offset=0, limit=5, full=False)
-Verification. Run the module test and check that the contract is preserved.
+Verification. The module test confirms that the contract is preserved.
 GAP. If the test is missing, return the exact pending query and do not repeat it without a new client decision.
 ```
 

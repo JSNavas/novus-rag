@@ -426,10 +426,12 @@ shell. Las variables `NOVUS_*` en un registro siguen funcionando y ganan al fich
 
 En clientes compatibles (`codex`, `claude`, `opencode`), `mcp-config` instala la skill preferente
 `novus-rag` por defecto en la ruta exacta del cliente sin sobrescribir personalizaciones ni
-modificar tus flujos; `--no-skill` la omite y guarda esa preferencia. `novus-rag skill install --to
-<destino>` instala la copia exacta cuando se pide. La skill viene de una fuente única versionada en inglés para la skill, el brief
+modificar tus flujos; `--no-skill` la omite y guarda esa preferencia. Una skill previa con contenido
+distinto nunca se sobrescribe: `novus-rag skill install --to <destino>` exporta la copia exacta a una
+carpeta de destino nueva. La skill viene de una fuente única versionada en inglés para la skill, el brief
 `client-brief.md`, las instrucciones, las descripciones MCP y `novus_rag_contract` por sección
-cuando falte o esté desfasada; las guías humanas siguen en ES/EN y los mensajes a la persona
+cuando falte o esté desfasada; `novus_rag_contract()` sin argumentos devuelve el overview y
+`section='all'` el manual completo. Las guías humanas siguen en ES/EN y los mensajes a la persona
 usuaria en su idioma, y la fuente operativa única evita cargar traducciones duplicadas. Los
 clientes sin skills usan `novus_rag_contract()` como respaldo; una versión desfasada entre
 skill, manual y contrato se avisa como obsoleta.
@@ -528,8 +530,9 @@ desactivada hay acceso cero a Engram (sin lectura, escritura, subproceso, binari
 Actívala explícitamente con `[memory] enabled = true`; los datos antiguos quedan intactos y el
 reindexado es independiente. Su estado se ve en `novus-rag status` y `novus-rag doctor`.
 
-Activada, el agente guarda y lee la memoria del proyecto con `remember`, `forget` y
-`project_memory`, así que **no hace falta el MCP de Engram**: solo el binario `engram`.
+Activada, puedes decidir usar la memoria del proyecto con `remember`, `forget` y
+`project_memory`; usar memoria es voluntario y solo explícito, así que **no hace falta el MCP de
+Engram**: solo el binario `engram`.
 `novus-rag init` pregunta si activar la memoria (desactivada por defecto en una instalación nueva;
 Enter conserva un `[memory] enabled = true` existente y responder que no la apaga); cuando la memoria
 está activada y falta `engram`, `extras` pregunta aparte si instalarlo (por defecto No) y solo

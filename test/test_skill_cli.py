@@ -135,6 +135,53 @@ def test_handler_custom_no_sobrescribe(monkeypatch, mensajes):
     assert "nothing overwritten" in _texto(mensajes)
 
 
+def test_handler_outdated_no_se_convierte_en_unavailable(monkeypatch, mensajes):
+    """A new installer status must survive as-is: `outdated` is not `unavailable`."""
+    _dobles(monkeypatch, resultado={"status": "outdated", "path": "/destino/exacto",
+                                    "version": "1.0.0", "reason": "falta el marcador de versión"})
+    res = novus_cli.cmd_skill_install(types.SimpleNamespace(to="/destino/exacto"))
+    assert res == {"status": "outdated", "path": "/destino/exacto",
+                   "version": "1.0.0", "reason": "falta el marcador de versión"}
+
+
+def test_handler_outdated_avisa_en_stderr_y_sale_con_dos(monkeypatch, mensajes):
+    """It did not install: exit code 2, and the notice goes to stderr."""
+    _dobles(monkeypatch, resultado={"status": "outdated", "path": "/destino/exacto",
+                                    "version": "1.0.0", "reason": "falta el marcador de versión"})
+    assert novus_cli.main(["skill", "install", "--to", "/destino/exacto"]) == 2
+    errores = [m for m, f in mensajes if f is sys.stderr]
+    aviso = "\n".join(errores)
+    assert "/destino/exacto" in aviso
+    assert "outdated" in aviso
+    assert "intact" in aviso                      # la copia antigua y su respaldo siguen ahí
+    assert "backup" in aviso
+    assert "novus-rag skill install --to <new-folder>" in aviso
+    assert "novus_rag_contract()" in aviso
+
+
+def test_handler_outdated_mensaje_en_espanol(monkeypatch, mensajes):
+    _dobles(monkeypatch, resultado={"status": "outdated", "path": "/destino/exacto",
+                                    "version": "1.0.0", "reason": "falta el marcador de versión"})
+    monkeypatch.setattr(novus_cli, "cfg", _Cfg("es"))
+    novus_cli.cmd_skill_install(types.SimpleNamespace(to="/destino/exacto"))
+    errores = "\n".join(m for m, f in mensajes if f is sys.stderr)
+    assert "desactualizado" in errores
+    assert "copia antigua quedó intacta" in errores
+    assert "respaldo, conservado" in errores
+    assert "novus-rag skill install --to <carpeta-nueva>" in errores
+    assert "novus_rag_contract() sigue disponible" in errores
+
+
+def test_handler_outdated_ingles_no_interpola_el_motivo(monkeypatch, mensajes):
+    """`reason` is installer text (Spanish-only): it must not leak into the English message."""
+    motivo_es = "falta el marcador de versión"
+    _dobles(monkeypatch, resultado={"status": "outdated", "path": "/destino/exacto",
+                                    "version": "1.0.0", "reason": motivo_es})
+    novus_cli.cmd_skill_install(types.SimpleNamespace(to="/destino/exacto"))
+    assert motivo_es not in _texto(mensajes)
+    assert "Export the new version" in _texto(mensajes)
+
+
 def test_handler_modulo_aun_no_disponible(monkeypatch, mensajes):
     monkeypatch.setitem(sys.modules, "novus_skill", None)   # import of novus_skill halted
     res = novus_cli.cmd_skill_install(types.SimpleNamespace(to="/destino/exacto"))

@@ -22,7 +22,9 @@ SKILL_NAME = "novus-rag"
 KNOWN_CLIENTS = ("codex", "claude", "opencode")
 SKILL_CHANNEL = "skill"
 CONTRACT_CHANNEL = "novus_rag_contract"
-PRESENT_STATUSES = ("installed", "unchanged", "custom")
+OUTDATED_STATUS = "outdated"
+SKILL_STATUSES = ("installed", "unchanged", "custom")
+PRESENT_STATUSES = SKILL_STATUSES + (OUTDATED_STATUS,)
 OVERRIDE_KEY = "NOVUS_SKILL_PATH"
 GLOB_CHARS = "*?["
 
@@ -155,6 +157,23 @@ def _skill_status(client, home, source, *, enabled, install, inspect_fn,
 
     present = [(c, i) for c, i in inspections
                if i.get("status") in PRESENT_STATUSES]
+    if present and not enabled:
+        if len(present) == 1:
+            cand, info = present[0]
+            reason = ("skill desactivada (--no-skill); copia existente "
+                      "conservada sin borrarla ni modificarla")
+            if info.get("status") == OUTDATED_STATUS and info.get("reason"):
+                reason = str(info.get("reason")) + "; " + reason
+            return _result(
+                client, info.get("status"), info.get("path") or str(cand),
+                info.get("version"), reason, CONTRACT_CHANNEL,
+            )
+        return _result(
+            client, "custom", None, None,
+            "skill desactivada (--no-skill); varias copias encontradas; "
+            "sin escritura ni borrado",
+            CONTRACT_CHANNEL,
+        )
     if len(present) > 1:
         statuses = [i.get("status") for _, i in present]
         versions = [i.get("version") for _, i in present]
@@ -176,10 +195,20 @@ def _skill_status(client, home, source, *, enabled, install, inspect_fn,
     if len(present) == 1:
         cand, info = present[0]
         status = info.get("status")
+        reason = info.get("reason") or "ya presente"
+        if status == OUTDATED_STATUS:
+            reason = info.get("reason") or (
+                "copia oficial obsoleta; actualización disponible; conserva "
+                "la copia y exporta la nueva a un directorio nuevo con "
+                "`novus-rag skill install --to <directorio-nuevo>`"
+            )
+            return _result(
+                client, status, info.get("path") or str(cand),
+                info.get("version"), reason, CONTRACT_CHANNEL,
+            )
         return _result(
             client, status, info.get("path") or str(cand),
-            info.get("version"), info.get("reason") or "ya presente",
-            SKILL_CHANNEL,
+            info.get("version"), reason, SKILL_CHANNEL,
         )
 
     for cand, info in inspections:
@@ -212,7 +241,7 @@ def _skill_status(client, home, source, *, enabled, install, inspect_fn,
                        "instalación fallida: " + str(exc), CONTRACT_CHANNEL)
 
     status = info.get("status") or "missing"
-    channel = SKILL_CHANNEL if status in PRESENT_STATUSES else CONTRACT_CHANNEL
+    channel = SKILL_CHANNEL if status in SKILL_STATUSES else CONTRACT_CHANNEL
     return _result(client, status, info.get("path") or str(dest),
                    info.get("version"), info.get("reason") or "instalada",
                    channel)
@@ -223,6 +252,7 @@ _STATUS_ES = {
     "installed": "instalada",
     "unchanged": "sin cambios",
     "custom": "personalizada",
+    "outdated": "actualización disponible",
     "unavailable": "no disponible",
 }
 _STATUS_EN = {
@@ -230,6 +260,7 @@ _STATUS_EN = {
     "installed": "installed",
     "unchanged": "unchanged",
     "custom": "customized",
+    "outdated": "update available",
     "unavailable": "unavailable",
 }
 
@@ -247,6 +278,12 @@ def format_skill_status(result, *, lang, memory_enabled):
     version = result.get("version") or "—"
     channel = result.get("channel") or CONTRACT_CHANNEL
     skill_channel = channel == SKILL_CHANNEL
+    reason = str(result.get("reason") or "")
+    reason_fold = reason.casefold()
+    no_skill = ("no-skill" in reason or "desactivada" in reason_fold
+                or "disabled" in reason_fold)
+    copy_kept = ("conservada" in reason_fold or "copia existente" in reason_fold
+                 or (no_skill and status in PRESENT_STATUSES))
 
     if english:
         state = _STATUS_EN.get(status, status)
@@ -259,6 +296,17 @@ def format_skill_status(result, *, lang, memory_enabled):
             engram = "Engram: enabled (opt-in)"
         else:
             engram = "Engram: disabled by default"
+        extra = ""
+        if no_skill:
+            extra += " · --no-skill mode: installation disabled"
+            if copy_kept:
+                extra += "; existing copy kept"
+            extra += "; it is not activated automatically"
+        if status == "outdated":
+            extra += (" · instructions: keep the current copy as a backup "
+                      "and run `novus-rag skill install --to <new-path>` to "
+                      "export the updated skill to a new directory path "
+                      "(new path; the existing copy is not overwritten)")
         return (
             "novus-rag skill · client " + client
             + ": state=" + state
@@ -267,6 +315,7 @@ def format_skill_status(result, *, lang, memory_enabled):
             + " · channel=" + channel_txt
             + " · " + fallback
             + " · " + engram
+            + extra
             + " · activation in the client not verifiable;"
             + " deactivation of external copies not guaranteed."
         )
@@ -281,6 +330,17 @@ def format_skill_status(result, *, lang, memory_enabled):
         engram = "Engram: activado (opt-in)"
     else:
         engram = "Engram: desactivado por defecto"
+    extra = ""
+    if no_skill:
+        extra += " · modo --no-skill: instalación desactivada"
+        if copy_kept:
+            extra += "; copia existente conservada"
+        extra += "; no se activa automáticamente"
+    if status == "outdated":
+        extra += (" · instrucciones: conserva la copia actual como respaldo "
+                  "y ejecuta `novus-rag skill install --to <ruta-nueva>` para "
+                  "exportar la skill actualizada a una nueva ruta o directorio "
+                  "nuevo (la copia existente no se sobrescribe)")
     return (
         "skill novus-rag · cliente " + client
         + ": estado=" + state
@@ -289,6 +349,7 @@ def format_skill_status(result, *, lang, memory_enabled):
         + " · canal=" + channel_txt
         + " · " + fallback
         + " · " + engram
+        + extra
         + " · activación en el cliente no comprobable;"
         + " no se garantiza la desactivación de copias externas."
     )

@@ -240,7 +240,8 @@ def test_contract_parity_source_and_versions(monkeypatch):
     for lang in ("es", "en"):
         monkeypatch.setattr(novus_config, "output_language", lambda lang=lang: lang)
         monkeypatch.setattr(M, "_language_output", lambda lang=lang: lang)
-        assert asyncio.run(M.novus_rag_contract()) == en
+        assert asyncio.run(M.novus_rag_contract()) == S.contract_text("overview", "en")
+        assert asyncio.run(M.novus_rag_contract("all")) == en
         assert asyncio.run(M.novus_rag_contract("queries")) == S.contract_text("queries", "en")
         unknown = asyncio.run(M.novus_rag_contract("nope"))
         assert "No section matches" in unknown and "Available sections" in unknown

@@ -38,7 +38,7 @@ filesystem rule, Round 2 and compiler-in-the-loop.
 | Channel | What it carries | Limit |
 |---|---|---|
 | `instructions` of `initialize` | `CORE_CONTRACT` — ~2,800 chars: filesystem vs RAG, which tool to use, intent keywords, subagents, parallel independent calls | ~4,100 chars, so the core fits whole |
-| Tool `novus_rag_contract(section=None)` | `AGENT_CONTRACT` — the full contract, or a single section | None: it travels in the body of an answer |
+| Tool `novus_rag_contract(section=None)` | `AGENT_CONTRACT` — the overview by default, a single section by name, or `section='all'` for the complete manual | None: it travels in the body of an answer |
 | `TOOL_DIRECTIVE` | Footer of every RAG answer, ~500 chars | The one channel the model cannot skip |
 
 The footer is added by a decorator (`_with_directive`) **below** `@mcp.tool()` with
@@ -54,7 +54,8 @@ read it. One rule, the same for the main agent and any subagent:
 > and follow what it says.
 
 It works with short contexts: `novus_rag_contract(section="COMPILER-IN-THE-LOOP")` returns that section
-and nothing else. An unknown name returns the index of sections.
+and nothing else. With no arguments it returns the overview; `section="all"` returns the complete
+manual. An unknown name returns the index of sections.
 
 The real cost of connecting the server to an agent that will **not** use the RAG is about **1,000
 tokens** (core + tool names). If even that is too much, do not remove it with
@@ -80,16 +81,19 @@ installed; those are git plumbing, not versioned project files.
 ## 🧭 Technical contract, skill and opt-in memory
 
 The neutral contract is technical, not an orchestration layer: tools return index evidence as
-`path:line` with a verifiable fragment, index freshness state and cache state. `review_change(paths,
+`path:line` with a verifiable fragment, index freshness state and cache state. The client controls its
+own flow and retries: with sufficient evidence already delivered, no additional retrieval calls are
+made; a cache read (`get_cached_context`) is used only when evidence is missing, and `verify_task` is a
+voluntary probe, never an imposed step. `review_change(paths,
 project=None, root=None, probe=None)` runs its full static checks with a validated root and no
 external record; with `probe` or a saved `__voluntary__` probe it also runs that saved probe, appends
-`## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`, and counts a failure, with a local
-`MAX_INTENTS = 3` consecutive-failure cap (24 h TTL, per project and probe or per files without a
-probe) that resets on a clean pass and, at the third failure, adds `⛔ **Límite de intentos (n/3)**:
-deja de editar. Devuelve estos hallazgos al planificador.` without storing plans or external records or
-writing memory. `verify_task(probe=None, checks=None, project=None, root=None)` is a voluntary probe
-with no plan or memory access that returns PASS/FAIL/SKIP or an exact error; `SKIP` does not count as
-`PASS`, a failure never blocks retries, and the attempt cap belongs only to `review_change`. Analysis
+`## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`, and reports how many consecutive
+failures occurred (24 h TTL, per project and probe or per files without a probe) with no cap or stop
+mandate; the client decides whether to retry. It reports `REVIEW_INCOMPLETE` when checks were skipped,
+omitted or failed, and a local `VERIFY_OK` is per file and never global approval. It stores no plans
+or external records and writes no memory. `verify_task(probe=None, checks=None, project=None,
+root=None)` is a voluntary probe with no plan or memory access that returns PASS/FAIL/SKIP or an exact
+error; `SKIP` does not count as `PASS` and a failure never blocks retries. Analysis
 tools may return a `context_id`; `get_cached_context(context_id, sections=None, symbols=None,
 max_tokens=None)` reads stored sections/symbols within a whole-response token budget and never runs
 implicit work. `CACHE_MISS` has stable reasons `UNKNOWN_CONTEXT`, `EXPIRED`, `INDEX_CHANGED`,
@@ -103,8 +107,10 @@ the skill, the `client-brief.md` brief, the instructions, the MCP descriptions a
 `novus_rag_contract` by section when it is missing or outdated, installed by default when
 compatible clients (`codex`, `claude`, `opencode`) are configured, without overwriting
 customizations or changing flows; the human guides stay in ES/EN and user-facing messages in
-the user's language, and the single operational source avoids loading duplicate translations. `novus-rag skill install --to <destination>` installs the exact
-copy on request. Clients without skills use `novus_rag_contract()` as fallback, and a version
+the user's language, and the single operational source avoids loading duplicate translations. A
+previous skill with different content is never overwritten: `novus-rag skill install --to
+<destination>` exports the exact copy into a new destination folder. Clients without skills use
+`novus_rag_contract()` as fallback, and a version
 mismatch between skill, manual and contract is detected as outdated.
 
 Installation and sync never edit `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, custom client
@@ -200,16 +206,16 @@ The MCP infers the type automatically when the query contains these keywords:
 **Case 0 — a real ticket, in natural language:**
 
 ```python
-project_memory(project="<project>")                           # new chat: where we left it (only with memory enabled)
-analyze_implementation_task("<ticket text>", projects=[...])  # change plan with evidence (+ 🧠 memory, ⛔ stops)
+project_memory(project="<project>")                           # optional: only with memory enabled and if you choose to use it
+analyze_implementation_task("<ticket text>", projects=[...])  # change plan with evidence
 # ... edit ...
-review_change(["src/.../file.ts", ...])                        # compiler + naming pattern + rules, after every edit
+review_change(["src/.../file.ts", ...])                        # optional review: compiler + naming pattern + rules
 remember(kind="task", title="<plan> · S1: <subtitle>", plan="<plan>", status="done",
-         detail="PUNTO DE CONTINUACIÓN\n- Objetivo: ...", files=["src/.../file.ts"])  # only with [memory] enabled = true
-# after a subtask is delivered or paused, update the same task; project_memory shows its detail on resume
+         detail="PUNTO DE CONTINUACIÓN\n- Objetivo: ...", files=["src/.../file.ts"])  # optional; only with [memory] enabled = true
+# optional: project_memory can show the saved task detail when you choose to resume from memory
 ```
 
-The git `pre-commit` runs the same review on the changed lines, whatever agent commits. After each delivered or paused subtask (or when closing the task), `remember` updates the same task with `plan`, `status` and its `detail`; that detail stays visible in `project_memory` when a new chat resumes.
+The git `pre-commit` runs the same review on the changed lines, whatever agent commits. When `[memory] enabled = true` and you choose to use memory, `remember` can save a task with `plan`, `status` and its `detail`, which stays visible in `project_memory` when a new chat resumes; using memory is optional and never mandatory before shell, planning or after a subtask.
 
 **Case A — full feature task (≥2 sections of the catalog):**
 

@@ -494,6 +494,44 @@ def cache_dir() -> str:
     return os.path.join(base, "cache", "contexts")
 
 
+def _cache_dir_fingerprint(directory: str | None = None) -> dict | None:
+    """Fingerprint the real cache directory (identity, mode and effective access).
+
+    Never creates or modifies the directory. Returns ``None`` when the
+    directory cannot be inspected reliably.
+    """
+    target = cache_dir() if directory is None else directory
+    try:
+        st = os.stat(target)
+        if (st.st_mode & 0o170000) != 0o040000:
+            return None
+        real = os.path.realpath(target)
+        supports_effective = os.access in os.supports_effective_ids
+        access = {}
+        for name, flag in (("read", os.R_OK), ("write", os.W_OK), ("execute", os.X_OK)):
+            try:
+                if supports_effective:
+                    allowed = os.access(target, flag, effective_ids=True)
+                else:
+                    allowed = os.access(target, flag)
+            except (NotImplementedError, TypeError):
+                allowed = os.access(target, flag)
+            access[name] = bool(allowed)
+        effective_uid = os.geteuid() if hasattr(os, "geteuid") else None
+        effective_gid = os.getegid() if hasattr(os, "getegid") else None
+    except (OSError, ValueError, TypeError):
+        return None
+    return {
+        "realpath": real,
+        "uid": int(st.st_uid),
+        "gid": int(st.st_gid),
+        "mode": int(st.st_mode & 0o7777),
+        "access": access,
+        "effective_uid": effective_uid,
+        "effective_gid": effective_gid,
+    }
+
+
 def _entry_path(context_id: str) -> str:
     return os.path.join(cache_dir(), f"{context_id}.json")
 
@@ -856,10 +894,6 @@ def _index_versions(indexes) -> dict:
 
 
 def _atomic_write(context_id: str, record: dict) -> bool:
-    try:
-        payload = _canonical(record)
-    except (TypeError, ValueError):
-        return False
     directory = cache_dir()
     target = _entry_path(context_id)
     tmp_path = None
@@ -867,6 +901,20 @@ def _atomic_write(context_id: str, record: dict) -> bool:
     try:
         try:
             os.makedirs(directory, mode=0o700, exist_ok=True)
+        except OSError as exc:
+            _count_fs_error(exc)
+            return False
+        fingerprint = _cache_dir_fingerprint(directory)
+        if fingerprint is None:
+            _inc("permission_error")
+            return False
+        record = dict(record)
+        record["cache_dir_fingerprint"] = fingerprint
+        try:
+            payload = _canonical(record)
+        except (TypeError, ValueError):
+            return False
+        try:
             fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=directory)
         except OSError as exc:
             _count_fs_error(exc)
@@ -1408,6 +1456,27 @@ def get_context(
         except (ValueError, TypeError, KeyError):
             _inc("corrupt")
             return _miss("CORRUPT_ENTRY", context_id)
+
+        stored_fingerprint = record.get("cache_dir_fingerprint")
+        if not isinstance(stored_fingerprint, dict):
+            return _miss(
+                "CORRUPT_ENTRY",
+                context_id,
+                foundation="La entrada no contiene una huella verificable del directorio de caché.",
+            )
+        current_fingerprint = _cache_dir_fingerprint(cache_dir())
+        if current_fingerprint is None:
+            return _miss(
+                "SCOPE_UNPROVEN",
+                context_id,
+                foundation="No se pudo comprobar la huella del directorio de caché.",
+            )
+        if stored_fingerprint != current_fingerprint:
+            return _miss(
+                "SCOPE_MISMATCH",
+                context_id,
+                foundation="La huella del directorio de caché cambió respecto a la entrada guardada.",
+            )
 
         now_ts = _as_timestamp(now)
         if now_ts >= float(record["expires_at"]):

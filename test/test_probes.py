@@ -823,6 +823,9 @@ def test_verify_task_without_probe_explains_how_to_create_one(mcp):
     out = asyncio.run(mcp.verify_task("P11-Z", project="proj"))
     assert "no tiene sonda" in out
     assert "checks" in out
+    assert "nadie puede declararla terminada" not in out
+    assert "planificador" not in out
+    assert "delegar" not in out
 
 
 # ---------------------------------------------------------------- P68: telemetry

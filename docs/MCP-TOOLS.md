@@ -237,9 +237,9 @@ Observed (identical prompt, 4 runs): the serial pipeline of 5 searches took
 110s; `analyze_feature` takes 70s (**-36%**) with **1** MCP call instead of 5, at the same LLM cost.
 The sample output above is from a smaller project (`dt=32.0s`), so the two numbers are not the same run.
 
-## `review_change(paths, project=None, root=None, probe=None)` — the one check after editing
+## `review_change(paths, project=None, root=None, probe=None)` — an independent check after editing
 
-Mandatory after every edit and before declaring a task done. One call, four parts:
+Independent and optional after an edit; it can be called before declaring a task done. One call, four parts:
 
 1. **Compiler / linter** of the project on each file (`tsc`, `eslint`, `phpstan`, `ruff`, or `mypy` when `ruff` is missing):
    `[VERIFY_OK]`, `[VERIFY_FAILED]` with the raw errors, or `[VERIFY_SKIP] reason=…` (a missing
@@ -302,10 +302,12 @@ paths cannot escape it (symlinks included), and the same static checks run as th
 callers/tests and documentation). If `probe="id"` is passed, or a saved `__voluntary__` probe exists,
 `review_change` runs that saved `verify_task` probe as part of the same review, records the result
 and appends `## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`; a failed probe counts as a
-failure. A local consecutive-failure counter (`MAX_INTENTS = 3`, TTL 24 h, keyed by project and
-probe, or by files when there is no probe) resets on a clean pass; at the third consecutive failure
-it adds `⛔ **Límite de intentos (n/3)**: deja de editar. Devuelve estos hallazgos al planificador.`
-and returns the findings to the calling session. It stores no plans or external records and writes no memory.
+failure. A local consecutive-failure counter (TTL 24 h, keyed by project and probe, or by files when
+there is no probe) reports how many consecutive failures occurred; a clean pass resets it, it has no
+cap and it never blocks retries or mandates stopping. The client decides whether to retry. It reports
+`REVIEW_INCOMPLETE` when checks were skipped, omitted or failed, and a local `VERIFY_OK` is per file
+and never global approval. Nothing is routed to a planner: the findings return to the calling
+session. It stores no plans or external records and writes no memory.
 
 The same patterns appear as **"✍️ How to name what you create"** in `analyze_implementation_task`
 and in the conventions of `analyze_feature`, so the agent names things right before writing them.
@@ -335,7 +337,8 @@ read the disk and keep their baseline. A prompt or notice never falls back to th
 
 Recovery is voluntary too: pass the existing root or an explicit working directory inside it and
 redefine the probe with `checks`. A failed `verify_task` run never blocks retries, so redefining
-never blocks for attempts; the `MAX_INTENTS = 3` cap belongs to `review_change`. A legacy probe
+never blocks for attempts; the informative consecutive-failure counter belongs only to
+`review_change`. A legacy probe
 without a failure record reports its history as unknown instead of inventing it, and a probe missing
 a valid root returns an exact error before executing anything. Do not put a changing count in
 `expect` (`pass 9` stops existing when a tenth test is added): assert exit 0 or a stable marker.
@@ -370,7 +373,11 @@ distinguishes a hit, a `CACHE_MISS` with its reason, and an unused cache, always
 
 What the index does not support is declared as a GAP with the exact pending query, scope tested and
 limitation; never repeat the query in a loop and never invent paths, tables, dependencies or symbols.
-The versioned manual is the `novus-rag` skill or `novus_rag_contract()` for clients without skills.
+The versioned manual is the `novus-rag` skill or `novus_rag_contract()` for clients without skills:
+with no arguments it returns the overview, a section name returns that section, and `section='all'`
+returns the complete manual. The client controls its own flow and retries: with sufficient evidence
+already delivered no additional retrieval calls are made, a cache read is used only when evidence is
+missing, and `verify_task` is a voluntary probe.
 
 ## `remember(...)` and `project_memory(...)` — the project memory
 

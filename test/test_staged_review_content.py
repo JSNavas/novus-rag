@@ -35,11 +35,13 @@ def _init_repo(tmp_path):
     return repo
 
 
-def _run_review(monkeypatch, capsys, repo, *, staged=True, paths=()):
+def _run_review(monkeypatch, capsys, repo, *, staged=True, paths=(), verify_output=None):
     calls = {"task": None, "verify": []}
 
     async def verify_fake(path, project_root=None):
         calls["verify"].append(path)
+        if verify_output is not None:
+            return verify_output
         return (f"✅ [VERIFY_OK | stack=ts | file={path} | tool=fake]\n"
                 "Sin errores. Safe to proceed.")
 
@@ -216,3 +218,71 @@ def test_staged_env_only_is_flagged_without_reading_content(
     assert "valor-de-prueba" not in out
     assert not calls["task"]
     assert calls["verify"] == []
+
+
+def _stage_clean_file(repo):
+    rel = "src/clean.ts"
+    path = repo / rel
+    path.write_text("export const ok = 1;\n", encoding="utf-8")
+    _git(repo, "add", rel)
+    return rel
+
+
+def test_verify_skip_unsupported_extension_is_unverified(tmp_path, monkeypatch, capsys):
+    repo = _init_repo(tmp_path)
+    rel = _stage_clean_file(repo)
+
+    rc, out, calls = _run_review(
+        monkeypatch, capsys, repo,
+        verify_output=f"⚠️ [VERIFY_SKIP | stack=ts | file={rel} | reason=unsupported_extension]")
+
+    assert rc == 0
+    assert "VERIFY_SKIP" in out
+    assert "reason=unsupported_extension" in out
+    assert "SIN VERIFICAR" in out
+    assert "✅ OK" not in out
+    assert len(calls["verify"]) == 1
+
+
+def test_verify_skip_copy_without_dependencies_is_unverified(tmp_path, monkeypatch, capsys):
+    repo = _init_repo(tmp_path)
+    rel = _stage_clean_file(repo)
+
+    rc, out, calls = _run_review(
+        monkeypatch, capsys, repo,
+        verify_output=f"⚠️ [VERIFY_SKIP | stack=ts | file={rel} | reason=copy_without_dependencies]")
+
+    assert rc == 0
+    assert "VERIFY_SKIP" in out
+    assert "reason=copy_without_dependencies" in out
+    assert "SIN VERIFICAR" in out
+    assert "✅ OK" not in out
+    assert len(calls["verify"]) == 1
+
+
+def test_verify_skip_without_reason_is_unverified(tmp_path, monkeypatch, capsys):
+    repo = _init_repo(tmp_path)
+    rel = _stage_clean_file(repo)
+
+    rc, out, calls = _run_review(
+        monkeypatch, capsys, repo,
+        verify_output=f"⚠️ [VERIFY_SKIP | stack=ts | file={rel}]")
+
+    assert rc == 0
+    assert "VERIFY_SKIP" in out
+    assert "SIN VERIFICAR" in out
+    assert "✅ OK" not in out
+    assert len(calls["verify"]) == 1
+
+
+def test_verify_ok_still_reports_ok(tmp_path, monkeypatch, capsys):
+    repo = _init_repo(tmp_path)
+    _stage_clean_file(repo)
+
+    rc, out, calls = _run_review(monkeypatch, capsys, repo)
+
+    assert rc == 0
+    assert "VERIFY_OK" not in out
+    assert "✅ OK" in out
+    assert "SIN VERIFICAR" not in out
+    assert len(calls["verify"]) == 1

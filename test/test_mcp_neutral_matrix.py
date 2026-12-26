@@ -477,14 +477,18 @@ def test_engram_instalado_desactivado_cero_accesos_y_datos_intactos(tmp_path, mo
     monkeypatch.setattr(novus_cli, "cfg", novus_config)
     monkeypatch.setattr(novus_cli, "_memory_enabled_safe", lambda: False)
     monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(""))
-    for accion, resto in (
-        ("show", []), ("add", ["task", "Nueva tarea"]), ("forget", ["task", "Tarea antigua"]),
-        ("close-merged", []), ("push-state", []),
+    for accion, resto, esperado in (
+        ("show", [], 0),
+        ("add", ["task", "Nueva tarea"], 1),
+        ("done", ["task", "Nueva tarea"], 1),
+        ("forget", ["task", "Tarea antigua"], 1),
+        ("close-merged", [], 0),
+        ("push-state", [], 0),
     ):
         args = argparse.Namespace(accion=accion, resto=resto, project="shop-api",
                                   status=None, until=None, why=None, rule=None,
                                   detail=None, files=None, replace=False)
-        assert novus_cli.cmd_memory(args) == 0
+        assert novus_cli.cmd_memory(args) == esperado, accion
     assert not marker.exists()
     assert (db.read_bytes(), db.stat().st_mtime_ns) == before
 

@@ -1060,7 +1060,12 @@ def cmd_mcp_config(a) -> int:
         return 2
     if getattr(a, "home", None):
         print(f"\n# Run this with that account's HOME ({a.home}) so it lands in its own config.", file=sys.stderr)
-    _mcp_skill_delivery(a, cli)
+    if cli in _JSON_MCP:
+        import contextlib
+        with contextlib.redirect_stdout(sys.stderr):
+            _mcp_skill_delivery(a, cli)
+    else:
+        _mcp_skill_delivery(a, cli)
     return 0
 
 
@@ -2102,13 +2107,9 @@ def cmd_review(a) -> int:
     # A VERIFY_SKIP is not a green light: without ruff/mypy/tsc the file was
     # never checked. Do not print the OK verdict over a skipped verifier: the
     # pre-commit used to look clean while the change was unverified.
-    razones_skip = [m.group(1) for v in verif
-                    if "VERIFY_SKIP" in v
-                    and (m := re.search(r"reason=([\w-]+)", v))]
-    falsos_verdes = [r for r in razones_skip
-                     if r not in ("unsupported_extension", "copy_without_dependencies")]
+    hay_skip = any("VERIFY_SKIP" in v for v in verif)
     if not bloquean and not fallos:
-        if falsos_verdes:
+        if hay_skip:
             out.append("⚠️ SIN VERIFICAR: hay VERIFY_SKIP; el cambio NO está verificado. "
                        "Lee reason= en el detalle antes de continuar.")
         else:

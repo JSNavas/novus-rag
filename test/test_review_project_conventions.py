@@ -285,3 +285,33 @@ def test_pre_push_multiple_commits_detects_penultimate_violation(env):
         "src/infractor.ts; commit 3 modifica solo src/otro.ts; luego "
         "review_change(['src/infractor.ts']) con el árbol limpio."
     )
+
+
+def test_upstream_range_covers_same_file_across_commits_without_foreign_debt(env):
+    env.write("src/infractor.ts", "export const infractor = 0;\n")
+    env.write("src/ajeno.ts", "export const ajeno: any = 1;\n")
+    env.write("src/otro.ts", "export const otro = 0;\n")
+    env.commit("base")
+    env.git("branch", "upstream-base")
+
+    # Penultimate commit introduces the violations in src/infractor.ts.
+    env.write("src/infractor.ts", OFFENDER)
+    env.commit("penultimo: introduce infracciones")
+
+    # Last commit edits the same file with an innocuous line only.
+    env.write("src/infractor.ts", OFFENDER + "export const inocua = 1;\n")
+    env.commit("ultimo: linea inocua en el mismo fichero")
+    env.git("branch", "--set-upstream-to=upstream-base")
+
+    out = asyncio.run(
+        M.review_change(["src/infractor.ts"], project="proj", root=str(env.workspace))
+    )
+    _assert_offender_findings(out, "src/infractor.ts")
+    assert "`src/infractor.ts:7`" not in out, out
+
+    # An untouched file with historical debt outside the upstream range stays clean.
+    untouched = asyncio.run(
+        M.review_change(["src/ajeno.ts"], project="proj", root=str(env.workspace))
+    )
+    assert "Sin hallazgos" in untouched, untouched
+    assert "`src/ajeno.ts:" not in untouched, untouched

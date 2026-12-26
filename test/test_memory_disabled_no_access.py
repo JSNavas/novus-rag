@@ -181,22 +181,23 @@ def test_mcp_memory_tools_message_in_spanish(tmp_path, monkeypatch, decoy_db):
         assert "desactiv" in out.lower(), out
 
 
-@pytest.mark.parametrize("accion,resto", [
-    ("show", []),
-    ("add", ["task", "Nueva tarea"]),
-    ("done", ["task", "Tarea antigua"]),
-    ("forget", ["task", "Tarea antigua"]),
-    ("close-merged", []),
-    ("push-state", []),
+@pytest.mark.parametrize("accion,resto,rc_esperado", [
+    ("show", [], 0),
+    ("add", ["task", "Nueva tarea"], 1),
+    ("done", ["task", "Tarea antigua"], 1),
+    ("forget", ["task", "Tarea antigua"], 1),
+    ("close-merged", [], 0),
+    ("push-state", [], 0),
 ])
 def test_cli_memory_disabled_subcommands_are_clean_noops(tmp_path, monkeypatch, decoy_db, capsys,
-                                                         accion, resto):
+                                                         accion, resto, rc_esperado):
     import argparse
     import io
     import sys as _sys
 
     import novus_cli
 
+    db, (before_bytes, before_mtime) = decoy_db
     _configure(monkeypatch, tmp_path, "[workflow]\nmemory = true\n")
     marker = _install_sentinel(tmp_path, monkeypatch)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("subprocess.run called"))
@@ -210,7 +211,15 @@ def test_cli_memory_disabled_subcommands_are_clean_noops(tmp_path, monkeypatch, 
     a = argparse.Namespace(accion=accion, resto=resto, project="shop-api", status=None,
                            until=None, why=None, rule=None, detail=None, files=None, replace=False)
     rc = novus_cli.cmd_memory(a)
-    out = capsys.readouterr().out
-    assert rc == 0
+    captured = capsys.readouterr()
+    out = captured.out
+    err = captured.err
+    assert rc == rc_esperado
     assert "disabled" in out.lower()
+    if rc_esperado:
+        mensaje = (out + err).lower()
+        assert "nothing was written" in mensaje
+        assert "enabled = true" in mensaje
     assert not marker.exists()
+    assert db.read_bytes() == before_bytes
+    assert db.stat().st_mtime_ns == before_mtime

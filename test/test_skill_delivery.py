@@ -868,14 +868,17 @@ def test_no_skill_persiste_y_reconfigurar_respeta_eleccion(monkeypatch, tmp_path
 
 def test_fallback_aviso_sin_escritura_cliente_sin_skills_ambiguo_y_sin_permiso(
         monkeypatch, tmp_path, capsys):
+    import json
     import os
 
     _novus_home, client_home = _isolated_setup(tmp_path, monkeypatch, lang="es")
     import novus_cli
 
     assert novus_cli.main(["mcp-config", "cursor"]) == 0
-    out = capsys.readouterr().out
-    assert "novus_rag_contract" in out
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert "mcpServers" in data
+    assert "novus_rag_contract" in captured.err
     assert not (client_home / ".cursor").exists()
 
     codex_dest = _skill_dest("codex", client_home)
@@ -900,6 +903,49 @@ def test_fallback_aviso_sin_escritura_cliente_sin_skills_ambiguo_y_sin_permiso(
         out = capsys.readouterr().out
         assert "novus_rag_contract" in out
         assert not _skill_dest("claude", ro_home).exists()
+
+
+@pytest.mark.parametrize("client", ["cursor", "antigravity", "gemini", "claude-desktop", "pi"])
+@pytest.mark.parametrize("no_skill", [False, True])
+def test_mcp_config_json_stdout_parseable_con_y_sin_no_skill(
+        monkeypatch, tmp_path, capsys, client, no_skill):
+    import json
+    import os
+
+    _novus_home, _client_home = _isolated_setup(tmp_path, monkeypatch, lang="es")
+    import novus_cli
+
+    args = ["mcp-config", client] + (["--no-skill"] if no_skill else [])
+    assert novus_cli.main(args) == 0
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    srv_cfg = data["mcpServers"]["novus-rag"]
+    assert srv_cfg["command"] == novus_cli.cfg.python_exe()
+    assert srv_cfg["args"] == ["-u", os.path.join(novus_cli.REPO, "novus_mcp.py")]
+    assert "env" not in srv_cfg
+    assert f"# {novus_cli._JSON_MCP[client]}" in captured.err
+    assert "novus_rag_contract" in captured.err
+
+
+def test_mcp_config_json_pi_home_parseable_y_env(monkeypatch, tmp_path, capsys):
+    import json
+    import os
+
+    _novus_home, _client_home = _isolated_setup(tmp_path, monkeypatch, lang="es")
+    import novus_cli
+
+    account_home = tmp_path / "pi-account"
+    account_home.mkdir()
+    assert novus_cli.main(["mcp-config", "pi", "--home", str(account_home)]) == 0
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    srv_cfg = data["mcpServers"]["novus-rag"]
+    assert srv_cfg["command"] == novus_cli.cfg.python_exe()
+    assert srv_cfg["args"] == ["-u", os.path.join(novus_cli.REPO, "novus_mcp.py")]
+    assert srv_cfg["env"] == {"HOME": novus_cli.cfg.account_home()}
+    assert f"# Run this with that account's HOME ({account_home})" in captured.err
+    assert "novus_rag_contract" in captured.err
+    assert not (account_home / ".pi").exists()
 
 
 def test_resumen_init_y_doctor_es_en_por_cliente_y_doctor_solo_lectura(

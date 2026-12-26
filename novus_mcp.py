@@ -21091,7 +21091,9 @@ def _build_guide(body_value: str, state_value: str, memory: str,
 
 def _changed_lines(abs_path: str) -> set[int] | None:
     """Lines of a file that this change touched: uncommitted against HEAD, or, when it is already
-    committed, in the last commit that touched it. None = new or untracked file (judge it all)."""
+    committed and the tree is clean, in the merge-base(@{upstream}, HEAD)..HEAD range if an
+    upstream exists (falling back to the last commit that touched it otherwise).
+    None = new or untracked file (judge it all)."""
     d = os.path.dirname(abs_path)
     def g(*a):
         try:
@@ -21113,13 +21115,21 @@ def _changed_lines(abs_path: str) -> set[int] | None:
             return None
         if active:
             return set()
-        commit = g("log", "-1", "--format=%H", "--", abs_path)
-        if commit is None or not commit.strip():
-            return None
-        diff = g("show", "--root", "--format=", "--unified=0", "--no-color",
-                 commit.strip(), "--", abs_path)
-        if diff is None or not diff.strip():
-            return None
+        base = g("merge-base", "@{upstream}", "HEAD")
+        if base is not None and base.strip():
+            diff = g("diff", "-U0", "--no-color", base.strip(), "HEAD", "--", abs_path)
+            if diff is None:
+                return None
+            if not diff.strip():
+                return set()
+        else:
+            commit = g("log", "-1", "--format=%H", "--", abs_path)
+            if commit is None or not commit.strip():
+                return None
+            diff = g("show", "--root", "--format=", "--unified=0", "--no-color",
+                     commit.strip(), "--", abs_path)
+            if diff is None or not diff.strip():
+                return None
     if "new file mode" in diff:
         return None
     out: set[int] = set()

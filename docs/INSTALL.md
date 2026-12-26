@@ -488,6 +488,8 @@ They share the `mcpServers` shape; only the file changes:
 { "mcpServers": { "novus-rag": { "command": "PY", "args": ["-u", "SRV"] } } }
 ```
 
+[Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell#readme) reads the same `mcpServers` shape from its own file, `~/.gentle-shell/agent/mcp.json` by default, or `~/.pi/agent/mcp.json` when it was launched with `--link`. Run `novus-rag mcp-config pi` to print the entry. Then add only the `novus-rag` key inside the `mcpServers` object that already exists, next to the servers you already have. Do not replace the file. Restart Gentle Shell and check that the novus-rag tools are listed. Novus Rag's own Engram is off by default, so an Engram you already use in Gentle Shell stays exactly as it is. This registration comes from Gentle Shell's documentation and has not been run end to end here.
+
 ### Any other MCP-capable client
 
 Any client that supports stdio MCP can use the RAG: add a `novus-rag` entry to its `mcpServers`

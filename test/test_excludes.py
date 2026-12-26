@@ -113,7 +113,9 @@ def _stub_sync(monkeypatch, tmp_path):
     monkeypatch.setattr(novus_cli, "_require_branch", lambda: "test")
     monkeypatch.setattr(novus_cli, "cmd_clean", lambda: 0)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: 0)
-    monkeypatch.setattr(novus_pack, "empaquetar", lambda _root: 0)
+    monkeypatch.setattr(novus_pack, "empaquetar",
+                        lambda *_a, **_k: (_ for _ in ()).throw(
+                            AssertionError("legacy repomix pack must not be called")))
     monkeypatch.setattr(novus_cli, "_indexer", lambda *_a: 0)
     monkeypatch.setattr(novus_hooks, "global_instalado", lambda: False)
     monkeypatch.setattr(ne, "scan_noise", lambda root=".": [

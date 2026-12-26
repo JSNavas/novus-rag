@@ -156,6 +156,18 @@ def _skill_status(client, home, source, *, enabled, install, inspect_fn,
     present = [(c, i) for c, i in inspections
                if i.get("status") in PRESENT_STATUSES]
     if len(present) > 1:
+        statuses = [i.get("status") for _, i in present]
+        versions = [i.get("version") for _, i in present]
+        if (all(s in ("installed", "unchanged") for s in statuses)
+                and versions[0] is not None
+                and all(v == versions[0] for v in versions)):
+            cand, info = present[0]
+            return _result(
+                client, info.get("status"), info.get("path") or str(cand),
+                info.get("version"),
+                "copia compatible reutilizada; sin escritura",
+                SKILL_CHANNEL,
+            )
         return _result(
             client, "custom", None, None,
             "varias copias compatibles encontradas; sin escritura",

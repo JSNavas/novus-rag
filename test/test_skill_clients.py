@@ -14,7 +14,7 @@ import novus_skill_clients as S
 SOURCE = "src-skill"
 
 
-def _inspect(states, calls):
+def _inspect(states, calls, versions=None):
     def inspect_fn(path, source):
         calls.append(("inspect", path, source))
         state = states.get(path, "missing")
@@ -23,7 +23,8 @@ def _inspect(states, calls):
         if state == "missing":
             return {"status": "missing", "path": path, "version": None,
                     "reason": "ausente"}
-        return {"status": state, "path": path, "version": "2.1",
+        version = (versions or {}).get(path, "2.1")
+        return {"status": state, "path": path, "version": version,
                 "reason": state}
     return inspect_fn
 
@@ -39,11 +40,11 @@ def _install(calls, error=None):
 
 
 def _run(client, home, *, states=None, enabled=True, install=True, env=None,
-         install_error=None):
+         install_error=None, versions=None):
     calls = []
     result = S.skill_status(
         client, home, SOURCE, enabled=enabled, install=install,
-        inspect_fn=_inspect(states or {}, calls),
+        inspect_fn=_inspect(states or {}, calls, versions=versions),
         install_fn=_install(calls, error=install_error),
         env=env,
     )
@@ -141,6 +142,34 @@ def test_opencode_multiple_copies_warn_without_writing(tmp_path):
     assert res["activation_verified"] is False
     assert not _installs(calls)
     assert "copias" in res["reason"]
+
+
+def test_opencode_reuses_compatible_multiple_copies_without_writing(tmp_path):
+    codex_path = str(tmp_path / ".agents" / "skills" / "novus-rag")
+    claude_path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, calls = _run("opencode", tmp_path,
+                      states={codex_path: "installed", claude_path: "unchanged"})
+    assert res["status"] == "installed"
+    assert res["path"] == codex_path
+    assert res["version"] == "2.1"
+    assert res["channel"] == S.SKILL_CHANNEL
+    assert res["activation_verified"] is False
+    assert not _installs(calls)
+    assert "reutilizada" in res["reason"]
+
+
+def test_opencode_multiple_copies_with_different_versions_is_custom(tmp_path):
+    codex_path = str(tmp_path / ".agents" / "skills" / "novus-rag")
+    claude_path = str(tmp_path / ".claude" / "skills" / "novus-rag")
+    res, calls = _run(
+        "opencode", tmp_path,
+        states={codex_path: "installed", claude_path: "installed"},
+        versions={codex_path: "2.1", claude_path: "2.0"},
+    )
+    assert res["status"] == "custom"
+    assert res["path"] is None
+    assert res["channel"] == S.CONTRACT_CHANNEL
+    assert not _installs(calls)
 
 
 def test_custom_skill_is_never_overwritten(tmp_path):

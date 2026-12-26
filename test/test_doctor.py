@@ -178,3 +178,79 @@ def test_doctor_packaged_invalid_python_has_packaged_fix(monkeypatch, tmp_path, 
     assert "run ./install.sh" not in output
     assert "--force novus-rag" not in output
     assert "no --force needed" in output
+
+
+def _memory_doctor_env(monkeypatch, tmp_path, *, enabled, engram_present, lang="en"):
+    _packaged_doctor(monkeypatch, tmp_path)
+    config = tmp_path / "home" / "config.toml"
+    config.write_text("[memory]\nenabled = true\n" if enabled else "")
+    novus_cli.cfg.load_state.cache_clear()
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", lang)
+    monkeypatch.setattr(novus_cli.cfg, "account_home",
+                        lambda: str(tmp_path / "account"))
+
+    def which(name):
+        if name == "engram" and engram_present:
+            return "/usr/bin/engram"
+        return None
+
+    monkeypatch.setattr(shutil, "which", which)
+
+
+def test_doctor_memory_enabled_without_engram_fails(monkeypatch, tmp_path, capsys):
+    _memory_doctor_env(monkeypatch, tmp_path, enabled=True, engram_present=False)
+
+    rc = novus_cli.cmd_doctor()
+
+    output = capsys.readouterr().out
+    assert rc == 1
+    assert "❌" in output
+    assert "engram" in output.lower()
+    assert "novus-rag config set memory.enabled false" in output
+    assert "Environment ready" not in output
+
+
+def test_doctor_memory_enabled_with_engram_is_ok(monkeypatch, tmp_path, capsys):
+    _memory_doctor_env(monkeypatch, tmp_path, enabled=True, engram_present=True)
+
+    rc = novus_cli.cmd_doctor()
+
+    output = capsys.readouterr().out
+    assert rc == 0
+    assert "✅ Engram memory: enabled" in output
+    assert "❌" not in output
+
+
+def test_doctor_memory_disabled_is_informational(monkeypatch, tmp_path, capsys):
+    _memory_doctor_env(monkeypatch, tmp_path, enabled=False, engram_present=False)
+
+    rc = novus_cli.cmd_doctor()
+
+    output = capsys.readouterr().out
+    assert rc == 0
+    assert "Engram memory: disabled" in output
+    assert "❌" not in output
+
+
+def test_status_memory_enabled_without_engram_warns_es(monkeypatch, tmp_path, capsys):
+    _memory_doctor_env(monkeypatch, tmp_path, enabled=True, engram_present=False, lang="es")
+    novus_cli._print_status()
+    out = capsys.readouterr().out
+    assert ("memoria       activada (Engram; [memory] enabled = true; "
+            "⚠️ binario engram no encontrado)") in out
+
+
+def test_status_memory_enabled_without_engram_warns_en(monkeypatch, tmp_path, capsys):
+    _memory_doctor_env(monkeypatch, tmp_path, enabled=True, engram_present=False, lang="en")
+    novus_cli._print_status()
+    out = capsys.readouterr().out
+    assert ("memory        enabled (Engram; [memory] enabled = true; "
+            "⚠️ engram binary not found)") in out
+
+
+def test_status_memory_enabled_with_engram_has_no_warning(monkeypatch, tmp_path, capsys):
+    _memory_doctor_env(monkeypatch, tmp_path, enabled=True, engram_present=True, lang="en")
+    novus_cli._print_status()
+    out = capsys.readouterr().out
+    assert "memory        enabled (Engram; [memory] enabled = true)" in out
+    assert "not found" not in out

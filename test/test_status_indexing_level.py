@@ -109,11 +109,13 @@ def test_status_without_state_does_not_blow_up(tmp_path, monkeypatch, capsys):
 @pytest.fixture
 def isolated_sync(monkeypatch, tmp_path):
     """cmd_sync with no real effects: no real clean/graph/pack/indexer/hooks."""
-    calls = {"clean": 0, "indexer": [], "purges": 0, "pack": []}
+    import novus_pack
+    calls = {"clean": 0, "indexer": [], "purges": 0}
     monkeypatch.setattr(novus_cli, "cmd_clean", lambda: None)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: None)
-    monkeypatch.setattr(novus_cli.pack, "empaquetar",
-                        lambda _d: calls["pack"].append(_d) or 0)
+    monkeypatch.setattr(novus_pack, "empaquetar",
+                        lambda *_a, **_k: (_ for _ in ()).throw(
+                            AssertionError("legacy repomix pack must not be called")))
     monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
     monkeypatch.setattr(novus_cli, "_clear_hashes",
@@ -158,3 +160,27 @@ def test_sync_indexer_failure_returns_1(isolated_sync, capsys, monkeypatch):
     monkeypatch.setattr(novus_cli, "_indexer", lambda *a: 2)
     args = type("A", (), {"proyecto": "p", "force": False, "wait": False})
     assert novus_cli.cmd_sync(args) == 1
+
+
+@pytest.mark.parametrize("wait,expected", [
+    (False, ["p", "--progressive"]),
+    (True, ["p", "--progressive", "--wait"]),
+])
+def test_sync_uses_native_packer_without_repomix(
+        isolated_sync, capsys, monkeypatch, wait, expected):
+    import shutil
+
+    import novus_pack
+
+    monkeypatch.setenv("HOME", "/tmp")
+    monkeypatch.setattr(novus_pack, "empaquetar",
+                        lambda *_a, **_k: (_ for _ in ()).throw(
+                            AssertionError("repomix legacy pack called")))
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    args = type("A", (), {"proyecto": "p", "force": False, "wait": wait})
+    rc = novus_cli.cmd_sync(args)
+    output = capsys.readouterr().out
+    assert rc == 0
+    assert isolated_sync["indexer"] == [expected]
+    assert "repomix" not in output.lower()
+    assert "AssertionError" not in output

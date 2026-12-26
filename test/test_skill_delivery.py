@@ -638,6 +638,22 @@ def _tree_bytes(path: Path) -> dict:
             for p in sorted(path.rglob("*")) if p.is_file()}
 
 
+def test_skill_home_uses_parent_of_isolated_novus_home(monkeypatch, tmp_path):
+    import novus_cli
+
+    root = tmp_path / "user"
+    novus_home = root / ".novus-rag"
+    novus_home.mkdir(parents=True)
+    monkeypatch.setenv("NOVUS_HOME", str(novus_home))
+    assert novus_cli._skill_home(None) == root
+    explicit = tmp_path / "explicit"
+    assert novus_cli._skill_home(type("A", (), {"home": str(explicit)})) == explicit
+
+    monkeypatch.setenv("NOVUS_HOME", str(tmp_path / "custom-home"))
+    monkeypatch.setattr(novus_cli.cfg, "account_home", lambda: str(tmp_path / "account"))
+    assert novus_cli._skill_home(None) == tmp_path / "account"
+
+
 def test_init_sin_pasos_extra_no_pregunta_por_skills_ni_instala(monkeypatch, tmp_path):
     import argparse
 

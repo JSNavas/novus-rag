@@ -299,8 +299,10 @@ def test_fallback_por_permiso_destino_ambiguo_y_cliente_sin_skills(tmp_path, mon
     claude = str(home / ".claude" / "skills" / "novus-rag")
 
     def ambiguous(path, source):
-        return {"status": "installed" if path in (codex, claude) else "missing",
-                "path": path, "version": "1.0.0", "reason": "ok"}
+        if path not in (codex, claude):
+            return {"status": "missing", "path": path, "version": None, "reason": "ausente"}
+        return {"status": "installed", "path": path,
+                "version": "1.0.0" if path == codex else "2.0.0", "reason": "ok"}
 
     res2 = SC.skill_status("opencode", home, "src", enabled=True, install=True,
                            inspect_fn=ambiguous, install_fn=install_fn)

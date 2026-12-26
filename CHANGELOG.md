@@ -1,7 +1,11 @@
 # Changelog
 
-## [Unreleased] — neutral MCP, local context cache and opt-in memory
+## [11.9.251] — 2026-12-26
 
+- Sync uses only the native Python packer (`novus_pack.pack_files` via `index_project`); Node/repomix is no longer required.
+- `doctor` and `status` warn when Engram memory is enabled but the `engram` binary is missing; `doctor` fails with the exact install/disable fix.
+- OpenCode reuses a compatible skill copy already present in another client (same version, installed/unchanged) without duplicating or overwriting it.
+- Verified with isolated installation for a new user and upgrade from v11.9.250.
 - Neutral technical MCP: the former orchestrator (`orchestrator.py`) and the `register_plan`, `update_subtask` and `plan_status` tools are retired. Legacy `[workflow]` and `[executors]` configuration sections still load but are ignored, never reactivate orchestration and are never rewritten automatically; `novus-rag status` reports them as ignored.
 - Engram memory is opt-in and disabled by default (`[memory] enabled = false`): while disabled Novus makes zero access to the Engram binary and database (verified with process and file sentinels), hooks are no-ops and existing data stays intact; explicit `[memory] enabled = true` in a temporary copy keeps old data and only runs the requested operations.
 - `review_change` validates the root, accepts valid paths and rejects escapes (including symlinks) without an external plan record; `verify_task` is a voluntary probe with no plan registry, keeps command safety and frontend checks, reports `PASS`/`FAIL`/`SKIP` separately without counting `SKIP` as `PASS`, and preserves the baseline warning.

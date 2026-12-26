@@ -351,9 +351,8 @@ def cmd_sync(a) -> int:
     # same place as summaries/conventions). They used to be reindexed HERE,
     # before the pack: one LLM call per community, so a 739-community monorepo
     # spent its whole sync there BEFORE the structural index existed.
-    rc = pack.empaquetar(".")
-    if rc != 0:
-        return rc
+    # Native Python pack (novus_pack.pack_files) is done by index_project;
+    # no Node/repomix binary is required here.
     # The agent contract is delivered by the MCP (novus_rules.py): no CLAUDE.md is written here.
     # P7 — hashes are KEPT: the indexer skips what did not change (the DB is
     # the source of truth per file) and an interrupted index RESUMES instead of
@@ -524,6 +523,7 @@ def _print_live_coverage(project: str, branch: str, *, live: dict | None = None)
 
 
 def _print_status() -> None:
+    import shutil
     e = cfg.load_state(os.getcwd())
     def chain(items):
         return ", ".join(items) if items else "—"
@@ -546,10 +546,16 @@ def _print_status() -> None:
     print(f"  workspace     {cfg.workspace()}")
     print(f"  idioma        {cfg.output_language()}")
     _lang_status = _output_language_safe()
+    _mem_on = _memory_enabled_safe()
+    _engram_missing = _mem_on and shutil.which("engram") is None
     if _lang_status == "es":
-        print(f"  memoria       {'activada' if _memory_enabled_safe() else 'desactivada'} (Engram; [memory] enabled = true)")
+        _mem_state = "activada" if _mem_on else "desactivada"
+        _mem_warn = "; ⚠️ binario engram no encontrado" if _engram_missing else ""
+        print(f"  memoria       {_mem_state} (Engram; [memory] enabled = true{_mem_warn})")
     else:
-        print(f"  memory        {'enabled' if _memory_enabled_safe() else 'disabled'} (Engram; [memory] enabled = true)")
+        _mem_state = "enabled" if _mem_on else "disabled"
+        _mem_warn = "; ⚠️ engram binary not found" if _engram_missing else ""
+        print(f"  memory        {_mem_state} (Engram; [memory] enabled = true{_mem_warn})")
     _legacy_msg = _legacy_sections_notice(os.getcwd(), _lang_status)
     if _legacy_msg:
         print(f"  {_legacy_msg}")
@@ -572,7 +578,6 @@ def _print_status() -> None:
     extra = (e.get("pack") or {}).get("ignore_extra") or []
     if extra:
         print(f"  pack          +{len(extra)} exclusiones propias")
-    import shutil
     faltan = [h for h in ("git",) if not shutil.which(h)] + ([] if _graphify() else ["graphify"])
     print(f"  herramientas  {'graphify y git presentes' if not faltan else 'FALTAN: ' + ', '.join(faltan)}")
     if "graphify" in faltan:
@@ -900,10 +905,15 @@ def _memory_disabled_cli_message(lang: str | None = None) -> str:
 
 
 def _skill_home(a=None) -> Path | None:
-    """Base home for client skill paths: --home, the account home, then Path.home()."""
+    """Base home for client skill paths: --home, isolated NOVUS_HOME, account home, then Path.home()."""
     explicit = getattr(a, "home", None) if a is not None else None
     if explicit:
         return Path(explicit)
+    novus_home = os.environ.get("NOVUS_HOME")
+    if novus_home:
+        candidate = Path(novus_home)
+        if candidate.name == ".novus-rag":
+            return candidate.parent
     value = None
     try:
         account = getattr(cfg, "account_home", None)
@@ -2202,13 +2212,27 @@ def cmd_doctor(_a=None) -> int:
         warn("config.toml does not exist (defaults are used)",
              "novus-rag init --defaults")
     _lang_doc = _output_language_safe()
-    if _lang_doc == "es":
-        _mem_txt = ("Memoria Engram: activada" if _memory_enabled_safe()
-                    else "Memoria Engram: desactivada ([memory] enabled = true para activarla)")
+    _mem_on = _memory_enabled_safe()
+    _engram_present = shutil.which("engram") is not None
+    if _mem_on and not _engram_present:
+        if _lang_doc == "es":
+            fail("Memoria Engram: activada pero el binario `engram` no encontrado",
+                 "instalar engram (https://github.com/Gentleman-Programming/engram) "
+                 "o desactivar: novus-rag config set memory.enabled false")
+        else:
+            fail("Engram memory: enabled but the `engram` binary was not found",
+                 "install engram (https://github.com/Gentleman-Programming/engram) "
+                 "or disable: novus-rag config set memory.enabled false")
+    elif _mem_on:
+        if _lang_doc == "es":
+            ok("Memoria Engram: activada")
+        else:
+            ok("Engram memory: enabled")
     else:
-        _mem_txt = ("Engram memory: enabled" if _memory_enabled_safe()
-                    else "Engram memory: disabled ([memory] enabled = true to enable it)")
-    print(("✅ " if _memory_enabled_safe() else "ℹ️  ") + _mem_txt)
+        if _lang_doc == "es":
+            print("ℹ️  Memoria Engram: desactivada ([memory] enabled = true para activarla)")
+        else:
+            print("ℹ️  Engram memory: disabled ([memory] enabled = true to enable it)")
     _legacy_notice = _legacy_sections_notice(os.getcwd(), _lang_doc)
     if _legacy_notice:
         print(_legacy_notice)

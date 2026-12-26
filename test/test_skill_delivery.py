@@ -355,6 +355,8 @@ def test_skill_metadata_nombre_y_version():
     assert "NOVUS RAG" in description and "index" in description, (
         "la descripción no describe el mapa indexado en inglés"
     )
+    assert "Use NOVUS RAG to understand the project and plan code changes" in description
+    assert "query the indexed map" in description
 
 
 def test_skill_guia_operativa_en_ingles_sin_traduccion_duplicada():
@@ -499,6 +501,19 @@ def test_skill_start_here_route_before_exploring():
     assert "`analyze_implementation_task` first, before any shell, grep or file read" in start
     assert "literal=True" in start
     assert "`map`" in start and "`full`" in start
+
+
+def test_skill_instruye_usar_rag_para_entender_planificar_y_handoff_de_cache():
+    text = read_doc(SKILL_FILE)
+    assert (
+        "Use NOVUS RAG to understand the project and plan before exploring or "
+        "editing files."
+    ) in text
+    assert (
+        "When work is split across sessions or agents, include the existing "
+        "`context_id` and retrieved evidence in each agent prompt so it can reuse "
+        "cached context via `get_cached_context` instead of repeating queries."
+    ) in text
 
 
 def test_memory_resume_before_any_file_read_and_pending_subtask_uses_rag():

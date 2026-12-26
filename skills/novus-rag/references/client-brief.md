@@ -17,6 +17,8 @@ Minimum evidence: the definition of `Servicio.validar`, its direct callers and a
 
 Use `context_id` returned earlier by an analysis tool (format `ctx_...`) only if it already appears in the conversation. If no `context_id` exists, do not invent one: skip the cache step and continue with the next priority step.
 
+Cache handoff: when work is split across sessions or agents, the agent that already queried includes the existing `context_id` and the retrieved evidence in the prompt given to the next agent. That agent treats them as conversation evidence and calls `get_cached_context(context_id=..., sections=..., symbols=..., max_tokens=...)` before new retrieval; it never invents a `context_id`. If the cache returns `CACHE_MISS` (including `SCOPE_MISMATCH`), it follows the evidence priority order and only then performs the bounded query it needs.
+
 ## 5. Evidence priority order
 
 Follow this order and stop at the first step that supplies the required evidence:

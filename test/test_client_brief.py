@@ -165,6 +165,17 @@ def test_conceptos_de_respuesta_y_conteos():
         assert term in text, f"falta: {term!r}"
 
 
+def test_seccion_context_identifiers_handoff_de_cache():
+    text = read_brief(BRIEF)
+    assert "## 4. Context identifiers" in text
+    section4 = text.split("## 4. Context identifiers", 1)[1].split("## 5.", 1)[0]
+    for token in (
+        "context_id", "get_cached_context", "CACHE_MISS", "SCOPE_MISMATCH",
+        "Cache handoff", "across sessions or agents", "never invents",
+    ):
+        assert token in section4, f"falta en sección 4: {token!r}"
+
+
 def test_sin_mandatos_prohibidos_en_brief():
     text = read_brief(BRIEF)
     hits = [pattern for pattern in FORBIDDEN_BRIEF_PATTERNS

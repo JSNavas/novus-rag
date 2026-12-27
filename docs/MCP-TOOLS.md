@@ -295,19 +295,21 @@ Independent and optional after an edit; it can be called before declaring a task
 Each check can be turned off, and you can add your own rules: see "Your own review checks" in
 [INSTALL.md](INSTALL.md).
 
-`review_change` needs no external record or plan: pass the edited paths inside the project's validated
-`root` and, if the name is ambiguous, `project`. Relative paths resolve against that validated root,
-paths cannot escape it (symlinks included), and the same static checks run as the CLI review
-(compiler/linter, project naming pattern and `[[review.rules]]`, Engram conventions, security,
-callers/tests and documentation). If `probe="id"` is passed, or a saved `__voluntary__` probe exists,
-`review_change` runs that saved `verify_task` probe as part of the same review, records the result
-and appends `## Sonda de la tarea` with `✅ SONDA OK` or `❌ SONDA FALLIDA`; a failed probe counts as a
-failure. A local consecutive-failure counter (TTL 24 h, keyed by project and probe, or by files when
-there is no probe) reports how many consecutive failures occurred; a clean pass resets it, it has no
-cap and it never blocks retries or mandates stopping. The client decides whether to retry. It reports
-`REVIEW_INCOMPLETE` when checks were skipped, omitted or failed, and a local `VERIFY_OK` is per file
-and never global approval. Nothing is routed to a planner: the findings return to the calling
-session. It stores no plans or external records and writes no memory.
+`review_change` needs no external record or plan. Pass the edited paths inside the project's
+validated `root` and, if the name is ambiguous, `project`. Relative paths resolve against that
+validated root, paths cannot escape it (symlinks included), and the same static checks run as the
+CLI review (compiler/linter, project naming pattern and `[[review.rules]]`, Engram conventions
+when memory is enabled, security, callers/tests and documentation). It detects `[[review.rules]]`
+and the project naming patterns even when the compiler passes. If `probe="id"` is passed, or a
+saved `__voluntary__` probe exists, `review_change` runs that saved `verify_task` probe as part of
+the same review, records the result and appends `## Sonda de la tarea` with `✅ SONDA OK` or
+`❌ SONDA FALLIDA`, and a failed probe counts as a failure. A local consecutive-failure counter
+(TTL 24 h, keyed by project and probe, or by files when there is no probe) reports how many
+consecutive failures occurred. A clean pass resets it, it has no cap and it never blocks retries or
+mandates stopping. The client decides whether to retry. It reports `REVIEW_INCOMPLETE` when checks
+were skipped, omitted or failed, and a local `VERIFY_OK` is per file and never global approval.
+Nothing is routed to a planner, and the findings return to the calling session. It stores no plans
+or external records and writes no memory.
 
 The same patterns appear as **"✍️ How to name what you create"** in `analyze_implementation_task`
 and in the conventions of `analyze_feature`, so the agent names things right before writing them.

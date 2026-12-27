@@ -16,10 +16,12 @@ Everything that comes out of here is literal from the index (`path:line`) or a c
 """
 from __future__ import annotations
 
+import io
 import json
 import re
 import sys
 import time
+import tokenize
 import unicodedata
 from itertools import pairwise
 
@@ -2504,6 +2506,48 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
 _LITERAL_VALUE = re.compile(r"""^(?:-?\d+(?:\.\d+)?|true|false|null|undefined|None|True|False|''|""|\[\]|\{\}|'[^']*'|"[^"]*")$""")
 
 
+def _python_signature_lines(texto: str) -> set[int]:
+    """Line numbers of complete Python `def` headers, tokenized so strings and
+    comments do not count as parentheses. An incomplete header adds nothing:
+    the rest of the input is still inspected instead of being swallowed."""
+    lines: set[int] = set()
+    start: int | None = None
+    seen_paren = False
+    parens = 0
+    brackets = 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(texto).readline):
+            if tok.type == tokenize.NAME and tok.string == "def":
+                start = tok.start[0]
+                seen_paren = False
+                parens = 0
+                brackets = 0
+                continue
+            if start is None or tok.type != tokenize.OP:
+                continue
+            s = tok.string
+            if not seen_paren:
+                if s == "(":
+                    seen_paren = True
+                    parens = 1
+            elif parens:
+                if s == "(":
+                    parens += 1
+                elif s == ")":
+                    parens -= 1
+            elif s == "[":
+                brackets += 1
+            elif s == "]":
+                brackets = max(0, brackets - 1)
+            elif s == ":" and brackets == 0:
+                lines.update(range(start, tok.end[0] + 1))
+                start = None
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        # Incomplete input: keep completed headers and inspect the lines after it.
+        return lines
+    return lines
+
+
 def duplicate_fields(texto: str) -> list[tuple[int, str, str]]:
     """Keys of one object literal that get the very same value (`a: x.y, b: x.y`).
 
@@ -2513,7 +2557,17 @@ def duplicate_fields(texto: str) -> list[tuple[int, str, str]]:
     variables (`createdAt: now, updatedAt: now`) repeat for good reasons. Returns (line, key, key it repeats)."""
     out: list[tuple[int, str, str]] = []
     bloque: dict[str, str] = {}
+    py_sig = (_python_signature_lines(texto)
+              if re.search(r"(?m)^\s*(?:async\s+)?def\b", texto) else set())
     for i, l in enumerate(texto.splitlines(), 1):
+        # Python signatures use `name: Type` lines inside the parameter list;
+        # those are annotations, not fields of an object literal. Skip only the
+        # lines of a complete header and reset the block at every Python scope
+        # boundary so two functions never compare their parameters as fields.
+        if re.match(r"^\s*(?:async\s+)?(?:def|class)\b", l):
+            bloque = {}
+        if i in py_sig:
+            continue
         m = re.match(r"^\s*([A-Za-z_$][\w$]*)\s*:\s*(.+?)\s*,?\s*$", l)
         if not m or m.group(2).endswith((";", "{", "(", "[")) or "=>" in m.group(2):
             if re.search(r"[{}]", l):

@@ -34,8 +34,8 @@ T = {
                  "(OpenCode, Claude, Cursor, Antigravity…) solo lo llama. OpenCode es la opción "
                  "recomendada porque cubre los dos con una cuenta."),
         "existe": "Ya existe {f}. ¿Reconfigurar? Se guarda una copia .bak (s/N)",
-        "llm": "¿Qué usas para los modelos?\n  1) OpenCode (cadena de pago por defecto)\n  2) OpenRouter (clave API)\n  3) Claude (suscripción vía Clauxy/FCC, o clave API)\n  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)\n  5) Otro endpoint (URL)\nElige",
-        "via": "¿Cómo te conectas?\n  1) Suscripción a través de un endpoint local (Clauxy, FCC…)\n  2) Clave API\nElige",
+        "llm": "¿Qué usas para los modelos?\n  1) OpenCode (cadena de pago por defecto)\n  2) OpenRouter (clave API)\n  3) Claude (endpoint local o clave API)\n  4) OpenAI / Codex (endpoint local o clave API)\n  5) Otro endpoint (URL)\nElige",
+        "via": "¿Cómo te conectas?\n  1) Suscripción mediante endpoint local\n  2) Clave API\nElige",
         "url": "URL del endpoint",
         "url_api": "¿Qué formato habla ese endpoint?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nElige",
         "model": "Modelo para indexar",
@@ -73,8 +73,8 @@ T = {
                  "(OpenCode, Claude, Cursor, Antigravity…) only calls it. OpenCode is the "
                  "recommended option because it covers both with one account."),
         "existe": "{f} already exists. Reconfigure? A .bak copy is kept (y/N)",
-        "llm": "What do you use for models?\n  1) OpenCode (paid-only default chain)\n  2) OpenRouter (API key)\n  3) Claude (subscription via Clauxy/FCC, or API key)\n  4) OpenAI / Codex (subscription via Clauxy/FCC, or API key)\n  5) Another endpoint (URL)\nChoose",
-        "via": "How do you connect?\n  1) Subscription through a local endpoint (Clauxy, FCC…)\n  2) API key\nChoose",
+        "llm": "What do you use for models?\n  1) OpenCode (paid-only default chain)\n  2) OpenRouter (API key)\n  3) Claude (local endpoint or API key)\n  4) OpenAI / Codex (local endpoint or API key)\n  5) Another endpoint (URL)\nChoose",
+        "via": "How do you connect?\n  1) Subscription via a local endpoint\n  2) API key\nChoose",
         "url": "Endpoint URL",
         "url_api": "Which format does that endpoint speak?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nChoose",
         "model": "Model for indexing",

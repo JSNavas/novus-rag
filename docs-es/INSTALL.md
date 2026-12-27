@@ -34,7 +34,7 @@ y verificación posterior con los problemas más comunes.
 La ruta sin clave también está verificada: `init --defaults` elige `nomic-local`, `doctor` indica
 `Ollama + nomic-embed-text: listo` y el endpoint local `/api/embeddings` devuelve un vector de 768d.
 
-**Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Antigravity y Pi también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks obligatorios ✅ (una instalación de PyPI puede mostrar un ⚠️ opcional por Graphify; solo faltan las comunidades del grafo), `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
+**Antes de los comandos:** instala `uv`, ten `git` y elige un cliente MCP. **OpenCode es el cliente recomendado**; Claude Code, Codex, Cursor, Antigravity, Pi y Gentle Shell también funcionan. **OpenCode también es el proveedor recomendado** porque una cuenta cubre el LLM y los embeddings Gemini; `novus-rag init` pide la clave. Si no sabes qué elegir en el asistente, elige **1) OpenCode** y **1) OpenCode Gemini 3072d**. Al terminar, `novus-rag doctor` debe mostrar todos los checks obligatorios ✅ (una instalación de PyPI puede mostrar un ⚠️ opcional por Graphify; solo faltan las comunidades del grafo), `novus-rag list` tu proyecto y `ask`/`task` referencias `path:line`.
 
 ## Instalación
 
@@ -143,22 +143,23 @@ claves en `~/.novus-rag/.env` (permisos 600).
 
 ```
 ¿Qué usas para los modelos?
-  1) OpenCode (por defecto)
+  1) OpenCode (cadena de pago por defecto)
   2) OpenRouter (clave API)
-  3) Claude (suscripción vía Clauxy/FCC, o clave API)
-  4) OpenAI / Codex (suscripción vía Clauxy/FCC, o clave API)
+  3) Claude (endpoint local o clave API)
+  4) OpenAI / Codex (endpoint local o clave API)
   5) Otro endpoint (URL)
+Elige
 ```
 
 | Perfil | LLM para indexar | Embeddings (tú eliges) |
 |---|---|---|
 | OpenCode | solo de pago: `hy4-flash` → `deepseek-v4.1-flash`, directo con tus claves | **OpenCode Gemini 3072d (por defecto)**, `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 | OpenRouter | un modelo de su catálogo | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
-| Claude | `claude-haiku-5-5` por tu endpoint local (Clauxy, FCC…) o la API de Anthropic | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
-| OpenAI / Codex | `gpt-6-luna` por tu endpoint local o la API de OpenAI | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
+| Claude | `claude-haiku-5-5` por un endpoint local compatible o la API de Anthropic | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
+| OpenAI / Codex | `gpt-6-luna` por un endpoint local compatible o la API de OpenAI | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` de OpenAI con la misma clave |
 | Otro endpoint | lo que sirva esa URL | OpenCode Gemini 3072d (con key de OpenCode), `nomic-embed-text` local o `text-embedding-3-small` por OpenRouter |
 
-OpenCode tiene una capa de bajo coste (un solo cubo compartido para las claves API del RAG) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los `$0` del benchmark vienen de la capa de bajo coste; los embeddings locales son gratis.
+OpenCode tiene una capa de bajo coste (un solo cubo compartido para las claves API del RAG) y modelos Go de pago; OpenRouter, Claude y OpenAI se facturan por token o cuota del plan. Los embeddings locales son gratis.
 
 ### Cliente MCP vs proveedores de Novus Rag
 
@@ -186,32 +187,9 @@ lanza Novus Rag, no qué proveedores usa.
 Una instalación nueva no tiene nada que reindexar; solo cambiar el modelo de embeddings de un
 índice existente obliga a reindexar, porque cada modelo tiene su propia base vectorial.
 
-**Una URL para cualquier cosa.** Con un endpoint local (Clauxy, FCC, LiteLLM, Ollama…) el RAG solo
-necesita su URL y el formato que habla: `[llm] base_url = "http://127.0.0.1:4000"` y
-`api = "anthropic"` u `"openai"`. Lo que haya detrás (una suscripción, OpenRouter, OpenCode, una
-clave) es cosa del endpoint; si ya salta entre modelos, el RAG no necesita su propia cadena. Pasar el
-token de una suscripción por un proxy, y sobre todo juntar varias cuentas, puede chocar con los
-términos de servicio del proveedor: es decisión tuya, nunca algo por defecto.
+**Una URL para cualquier cosa.** Con un endpoint local o alojado que hable el formato Anthropic Messages o OpenAI Chat Completions, el RAG solo necesita su URL y el formato que habla: `[llm] base_url = "http://127.0.0.1:4000"` y `api = "anthropic"` u `"openai"`. Lo que haya detrás (una suscripción, un proxy, OpenRouter, OpenCode, una clave) es cosa del endpoint; si ya salta entre modelos, el RAG no necesita su propia cadena. Pasar el token de una suscripción por un proxy, y sobre todo juntar varias cuentas, puede chocar con los términos de servicio del proveedor: es decisión tuya, nunca algo por defecto.
 
-**Endpoints locales de referencia.** Dos proxies de código abierto que le dan al RAG (y a tus
-agentes) una sola URL delante de tus modelos:
-
-| Proyecto | Qué hace | Habla |
-|---|---|---|
-| [Clauxy](https://github.com/JSNavas/clauxy) | Junta una o varias **suscripciones de Claude** detrás de una URL y pasa a la siguiente cuenta cuando una se queda sin cuota. Su tráfico solo sale por una **ruta VPN verificada o un proxy configurado** (HTTP CONNECT o SOCKS5), sin modo directo desprotegido: **si se cae la VPN o el proxy, no envía nada a Claude** en vez de pasar a tu conexión directa | Anthropic (Messages) |
-| [free-claude-code (FCC)](https://github.com/alishahryar1/free-claude-code) | Un endpoint local delante de ~60 proveedores (OpenRouter, OpenCode Go, DeepSeek, modelos locales, una suscripción de ChatGPT…) con respaldo de modelos y claves; además asigna los niveles opus/sonnet/haiku de Claude Code a cualquier modelo | Anthropic, OpenAI, Gemini |
-
-Apunta `[llm] base_url` a cualquiera de los dos (Clauxy por defecto en `http://127.0.0.1:4000`, FCC
-en `http://127.0.0.1:8082`) y pon en `api` el formato que uses. Son proyectos independientes: lee
-sus docs y sus términos antes de pasar una suscripción por ellos.
-
-**Clauxy no necesita clave en el RAG.** Normalmente cada petición lleva una credencial que le dice
-al proveedor quién eres. Con Clauxy en medio, la credencial que manda tu herramienta se descarta:
-Clauxy elige una de *tus* cuentas que todavía tenga cuota y pone en la petición el token de esa
-cuenta antes de enviarla a Claude. Esos tokens salen de iniciar sesión en cada cuenta con
-`clauxy add`. Así que, cuando el asistente pida la clave del endpoint, pulsa Enter. Si alguna
-herramienta no arranca sin una clave, vale cualquier texto (`placeholder`): Clauxy la descarta
-igualmente. Tus credenciales reales viven solo dentro de Clauxy, nunca en los ficheros del RAG.
+**Endpoints compatibles genéricos.** Las opciones Claude y OpenAI / Codex del asistente preguntan si te conectas mediante un endpoint local o una clave API. Un endpoint local puede ser cualquier proxy, gateway o servidor local que exponga la API Anthropic Messages o la API OpenAI Chat Completions; configura su URL con `[llm] base_url`, elige el formato con `[llm] api` y pon en `[llm] model` un modelo que sirva. Si el endpoint ya gestiona las credenciales, deja vacía la clave del endpoint (o usa cualquier texto de relleno si alguna herramienta exige una): el RAG no envía ninguna credencial real salvo que configures `NOVUS_LLM_API_KEY`. Lee la documentación y los términos del endpoint antes de pasar una suscripción por él.
 
 **Delegación y límites.** El MCP y la skill NOVUS no orquestan ni delegan trabajo, y no imponen
 límites operativos: los límites operativos 15/5/2 y la delegación pertenecen al cliente o a T3. El
@@ -385,9 +363,12 @@ Se saca en [openrouter.ai/keys](https://openrouter.ai/keys). Elige "OpenRouter" 
 ### Cualquier endpoint (formato Anthropic u OpenAI)
 
 `[llm] base_url` (o `NOVUS_LLM_BASE_URL`) manda todo el chat a ese endpoint. `[llm] api` (o
-`NOVUS_LLM_API`) dice qué formato habla: `"anthropic"` (por defecto: API de mensajes, p. ej. Clauxy, FCC o
-un proxy de Anthropic) u `"openai"` (Chat Completions: OpenRouter, la API de OpenAI, Ollama, LiteLLM,
-FCC). `NOVUS_LLM_API_KEY` si el endpoint la pide, `[llm] model` para el modelo.
+`NOVUS_LLM_API`) dice qué formato habla: `"anthropic"` (por defecto: API de mensajes de Anthropic, p. ej. un proxy o gateway local) u `"openai"` (Chat Completions de OpenAI: OpenRouter, la API de OpenAI, Ollama, LiteLLM o cualquier endpoint compatible).
+`NOVUS_LLM_API_KEY` si el endpoint la pide, `[llm] model` para el modelo.
+
+Opcionalmente, pon `NOVUS_LLM_REASONING_EFFORT=none` para un endpoint OpenAI Chat Completions que
+admita ese campo: si ese endpoint gasta tokens pensando y tus resúmenes vuelven truncados, usa
+`none`. Sin la variable el campo no se envía, y quítala si el endpoint no lo soporta.
 
 ### Cuando el LLM no responde
 
@@ -476,7 +457,7 @@ OpenCode solo arranca sus servidores MCP al iniciar su servicio: reinícialo des
 tras actualizar Novus Rag (`novus-rag restart` para los servidores, pero OpenCode no los relanza
 hasta reiniciar su servicio).
 
-### Cursor, Antigravity, Gemini CLI, Claude Desktop, Pi
+### Cursor, Antigravity, Gemini CLI, Claude Desktop, Pi y Gentle Shell
 
 Comparten la forma `mcpServers`; solo cambia el fichero:
 
@@ -487,12 +468,15 @@ Comparten la forma `mcpServers`; solo cambia el fichero:
 | Gemini CLI | `~/.gemini/settings.json` |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Pi | `~/.pi/agent/mcp.json` |
+| Gentle Shell | `~/.gentle-shell/agent/mcp.json` (`~/.pi/agent/mcp.json` con `--link`) |
 
 ```json
 { "mcpServers": { "novus-rag": { "command": "PY", "args": ["-u", "SRV"] } } }
 ```
 
-[Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell#readme) lee la misma forma `mcpServers` desde su propio fichero, `~/.gentle-shell/agent/mcp.json` por defecto, o `~/.pi/agent/mcp.json` si se lanzó con `--link`. Ejecuta `novus-rag mcp-config pi` para imprimir la entrada. Después añade solo la clave `novus-rag` dentro del objeto `mcpServers` que ya existe, junto a los servidores que ya tengas. No reemplaces el fichero. Reinicia Gentle Shell y comprueba que aparecen las herramientas de novus-rag. El Engram propio de Novus Rag está apagado por defecto, así que el Engram que ya uses en Gentle Shell se queda tal cual. El registro de arriba sale de la documentación de Gentle Shell y no se ha ejecutado de punta a punta aquí.
+Se verificó [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell#readme) con Pi 1.12 y Gentle Shell 5.6 usando perfiles separados. Pi lee `~/.pi/agent/mcp.json`. Gentle Shell lee `~/.gentle-shell/agent/mcp.json` por defecto, o `~/.pi/agent/mcp.json` si se lanzó con `--link`. Ejecuta `novus-rag mcp-config pi` para imprimir el JSON exacto con los valores `PY` y `SRV` reales de tu instalación. La entrada tiene la forma `mcpServers` → `novus-rag` → `command` `PY` y `args` `["-u", "SRV"]` mostrada arriba.
+
+Añade solo la clave `novus-rag` dentro del objeto `mcpServers` que ya existe y conserva los demás servidores. No reemplaces el fichero. Reinicia Gentle Shell después de registrar. Verifica con `pi mcp list` y `gentle-shell mcp list --json`. Ambas exponen las 12 tools de novus-rag vía codemode por defecto. Para probar el servidor, pregunta a novus-rag qué afecta cambiar el endpoint de pedidos. El Engram propio de Novus Rag está apagado por defecto, así que un Engram existente en Gentle Shell permanece intacto.
 
 ### Cualquier otro cliente compatible con MCP
 
@@ -526,17 +510,16 @@ Así todas las cuentas comparten un solo índice y una sola memoria del proyecto
 
 ### Engram (opt-in)
 
-La memoria del proyecto está desactivada por defecto (`[memory] enabled = false`): mientras está
+La memoria del proyecto está desactivada por defecto (`[memory] enabled = false`). Mientras está
 desactivada hay acceso cero a Engram (sin lectura, escritura, subproceso, binario ni SQLite),
 `remember`, `forget` y `project_memory` devuelven un aviso y los hooks de memoria no hacen nada.
-Actívala explícitamente con `[memory] enabled = true`; los datos antiguos quedan intactos y el
-reindexado es independiente. Su estado se ve en `novus-rag status` y `novus-rag doctor`.
+Actívala explícitamente con `[memory] enabled = true`. Los datos antiguos quedan intactos, el
+reindexado es independiente y el estado se ve en `novus-rag status` y `novus-rag doctor`.
 
 Activada, puedes decidir usar la memoria del proyecto con `remember`, `forget` y
-`project_memory`; usar memoria es voluntario y solo explícito, así que **no hace falta el MCP de
-Engram**: solo el binario `engram`.
-`novus-rag init` pregunta si activar la memoria (desactivada por defecto en una instalación nueva;
-Enter conserva un `[memory] enabled = true` existente y responder que no la apaga); cuando la memoria
+`project_memory`. Usar memoria es voluntario y solo explícito, así que **no hace falta el MCP de
+Engram**. Solo se necesita el binario `engram`. `novus-rag init` pregunta si activar la memoria (desactivada por defecto en una instalación nueva,
+Enter conserva un `[memory] enabled = true` existente y responder que no la apaga). Cuando la memoria
 está activada y falta `engram`, `extras` pregunta aparte si instalarlo (por defecto No) y solo
 entonces usa Homebrew o Go. Registra el MCP propio de Engram solo si además quieres sus
 herramientas de memoria genéricas.

@@ -187,6 +187,33 @@ Project memory is opt-in: `[memory] enabled = false` by default and, while disab
 The only thing your shell needs is `~/.local/bin` on the PATH (`install.sh` links `novus-rag`
 there).
 
+### CLI sees the index, MCP sees it empty
+
+The CLI and the MCP server can read different databases even when both are installed. `NOVUS_RAG_DB`
+is the strongest storage override: when set, `storage_uri()` uses it as-is (expanded) before reading
+`[storage] uri`, so the model-specific path is not applied. `novus-rag mcp-config` prints the client
+command and, with `--home`, a `HOME` entry; it does not set or clear `NOVUS_RAG_DB`.
+
+1. Run `novus-rag status` and note the process `HOME`, `Home NOVUS`, config directory and effective
+   DB. Compare them with the client profile and the environment of the MCP process (`HOME`,
+   `NOVUS_HOME`, `NOVUS_RAG_DB`), including variables inherited from the launcher. A different
+   client profile/`HOME`, `NOVUS_HOME` or an old `NOVUS_RAG_DB` can leave the CLI and the MCP reading
+   different configurations and databases.
+2. Remove only the stale override that sends the client to the wrong database. Keep deliberate
+   isolation (`NOVUS_RAG_DB`/`NOVUS_HOME` for a scratch pilot or shared index) and make both sides
+   point to the intended database instead.
+3. Restart the MCP process (`novus-rag restart` or restart the client) so it reads the new
+   environment. Then call `list_indexed_projects()` before reindexing. If the expected project
+   appears, the problem was the database or process, not a missing index; only if it is still absent
+   from the intended database run `novus-rag sync` (first index) or `novus-rag update` (existing
+   index).
+
+If an update stops with `Branch moved during enrichment; rerun novus-rag update.`, the checkout's
+branch or `HEAD` changed while summaries/embeddings were being generated (the indexer checks both
+before publishing each batch to avoid mixing commits). Return to the desired stable branch/`HEAD`
+(for example `git switch main`) and run `novus-rag update` to resume from the branch you want
+indexed.
+
 ### What goes into the pack
 
 Each stack has its template (NestJS: `src/`, Laravel: `app/`, `routes/`, `database/migrations/`…).
@@ -308,7 +335,7 @@ independent of this choice.
 
 Incremental updates reuse the graph when indexed source content is unchanged. Python packaging copies under build/lib are excluded. The pre-commit hook reviews changes, the pre-push hook saves memory, and commit/merge/rebase hooks update the index. A direct commit on the indexed branch now refreshes it too.
 
-Release builds use a fresh build directory. Publication verifies both archives, excludes bench/ and stale build files, and smoke-tests the installed CLI and demo generator outside the checkout.
+Release builds use a fresh build directory. Publication verifies both archives, excludes maintainer-only benchmark files that are not published and stale build files, and smoke-tests the installed CLI and demo generator outside the checkout.
 
 ## Local usage measurements
 

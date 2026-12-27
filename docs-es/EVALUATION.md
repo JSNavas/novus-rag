@@ -7,8 +7,8 @@ citas de archivo y línea que escribió un agente (o una persona) existen de ver
 proyectos sintéticos que genera `novus_demo.py`. Sólo la biblioteca estándar: sin modelo, sin
 red, sin índice.
 
-Existe para que este tipo de verificación ya no dependa del benchmark privado. El dataset, el
-evaluador y los tests viven en este repositorio, y toda la ejecución ocurre sin conexión.
+El dataset, el evaluador y los tests viven en este repositorio, y toda la ejecución ocurre sin
+conexión.
 
 ## Qué no hace
 
@@ -19,8 +19,7 @@ evaluador y los tests viven en este repositorio, y toda la ejecución ocurre sin
   entonces.
 - No consulta el RAG: el ground truth es el sistema de ficheros generado, leído directamente y
   con hash SHA256.
-- El coste de indexación se mide aparte, con el benchmark de escala de
-  [BENCHMARK.md](BENCHMARK.md); nunca se mezcla con estas métricas.
+- El coste de indexación se mide aparte y nunca se mezcla con estas métricas.
 
 ## Arnés público A/B
 
@@ -203,8 +202,8 @@ sola corrida de desarrollo; usa el protocolo para medir la diferencia en tu prop
   mejor.
 - Produce las respuestas sin el oro — sólo las preguntas llegan al modelo — y luego evalúa las
   dos condiciones con este mismo evaluador y este mismo dataset.
-- Mantén el coste de indexación y el tiempo fuera de estas métricas: mídelos aparte, como
-  [BENCHMARK.md](BENCHMARK.md) mide la indexación.
+- Mantén el coste de indexación y el tiempo fuera de estas métricas y mídelos aparte en tus
+  propias ejecuciones.
 - Guarda todos los `answers.json` y `report.json`; revisa la información privada de las
   respuestas crudas antes de publicarlas.
 
@@ -250,10 +249,6 @@ generación nueva.
 
 El A/B independiente sobre tres repositorios públicos fijados informa 44/44 agujas literales con
 Novus Rag frente a 39/44 de un agente que usa `rg`, y 82.183 tokens totales frente a 293.712.
-Las agujas miden presencia de símbolos, no razonamiento; la cifra 10 s frente a 22 s corresponde a
-comparación con caché caliente.
-
-Un caso válido de fichero conocido donde gana `rg` en latencia está registrado en el arnés privado
-y no se publica como evidencia pública. La pregunta cross-repo pública, la corrida de agente con
-tokens de ese caso y un conjunto externo de 50–100 preguntas con verdad fundamental auditada
-siguen pendientes. No se afirma aceleración universal.
+Las agujas miden presencia de símbolos, no razonamiento. El protocolo, los commits fijados, los
+resultados y los límites están en
+[evaluation/novus-ab/RESULTS.md](../evaluation/novus-ab/RESULTS.md). No se afirma aceleración universal.

@@ -85,6 +85,7 @@ py-modules = [
     "novus_glossary",
     "novus_help",
     "novus_hooks",
+    "novus_index_state",
     "novus_list",
     "novus_mcp",
     "novus_memory",

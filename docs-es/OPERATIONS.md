@@ -188,6 +188,33 @@ La memoria de proyecto es opt-in: `[memory] enabled = false` por defecto y, mien
 
 Lo único que necesita tu shell es `~/.local/bin` en el PATH (`install.sh` enlaza ahí `novus-rag`).
 
+### La CLI ve el índice y el MCP lo ve vacío
+
+La CLI y el servidor MCP pueden leer bases distintas aunque ambos estén instalados. `NOVUS_RAG_DB`
+es la sobrescritura de almacenamiento de mayor prioridad: si está definida, `storage_uri()` la usa
+tal cual (expandida) antes de leer `[storage] uri`, así que no se aplica la ruta por modelo.
+`novus-rag mcp-config` imprime el comando del cliente y, con `--home`, una entrada `HOME`; no fija ni
+borra `NOVUS_RAG_DB`.
+
+1. Ejecuta `novus-rag status` y anota el `HOME` del proceso, `Home NOVUS`, el directorio de config y
+   la base efectiva. Compáralos con el perfil del cliente y el entorno del proceso MCP (`HOME`,
+   `NOVUS_HOME`, `NOVUS_RAG_DB`), incluidas las variables heredadas del lanzador. Un perfil/`HOME`
+   distinto, `NOVUS_HOME` o un `NOVUS_RAG_DB` antiguo pueden dejar a la CLI y al MCP leyendo
+   configuraciones y bases distintas.
+2. Retira solo la sobrescritura obsoleta que manda al cliente a la base equivocada. Conserva los
+   aislamientos intencionales (`NOVUS_RAG_DB`/`NOVUS_HOME` para un piloto temporal o un índice
+   compartido) y haz que ambos lados apunten a la base deseada.
+3. Reinicia el proceso MCP (`novus-rag restart` o reinicia el cliente) para que lea el entorno nuevo.
+   Después llama a `list_indexed_projects()` antes de reindexar. Si aparece el proyecto esperado, el
+   problema era la base o el proceso, no un índice ausente; solo si sigue ausente en la base deseada
+   ejecuta `novus-rag sync` (primer índice) o `novus-rag update` (índice existente).
+
+Si una actualización se detiene con `Branch moved during enrichment; rerun novus-rag update.`, la
+rama o el `HEAD` del checkout cambiaron mientras se generaban resúmenes/embeddings (el indexador
+comprueba ambos antes de publicar cada lote para no mezclar commits). Vuelve a la rama/`HEAD`
+deseada y estable (por ejemplo `git switch main`) y ejecuta `novus-rag update` para reanudar desde la
+rama que quieres indexar.
+
 ### Qué entra en el pack
 
 Cada stack tiene su plantilla (NestJS: `src/`, Laravel: `app/`, `routes/`, `database/migrations/`…).
@@ -310,7 +337,7 @@ MCP (`novus-rag restart`). Los embeddings Nomic y su base son independientes de 
 
 Las actualizaciones incrementales reutilizan el grafo si no cambia el contenido del código fuente. Se excluyen las copias de empaquetado Python en build/lib. El pre-commit revisa cambios, el pre-push guarda memoria y los hooks de commit/merge/rebase actualizan el índice. Un commit directo en la rama indexada también lo refresca.
 
-Las releases se construyen en un directorio nuevo. Antes de publicar se verifican ambos archivos, se excluyen bench/ y restos de build, y se prueban la CLI instalada y el generador de demo fuera del checkout.
+Las releases se construyen en un directorio nuevo. Antes de publicar se verifican ambos archivos, se excluyen ficheros de benchmark de los mantenedores que no están publicados y restos de build, y se prueban la CLI instalada y el generador de demo fuera del checkout.
 
 ## Medición local de consumo
 

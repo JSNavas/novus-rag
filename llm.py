@@ -486,11 +486,14 @@ async def _complete_openai_endpoint(
                                 timeout=timeout, max_retries=0)
     messages = ([{"role": "system", "content": system}] if system is not None else []) + \
         [{"role": "user", "content": prompt}]
+    reasoning_effort = (os.getenv("NOVUS_LLM_REASONING_EFFORT") or "").strip()
+    request_options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
     try:
         response = await _observed_request(client.chat.completions.create(
             model=model or os.getenv("NOVUS_LLM_MODEL") or "default",
             messages=messages,
             max_tokens=max_tokens if max_tokens is not None else DEFAULT_ENDPOINT_MAX_TOKENS,
+            **request_options,
         ), model=model or os.getenv("NOVUS_LLM_MODEL") or "default")
     except Exception as exc:
         unavailable = _classify(openai, f"LLM endpoint {base_url}", exc)

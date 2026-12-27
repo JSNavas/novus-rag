@@ -1,5 +1,6 @@
 """Offline tests of `novus-rag doctor` (no network, no keys, no real Ollama)."""
 import importlib
+import json
 import os
 import shutil
 import subprocess
@@ -254,3 +255,146 @@ def test_status_memory_enabled_with_engram_has_no_warning(monkeypatch, tmp_path,
     out = capsys.readouterr().out
     assert "memory        enabled (Engram; [memory] enabled = true)" in out
     assert "not found" not in out
+
+
+def _ollama_doctor_env(monkeypatch, tmp_path, *, model=None, tags=(),
+                       ollama_bin=True, http_models=None):
+    _packaged_doctor(monkeypatch, tmp_path)
+    monkeypatch.setenv("NOVUS_EMBED_PROVIDER", "nomic-local")
+    for name in ("NOVUS_EMBED_API_KEY", "NOVUS_EMBED_BASE_URL", "NOVUS_EMBED_MODEL",
+                 "NOVUS_EMBED_DIM", "NOVUS_EMBED_MODEL_OVERRIDE", "NOVUS_EMBED_DIM_OVERRIDE"):
+        monkeypatch.delenv(name, raising=False)
+    if model is not None:
+        monkeypatch.setenv("NOVUS_EMBED_MODEL", model)
+
+    if ollama_bin:
+        monkeypatch.setattr(shutil, "which",
+                            lambda name: "/usr/bin/ollama" if name == "ollama" else None)
+        monkeypatch.setattr(urllib.request, "urlopen",
+                            lambda *a, **k: (_ for _ in ()).throw(OSError("sin red")))
+    else:
+        monkeypatch.setattr(shutil, "which", lambda name: None)
+        payload = {"models": [{"name": name} for name in (http_models or [])]}
+
+        class _Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(payload).encode("utf-8")
+
+        monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Response())
+
+    def run_fake(cmd, *args, **kwargs):
+        cmd = list(cmd)
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="Python 3.15.2", stderr="")
+        if cmd and str(cmd[0]).endswith("ollama") and cmd[1:] == ["list"]:
+            lines = ["NAME ID SIZE MODIFIED"]
+            lines.extend(f"{name} abc 1 GB now" for name in tags)
+            return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(lines), stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(novus_cli.subprocess, "run", run_fake)
+
+
+def test_doctor_ollama_bge_m3_present(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path, model="bge-m3", tags=["bge-m3:latest"])
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama + bge-m3: ready" in out
+    assert "❌" not in out
+
+
+def test_doctor_ollama_bge_m3_missing_recommends_configured_pull(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path, model="bge-m3", tags=["nomic-embed-text:latest"])
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama is running but bge-m3 is missing" in out
+    assert "ollama pull bge-m3" in out
+    assert "ollama pull nomic-embed-text" not in out
+    assert "Ollama + bge-m3: ready" not in out
+
+
+def test_doctor_ollama_similar_model_names_do_not_match(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path, model="bge-m3",
+                       tags=["bge-m3-extra:latest", "my-bge-m3:latest", "bge-m3:567m"])
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama is running but bge-m3 is missing" in out
+    assert "ollama pull bge-m3" in out
+    assert "Ollama + bge-m3: ready" not in out
+
+
+def test_doctor_ollama_default_model_accepts_latest_tag(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path, tags=["nomic-embed-text:latest"])
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama + nomic-embed-text: ready" in out
+    assert "❌" not in out
+
+
+def test_doctor_ollama_similar_default_names_do_not_match(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path,
+                       tags=["nomic-embed-text-v2:latest", "nomic-embed-text2:latest"])
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama is running but nomic-embed-text is missing" in out
+    assert "ollama pull nomic-embed-text" in out
+    assert "Ollama + nomic-embed-text: ready" not in out
+
+
+def test_doctor_ollama_http_fallback_checks_configured_model(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path, model="bge-m3", ollama_bin=False,
+                       http_models=["bge-m3:latest"])
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama + bge-m3: ready" in out
+    assert "❌" not in out
+
+
+def test_doctor_ollama_http_fallback_rejects_similar_and_recommends(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path, model="bge-m3", ollama_bin=False,
+                       http_models=["bge-m3-extra:latest", "bge-m3:567m"])
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama is running but bge-m3 is missing" in out
+    assert "ollama pull bge-m3" in out
+    assert "Ollama + bge-m3: ready" not in out
+
+
+def test_doctor_ollama_resolve_failure_uses_default_model(monkeypatch, tmp_path, capsys):
+    _ollama_doctor_env(monkeypatch, tmp_path, tags=["nomic-embed-text:latest"])
+    monkeypatch.setattr(novus_cli.novus_embeddings, "resolve",
+                        lambda *a, **k: (_ for _ in ()).throw(ValueError("bad config")))
+
+    rc = novus_cli.cmd_doctor()
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Ollama + nomic-embed-text: ready" in out
+    assert "❌" not in out

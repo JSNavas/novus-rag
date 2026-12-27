@@ -308,20 +308,22 @@ Independiente y opcional tras una edición; puede llamarse antes de dar una tare
 Cada comprobación se puede quitar, y puedes añadir reglas propias: ver "Tus propias comprobaciones de
 la revisión" en [INSTALL.md](INSTALL.md).
 
-`review_change` no necesita registro externo ni plan: pasa las rutas editadas dentro de la raíz validada del
-proyecto (`root`) y, si el nombre es ambiguo, `project`. Las rutas relativas se resuelven contra esa
-raíz validada, no pueden escaparse de ella (symlinks incluidos) y corre las mismas comprobaciones
-estáticas que el review de la CLI (compilador/linter, patrón de nombres del proyecto y
-`[[review.rules]]`, convenciones de Engram, seguridad, llamadores/tests y documentación). Si se pasa
-`probe="id"`, o si existe una sonda guardada `__voluntary__`, `review_change` ejecuta esa sonda
-guardada de `verify_task` como parte de la misma revisión, registra el resultado y añade
-`## Sonda de la tarea` con `✅ SONDA OK` o `❌ SONDA FALLIDA`; una sonda fallida cuenta como fallo.
-Un contador local de fallos consecutivos (TTL 24 h, por proyecto y sonda o por ficheros si no hay
-sonda) informa cuántos fallos consecutivos hubo; un pase limpio lo reinicia, no tiene tope y nunca
-bloquea reintentos ni obliga a parar. El cliente decide si reintenta. Informa `REVIEW_INCOMPLETE`
-cuando se omitieron, saltaron o fallaron comprobaciones, y un `VERIFY_OK` local es por fichero y
-nunca aprobación global. No se envía nada a un planificador: los hallazgos vuelven a la sesión que
-llama. No guarda planes ni registros externos ni escribe en memoria.
+`review_change` no necesita registro externo ni plan. Pasa las rutas editadas dentro de la raíz
+validada del proyecto (`root`) y, si el nombre es ambiguo, `project`. Las rutas relativas se
+resuelven contra esa raíz validada, no pueden escaparse de ella (symlinks incluidos) y corre las
+mismas comprobaciones estáticas que el review de la CLI (compilador/linter, patrón de nombres del
+proyecto y `[[review.rules]]`, convenciones de Engram cuando la memoria está habilitada, seguridad,
+llamadores/tests y documentación). Detecta `[[review.rules]]` y los patrones de nombres del
+proyecto aun cuando el compilador pasa. Si se pasa `probe="id"`, o si existe una sonda guardada
+`__voluntary__`, `review_change` ejecuta esa sonda guardada de `verify_task` como parte de la misma
+revisión, registra el resultado y añade `## Sonda de la tarea` con `✅ SONDA OK` o
+`❌ SONDA FALLIDA`, y una sonda fallida cuenta como fallo. Un contador local de fallos consecutivos
+(TTL 24 h, por proyecto y sonda o por ficheros si no hay sonda) informa cuántos fallos consecutivos
+hubo. Un pase limpio lo reinicia, no tiene tope y nunca bloquea reintentos ni obliga a parar. El
+cliente decide si reintenta. Informa `REVIEW_INCOMPLETE` cuando se omitieron, saltaron o fallaron
+comprobaciones, y un `VERIFY_OK` local es por fichero y nunca aprobación global. No se envía nada a
+un planificador, y los hallazgos vuelven a la sesión que llama. No guarda planes ni registros
+externos ni escribe en memoria.
 
 Los mismos patrones salen como **"✍️ Cómo nombrar lo que crees"** en
 `analyze_implementation_task` y en las convenciones de `analyze_feature`, para que el agente nombre

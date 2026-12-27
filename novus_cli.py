@@ -2195,7 +2195,7 @@ def cmd_doctor(_a=None) -> int:
     """Checks that the NOVUS RAG environment is ready to index and analyze.
 
     Checks the venv Python, the main venv, the native packer, graphify, Ollama with
-    nomic-embed-text, ~/.novus-rag/.env and its permissions. For each failure it
+    the configured Ollama embedding model, ~/.novus-rag/.env and its permissions. For each failure it
     prints the exact fix command, with ✅/⚠️/❌."""
     import json as _json
     import shutil
@@ -2294,6 +2294,7 @@ def cmd_doctor(_a=None) -> int:
         _emb_provider, _emb_model = _emb.provider, _emb.model
         _emb_dim, _emb_key = _emb.dim, _emb.api_key
     except (ImportError, AttributeError, ValueError, OSError):
+        _emb = None
         _emb_provider, _emb_model, _emb_dim, _emb_key = "nomic-local", "nomic-embed-text", 768, None
     if _emb_provider == "opencode":
         if _emb_key:
@@ -2311,36 +2312,57 @@ def cmd_doctor(_a=None) -> int:
         ollama_bin = shutil.which("ollama")
         ollama_ok = False
         model_ok = False
-        tags = ""
+        names = []
+
+        def _parse_ollama_names(text):
+            found = []
+            for line in (text or "").splitlines():
+                parts = line.split()
+                if not parts or parts[0].upper() == "NAME":
+                    continue
+                found.append(parts[0])
+            return found
+
+        def _ollama_model_matches(installed):
+            configured = str(_emb_model or "").strip()
+            if not configured:
+                return False
+            expected = {configured}
+            if ":" not in configured:
+                expected.add(f"{configured}:latest")
+            return any(name in expected for name in installed)
+
         if ollama_bin:
             try:
                 r = subprocess.run([ollama_bin, "list"], capture_output=True, text=True, timeout=10, check=False)
-                tags = r.stdout or ""
-                ollama_ok = r.returncode == 0
-                model_ok = "nomic-embed-text" in tags
+                if r.returncode == 0:
+                    names = _parse_ollama_names(r.stdout or "")
+                    ollama_ok = True
             except (OSError, subprocess.TimeoutExpired):
                 ollama_ok = False
-        else:
+        if not ollama_ok:
             # HTTP fallback in case ollama is not on PATH but the service is running.
-            _nomic_base = novus_embeddings.PRESETS["nomic-local"].base_url.rstrip("/")
+            _nomic_base = ((getattr(_emb, "base_url", None) if _emb is not None else None) or
+                           novus_embeddings.PRESETS["nomic-local"].base_url).rstrip("/")
             _nomic_root = _nomic_base.removesuffix("/v1")
             try:
                 with urllib.request.urlopen(f"{_nomic_root}/api/tags", timeout=3) as resp:
                     data = _json.loads(resp.read().decode("utf-8", "ignore"))
-                    names = [m.get("name", "") for m in (data.get("models") or [])]
-                    tags = " ".join(names)
+                    names = [str(m.get("name") or m.get("model") or "")
+                             for m in (data.get("models") or [])]
                     ollama_ok = True
-                    model_ok = any("nomic-embed-text" in n for n in names)
             except (OSError, ValueError, urllib.error.URLError):
                 ollama_ok = False
+        if ollama_ok:
+            model_ok = _ollama_model_matches(names)
         if not ollama_ok:
             fail("Ollama does not respond on localhost:11434",
                  "install Ollama (https://ollama.com) and run it: ollama serve")
         elif not model_ok:
-            warn("Ollama is running but nomic-embed-text is missing",
-                 "ollama pull nomic-embed-text")
+            warn(f"Ollama is running but {_emb_model} is missing",
+                 f"ollama pull {_emb_model}")
         else:
-            ok("Ollama + nomic-embed-text: ready")
+            ok(f"Ollama + {_emb_model}: ready")
     else:
         ok(f"Embeddings: {_emb_model} ({_emb_dim}d)")
 

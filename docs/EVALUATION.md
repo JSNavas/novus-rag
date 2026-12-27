@@ -6,8 +6,8 @@ A small, public, reproducible evaluation of **saved answers**: it checks that th
 citations an agent (or a person) wrote really exist in the two synthetic projects that
 `novus_demo.py` generates. Standard library only: no model, no network, no index.
 
-It exists so this kind of check no longer depends on the private benchmark. The dataset, the
-evaluator and the tests all live in this repository, and the whole run happens offline.
+The dataset, the evaluator and the tests all live in this repository, and the whole run happens
+offline.
 
 ## What it does not do
 
@@ -17,8 +17,7 @@ evaluator and the tests all live in this repository, and the whole run happens o
   run it yourself with the protocol below, and nothing is recorded here until it is.
 - It does not query the RAG: the ground truth is the generated filesystem, read directly and
   hashed with SHA256.
-- Indexing cost is measured separately, by the scale benchmark in [BENCHMARK.md](BENCHMARK.md);
-  it is never mixed into these scores.
+- Indexing cost is measured separately and is never mixed into these scores.
 
 ## Public A/B harness
 
@@ -196,8 +195,7 @@ development run; use the protocol below to measure any difference in your own pr
 - At least three runs per condition. Publish every run and its spread, never only the best one.
 - Produce the answers without the gold — only the questions go to the model — then evaluate both
   conditions with this same evaluator and this same dataset.
-- Keep indexing cost and wall time out of these scores: measure them separately, the way
-  [BENCHMARK.md](BENCHMARK.md) measures indexing.
+- Keep indexing cost and wall time out of these scores and measure them separately in your own runs.
 - Store every raw `answers.json` and `report.json`; review raw answers for private information
   before publishing them.
 
@@ -240,9 +238,5 @@ from a fresh generation.
 
 The independent A/B on three pinned public repositories reports 44/44 literal needles with Novus
 Rag versus 39/44 for an agent using `rg`, and 82,183 total tokens versus 293,712. The needles
-measure symbol presence, not reasoning; the 10 s vs 22 s figure is a warm-cache comparison.
-
-A valid known-file case where `rg` wins on latency is recorded in the private harness and is not
-published as public evidence. The public cross-repo question, the agent-with-tokens run of that
-case, and an external 50–100 question set with audited ground truth remain pending. No universal
-speedup is claimed.
+measure symbol presence, not reasoning. The protocol, pinned commits, results and limits live in
+[evaluation/novus-ab/RESULTS.md](../evaluation/novus-ab/RESULTS.md). No universal speedup is claimed.

@@ -566,6 +566,11 @@ mcp = FastMCP("Novus-RAG-Engine", instructions=_mcp_instructions())
 # spans of the same dimension would corrupt the measurement. Response bytes and
 # the single persisted sample still work for every tool.
 _LATENCY_CTX: ContextVar = ContextVar("novus_latency", default=None)
+# Internal calls (e.g. analyze_feature inside analyze_implementation_task) may
+# reuse another tool's work without minting a second persisted context. The
+# flag is task-local so independent public calls keep storing their context.
+_CONTEXT_STORE_SUPPRESSED: ContextVar[bool] = ContextVar(
+    "novus_context_store_suppressed", default=False)
 
 
 def _memory_disabled_message() -> str:
@@ -1598,8 +1603,8 @@ def _read_pillar_state(project: str, branch: str | None) -> dict:
     if not project or not branch:
         return {}
     try:
-        import index_project as _ip
-        return _ip.read_index_state(project, branch) or {}
+        import novus_index_state as _state
+        return _state.read_index_state(project, branch) or {}
     except (ImportError, OSError, TypeError, ValueError):
         return {}
 
@@ -1636,8 +1641,8 @@ def _semantic_partial_note(project: str, branch: str | None = None) -> str:
     cov = _semantic_coverage(project, branch)
     if not cov and branch is None:
         try:
-            import index_project as _ip
-            states = [s for s in _ip.list_index_states()
+            import novus_index_state as _state
+            states = [s for s in _state.list_index_states()
                       if s.get("project") == project]
             if states:
                 latest = max(states, key=lambda s: s.get("updated_at") or "")
@@ -8112,7 +8117,7 @@ def _flight_key_for(tool: str, *parts) -> str:
 def _tool_flight_key(name: str, *args, **kwargs) -> str:
     """Deterministic single-flight key for a tool call's effective inputs."""
     try:
-        parts = [os.getcwd(), *args]
+        parts = [os.getcwd(), _CONTEXT_STORE_SUPPRESSED.get(), *args]
         for key in sorted(kwargs):
             value = kwargs[key]
             if isinstance(value, (list, tuple, set)):
@@ -19974,11 +19979,17 @@ async def analyze_implementation_task(
 
         # `analyze_feature` is single-project by design; the explicit cross-project
         # map below adds related services without mixing their code snippets.
-        with _latency_span("provider"):
-            feature_context = await analyze_feature(
-                task,
-                projects=[primary] if valid_projects else None,
-            )
+        # Its internal result is intermediate: only the final implementation
+        # guide is persisted, so suppress the feature context store here.
+        _prev_store_suppressed = _CONTEXT_STORE_SUPPRESSED.set(True)
+        try:
+            with _latency_span("provider"):
+                feature_context = await analyze_feature(
+                    task,
+                    projects=[primary] if valid_projects else None,
+                )
+        finally:
+            _CONTEXT_STORE_SUPPRESSED.reset(_prev_store_suppressed)
         feature_context = await _replace_unretrieved_gaps(
             feature_context, primary)
         if not full:
@@ -23430,6 +23441,8 @@ def _store_tool_context(tool: str, query, params, content: str, *,
     Returns the context_id or None when not cacheable (no project, incomplete
     index, validation/save failure). Never raises and never uses Engram.
     """
+    if _CONTEXT_STORE_SUPPRESSED.get():
+        return None
     try:
         import novus_context_cache as cc
 
@@ -23504,6 +23517,8 @@ def _serialize_context_hit(result: dict) -> str:
 
 def _store_and_annotate_feature(text: str, feature_name: str, projects,
                                 mode: str, requested) -> str:
+    if _CONTEXT_STORE_SUPPRESSED.get():
+        return text
     params = {
         "projects": list(projects),
         "mode": str(mode),

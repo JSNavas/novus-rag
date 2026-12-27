@@ -194,8 +194,7 @@ las cachés y las tareas concurrentes conservan su comportamiento.
 `test/test_indexing_no_model_deadline.py` hace lo mismo para `process_file`,
 `index_graph_semantically` y `index_conventions`, incluido un índice grande,
 entradas EN/ES, plazos explícitos opcionales, cancelación, reintentos y el plazo
-finito de los embeddings. `bench/bench_no_model_deadline.py` escribe la
-evidencia de consultas como JSON.
+finito de los embeddings. La evidencia histórica de consultas se escribió como JSON con un arnés que no forma parte del checkout público. Los tests públicos de arriba son la comprobación reproducible. Puedes inspeccionarlos o adaptarlos para registrar tu propia evidencia para tu configuración.
 
 Estos tests no usan credenciales, proveedor ni índice real. Prueban que
 **Novus** no añade plazo en ninguna de las dos rutas; no pueden probar que un

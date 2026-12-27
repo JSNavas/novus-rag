@@ -14,6 +14,7 @@ from pathlib import Path
 import novus_config  # noqa: F401 — populates the NOVUS_* values from ~/.novus-rag before reading them
 import novus_deadlines
 import novus_embeddings
+import novus_index_state as _index_state
 from i18n import cli as _cli
 from i18n import cli_value as _cli_value
 from provider_errors import failure_kind, retry_after_seconds
@@ -544,16 +545,11 @@ def load_hashes():
 # source of truth for WHAT is missing; this file only describes it.
 
 def index_state_path(project: str, branch: str) -> str:
-    safe = f"{project}-{branch}".replace("/", "__").replace(os.sep, "__")
-    return os.path.join(_cfg.USER_DIR, "state", f"{safe}.json")
+    return _index_state.index_state_path(project, branch)
 
 
 def read_index_state(project: str, branch: str) -> dict:
-    try:
-        with open(index_state_path(project, branch), encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
-        return {}
+    return _index_state.read_index_state(project, branch)
 
 
 def write_index_state(project: str, branch: str, *, phase: str,
@@ -847,15 +843,7 @@ def list_index_states() -> list[dict]:
 
     `novus-rag status` lists them when there is no git repo: asking how the
     index is doing should not require being inside the project."""
-    import glob
-    out: list[dict] = []
-    for p in sorted(glob.glob(os.path.join(_cfg.USER_DIR, "state", "*.json"))):
-        try:
-            with open(p, encoding="utf-8") as fh:
-                out.append(json.load(fh))
-        except (OSError, ValueError):
-            continue
-    return out
+    return _index_state.list_index_states()
 
 
 def _smart_all_mode() -> bool:
@@ -5765,6 +5753,101 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None) -> dict:
                 result['chunks'].append({'text': text, 'line': top.start_point[0] + 1})
             else:
                 result['chunks'].extend(_split_by_lines(text, top.start_point[0] + 1))
+
+    # Python module constants: uppercase literal/annotated assignments live
+    # outside functions/classes, so the walk never indexed them. Only add
+    # them when the walk already produced chunks; the whole-file fallback
+    # below stays intact for constant-only files.
+    if lang == 'python' and result['chunks']:
+        import ast
+
+        _sensitive_parts = {'KEY', 'SECRET', 'SECRETS', 'PASSWORD', 'PASSWORDS',
+                            'PASSWD', 'TOKEN', 'TOKENS', 'CREDENTIAL', 'CREDENTIALS',
+                            'PRIVATE', 'APIKEY'}
+        _sensitive_markers = ('SECRET', 'PASSWORD', 'PASSWD', 'TOKEN',
+                              'CREDENTIAL', 'APIKEY', 'PRIVATEKEY')
+        _url_credentials_re = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://[^\s/@]+@')
+
+        def _py_sensitive_name(name: str) -> bool:
+            upper = name.upper()
+            parts = set(re.split(r'[^A-Z0-9]+', upper))
+            return bool(parts & _sensitive_parts
+                        or any(marker in upper for marker in _sensitive_markers))
+
+        def _py_contains_interpolation(n) -> bool:
+            return (n.type == 'interpolation'
+                    or any(_py_contains_interpolation(c) for c in n.children))
+
+        def _py_is_literal(n) -> bool:
+            if n is None:
+                return False
+            if n.type == 'string':
+                return not _py_contains_interpolation(n)
+            if n.type in ('integer', 'float', 'true', 'false', 'none'):
+                return True
+            if n.type == 'concatenated_string':
+                return all(_py_is_literal(c) for c in n.named_children)
+            if n.type == 'unary_operator':
+                return (len(n.named_children) == 1
+                        and n.named_children[0].type in ('integer', 'float'))
+            if n.type in ('tuple', 'list', 'set'):
+                return all(_py_is_literal(c) for c in n.named_children)
+            if n.type == 'dictionary':
+                return all(c.type == 'pair'
+                           and all(_py_is_literal(k) for k in c.named_children)
+                           for c in n.named_children)
+            return False
+
+        def _py_has_sensitive_value(value) -> bool:
+            if isinstance(value, str):
+                return bool(_url_credentials_re.search(value))
+            if isinstance(value, bytes):
+                return bool(_url_credentials_re.search(value.decode('utf-8', 'ignore')))
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if isinstance(key, bytes):
+                        key = key.decode('utf-8', 'ignore')
+                    if ((isinstance(key, str) and _py_sensitive_name(key))
+                            or _py_has_sensitive_value(key)
+                            or _py_has_sensitive_value(item)):
+                        return True
+                return False
+            if isinstance(value, (list, tuple, set, frozenset)):
+                return any(_py_has_sensitive_value(item) for item in value)
+            return False
+
+        for top in tree.root_node.named_children:
+            node = top
+            if (node.type == 'expression_statement' and node.named_children):
+                node = node.named_children[0]
+            if node.type != 'assignment':
+                continue
+            left = node.child_by_field_name('left')
+            right = node.child_by_field_name('right')
+            if left is None or left.type != 'identifier' or right is None:
+                continue
+            symbol = get_text(left)
+            if not re.fullmatch(r'[A-Z][A-Z0-9_]*', symbol):
+                continue
+            if _py_sensitive_name(symbol):
+                continue
+            text = get_text_raw(node)
+            key = (node.start_byte, node.end_byte)
+            if key in seen_ranges or len(text) > CODE_CHUNK_MAX_CHARS:
+                continue
+            if not _py_is_literal(right):
+                continue
+            try:
+                literal_value = ast.literal_eval(get_text_raw(right))
+            except (SyntaxError, TypeError, ValueError, MemoryError, RecursionError):
+                continue
+            if _py_has_sensitive_value(literal_value):
+                continue
+            seen_ranges.add(key)
+            line_no = node.start_point[0] + 1
+            result['chunks'].append({'text': text, 'line': line_no})
+            result['symbols'][symbol] = line_no
+            result['contracts'].append(f'CONTRACT: Constant {symbol} [{path}]')
 
     # Health: total_lines + method_count (including arrow fields)
     public_methods = method_count + arrow_field_count

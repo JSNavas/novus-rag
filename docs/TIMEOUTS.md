@@ -183,7 +183,7 @@ provider failures, retries, caches and concurrent tasks keep their behaviour.
 `test/test_indexing_no_model_deadline.py` does the same for `process_file`,
 `index_graph_semantically` and `index_conventions`, including a large index,
 EN/ES inputs, explicit opt-in, cancellation, retries and the finite embedding
-limit. `bench/bench_no_model_deadline.py` writes query evidence as JSON.
+limit. The historical query evidence was written as JSON by a harness that is not part of the public checkout. The public tests above are the reproducible check. You can inspect or adapt them to record your own evidence for your setup.
 
 These tests use no credentials, no provider and no real index. They prove that
 **Novus itself** adds no deadline on either path; they cannot prove that a

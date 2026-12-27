@@ -2,23 +2,18 @@
 
 ## [11.9.251] — 2026-12-26
 
-- Skill self-sufficiency: the single English `novus-rag` skill (version 1.2.0, 287 tokens measured with `tiktoken 0.14.0`, `o200k_base`) queries the indexed map, prefers existing evidence (0 additional MCP calls when evidence is sufficient), uses `get_cached_context` for partial evidence, `literal=True` for known paths or symbols, declares GAPs when evidence is missing, prefers independent `review_change` and voluntary `verify_task`, and treats memory as opt-in only. It imposes no flow, retry policy, plan or mandatory memory call; optional cache and evidence handoff covers `context_id` reuse across sessions or agents without a separate orchestration skill.
-- Continuation points (opt-in memory): only when `[memory] enabled = true` and you choose to use memory, `remember` can save optional task entries whose bounded `detail` (up to 800 characters) is a readable continuation point, and `project_memory` can show it when you choose to resume; consulting memory before shell/planning or updating it after every subtask is never mandatory.
-- Neutral guidance: `novus_rag_contract()` with no arguments returns the overview, a section name returns that section, and `section='all'` returns the complete manual; the client controls its own flow and retries, no guidance routes work or findings to a planner, and `project_memory` no longer reports Engram missing before the database exists.
-- Sync uses only the native Python packer (`novus_pack.pack_files` via `index_project`); Node/repomix is no longer required.
-- `doctor` and `status` warn when Engram memory is enabled but the `engram` binary is missing; `doctor` fails with the exact install/disable fix.
-- OpenCode reuses a compatible skill copy already present in another client (same version, installed/unchanged) without duplicating or overwriting it.
-- Verified with isolated installation for a new user and upgrade from v11.9.250.
-- Neutral technical MCP: the former orchestrator (`orchestrator.py`) and the `register_plan`, `update_subtask` and `plan_status` tools are retired. Legacy `[workflow]` and `[executors]` configuration sections still load but are ignored, never reactivate orchestration and are never rewritten automatically; `novus-rag status` reports them as ignored.
-- Engram memory is opt-in and disabled by default (`[memory] enabled = false`): while disabled Novus makes zero access to the Engram binary and database (verified with process and file sentinels), hooks are no-ops and existing data stays intact; explicit `[memory] enabled = true` in a temporary copy keeps old data and only runs the requested operations; using memory is voluntary and explicit-only. While disabled, the CLI `memory add`, `memory done` and `memory forget` exit with an error, `memory show` prints a notice and writes nothing, and the memory hooks stay no-ops.
-- `review_change` validates the root, accepts valid paths and rejects escapes (including symlinks) without an external plan record; `verify_task` is a voluntary probe with no plan registry, keeps command safety and frontend checks, reports `PASS`/`FAIL`/`SKIP` separately without counting `SKIP` as `PASS`, and preserves the baseline warning.
-- Review and probe circuit: `review_change(paths, project=None, root=None, probe=None)` keeps its full static review with a validated root and rejection of escapes/symlinks, and with `probe="id"` or a saved `__voluntary__` probe it runs that saved `verify_task` probe as part of the same review, records the result under `## Sonda de la tarea` (`✅ SONDA OK` / `❌ SONDA FALLIDA`) and counts a failed probe as a failure. Its local consecutive-failure counter (24 h TTL, per project+probe or per files without a probe) is informative: a clean pass resets it, it has no cap and it never blocks retries or mandates stopping (the client decides whether to retry). It reports `REVIEW_INCOMPLETE` when checks were skipped, omitted or failed, and a local `VERIFY_OK` is per file and never global approval. The findings return to the calling session without persisting plans or external records or writing memory; no plan registry is stored. `verify_task(probe=None, checks=None, project=None, root=None)` keeps the voluntary probe contract (`probe` is an optional local identifier, `__voluntary__` without it), returns PASS/FAIL/SKIP or an exact error, never credits `SKIP` as `PASS`, never blocks retries for attempts or writes plans or memory, preserves command safety and validated root, and keeps rejecting snapshot/build-only frontend probes.
-- CLI `review --staged`: reviews the Git index; when the working tree differs from the index, verification emits `VERIFY_SKIP` with `reason=staged_content_differs` instead of claiming a pass.
-- `novus-rag init` now asks whether to enable Engram memory (`[memory] enabled = true/false`), default off (`n`) on a new install; if the existing configuration already had `[memory] enabled = true`, Enter keeps it enabled, and answering no turns it off. When memory is enabled and the `engram` binary is missing, `extras` asks separately whether to install it (default No) and uses Homebrew or Go only then; with memory disabled nothing about Engram is asked or touched.
-- Local context cache: `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` returns stored evidence with a stable `cache state`, `context_id` and `CACHE_MISS` reasons. Authorized worktrees of the same repo share only immutable common evidence; local context stays isolated by worktree, gitdir, branch, uncommitted changes, user, index, config, permissions and memory. Concurrent identical generations are collapsed by single-flight without orphan locks or temp files; content, `HEAD`, permissions, config, index and memory changes invalidate, and a table recreated with the same version invalidates the analyze cache even when permissions are unchanged; failures degrade to `CACHE_MISS` with no implicit search, generation, embeddings, index read or Engram call. `max_tokens` bounds every response including misses (minimum `MIN_RESPONSE_TOKENS = 13`, explicit `ValueError` below it), truncation omits complete entries and returns deterministic recovery.
-- Skill and docs: a single English `skills/novus-rag/SKILL.md` (version 1.2.0, 287 tokens measured with `tiktoken 0.14.0`, `o200k_base`, inside the 200–300 target) links on-demand references; `references/client-brief.md` is the single English brief (the Spanish duplicate was retired). The skill is neutral about flow: the client controls its own flow and retries, sufficient delivered evidence means zero additional retrieval calls, a cache read is used only when evidence is missing, memory is explicit opt-in only, and `verify_task` is a voluntary probe. `novus_rag_contract()` with no arguments returns the overview, a section name returns that section, and `section='all'` returns the complete manual. Compatible clients install the skill by default without overwriting customizations or editing `AGENTS.md`, `CLAUDE.md`, `.cursorrules` or personal skills; a previous skill with different content is never overwritten, `novus-rag skill install --to <destination>` exports the exact copy into a new destination folder, and `novus_rag_contract()` remains the fallback when the skill is missing or outdated; human docs are paired ES/EN.
+- Guidance is neutral and client-controlled. The single English `novus-rag` skill, version 1.2.0 and 287 tokens measured with `tiktoken 0.14.0` and `o200k_base`, teaches the indexed map workflow and links on-demand references. `novus_rag_contract()` with no arguments returns the overview, a section name returns that section and `section='all'` returns the complete manual. The client controls its own flow and retries, sufficient delivered evidence means zero additional retrieval calls, cache reads are used only when evidence is missing, GAPs are declared when evidence is absent and `verify_task` is a voluntary probe. No guidance routes work or findings to another agent or imposes a flow, retry policy, plan or mandatory memory call.
+- Compatible clients install the skill by default without overwriting customizations or editing `AGENTS.md`, `CLAUDE.md`, `.cursorrules` or personal skills. OpenCode reuses a compatible skill copy already present in another client with the same version and unchanged installation instead of duplicating or overwriting it. A previous skill with different content is never overwritten, `novus-rag skill install --to <destination>` exports the exact copy into a new destination folder and `novus_rag_contract()` remains the fallback when the skill is missing or outdated. The Spanish duplicate of the client brief was retired and human docs stay paired ES/EN.
+- Engram memory is explicit opt-in only and disabled by default (`[memory] enabled = false`). While disabled Novus makes zero access to the Engram binary and database, hooks are no-ops and existing data stays intact. `memory add`, `memory done` and `memory forget` exit with an error, `memory show` prints a notice and writes nothing, and memory hooks stay no-ops. With `[memory] enabled = true` in a temporary copy, old data is kept and only requested operations run. Using memory is voluntary and explicit-only. When you choose to use memory, `remember` can save an optional continuation point as a bounded task detail and `project_memory` can show it on resume, and `project_memory` no longer reports Engram missing before its database exists.
+- `review_change` validates the root, accepts valid paths and rejects escapes including symlinks without requiring an external plan record. It keeps its full static review, reports convention findings even when the code compiles, and with `probe="id"` or a saved `__voluntary__` probe it runs that saved `verify_task` probe inside the same review. A failed probe counts as a failure. Its local consecutive-failure counter is informative, resets on a clean pass, has no cap and never blocks retries or mandates stopping. It reports `REVIEW_INCOMPLETE` when checks were skipped, omitted or failed, and a local `VERIFY_OK` is per file and never global approval. Findings return to the calling session without persisting plans, external records or memory. `verify_task` is a voluntary probe with no plan registry, keeps command safety and a validated root, rejects snapshot or build-only frontend probes, reports `PASS`, `FAIL` and `SKIP` separately or an exact error without counting `SKIP` as `PASS`, and preserves the baseline warning.
+- `novus-rag review --staged` reviews the Git index. When the working tree differs from the index, verification emits `VERIFY_SKIP` with `reason=staged_content_differs` instead of claiming a pass.
+- `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)` returns stored evidence with a stable cache state, `context_id` and `CACHE_MISS` reasons. Authorized worktrees of the same repo share only immutable common evidence while local context stays isolated by worktree, gitdir, branch, uncommitted changes, user, index, config, permissions and memory. Concurrent identical generations collapse to a single flight without orphan locks or temp files. Content, `HEAD`, permissions, config, index and memory changes invalidate the cache, and a table recreated with the same version invalidates the analyze cache even when permissions are unchanged. Failures degrade to `CACHE_MISS` without implicit search or generation; a miss guarantees only the absence of implicit search or generation, with no claim about index reads or Engram calls. `max_tokens` bounds every response including misses and raises `ValueError` below the minimum, and truncation omits complete entries with deterministic recovery. Cache cleanup now runs periodically and respects each entry's own TTL, while guide generation reads only the lightweight state it needs and writes the guide once at the end.
+- The MCP server is workflow-neutral. The former orchestration module and the `register_plan`, `update_subtask` and `plan_status` tools are retired. Legacy `[workflow]` and `[executors]` sections still load for compatibility but are ignored, never reactivate orchestration and are never rewritten automatically, and `novus-rag status` reports them as ignored. Clients that called the retired tools should use their own planning flow. Upgrading from 11.9.250 needs no manual configuration rewrite, existing `[memory] enabled = true` is kept and memory stays off by default otherwise, and isolated installation for a new user and upgrade from 11.9.250 were verified.
+- `novus-rag mcp-config` writes warnings to stderr for Pi, Gentle Shell and other JSON clients so stdout carries only the JSON config. Clean review compares against the upstream merge base when one exists and against each file's last commit otherwise.
+- `novus-rag init` asks whether to enable Engram memory with default off on a new install, keeps an existing `[memory] enabled = true` when Enter is pressed and turns it off when you answer no. When memory is enabled and the Engram binary is missing, `extras` asks separately whether to install it with default No and uses Homebrew or Go only then, while with memory disabled nothing about Engram is asked or touched. `doctor` and `status` warn when Engram memory is enabled but the binary is missing, and `doctor` fails with the exact install or disable fix. Sync uses only the native Python packer (`novus_pack.pack_files` via `index_project`), and Node or repomix is no longer required.
+- `doctor` also checks the configured Ollama embeddings model: when the service is reachable but the configured model is not installed it reports the exact `ollama pull <model>` fix. `NOVUS_LLM_REASONING_EFFORT=none` asks Chat Completions-compatible endpoints that accept the field to disable reasoning; it is optional, and leaving it unset keeps the current defaults unchanged.
+- Python indexing now also captures public uppercase module-level constants with literal values alongside functions, and review skips typed Python parameter annotations so they are not reported as duplicate object fields. Because the indexer seal changes with this edit, the next sync may reprocess files.
 - Neutral MCP payload comparison against 11.9.250, measured with `tiktoken 0.14.0` and `o200k_base` on the raw `initialize` instructions plus the canonical compact sorted JSON `tools/list` tools array, each part measured separately and then summed. The total drops from 9306 to 6270 tokens while the catalog goes from 14 to 12 tools, and loading the optional 287-token skill once brings this release to 6557 tokens. Client overhead is excluded from every figure and the numbers promise no production savings or speed.
-- `novus-rag mcp-config` writes its warnings to stderr for `pi` and the other JSON clients, so stdout carries only the JSON config, and clean review compares against the merge base with the upstream when one exists and against the last commit of each file otherwise.
 
 ## [11.9.250] — 2026-12-21
 
@@ -28,7 +23,7 @@ Local embeddings and indexing robustness, plus documentation corrections.
 - `bge-m3` (Ollama) documented in INSTALL EN/ES as the free local option: no OpenCode quota, measured better retrieval than `nomic-embed-text` (hit@5 0.80 vs 0.54, recall@5 0.631 vs 0.396, MRR 0.623 vs 0.461 on an audited 50-question set) and ~42% slower indexing than the hosted Gemini endpoint (1,212 s vs 852 s for a 3,265-chunk project). Changing the embedding model requires a full reindex.
 - Indexer: a text the embedding model rejects as too long is retried truncated and then skipped with a warning instead of aborting the whole sync. A single oversized chunk used to fail the entire project with `413 the input length exceeds the context length`.
 - Tests are isolated from the user's real `~/.novus-rag/config.toml` and API keys, so the suite no longer depends on a machine's local configuration.
-- Docs EN/ES: the tool count is fourteen everywhere (README and ARCHITECTURE); the misleading "Free (default)" heading is now "Default: OpenCode + local embeddings"; `GOOD_FIRST_ISSUES` points contributors at `extractors/<stack>.py` instead of the legacy `STACK_*` aliases; the historical free-model tables in BENCHMARK are marked as retired.
+- Docs EN/ES: the tool count is fourteen everywhere (README and ARCHITECTURE); the misleading "Free (default)" heading is now "Default: OpenCode + local embeddings"; `GOOD_FIRST_ISSUES` points contributors at `extractors/<stack>.py` instead of the legacy `STACK_*` aliases; the historical free-model tables in the benchmark docs are marked as retired.
 
 ## [11.9.249] — 2026-12-20
 
@@ -71,7 +66,7 @@ corpus to measure the difference in your setup.
 - `analyze_implementation_task` no longer invents a code edit symbol when a planner request **explicitly declares** the assignment documentary (`encargo documental`, `petición documental`, `documentary task/request`). A "no code changes requested" clause only means no edit, not documentary intent, so it keeps the normal guide. Generic document names, paths and extensions are not declarations: "MongoDB documents" and "config.txt" stay on the normal guide. Requests that also ask for a code fix keep their real edit symbol, and declared documentary guides keep their own cache key. EN/ES tool docs and hermetic tests updated.
 - Literal symbol queries now recognise JavaScript/TypeScript method declarations whose signature spans several lines (generics, decorators, multi-line parameters), so the indexed body and its `path:line` reach the answer instead of only the contract. Hermetic offline tests cover the declaration and its negative cases.
 - The pack for Express, Fastify and generic Node.js now includes JavaScript/TypeScript source files at the repository root, so a root entry point reaches the index. Exclusions, `.gitignore` and symlinks still apply; EN/ES stack docs and a hermetic test updated.
-- Benchmark docs: the README embeds a static `docs/img/benchmark.svg` with the current model chain; the stale `before-after.gif` and unused short-clip GIFs were removed. EN/ES comparative docs and the public-asset policy updated.
+- Historical entry: the benchmark and comparative docs were refreshed with the current model chain, unused benchmark images were removed, and the EN/ES comparative docs and the public-asset policy were updated.
 - Documentation-only correction to the agent guidance EN/ES: freshness now states index age rather than HEAD identity, an empty section or zero keyword matches no longer reads as proven absence, and the `rg`/`fd` line is a benchmark baseline rather than the route to a known file.
 - `literal=True` now verifies freshness by commit seal for the project of the cwd: the indexed rows' `commit_sha` is compared with the HEAD of the resolved branch through the same `git rev-parse` check as normal mode, without reading files or calling the model. A match emits `✅ FRESCURA VERIFICADA` with the short sha; a mismatch rejects with `La rama se movió` and both commits; projects without a comparable HEAD keep one brief neutral note. EN/ES docs and hermetic tests updated.
 
@@ -89,7 +84,7 @@ corpus to measure the difference in your setup.
 ## [11.9.245] — 2026-12-13
 
 - `novus-rag eval` no longer requires `test/eval_implementation_guide.py`, a file removed from the tree. It now runs the full test suite and the local-cases script, and reports honestly when there are no local cases; the EN/ES command docs describe the same flow.
-- The public exporter skips the tests that import `bench/` helpers (which never leave the private tree) and rejects internal wording in public commit subjects, so a source sync cannot break CI or leak internal terminology into the public history.
+- Public exports skip tests that depend on internal helpers outside the public tree and reject internal wording in public commit subjects, so a source sync cannot break CI or leak internal terminology into the public history.
 - The three real-update tests that need an embedding provider now skip with an explicit reason when no OpenCode key, config or local Ollama is available, instead of failing in a clean CI runner.
 - `analyze_feature` now has three explicit modes. `map` (default, cheap) returns the same sections as `full` as literal indexed rows with `path:line` and no model call; `full` (opt-in) keeps model synthesis for cross-file narratives; `fast` returns only the sections requested with `sections=[...]`. The tool docstring, the RAG contract and the EN/ES MCP docs carry the decision table so agents take the cheap path by default.
 - When `analyze_feature` omits bodies for its byte budget, the notice now lists the omitted paths/symbols so the agent can fetch them with one targeted `literal` query instead of guessing.
@@ -108,9 +103,9 @@ corpus to measure the difference in your setup.
   camelCase symbol now reach the summarizer instead of returning raw indexed rows. Route and file
   segments such as `plan/business/strategy` are identifiers, not synthesis words, and an explicit
   `literal=True` still forces literal rows. Hermetic ES/EN behavioural tests cover the routing.
-- Added `bench/verify_mcp_contract_stub.py`: with no local chat model (Ollama exposes only the
-  `nomic-embed-text` embedding model) it injects a DETERMINISTIC stub into `llm.complete` to check
-  the MCP contract, path extraction and citation round-trip on a temporary copy of the pinned bench
+- Added an offline MCP contract check: with no local chat model (Ollama exposes only the
+  `nomic-embed-text` embedding model) it injects a deterministic stub into `llm.complete` to check
+  the MCP contract, path extraction and citation round-trip on a temporary copy of the sample
   corpus. It requires no credential and uses no production DB; it does not scrub the inherited
   environment, so it makes no claim that host credentials are absent. Citation checks prove only
   that each extracted `path:line` resolves inside the pinned source (integrity), not that the line
@@ -132,7 +127,7 @@ corpus to measure the difference in your setup.
 - The MCP semantic-coverage badge reads the persisted pillar without scanning the index on every
   query. `embed_pending_rows` refreshes that pillar when vectors land and keeps the existing pid and
   commit, so a fully vectorized fast phase no longer warns "cobertura semántica: 0%".
-- Added `bench/eval_local_retrieval.py`: an isolated retrieval evaluation that copies the public
+- Added an isolated retrieval evaluation that copies the public
   benchmark corpus, pins it against `evaluation/demo-impact.json`, indexes it into a temporary DB
   with a local Ollama `nomic-embed-text` provider (no LLM, no production DB), and scores CLI and FTS
   retrieval by deduplicated, unambiguously attributed paths and literal anchors inside a top-10
@@ -310,7 +305,7 @@ corpus to measure the difference in your setup.
   tested platform support; native Windows remains unsupported.
 - Preserve descriptive public export commit subjects when they satisfy the
   privacy policy; explicit subjects must be non-empty, single-line and free
-  of private identifiers. The exporter and its tests remain private.
+  of internal identifiers.
 - Refresh the README with real captured evidence, a cross-project diagram,
   badges and the isolated demo entry point. New PyPI releases also create
   their corresponding GitHub Release.
@@ -361,7 +356,7 @@ corpus to measure the difference in your setup.
   Matching is by exact token (`read` no longer matches `already`), the action is read from the task
   text even when `terminos()` drops it as a stopword (`update`, `view`, `ver`), and Spanish/English
   are handled symmetrically (`seguimiento` ↔ `tracking`, `número` ↔ `number`). A partial candidate —
-  the shipment status exists but not its tracking number — now returns a bilingual non-blocking
+  for example the status but not the tracking number — now returns a bilingual non-blocking
   warning and the guide is still built. Action families are small and same-direction: approving
   is not rejecting, refunding is not charging, and receiving is not sending, so a candidate doing
   the opposite action no longer suppresses the guide. Only the task's primary action is used —
@@ -385,10 +380,8 @@ corpus to measure the difference in your setup.
 
 - Demo now follows the full command list: `install`, `init`, `sync`, `doctor`,
   `mcp-config opencode`, `list`, the real OpenCode MCP call and the banner.
-- Comparison strengthened to three runs per side: RAG 10 s / 382 output tokens / 1 MCP
-  call vs no-RAG 22 s / 1,257 output tokens / 11 shell calls; 3/3 runs score 5/5 on both
-  sides. The table reports medians and ranges; the implementation phase is a separate
-  experiment and is not claimed.
+- The comparison reports medians and ranges across three runs per side; the
+  implementation phase is a separate experiment and is not claimed.
 - README opens with the promise: what a change can affect—routes, callers, tables and
   rules—before the agent edits.
 
@@ -406,16 +399,13 @@ corpus to measure the difference in your setup.
 
 - Cross-project guide fix: when the gateway serves a route that the backend does not
   declare, the guide now starts with `Main edit (do this first)`, names the controller and
-  module to touch, and lists the frontend API client and view. In the shipment task this
-  produces a 5/5 answer.
-- Same-task comparison now shows the fixed result: 8 s / 438 output tokens / 1 MCP call
-  with RAG vs 21 s / 1,052 output tokens / 8 shell calls without RAG; both plans score 5/5.
+  module to touch, and lists the frontend API client and view.
 
 - No false `sparse index` on config-only projects: a KrakenD gateway is one config file
   with a handful of routes, not a badly indexed codebase. The warning needs both a low
   chunk count and several indexed files.
 - New 36 s English demo: install, `init`, `sync`, `mcp-config opencode`, one real
-  `analyze_implementation_task` call with the 5/5 answer, and the Novus Rag banner/command
+  `analyze_implementation_task` call with the implementation guide answer, and the Novus Rag banner/command
   menu at the end. The bounded-answer header follows `output.language`.
 - `cline` is no longer offered by `mcp-config` or listed in the docs.
 
@@ -431,13 +421,12 @@ corpus to measure the difference in your setup.
   fixed for the purge line.
 - New 60 s English demo: install, `doctor`, `mcp-config opencode`, the three indexed projects
   and a real OpenCode run that calls `analyze_implementation_task` over the Novus Rag MCP server.
-- README and `docs/COMPARATIVE.md` add the first same-task comparison for the shipment demo
+- README and the comparative docs add the first same-task comparison for the demo
   (time, input/output/reasoning/cache tokens, tool calls, files read, quality checks), with
   the prepared index, warm/cold guide cache, 38 KB response cap and the caveats. The older
-  postponed-task run is labelled as a behaviour demo with a private harness and a cut-short
-  without-RAG run.
-- `docs-es/COMPARATIVE.md` and `README.es.md` carry the same comparison and transparency
-  section in Spanish.
+  postponed-task run is labelled as a behaviour demo with an unpublished harness and a
+  cut-short without-RAG run.
+- The Spanish docs and README carry the same comparison and transparency section in Spanish.
 - The diagnostics test now pins the English labels explicitly (CI starts with no user
   config, so its default is English); this was the only failure in the 11.9.231 run.
 
@@ -479,7 +468,8 @@ corpus to measure the difference in your setup.
 - Local opt-in usage logging separates reported token/cost coverage from unknown subscription
   consumption, without storing prompts, responses or credentials.
 - Public offline citation evaluation includes a synthetic dataset, complete source hashes and
-  separate file, location and exact-anchor metrics. Historical private comparisons are labeled.
+  separate file, location and exact-anchor metrics. Historical comparisons from unpublished
+  harnesses are labeled as historical.
 - Distribution artifacts and the public product exclude internal development/release folders.
 - `novus-rag list` reports an empty index on a fresh install as an empty state and exits 0
   instead of failing with an error.
@@ -501,7 +491,7 @@ corpus to measure the difference in your setup.
   profile uses 220/24. Added per-project glossary, core selector, topology join, rerank benchmark
   and an isolated demo/precompute installer.
 - Bilingual retrieval: summaries carry a `KEYWORDS:` line (Spanish/English business terms, routes,
-  validations, models, events); `bench/build_glossary.py` builds a Spanish-to-English glossary from
+  validations, models, events); a glossary builder builds a Spanish-to-English glossary from
   the project's code identifiers (code is English, questions may be Spanish).
 - Route questions resolve against the `ROUTES:` contract already in the index
   (`novus_routes.py`), normalizing placeholders and `/api`, and rank the target controller first.
@@ -573,7 +563,7 @@ All notable changes to this project are documented here. The format follows
 - Resolve the remaining docs contradictions: native packer as the default in ARCHITECTURE, parallel
   independent queries in the Spanish contract, the rule-1.2/re-read exception, modular extractors in
   STACKS, Engram's optional MCP in its flow diagram, ROADMAP's language item, billed OpenCode models
-  in ORCHESTRATION, the Spanish COMPARATIVE link and the illustrative build fingerprint.
+  in ORCHESTRATION, the Spanish comparative-docs link and the illustrative build fingerprint.
 
 ## [11.9.183] — 2026-12-01
 
@@ -949,11 +939,11 @@ All notable changes to this project are documented here. The format follows
   account skips the rest of that account's free models and moves to the next account; any other
   failure moves to the next model on the same account; when no account has free quota, the paid
   models run.
-- The executor chain in the docs and examples is the one measured on 2026-12-04 (Result 7 in
-  BENCHMARK): `deepseek-free → big-pickle → mimo-free → hy4-free → deepseek paid → hy4 paid`.
+- The executor chain in the docs and examples is
+  `deepseek-free → big-pickle → mimo-free → hy4-free → deepseek paid → hy4 paid`.
 - Indexer concurrency defaults to 8 (`NOVUS_INTENT_WORKERS`,
   `NOVUS_OPENCODE_MAX_PARALLEL`), matching the provider limit.
-- Docs updated in English and Spanish: ORCHESTRATION, INSTALL, OPERATIONS, MCP-TOOLS and BENCHMARK.
+- Docs updated in English and Spanish: ORCHESTRATION, INSTALL, OPERATIONS, MCP-TOOLS and the benchmark docs.
 
 ## [1.0.0] — Planned
 
@@ -982,10 +972,9 @@ First public release.
   the indexing LLM pass — no per-project setup), and `project_memory` shows it at the top, so an
   agent in a new chat knows what the project is before asking anything else.
 
-- The corrected chain measured live (BENCHMARK.md Result 6): a planner on glm-5.3-flash launched its
-  sub-agents with the chain's first model read from the brief; when `beam-free` came out
-  geo-unavailable the planner fell to the next of the chain by itself and wrote it to the memory.
-  Two subtasks, two commits, merged in 8 minutes of wall time for $0.079 (the executors ran free).
+- A planner launches its sub-agents with the chain's first model read from the brief; when a
+  model comes out geo-unavailable the planner falls to the next of the chain by itself and writes
+  it to the memory.
 
 - `review_change` and the pre-commit extend the docs check: a new CLI command (`add_parser`) or a new
   MCP tool the docs would enumerate (they already list several of the kind) and that is missing from
@@ -1083,8 +1072,6 @@ First public release.
   without them only when the user asks.
 - `type_filter="db_read"` (suggested by the RAG itself for cut DB sections) is now `db_impact`,
   where the reads live; it was rejected as INTENT NO DETECTADO.
-- Planner benchmark (BENCHMARK, Result 5): fourteen models planning the same task one at a time;
-  glm-5.3-flash matches glm-5.3 for about 40 times less.
 - The planner gets its whole playbook with the guide (memory, what exists, approval, copies,
   briefs, diffs, relaunches, merge, close), and works with sub-agents (`multi`) or alone (`solo`):
   `[executors] mode`, asked by `novus-rag init`, or said in the task. "Use the RAG to create a
@@ -1107,9 +1094,9 @@ First public release.
   text-embedding-3-small) and `[executors]`. The RAG talks to one URL in Anthropic or OpenAI format
   (`[llm] api`), whatever sits behind it.
 - References to two local endpoints that put one URL in front of your models:
-  [Clauxy](https://github.com/JSNavas/clauxy) (Claude subscriptions; traffic only through a VPN or a proxy, and nothing is sent if they drop) and
+  one for Claude subscriptions (traffic only through a VPN or a proxy, and nothing is sent if they drop) and
   [free-claude-code](https://github.com/alishahryar1/free-claude-code) (~60 providers with fallback).
-- Found and fixed by a benchmark with small models as executors (see docs/BENCHMARK.md): hooks for
+- Found and fixed while running small models as executors: hooks for
   agents with another HOME and on feature branches, `review_change` judging only what changed, the
   memory matching a task by meaning in any language, Express routes with their mount prefix, the
   code of a whole file on request, and shared words ("id") no longer deciding a name's language.

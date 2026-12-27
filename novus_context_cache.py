@@ -956,6 +956,11 @@ def _atomic_write(context_id: str, record: dict) -> bool:
         pass
 
 
+_OPPORTUNISTIC_PURGE_INTERVAL_SECONDS = 60.0
+_OPPORTUNISTIC_PURGE_MAX_DIRECTORIES = 32
+_OPPORTUNISTIC_PURGE_LAST: dict[str, float] = {}
+
+
 def _purge_expired_unlocked(now_ts: float, exclude: str | None = None) -> int:
     directory = cache_dir()
     try:
@@ -993,6 +998,17 @@ def _purge_expired_unlocked(now_ts: float, exclude: str | None = None) -> int:
 
 def _opportunistic_purge_unlocked(now_ts: float, exclude: str | None = None) -> None:
     try:
+        directory = cache_dir()
+        monotonic_now = time.monotonic()
+        last = _OPPORTUNISTIC_PURGE_LAST.get(directory)
+        elapsed = None if last is None else monotonic_now - last
+        if elapsed is not None and 0.0 <= elapsed < _OPPORTUNISTIC_PURGE_INTERVAL_SECONDS:
+            return
+        _OPPORTUNISTIC_PURGE_LAST.pop(directory, None)
+        _OPPORTUNISTIC_PURGE_LAST[directory] = monotonic_now
+        while len(_OPPORTUNISTIC_PURGE_LAST) > _OPPORTUNISTIC_PURGE_MAX_DIRECTORIES:
+            oldest = next(iter(_OPPORTUNISTIC_PURGE_LAST))
+            _OPPORTUNISTIC_PURGE_LAST.pop(oldest, None)
         _purge_expired_unlocked(now_ts, exclude=exclude)
     except (OSError, ValueError, TypeError):
         pass

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "novus-rag"
 version = "11.9.252"
-description = "A RAG that gives coding agents the knowledge and context of your project, so they plan and edit as if they had built it."
+description = "Your AI agent doesn't know your codebase. That's why it breaks it. Novus Rag gives it the full picture before it edits: how everything works, where to change it, what depends on it and which rules to follow, across all your repos. RAG + MCP server."
 readme = "README.md"
 requires-python = ">=3.12,<3.16"
 license = "MIT"

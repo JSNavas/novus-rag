@@ -6,7 +6,7 @@
 
 Novus Rag le da la imagen completa antes de escribir una línea: cómo funciona todo, dónde editar, qué depende de ello y qué reglas seguir. Así puede planificar como si hubiera creado el proyecto.
 
-**RAG + servidor MCP para Claude Code, Codex, Cursor, OpenCode y más**
+**RAG + servidor MCP para Claude Code, Codex, OpenCode, Cursor, Pi, Gentle Shell y más**
 
 [![PyPI](https://img.shields.io/pypi/v/novus-rag)](https://pypi.org/project/novus-rag/)
 [![CI](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
@@ -53,7 +53,7 @@ novus-rag demo                          # sin claves; no indexa nada tuyo
 ```bash
 novus-rag init                          # LLM y embeddings, locales o alojados
 cd tu-proyecto && novus-rag sync        # lo indexa: conocimiento y contexto
-novus-rag mcp-config claude             # muestra cómo conectar tu agente (o codex, cursor…)
+novus-rag mcp-config <cliente>          # conecta tu agente: claude, codex, opencode, cursor, pi…
 ```
 
 `novus-rag init` es necesario: `sync` necesita un LLM para los resúmenes de ficheros y embeddings para la búsqueda semántica, y ambos pueden correr en local con Ollama. `sync` se detiene antes de indexar y dice cuál falta.
@@ -94,11 +94,21 @@ En GitHub, la acción oficial `JSNavas/novus-rag@v11.9.252` revisa pull requests
 
 ## Úsalo con tu agente
 
-Novus Rag también es un servidor MCP:
+Novus Rag también es un servidor MCP. Ejecuta el comando de tu agente y te muestra qué añadir y dónde:
 
-```bash
-novus-rag mcp-config claude            # o codex, opencode, cursor, antigravity, gemini, claude-desktop, pi
-```
+| Agente | Comando |
+|---|---|
+| Claude Code | `novus-rag mcp-config claude` |
+| Codex | `novus-rag mcp-config codex` |
+| OpenCode | `novus-rag mcp-config opencode` |
+| Cursor | `novus-rag mcp-config cursor` |
+| Pi | `novus-rag mcp-config pi` |
+| Gentle Shell | `novus-rag mcp-config pi`, pegado en `~/.gentle-shell/agent/mcp.json` |
+| Gemini CLI | `novus-rag mcp-config gemini` |
+| Antigravity | `novus-rag mcp-config antigravity` |
+| Claude Desktop | `novus-rag mcp-config claude-desktop` |
+
+Cualquier otro agente compatible con MCP funciona con los mismos datos. [Fichero de cada cliente](https://github.com/JSNavas/novus-rag/blob/main/docs-es/CLIENTS.md)
 
 | Cuándo | Herramienta | Qué recibe el agente |
 |---|---|---|

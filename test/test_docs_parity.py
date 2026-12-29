@@ -15,10 +15,7 @@ DOCS_ES = ROOT / "docs-es"
 DOCS_INTERNALS = DOCS / "internals"
 DOCS_ES_INTERNALS = DOCS_ES / "internals"
 TOP_PAIRS = [("README.md", "README.es.md")]
-CLIENT_TOKEN = re.compile(r"^[a-z][a-z0-9-]*$")
-MCP_CONFIG_CLIENTS = re.compile(
-    r"novus-rag mcp-config ([a-z][a-z0-9-]*)\s+#\s*(?:or|o)\s*([^\n]+)"
-)
+MCP_CONFIG_ROW = re.compile(r"(?m)^\|[^|\n]+\| `novus-rag mcp-config ([a-z][a-z0-9-]*)`")
 DELETED_DOCS = ("ORCHESTRATION.md", "GOOD_FIRST_ISSUES.md", "COMPARATIVE.md")
 
 LOCAL_NAMES = re.compile(
@@ -149,33 +146,22 @@ def _cli_mcp_clients() -> set[str]:
     return clients
 
 
-def _quickstart_clients(path: Path) -> set[str]:
-    """Client ids in the `mcp-config` quickstart line, main id plus comment list."""
-    text = path.read_text(encoding="utf-8")
-    match = MCP_CONFIG_CLIENTS.search(text)
-    if not match:
-        raise AssertionError(
-            f"{path.name}: no `novus-rag mcp-config <client> # or|o ...` line"
-        )
-    clients = {match.group(1)}
-    for token in match.group(2).split(","):
-        token = token.strip()
-        assert CLIENT_TOKEN.match(token), (
-            f"{path.name}: invalid client id {token!r} in mcp-config quickstart"
-        )
-        clients.add(token)
+def _readme_clients(path: Path) -> set[str]:
+    """Client ids in the README table that gives one `mcp-config` command per agent."""
+    clients = set(MCP_CONFIG_ROW.findall(path.read_text(encoding="utf-8")))
+    assert clients, f"{path.name}: no table row with `novus-rag mcp-config <client>`"
     return clients
 
 
 def test_readmes_list_exactly_the_cli_mcp_clients():
-    """The quickstart line names exactly the same clients as `mcp-config`; no drift either way."""
+    """The table of agents names exactly the same clients as `mcp-config`; no drift either way."""
     cli = _cli_mcp_clients()
     assert cli, "could not read CLIENTES_MCP from novus_cli.py"
     for name in ("README.md", "README.es.md"):
         path = ROOT / name
-        documented = _quickstart_clients(path)
+        documented = _readme_clients(path)
         assert documented == cli, (
-            f"{name}: mcp-config quickstart lists {sorted(documented)} "
+            f"{name}: the table of agents lists {sorted(documented)} "
             f"but the CLI accepts {sorted(cli)}"
         )
 

@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.JSNavas/novus-rag",
   "title": "Novus Rag",
-  "description": "RAG that gives coding agents your project's knowledge and context across repos, with path:line.",
+  "description": "Your AI agent doesn't know your codebase. Novus Rag gives it the full picture before it edits.",
   "repository": {
     "url": "https://github.com/JSNavas/novus-rag",
     "source": "github"

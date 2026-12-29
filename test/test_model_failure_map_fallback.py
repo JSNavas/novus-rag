@@ -122,8 +122,6 @@ def _offline(monkeypatch, tmp_path):
     async def _no_cross(*a, **k):
         return ""
 
-    monkeypatch.setattr(M, "_engram_get_cached_map", _no_cache)
-    monkeypatch.setattr(M, "_engram_save_map", AsyncMock(return_value=False))
     monkeypatch.setattr(M, "_build_cross_project_section", _no_cross)
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.chdir(tmp_path)

@@ -161,7 +161,6 @@ def test_analyze_implementation_task_is_not_blocked(monkeypatch):
     monkeypatch.setattr(M, "_search_novus_knowledge_public_impl", impl)
     monkeypatch.setattr(M, "_existing_plan_notice", plan_notice)
     monkeypatch.setattr(M, "_existing_implementation_scan", no_scan)
-    monkeypatch.setattr(M, "_task_memory", no_memory)
     monkeypatch.setattr(M, "_read_guide_cache", lambda key: {
         "cuerpo": "# Guía de implementación — proj\n\n"
                   "<<NOVUS_MEMORIA>>x<<NOVUS_ESTADO>>",

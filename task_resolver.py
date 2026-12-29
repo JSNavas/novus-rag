@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -173,6 +174,12 @@ GLOSSARY_ES_EN["proveedor"] = list(dict.fromkeys(GLOSSARY_ES_EN.get("proveedor",
 
 _STOP = {"el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "a", "en", "y", "o", "que", "con", "sin", "por", "para", "se", "su", "sus", "lo", "es", "son", "the", "of", "to", "and", "or", "in", "on", "for", "with", "from", "by", "is", "are", "be", "this", "that", "it", "as", "at", "an", "agregar", "anadir", "crear", "actualizar", "permitir", "cambiar", "nuevo", "nueva", "nuevos", "nuevas", "hacer", "debe", "deberia", "puede", "poder", "solo", "cada", "todo", "toda", "todos", "donde", "cuando", "como", "mas", "menos", "ya", "hoy", "otro", "otros", "otra", "queda", "quedan", "mal", "bien", "aunque", "veces", "vez", "siempre", "nunca", "algo", "antes", "ahora", "hacia", "hacian", "hace", "hacen", "hizo", "compararlo", "comparar", "compara", "comparacion", "comparalo", "diferencia", "diferencias", "versus", "frente", "cual", "cuales", "asi", "manera", "desde", "hasta", "entre", "sobre", "tal", "caso", "ejemplo", "ie", "etc", "no", "si", "ni", "muy", "mismo", "misma", "solos", "sola", "mismos", "este", "esta", "estos", "estas", "ese", "esa", "esos", "esas", "aqui", "alli", "ahi", "tambien", "contrarrestar", "automaticamente", "automatico", "partir", "dentro", "fuera", "segun", "mientras", "luego", "tener", "tiene", "tienen", "tenga", "tengan", "deben", "deberan", "deberian", "haber", "hay", "ser", "sea", "sean", "estar", "estan", "esten", "despues", "usar", "usando", "necesita", "necesitan", "pudo", "pudieron", "saber", "sabia", "eso", "vuelva", "vuelve", "volver", "pasar", "add", "create", "update", "change", "new", "make", "allow", "should", "must"}
 
+# English function words: as concepts they matched unrelated names and diluted coverage.
+_STOP |= {"can", "cannot", "only", "once", "when", "whenever", "while", "more", "less", "than", "least", "most",
+          "been", "being", "was", "were", "has", "have", "had", "their", "them", "they", "who", "what", "how",
+          "why", "our", "your", "same", "also", "then", "else", "not", "after", "before", "upon", "its", "are",
+          "may", "might", "could", "would", "will", "shall", "but", "very", "just", "each", "every"}
+
 # Task verbs that do not identify a domain: they weigh little against the nouns.
 _GENERIC_VERBS = {"calcular", "conectar", "modificar",
                      "eliminar", "limpiar", "configurar", "desplegar", "usar",
@@ -268,7 +275,11 @@ def terminos(task: str) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     # Compound words written apart ("power ups", "tap to phone") are joined so they
     # can also be searched as an identifier; their translation is learned by the index (_alias_del_indice).
-    texto = re.sub(r"(?i)\b([a-z]{3,})[\s-]+(ups?|ins?|outs?)\b", r"\1\2", task or "")
+    # "orders in the panel" is a preposition, not a compound: a plural before it or a
+    # determiner after it keeps the words apart.
+    texto = re.sub(r"(?i)\b([a-z]{2,}[a-rt-z])[\s-]+(ups?|ins?|outs?)\b"
+                   r"(?!\s+(?:the|an?|each|every|all|any|this|that|these|those|its|our|your|their)\b)",
+                   r"\1\2", task or "")
     # A qualifier names the SHAPE of a value, not a domain concept. "media por
     # defecto" (EN "medium by default") must not seed `defecto`/`default` as a
     # term: the UI label "Cuaderno por defecto" would then teach `_index_alias`
@@ -295,6 +306,12 @@ def terminos(task: str) -> dict[str, list[str]]:
             variantes.add(base[:-6] + "tions")
         elif base.endswith("cion") and len(base) > 5:
             variantes.add(base[:-4] + "tion")
+        # English participles name the same act as the method: refunded -> refundOrder.
+        elif clave is None and re.fullmatch(r"[a-z]{3,}(?:ed|ing)", base) and len(base) > 6:
+            stem = base[:-2] if base.endswith("ed") else base[:-3]
+            variantes.update({stem, stem + "e"})
+            if stem[-1] == stem[-2]:
+                variantes.add(stem[:-1])  # cancelled -> cancel
         if re.search(r"[a-z][A-Z]|_", tok):  # identificador literal en la tarea
             variantes.update(_partes(tok))
             variantes.add(tok)
@@ -594,10 +611,11 @@ def load_state(table, project: str) -> dict:
                 bd.append({"kind": "DB_SCHEMA", "method": "", "ops": "", "tables": [ms.group(1)],
                            "path": path, "raw": txt[:2500]})
         elif t == "cross_call":
-            mc = re.match(r"CROSS_CALL:\s+(\w+)\s+(\S+)\s+FROM\s+(\S+?)(?:\(\))?\s+(?:TO\s+([\w.\-]+)\s+)?\[([^\]]+)\]", txt)
+            mc = re.match(r"CROSS_CALL:\s+(\w+)\s+(\S+)\s+FROM\s+(\S+?)(?:\(\))?"
+                          r"(?:\s+TO\s+([\w.\-]+))?(?:\s+\[([^\]]+)\])?\s*$", txt)
             if mc:
                 cruces.append({"verb": mc.group(1), "route": mc.group(2), "from": mc.group(3),
-                               "to": mc.group(4), "file": mc.group(5)})
+                               "to": mc.group(4), "file": mc.group(5) or path})
         elif t == "code":
             if path.endswith(("package.json", "composer.json", "pyproject.toml", "main.ts")):
                 for mm in re.finditer(r'"(?:name|description)"\s*:\s*"([^"]{3,200})"|'
@@ -755,6 +773,9 @@ _READ_TASK_RE = re.compile(
 _READ_NAME_RE = re.compile(r"^(?:get|list|find|fetch|read|query|search)[A-Z_]")
 
 
+_BARE_READS = {"list", "find", "findAll", "findOne", "findMany", "getAll", "getOne", "getById", "findById", "index", "show"}
+
+
 def _prefer_read_candidates(cands: list[dict], terms: dict[str, list[str]], task: str) -> list[dict]:
     """A read/display task is served by the GET/LIST method, not by the event/write handler.
 
@@ -763,6 +784,11 @@ def _prefer_read_candidates(cands: list[dict], terms: dict[str, list[str]], task
     task asks to show data. Here the read verb and the concept in the NAME decide.
     """
     if not _READ_TASK_RE.search(task or ""):
+        # The reverse: a rule or a write is not edited in a bare `list`/`find` accessor.
+        for c in cands:
+            if c.get("name") in _BARE_READS and not c.get("via"):
+                c["score"] = round(float(c.get("score") or 0) * 0.4, 2)
+        cands.sort(key=lambda c: -float(c.get("score") or 0))
         return cands
     for c in cands:
         name = c.get("name") or ""
@@ -776,6 +802,501 @@ def _prefer_read_candidates(cands: list[dict], terms: dict[str, list[str]], task
             c["score"] = round(float(c.get("score") or 0) * 0.5, 2)
     cands.sort(key=lambda c: -float(c.get("score") or 0))
     return cands
+
+
+# ── Operation the task places the change in: "when creating an order" ──────
+_OP_FILLER = (r"(?:(?:an?|the|any|each|every|new|un|una|unos|unas|el|la|los|las|cada|nuev[oa]s?|"
+              r"existing|existente)\s+)*")
+_OP_CLAUSE_EN_RE = re.compile(
+    r"\b(?:when|whenever|while|on|upon|before|after)\s+([a-z]{3,})ing\s+" + _OP_FILLER + r"([a-z]{3,})(?:\s+([a-z]{3,}))?")
+_OP_CLAUSE_ES_RE = re.compile(
+    r"\b(?:al|antes de|despues de|tras|cuando se)\s+([a-z]{2,})\s+" + _OP_FILLER + r"([a-z]{3,})(?:\s+de\s+([a-z]{3,}))?")
+_OP_RULE_EN_RE = re.compile(
+    r"\b([a-z]{3,})\s+(?:can|cannot|can\s?not|can't|must|may|should|could)\s+(?:only\s+|not\s+|never\s+)*be\s+"
+    r"([a-z]{3,})ed\b")
+_OP_RULE_ES_RE = re.compile(
+    r"\b(?:([a-z]{3,})\s+)?(?:solo|no|unicamente)\s+se\s+(?:puede|pueden|debe|deben|podra)\s+([a-z]{4,}r)\b"
+    r"(?:\s+" + _OP_FILLER + r"([a-z]{3,}))?")
+_OP_VERBS_ES = (("crea", ("create", "add")), ("cree", ("create", "add")), ("actualiz", ("update",)),
+                ("modific", ("update", "edit")), ("edit", ("edit", "update")), ("elimin", ("delete", "remove")),
+                ("borr", ("delete", "remove")), ("cancel", ("cancel",)), ("anul", ("cancel", "void")),
+                ("guard", ("save",)), ("envi", ("send",)), ("registr", ("register", "create")),
+                ("pag", ("pay",)), ("reembols", ("refund",)))
+
+
+_ROUTE_CHANGE_RE = re.compile(
+    r"\b(?:chang|renam|mov|replac|cambi|renombr|muev|reemplaz|modif)\w*\b[^.;\n]{0,40}?"
+    r"\b(?:routes?|endpoints?|path|url|rutas?)\b"
+    # "change X from GET /a to GET /a/all", "served at GET /a/all instead of GET /a"
+    r"|\b(?:chang|renam|mov|replac|switch|cambi|renombr|muev|reemplaz|pas)\w*\b[^.;\n]{0,60}?"
+    r"\b(?:from|de|desde)\s+`?(?:(?:GET|POST|PUT|PATCH|DELETE)\s+)?/[\w:{}./\-]*`?\s+(?:to|a|por)\s"
+    r"|\b(?:instead\s+of|rather\s+than|en\s+lugar\s+de|en\s+vez\s+de)\s+`?(?:(?:GET|POST|PUT|PATCH|DELETE)\s+)?/",
+    re.IGNORECASE)
+
+
+def _route_symbol(route: dict) -> str:
+    """What to call the handler of a route: its name, or the file when it is written inline."""
+    return (route.get("handlers") or [route["path"].rsplit("/", 1)[-1]])[0]
+
+
+def _named_route(d: dict, task: str) -> dict | None:
+    """The handler of the literal route the task changes ("change the route GET /orders/:id")."""
+    if not _ROUTE_CHANGE_RE.search(task or ""):
+        return None
+    moved = _moved_prefix(d, task)
+    if moved and len({r["path"] for r in moved}) == 1:
+        return {"name": _route_symbol(moved[0]), "path": moved[0]["path"],
+                "verb": moved[0]["verb"], "route": moved[0]["route"]}
+    for m in re.finditer(r"(?:\b(GET|POST|PUT|PATCH|DELETE)\s+)?`?(/[\w:{}./\-]+)", task):
+        route = m.group(2).rstrip(".")
+        found = [r for r in d.get("rutas") or [] if r.get("path")
+                 and (not m.group(1) or r["verb"] == m.group(1)) and _norm(r["route"]) == _norm(route)]
+        if len(found) == 1:
+            return {"name": _route_symbol(found[0]), "path": found[0]["path"],
+                    "verb": found[0]["verb"], "route": found[0]["route"]}
+        if found:
+            return None  # the same route in several places: the ranking decides
+        origin = _moved_from(d, m.group(1), route) if m.group(1) else None
+        if origin:
+            return {"name": _route_symbol(origin), "path": origin["path"],
+                    "verb": origin["verb"], "route": origin["route"]}
+    return None
+
+
+def _moved_prefix(d: dict, task: str) -> list[dict]:
+    """The served routes that move when the task writes paths without a verb.
+
+    "Serve X under /clients instead of /customers" moves every route below /customers.
+    "Move the reviews endpoints to /product-reviews" writes only the new path: the old one
+    is the only served resource the task names. A single served path stays ambiguous.
+    """
+    if not _ROUTE_CHANGE_RE.search(task or "") or re.search(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+`?/", task):
+        return []
+
+    def parts(route: str) -> list[str]:
+        return [x for x in _norm(route).split("/") if x]
+
+    def below(start: list[str]) -> list[dict]:
+        return [r for r in d.get("rutas") or [] if start and r.get("path")
+                and parts(r["route"])[:len(start)] == start]
+    paths = list(dict.fromkeys(p.rstrip(".") for p in re.findall(r"(?<![\w.])/[\w:{}./\-]+", task)))
+    if len(paths) > 1:
+        return [r for path in paths for r in below(parts(path))]
+    if len(paths) != 1 or below(parts(paths[0])):
+        return []
+    words = set(re.findall(r"(?<![\w/-])[a-z][\w-]+", task.lower()))
+    named = {seg[0] for r in d.get("rutas") or [] if (seg := parts(r["route"])) and seg[0] in words}
+    return below([named.pop()]) if len(named) == 1 else []
+
+
+def _moved_from(d: dict, verb: str, route: str) -> dict | None:
+    """The served route that becomes `route` when the task only writes the new one.
+
+    "Change the endpoint that returns one order to GET /orders/:id/detail" describes GET
+    /orders/:id. Same verb, same first segment and same number of parameters; the longest
+    one the new route extends wins, and otherwise only a single candidate counts.
+    """
+    def parts(r: str) -> list[str]:
+        return [x for x in _norm(r).split("/") if x]
+
+    def params(r: str) -> int:
+        return len(re.findall(r":\w+|\{[^}]*\}", r))
+    target = parts(route)
+    near = [r for r in d.get("rutas") or [] if r.get("path") and r["verb"] == verb
+            and parts(r["route"])[:1] == target[:1] and params(r["route"]) == params(route)]
+    extended = [r for r in near if target[:len(parts(r["route"]))] == parts(r["route"])]
+    if extended:
+        longest = max(len(parts(r["route"])) for r in extended)
+        near = [r for r in extended if len(parts(r["route"])) == longest]
+    return near[0] if target and len(near) == 1 else None
+
+
+def literal_routes(d: dict, task: str) -> list[tuple[str, str]]:
+    """The (VERB, route) pairs the task writes literally and this project really serves.
+
+    Their consumers matter however the sentence is worded: "change the coupons list from
+    GET /coupons to GET /coupons/all" breaks the same callers as "change the route".
+    """
+    served = {(r["verb"], _norm(r["route"])): (r["verb"], r["route"]) for r in d.get("rutas") or []}
+    named = re.findall(r"\b(GET|POST|PUT|PATCH|DELETE)\s+`?(/[\w:{}./\-]*)", task or "")
+    found = [served[key] for verb, route in named if (key := (verb, _norm(route.rstrip(".")))) in served]
+    found += [(r["verb"], r["route"]) for r in _moved_prefix(d, task)]
+    return list(dict.fromkeys(found))
+
+
+def _named_operation(d: dict, task: str) -> dict | None:
+    """The indexed method that performs the operation the task names as the place of the change.
+
+    "Apply a discount when creating an order" is edited in `createOrder`, however many
+    times the other words of the sentence ("paid orders") appear elsewhere. Only an
+    unambiguous method counts: verb and entity in its name and nothing else.
+    """
+    low = _strip_accents(task or "").lower()
+    clauses: list[tuple[int, set[str], str, str]] = []
+    for m in _OP_CLAUSE_EN_RE.finditer(low):
+        stem = m.group(1)
+        verbs = {stem, stem + "e"}
+        if len(stem) > 3 and stem[-1] == stem[-2]:
+            verbs.add(stem[:-1])  # cancelling -> cancel
+        clauses.append((m.start(), verbs, m.group(2), m.group(3) or ""))
+    for m in _OP_CLAUSE_ES_RE.finditer(low):
+        verb = m.group(1)
+        verbs = {verb}
+        for prefix, variants in _OP_VERBS_ES:
+            if verb.startswith(prefix):
+                verbs.update(variants)
+        key = _glossary_key(verb)
+        if key:
+            verbs.update(GLOSSARY_ES_EN[key])
+        clauses.append((m.start(), verbs, m.group(2), m.group(3) or ""))
+    # A rule on an operation: "an order can only be refunded once", "no se puede cancelar un pedido".
+    for m in _OP_RULE_EN_RE.finditer(low):
+        stem = m.group(2)
+        verbs = {stem, stem + "e"}
+        if len(stem) > 3 and stem[-1] == stem[-2]:
+            verbs.add(stem[:-1])
+        clauses.append((m.start(), verbs, m.group(1), ""))
+        clauses += [(m.start() + 1, {"create", "add", "register"}, verb, "") for verb in sorted(verbs, key=len)]
+    for m in _OP_RULE_ES_RE.finditer(low):
+        noun = m.group(1) or m.group(3)
+        if not noun:
+            continue
+        verbs = {m.group(2)}
+        for prefix, variants in _OP_VERBS_ES:
+            if m.group(2).startswith(prefix):
+                verbs.update(variants)
+        clauses.append((m.start(), verbs, noun, ""))
+        clauses += [(m.start() + 1, {"create", "add", "register"}, verb, "") for verb in sorted(verbs, key=len)]
+    for _pos, verbs, noun, extra in sorted(clauses, key=lambda c: c[0]):
+        def forms(word: str) -> set[str]:
+            key = _glossary_key(word) or _glossary_key(_singular(word))
+            return {_singular(v) for v in {word, *(GLOSSARY_ES_EN[key] if key else ())}}
+        # "an order line" is `createOrderLine`; "an order the ..." falls back to `createOrder`.
+        for entities in ([forms(noun), forms(extra)] if extra else None, [forms(noun)]):
+            if not entities:
+                continue
+            found = []
+            for method in d.get("metodos", []):
+                parts = [p.lower() for p in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", method.get("name") or "")]
+                rest = {_singular(p) for p in parts[1:]}
+                if len(parts) != 1 + len(entities) or parts[0] not in verbs:
+                    continue
+                if all(rest & e for e in entities) and _layer(method["path"]) != "test":
+                    found.append(method)
+            domain = [f for f in found if _layer(f["path"]).startswith("dominio")]
+            pick = domain or found
+            if len({f["path"] for f in pick}) == 1:
+                return pick[0]
+    return None
+
+
+# ── Rename/remove/type change of a literally named field ──────────────────
+_FIELD_ACTION_RE = re.compile(
+    r"\b(?:renam\w*|renombr\w*|remov\w*|delet\w*|elimin\w*|borr(?:ar|a|e|en)\b|"
+    r"quit(?:ar|a|e|en)\b|remover\b|"
+    r"change\s+(?:the\s+)?(?:type|name)|"
+    r"cambi\w*\s+(?:el\s+|la\s+|the\s+)?(?:tipo|nombre)|"
+    r"tipo\s+de\b|cambi\w*\s+de\s+tipo)\b"
+    # "make the reason optional", "from a string to a number", "is now called"
+    r"|\b(?:make|haz|hacer)\b[^.;\n]{0,50}\b(?:optional|required|nullable|mandatory|opcional(?:es)?|obligatori[oa]s?)\b"
+    r"|\b(?:from|to|into|de|a)\s+(?:(?:an?|un|una)\s+)?(?:string|text|number|integer|decimal|boolean|enum|texto|numero|entero|booleano)\b"
+    r"|\b(?:is|are|should\s+be|must\s+be)\s+(?:now\s+)?(?:called|named)\b"
+    r"|\b(?:ahora\s+se\s+llama|pasa\s+a\s+llamarse|se\s+llamara|debe\s+llamarse)\b"
+)
+_CLASS_DECL_RE = re.compile(
+    r"(?m)^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?"
+    r"(?:class|interface|type|enum|model|struct|trait)\s+([A-Za-z_$][\w$]*)"
+)
+
+
+def _task_named_identifiers(task: str) -> list[str]:
+    """Literal identifiers in the task: backticked, camelCase, PascalCase or snake_case."""
+    s = task or ""
+    found: list[tuple[int, str]] = []
+    for m in re.finditer(r"`([A-Za-z_$][\w$]*)`", s):
+        found.append((m.start(), m.group(1)))
+    form = re.compile(
+        r"\b(?:[A-Za-z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*|"
+        r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b"
+    )
+    for m in form.finditer(s):
+        found.append((m.start(), m.group(0)))
+    found.sort(key=lambda x: x[0])
+    return list(dict.fromkeys(ident for _, ident in found))
+
+
+_FIELD_WORD = r"(?:fields?|columns?|property|properties|attributes?|campos?|columnas?|propiedad(?:es)?|atributos?)"
+_PLAIN_FIELD_RE = re.compile(
+    rf"\b([a-z][a-z0-9_]{{2,}})\s+{_FIELD_WORD}\b"                       # the stock field, the products stock field
+    rf"|\b{_FIELD_WORD}\s+(?:called\s+|named\s+|llamad[oa]\s+)?['\"]?([a-z][a-z0-9_]{{2,}})")  # el campo stock
+
+
+def _task_named_fields(task: str) -> list[str]:
+    """Plain words the task calls a field: "the stock field of products", "el campo total".
+
+    They only become a field when an entity really declares them (`_field_declarations`),
+    so a word that merely follows "field" ("the field that...") matches nothing.
+    """
+    low = _strip_accents(task or "").lower()
+    return list(dict.fromkeys(g for m in _PLAIN_FIELD_RE.finditer(low) for g in m.groups() if g))
+
+
+# The object of a field action without the word "field": "rename the percentage of coupons",
+# "rename coupon percentage to discount", "quita el motivo de los reembolsos".
+_FIELD_OBJECT_RE = re.compile(
+    r"\b(?:renam\w*|remov\w*|delet\w*|drop|chang\w*|make|renombr\w*|elimin\w*|borr\w*|quit\w*|cambi\w*|haz)\s+"
+    r"(?:(?:the|el|la|los|las|an?)\s+)?([a-z][a-z0-9_]{2,})(?:\s+([a-z][a-z0-9_]{2,}))?")
+
+
+def _task_implied_fields(d: dict, task: str) -> list[str]:
+    """Words in the place of a field that the task does not call one. They count only when the
+    whole entity that declares them is named too, and never when they name an entity."""
+    low = _strip_accents(task or "").lower()
+    # The data of an event or a function carries the same names as the column and is not the column.
+    if not _FIELD_ACTION_RE.search(low) or re.search(
+            r"\b(?:events?|eventos?|payloads?|messages?|mensajes?|param\w*|arguments?|argumentos?|variables?|"
+            r"functions?|funcion(?:es)?|methods?|metodos?)\b", low):
+        return []
+    entities = {part for b in d.get("bd", []) if b.get("kind") == "DB_SCHEMA" and b.get("tables")
+                for part in (_singular(b["tables"][0].lower()), _entity_stem(b.get("path") or ""))}
+    words = [w for m in _FIELD_OBJECT_RE.finditer(low) for w in m.groups() if w]
+    return [w for w in dict.fromkeys(words) if _singular(w) not in entities]
+
+
+# Words of a file or class name that say what it is, not which entity it belongs to.
+_ENTITY_NOISE = frozenset({"dto", "create", "update", "entity", "model", "schema", "request", "response",
+                           "input", "output", "payload", "type", "types", "interface", "base", "new", "patch",
+                           "transformer", "resource", "serializer"})
+
+# An Eloquent model declares its columns in arrays, and it can live in `app/User.php`.
+_ELOQUENT_RE = re.compile(r"\bclass\s+\w+\s+extends\s+\\?(?:[\w\\]*\\)?(?:\w*Model|Authenticatable|Pivot)\b")
+# The class that decides what the API returns.
+_OUTPUT_PATH_RE = re.compile(r"(?:Transformer|Resource|Serializer)\.(?:php|py|rb|ts)$|(?:^|/)(?:transformers|serializers)(?:/|\.py$)")
+
+
+def _decl_category(path: str, body: str = "") -> int | None:
+    """0 entity/model/schema, 1 table/migration, 2 DTO or API output; None for ordinary code."""
+    if (path or "").endswith(".php") and _ELOQUENT_RE.search(body or ""):
+        return 0
+    if _OUTPUT_PATH_RE.search((path or "").replace("\\", "/")):
+        return 2
+    low = (path or "").replace("\\", "/").lower()
+    base = low.rsplit("/", 1)[-1]
+    if re.search(r"(?:^|/)(?:entities?|models?|schemas?)(?:/|\.|$)", low) \
+            or re.search(r"\.(?:entity|model|schema)\.", low):
+        return 0
+    if re.search(r"(?:^|/)(?:dtos?)(?:/|\.|$)", low) or ".dto." in low \
+            or re.search(r"(?:dto|request|payload)\.\w+$", base):
+        return 2
+    if base.endswith((".prisma", ".sql")) or re.search(r"(?:^|/)migrations?(?:/|$)", low):
+        return 1
+    return None
+
+
+def _field_declaration_line(body: str, ident: str) -> int | None:
+    """Line index where `ident` is declared as a property/column/field (not a method)."""
+    lines = (body or "").splitlines()
+    esc = re.escape(ident)
+    rx_prop = re.compile(
+        r"^\s*(?:(?:public|private|protected|readonly|static|declare|override|abstract|"
+        r"final|var|val|lateinit)\s+)*"
+        r"[\"'$]?" + esc + r"[\"']?\s*[!?]?\s*(?::|=|;|$)"
+    )
+    rx_loose = re.compile(
+        r"^\s*[\"']?" + esc + r"[\"']?\s+[A-Za-z_\[][\w\[\]?\"'`|<>, ]*(?:@|$|;|//)"
+    )
+    rx_deco = re.compile(r"^\s*@[\w.]+\(.*[\"']" + esc + r"[\"']")
+    rx_column = re.compile(r"\$table->\w+\(\s*[\"']" + esc + r"[\"']")
+    rx_quoted = re.compile(r"[\"']" + esc + r"[\"']")
+    in_columns = False
+    for i, line in enumerate(lines):
+        # Laravel: `$table->string('bio')` in a migration, `$fillable = ['bio']` in a model.
+        in_columns = in_columns or bool(re.search(r"\$(?:fillable|guarded|casts|dates|hidden|attributes)\s*=", line))
+        if rx_column.search(line) or (in_columns and rx_quoted.search(line)):
+            return i
+        if "]" in line:
+            in_columns = False
+        if rx_prop.match(line) or rx_loose.match(line):
+            return i
+        if rx_deco.search(line):
+            for j in range(i + 1, min(len(lines), i + 4)):
+                l2 = lines[j].strip()
+                if not l2 or l2.startswith("@"):
+                    continue
+                if re.match(r"^[\"'$]?[A-Za-z_$][\w$]*[\"']?\s*[!?]?\s*(?::|=|;|$)", l2):
+                    return j
+                break
+    return None
+
+
+def _declaring_type(d: dict, path: str, line: int) -> str | None:
+    best = first = None
+    for c2 in d.get("codigo", []):
+        if c2.get("path") != path:
+            continue
+        body = c2.get("body") or ""
+        base = c2.get("line") or 1
+        for m in _CLASS_DECL_RE.finditer(body):
+            absline = base + body[:m.start()].count("\n")
+            name = m.group(1)
+            if first is None or absline < first[0]:
+                first = (absline, name)
+            if absline <= line and (best is None or absline >= best[0]):
+                best = (absline, name)
+    return (best or first or (None, None))[1]
+
+
+def _enclosing_function(body: str, idx: int) -> str:
+    """The last function or method that opens before line `idx` of a chunk."""
+    opened = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|static|async)\s+)*"
+                        r"(?:function\s+(\w+)|def\s+(\w+)|(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:function\b|\(|\w+\s*=>))")
+    found = [next(filter(None, m.groups())) for text in body.splitlines()[:idx + 1] if (m := opened.match(text))]
+    return found[-1] if found else ""
+
+
+def _entity_tokens(d: dict, path: str, cls: str | None, table: str = "") -> set[str]:
+    toks: set[str] = set()
+    pieces = []
+    if cls:
+        pieces.append(cls)
+    base = (path or "").replace("\\", "/").rsplit("/", 1)[-1].split(".")[0]
+    pieces.append(base)
+    if table:
+        pieces.append(table)
+    for c2 in d.get("codigo", []):
+        if c2.get("path") != path:
+            continue
+        for m in re.finditer(r"@(?:Entity|Table|Model)\([^)]*?[\"']([^\"']+)[\"']", c2.get("body") or ""):
+            pieces.append(m.group(1))
+    for pz in pieces:
+        for p in re.split(r"[-_.]", pz):
+            if p:
+                toks.add(p.lower())
+                toks.update(_partes(p))
+    return {x for x in toks if len(x) > 1}
+
+
+def _singular(tok: str) -> str:
+    return tok[:-1] if len(tok) > 3 and tok.endswith("s") and not tok.endswith("ss") else tok
+
+
+def _case_forms(ident: str) -> list[str]:
+    """`favoritesCount` and `favorites_count`: the same field on each side of an API."""
+    snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", ident).lower() if re.search(r"[a-z][A-Z]", ident) else ident
+    camel = re.sub(r"(?<=[a-z0-9])_([a-z0-9])", lambda m: m.group(1).upper(), ident) if ident.islower() else ident
+    return list(dict.fromkeys([ident, snake, camel]))
+
+
+def _field_declarations(d: dict, task: str, terms: dict, cands: list[dict]) -> list[dict]:
+    """Candidates for the declaring entity/model/schema/DTO/table of a named field."""
+    named = list(dict.fromkeys([*_task_named_identifiers(task), *_task_named_fields(task)]))
+    implied = [] if named else _task_implied_fields(d, task)
+    named = named or implied
+    if not named:
+        return []
+    # The task may name the field as the API returns it (`favoritesCount`) and the code
+    # declare it as `favorites_count`, or the other way round.
+    named = list(dict.fromkeys(f for ident in named for f in _case_forms(ident)))
+    t_norm = _strip_accents(task or "").lower()
+    raw_words = re.findall(r"[a-z_][a-z0-9_]*", t_norm)
+    task_toks = {_singular(x) for x in raw_words}
+    for w in raw_words:
+        task_toks.update(_singular(x) for x in _partes(w))
+        gk = _glossary_key(w)
+        for v in (GLOSSARY_ES_EN.get(gk, []) if gk else []):
+            vl = str(v).lower()
+            task_toks.add(_singular(vl))
+            task_toks.update(_singular(x) for x in _partes(vl))
+    decls: dict[tuple[str, str], dict] = {}
+    written = {ident: [(c, idx) for c in d.get("codigo", [])
+                       if (idx := _field_declaration_line(c.get("body") or "", ident)) is not None
+                       and _layer(c.get("path") or "") != "test"] for ident in named}
+    # A computed field (`favoritesCount: article.favoritedBy.length`) has no column or type:
+    # the code that builds the answer is the only place that declares it.
+    computed = not implied and not any(_decl_category(c.get("path") or "", c.get("body") or "") is not None
+                                       for found in written.values() for c, _idx in found)
+    for ident in named:
+        for c, idx in written[ident]:
+            path = c.get("path") or ""
+            cat = _decl_category(path, c.get("body") or "")
+            if cat is None:
+                if not computed:
+                    continue
+                cat = 2
+            absline = (c.get("line") or 1) + idx
+            cls = _declaring_type(d, path, absline) if cat != 2 or not computed else None
+            name = cls or (_enclosing_function(c.get("body") or "", idx) if computed else "") or ident
+            key = (path, name)
+            if key in decls:
+                continue
+            ent_toks = _entity_tokens(d, path, cls)
+            own = {_singular(x) for x in ent_toks}
+            match = bool(own & task_toks)
+            # `updateorderdto` is only its pieces glued together: the pieces say the entity.
+            entity = {t for t in own if sum(o != t and o in t for o in own) < 2} - _ENTITY_NOISE
+            hits = sorted({b for b, vs in terms.items()
+                           if any(str(v).lower() in ident.lower()
+                                  or str(v).lower() in path.lower()
+                                  or (cls and str(v).lower() in cls.lower())
+                                  for v in vs)})
+            decls[key] = {
+                "path": path, "name": name, "cls": cls or "", "ident": ident,
+                "category": cat, "match": match, "line": absline, "hits": hits,
+                "whole": bool(entity) and entity <= task_toks,
+                "project": d.get("project") or c.get("project") or "",
+            }
+        # Tables from the schema index when the code has no entity for them.
+        if not any(x["category"] == 0 and x["ident"] == ident for x in decls.values()):
+            for b in d.get("bd", []):
+                if b.get("kind") != "DB_SCHEMA":
+                    continue
+                raw = b.get("raw") or ""
+                if not re.search(r"(?<![A-Za-z0-9_])" + re.escape(ident) + r"(?![A-Za-z0-9_])", raw, re.IGNORECASE):
+                    continue
+                table = (b.get("tables") or [""])[0]
+                path = b.get("path") or ""
+                key = (path, table or ident)
+                if key in decls:
+                    continue
+                ent_toks = _entity_tokens(d, path, table, table)
+                match = bool({_singular(x) for x in ent_toks} & task_toks)
+                hits = sorted({b0 for b0, vs in terms.items()
+                               if any(str(v).lower() in table.lower() for v in vs)})
+                decls[key] = {
+                    "path": path, "name": table or ident, "cls": table, "ident": ident,
+                    "category": 1, "match": match, "line": 1, "hits": hits,
+                    "project": d.get("project") or "",
+                }
+    if not decls:
+        return []
+    # "The total field of orders": invoices and order lines declare `total` too, but the
+    # task names one entity. Without that name every declaration stays.
+    if any(x.get("whole") and x["category"] == 0 for x in decls.values()):
+        decls = {k: x for k, x in decls.items() if x.get("whole")}
+    elif implied:
+        return []
+    ordered = sorted(decls.values(),
+                     key=lambda x: (0 if x["category"] == 0 else 1 if x["category"] == 1 else 2,
+                                    0 if x["match"] else 1, x["path"], x["line"]))
+    max_sc = max((float(c.get("score") or 0) for c in cands), default=0.0)
+    top = max_sc + 100.0
+    existing = {(c.get("path"), c.get("name")): c for c in cands}
+    out = []
+    for i, dec in enumerate(ordered):
+        cand = existing.get((dec["path"], dec["name"]))
+        if cand is None:
+            cand = {
+                "score": 0.0, "project": dec["project"] or next(iter(terms), ""),
+                "name": dec["name"], "params": "", "ret": "",
+                "cls": dec["cls"], "path": dec["path"], "hits": dec["hits"],
+                "capa": _layer(dec["path"]),
+            }
+        cand["score"] = round(top + (len(ordered) - i), 2)
+        cand["hits"] = sorted(set(cand.get("hits") or []) | set(dec["hits"]))
+        cand["via"] = (cand.get("via") + "; " if cand.get("via") else "") + \
+            f"declaración del campo `{dec['ident']}`"
+        out.append(cand)
+    return out
 
 
 def resolve_symbol(table, projects: list[str], task: str) -> dict:
@@ -812,6 +1333,9 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
         terms = {b: v for b, v in terms.items() if b not in _nom} or terms
     es_esquema = bool(set(terms) & {"tabla", "tablas", "entidad", "columna", "campo"})
     por_project = {}
+    # The project that serves the route the task changes: the change starts there.
+    homes = [(p, r) for p in projects if (st := load_state(table, p)) and (r := _named_route(st, task))]
+    route_home = homes[0] if len(homes) == 1 else None
     for p in projects:
         d = load_state(table, p)
         if not d or d.get("vacio"):
@@ -885,7 +1409,8 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
             sc = sum(peso[b] for b in hits)
             ms = rx_sym.search(c["body"])
             nombre = (ms.group(1) or ms.group(2)) if ms else None
-            if not nombre or nombre in ("if", "for", "while", "switch", "return", "catch", "constructor"):
+            if not nombre or nombre in ("if", "for", "while", "switch", "return", "catch", "constructor",
+                                                "async", "function", "await"):
                 continue
             capa = _layer(c["path"])
             extra = 1.0 if capa.startswith("dominio") else (-3 if capa == "test" else 0)
@@ -1030,7 +1555,7 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                 if x.get("file") != c["path"]:
                     continue
                 for r in d["rutas"]:
-                    if r["verb"] == x["verb"] and _home_route(x["route"], r["route"]):
+                    if (x["verb"] == "ALL" or r["verb"] == x["verb"]) and _home_route(x["route"], r["route"]):
                         for h in r["handlers"]:
                             via = f"{c['path'].rsplit('/', 1)[-1]} -> {x['verb']} {r['route']}"
                             if (h, r["path"]) in vistos_h:
@@ -1161,6 +1686,26 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                                       "ret": "", "cls": cls, "path": ruta_f, "hits": [], "capa": _layer(ruta_f), "via": via})
             cands.sort(key=lambda c: -c["score"])
         cands = _prefer_read_candidates(cands, terms, task)
+        route = route_home[1] if route_home and route_home[0] == p else None
+        if route:
+            # A route change stays in its module; `getReview` shares a verb, not the change.
+            module = route["path"].rsplit("/", 1)[0]
+            cands = [c for c in cands if c["path"].rsplit("/", 1)[0].startswith(module)]
+        elif route_home:
+            # In the other projects only whoever calls that route is affected.
+            calls = {(x["from"], x["file"]) for x in d["cruces"] if x["verb"] in (route_home[1]["verb"], "ALL")
+                     and _norm(x["route"]) == _norm(route_home[1]["route"])}
+            if calls:
+                files = {file for _name, file in calls}
+                cands = [c for c in cands if c["path"] in files]
+                cands.sort(key=lambda c: (0 if (c["name"], c["path"]) in calls else 1, -c["score"]))
+        operation = route or _named_operation(d, task)
+        if operation:
+            _anchor(operation["path"], operation["name"], f"la tarea ocurre en {operation['name']}", 1.1)
+            for c in cands:
+                if (c["name"], c["path"]) == (operation["name"], operation["path"]):
+                    c["score"] = round(max(c["score"], 1.1 * max(x["score"] for x in cands)), 2)
+            cands.sort(key=lambda c: -c["score"])
         # Diversity: at most 3 methods from the same file at the top. The rest go
         # to the bottom, they are not lost. Otherwise a controller with 6 handlers hid the Vue.
         por_fichero, arriba, abajo = {}, [], []
@@ -1168,6 +1713,12 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
             por_fichero[c["path"]] = por_fichero.get(c["path"], 0) + 1
             (arriba if por_fichero[c["path"]] <= 3 else abajo).append(c)
         cands = arriba + abajo
+        if _FIELD_ACTION_RE.search(_strip_accents(task or "").lower()):
+            decl_cands = _field_declarations(d, task, terms, cands)
+            if decl_cands:
+                decl_keys = {(c.get("path"), c.get("name")) for c in decl_cands}
+                cands = decl_cands + [c for c in cands
+                                      if (c.get("path"), c.get("name")) not in decl_keys]
         tablas = {}
         for b in d["bd"]:
             for tb in b["tables"]:
@@ -1235,6 +1786,9 @@ def resolve_symbol(table, projects: list[str], task: str) -> dict:
                 # Inferred from UI paths, not a word the task wrote: keep the token and
                 # score, but remember it is a selection signal, not a citation.
                 v["ident_inferidas"] = sorted(set(v.get("ident_inferidas", [])) | {"interfaz"})
+    if route_home and route_home[0] in por_project:
+        home = por_project[route_home[0]]
+        home["evidencia"] = round(max(v["evidencia"] for v in por_project.values()) + 1.0 * top, 1)
     # The task NAMES where the change goes: "the queries ... IN a Symfony monolith by calls to
     # the endpoint of a legacy Laravel microservice". The project after "en" is the one edited; the one after
     # "endpoint/servicio/api de" is the one called (it already exists). a real task made
@@ -1273,8 +1827,10 @@ def _project_nombrado(task: str, proyectos: list[str], prefijo: str) -> str | No
 
 # ── Literal definition: path:line and body ───────────────────────────────
 def definicion(d: dict, nombre: str, path: str) -> tuple[int | None, str]:
-    rx = re.compile(r"^\s*(?:export\s+)?(?:(?:public|private|protected|static|async|function|def|const|readonly)\s+)*"
-                    + re.escape(nombre) + r"\s*(?:=\s*(?:async\s*)?\(|[(<])")
+    rx = re.compile(r"^\s*(?:(?:export\s+)?(?:(?:public|private|protected|static|async|function|def|const|readonly)\s+)*"
+                    + re.escape(nombre) + r"\s*(?:=\s*(?:async\s*)?\(|[(<])"
+                    + r"|(?:export\s+)?(?:default\s+)?(?:abstract\s+)?"
+                    r"(?:class|interface|type|enum|model|struct|trait)\s+" + re.escape(nombre) + r"\b)")
     trozos = sorted((c for c in d.get("codigo", []) if c["path"] == path), key=lambda c: c["line"])
     for k, c in enumerate(trozos):
         lines = c["body"].splitlines()
@@ -1347,6 +1903,63 @@ def callers(d: dict, nombre: str, def_path: str) -> list[str]:
     return [r for r in out if not r.startswith(def_path + ":")][:12]
 
 
+_CLASS_NAME_RE = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+|final\s+)*"
+                            r"(?:class|interface|trait|struct)\s+([A-Za-z_]\w+)", re.MULTILINE)
+_COMMENT_RE = re.compile(r"\s*(?://|\*|/\*|#)")
+
+
+def removed_names(old: dict[str, str], new: dict[str, str]) -> dict[str, str]:
+    """{name: file} of the methods and functions a change removes or renames."""
+    alive = {n for path, text in new.items() for n, _ in _naming.definidos(text, path)}
+    return {n: path for path, text in old.items() if re.search(r"\.(ts|tsx|js|jsx|mjs|php|py|vue)$", path)
+            for n, _ in _naming.definidos(text, path)
+            if n not in alive and n not in _NOMBRES_GENERICOS and len(n) > 3}
+
+
+def removed_symbol_findings(d: dict, old: dict[str, str], new: dict[str, str], root: str) -> list[str]:
+    """Callers in this project of a method or function the change removed or renamed.
+
+    `old`/`new`: path -> text of the changed files before and after. The compiler only checks
+    the edited files, so a caller elsewhere breaks in silence. Few false alarms matter more
+    than completeness: the name must be defined nowhere else, and the caller must still call it
+    on disk and name the file or a class of the file that defined it.
+    """
+    elsewhere: dict[str, set[str]] = {}
+    for m in d.get("metodos") or []:
+        elsewhere.setdefault(m["name"], set()).add(m["path"])
+    out = []
+    for name, source in removed_names(old, new).items():
+        if elsewhere.get(name, set()) - set(old) - {source}:
+            continue
+        call = re.compile(r"(?<![\w$])" + re.escape(name) + r"\s*\(")
+        stem = re.sub(r"\.\w+$", "", source.rsplit("/", 1)[-1])
+        anchors = re.compile(r"\b(?:" + "|".join(map(re.escape, [stem, *_CLASS_NAME_RE.findall(old[source])])) + r")\b")
+        # Other files first: the compiler already points at the ones inside the edited file.
+        files = dict.fromkeys(p for p in [*(c["path"] for c in d.get("codigo") or [] if call.search(c["body"])), *new]
+                              if p != source)
+        files[source] = None
+        where = []
+        for path in files:
+            text = new.get(path)
+            if text is None:
+                try:
+                    with open(os.path.join(root, path), encoding="utf-8", errors="ignore") as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+            if not call.search(text) or (path != source and not anchors.search(text)):
+                continue
+            lines = [str(i) for i, line in enumerate(text.splitlines(), 1)
+                     if call.search(line) and not _COMMENT_RE.match(line)]
+            if lines:
+                where.append(f"`{path}:{lines[0]}`" + (f" (+{len(lines) - 1})" if lines[1:] else ""))
+        if where:
+            more = f" … (+{len(where) - 5})" if len(where) > 5 else ""
+            out.append(f"- ⚠️ `{source}`: `{name}` ya no existe y lo siguen llamando: {', '.join(where[:5])}{more} "
+                       "— actualízalos o conserva el nombre.")
+    return out
+
+
 def _norm(r: str) -> str:
     r = re.sub(r"\{[^}]*\}|:[A-Za-z_]\w*|\$\{[^}]*\}", "{}", (r or "").split("?")[0])
     return "/" + "/".join(x for x in r.strip("/").split("/") if x)
@@ -1385,7 +1998,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
                 expone.append(r)
     _clase_def = path.rsplit("/", 1)[-1].split(".")[0]
     expone += [r for r in d["rutas"] if r["handlers"][:1] == [nombre] and r not in expone
-               and (not r.get("clases") or _clase_def in r["clases"])]
+               and (not r.get("clases") or _clase_def in r["clases"] or r["path"] == path)]
     for r in expone[:4]:
         out.append(f"- 🌐 Expuesto en `{r['verb']} {r['route']}` (`{r['path']}:{r['line']}`)")
         # Front of the SAME project (Symfony Encore: assets/js) that calls the route.
@@ -1421,6 +2034,7 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
         if _comp:
             out.append("- 🧩 Usa los componentes: " + ", ".join(f"`{x}`" for x in _comp[:8]))
     # Events: what this file emits / listens to and who else is in the chain.
+    clase_evento = principal.get("cls") or ""
     _reg = next((c["path"] for c in d.get("codigo", []) if c["path"].endswith("EventServiceProvider.php")), None)
     for e in [e for e in d.get("eventos") or [] if e["path"] == path][:4]:
         otros = [o for o in d.get("eventos") or [] if o["event"] == e["event"] and o["path"] != path]
@@ -1432,7 +2046,10 @@ def propagacion(table, projects: list[str], principal: dict, todos: list[str]) -
                        + (f"; también lo escuchan {', '.join(oyentes)} (el orden de registro importa: "
                           "si uno lanza una excepción, los siguientes no corren)" if oyentes else ""))
         else:
-            out.append(f"- ⚡ Emite `{e['event']}`" + (f" → lo escuchan {', '.join(oyentes)}" if oyentes else
+            # The event belongs to the method that emits it, not to its neighbours in the file.
+            otro = e["who"] if e["who"] and e["who"] not in (nombre, clase_evento) else ""
+            out.append((f"- ⚡ En este fichero, `{otro}` emite" if otro else "- ⚡ Emite")
+                       + f" `{e['event']}`" + (f" → lo escuchan {', '.join(oyentes)}" if oyentes else
                                                       " (sin listeners indexados)"))
         if _reg:
             out.append(f"  - Registro de listeners del evento: `{_reg}` (`$listen` o auto-descubrimiento; "
@@ -1580,12 +2197,30 @@ def naming_patterns(d: dict) -> dict[str, dict]:
     return _naming.patterns(d.get("metodos", []))
 
 
-def project_patterns(d: dict) -> dict:
+def _project_config_dir(project: str, project_dir: str | None = None) -> str | None:
+    """Directory used to resolve `[conventions]` of a project.
+
+    The caller's known repo root wins; otherwise the current directory only
+    when its basename is that project (never another project's config).
+    """
+    if project_dir:
+        return project_dir
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        return None
+    return cwd if os.path.basename(os.path.normpath(cwd)) == project else None
+
+
+def project_patterns(d: dict, project_dir: str | None = None) -> dict:
     """Every naming pattern of the project, measured on its own index (cached with `d`),
-    with the user's own conventions from Engram on top (they win)."""
-    if "_patrones" in d and time.time() - d.get("_patrones_t", 0) < 30:
+    with the user's own conventions from `[conventions]` config on top (they win)."""
+    cfg_dir = _project_config_dir(str(d.get("project") or ""), project_dir)
+    if ("_patrones" in d and time.time() - d.get("_patrones_t", 0) < 30
+            and d.get("_patrones_dir") == cfg_dir):
         return d["_patrones"]
     d["_patrones_t"] = time.time()
+    d["_patrones_dir"] = cfg_dir
     esquemas = [b["raw"] for b in d.get("bd", []) if b["kind"] == "DB_SCHEMA"]
     paths = [c["path"] for c in d.get("codigo", [])] + [m["path"] for m in d.get("metodos", [])]
     d["_patrones"] = {
@@ -1597,16 +2232,20 @@ def project_patterns(d: dict) -> dict:
     }
     try:
         import novus_config as _cfg
+        reglas = _cfg.conventions_rules(cfg_dir) if cfg_dir else {}
         if _cfg.memory_enabled():
-            import novus_memory as _mem
-            _naming.apply_user_rules(d["_patrones"], _mem.user_rules(d.get("project", "")))
-    except Exception:  # noqa: S110, BLE001 — without Engram the measured pattern is the only one
+            # Rules earlier versions kept in Engram still count; the config file wins.
+            import novus_engram as _mem
+            reglas = {**_mem.user_rules(str(d.get("project") or "")), **reglas}
+        if reglas:
+            _naming.apply_user_rules(d["_patrones"], reglas)
+    except Exception:  # noqa: S110, BLE001 — invalid rules leave the measured pattern in charge
         pass
     return d["_patrones"]
 
 
-def _names(d: dict) -> list[str]:
-    P = project_patterns(d)
+def _names(d: dict, project_dir: str | None = None) -> list[str]:
+    P = project_patterns(d, project_dir)
     pats = P["metodos"]
     varios = len(pats) > 1
     out: list[str] = []
@@ -1647,7 +2286,7 @@ def _source_without_literals(text: str) -> str:
     return re.sub(r"(?m)^\s*//.*$", "", text)
 
 
-def conventions_por_mayoria(d: dict) -> list[str]:
+def conventions_por_mayoria(d: dict, project_dir: str | None = None) -> list[str]:
     por_fichero: dict[str, str] = {}
     for c in d.get("codigo", []):
         por_fichero[c["path"]] = por_fichero.get(c["path"], "") + "\n" + c["body"]
@@ -1656,12 +2295,12 @@ def conventions_por_mayoria(d: dict) -> list[str]:
     if len(php) * 2 >= len(fuentes):
         # PHP project (a Symfony monolith): `any` and `console.*` do not apply to the backend; measuring them
         # over the front .vue files gave "majority with console.*" to a Symfony app with Monolog.
-        return _php_rules(php) + _names(d)
+        return _php_rules(php) + _names(d, project_dir)
     # FQ.3: framework rules only vote on sources where that framework is real
     # code; naming Swagger/NestJS in a Python prompt is not evidence (Q1-2).
     js = {p: t for p, t in fuentes.items() if p.lower().endswith(_JS_SOURCE_EXT)}
     if not js:
-        return _names(d)
+        return _names(d, project_dir)
     n = len(js)
 
     def cuenta(rx):
@@ -1713,7 +2352,7 @@ def conventions_por_mayoria(d: dict) -> list[str]:
     else:
         reglas.append("- **Swagger:** no se detectó `@ApiProperty`/`@ApiOperation`/`@nestjs/swagger` en ningún "
                       "fichero TS/JS indexado; no añadir decoradores Swagger si el proyecto no los usa.")
-    reglas += _names(d)
+    reglas += _names(d, project_dir)
     return reglas
 
 
@@ -1939,6 +2578,131 @@ def migraciones_de(datos: dict, proyectos: list[str], tablas: list[str]) -> list
                    + f". **Un cambio de columnas lleva una migración nueva** ({_next_migration_name(ultima.rsplit('/', 1)[-1])}) "
                    "además de la entidad.")
     return out
+
+
+# ── What the task stores: a column lives in the entity AND in a migration ──
+_STORE_RE = re.compile(
+    r"\b(?:store|save|persist|record)\b[^.;\n]{0,80}?\b(?:on|in|into|for|with)\s+(?:the|each|every|an?|its)\s+([a-z_]{3,})"
+    r"|\b(?:guard|almacen|registr)\w*\b[^.;\n]{0,80}?\b(?:en|con)\s+(?:el|la|los|las|cada|un|una|su)\s+([a-z_]{3,})")
+_NEW_COLUMN_RE = re.compile(
+    r"\b(?:add|new|anad\w*|agreg\w*|nuev[oa])\b[^.;\n]{0,60}?\b(?:field|column|attribute|property|campo|columna|atributo|propiedad)\b"
+    r"[^.;\n]{0,60}?\b(?:to|on|in|of|a|al|en|de|del)\s+(?:(?:the|each|every|an?|el|la|los|las|cada)\s+)?([a-z_]{3,})")
+
+
+def storage_change(d: dict, task: str, cands: list[dict] | None = None) -> tuple[list[str], list[str]]:
+    """(entities to modify, migrations to create) when the task changes what is stored.
+
+    Two cases: the task stores something new on an entity, or it renames, removes or
+    retypes a declared field (`cands` starts with its declaration). Projects without
+    migrations return no migration; the entity alone is still reported.
+    """
+    schemas = [b for b in d.get("bd", []) if b["kind"] == "DB_SCHEMA" and b.get("tables")]
+    if not schemas:
+        return [], []
+    low = _strip_accents(task or "").lower()
+    tables: list[tuple[str, str]] = []   # (table, path of its entity)
+    for rx in (_STORE_RE, _NEW_COLUMN_RE):
+        for m in rx.finditer(low):
+            word = next(g for g in m.groups() if g)
+            key = _glossary_key(word) or _glossary_key(_singular(word))
+            names = {_singular(v) for v in {word, *(GLOSSARY_ES_EN[key] if key else ())}}
+            tables += [(b["tables"][0], b["path"]) for b in schemas if _singular(b["tables"][0].lower()) in names]
+    if _FIELD_ACTION_RE.search(low):
+        declared = {c["path"] for c in cands or [] if "declaración del campo" in (c.get("via") or "")}
+        # A Laravel table is declared in its migration and its model is another file.
+        owners = {_entity_stem(p) for p in declared if not _RX_MIGRATION.search(p)}
+        tables += [(b["tables"][0], b["path"]) for b in schemas
+                   if b["path"] in declared or (_RX_MIGRATION.search(b["path"]) and _singular(_kebab(b["tables"][0])) in owners)]
+    entities, creates = [], []
+    migrations = sorted({c["path"] for c in d.get("codigo", []) if _RX_MIGRATION.search(c["path"])})
+    for table, path in dict.fromkeys(tables):
+        if not _RX_MIGRATION.search(path) and path not in entities:
+            entities.append(path)
+        if migrations:
+            folder, last = migrations[-1].rsplit("/", 1)
+            line = (f"- Migración nueva en `{folder}/` ({_next_migration_name(last)}) para la tabla `{table}`: "
+                    "las migraciones existentes no se editan.")
+            if line not in creates:
+                creates.append(line)
+    return entities[:2], creates[:2]
+
+
+def field_uses(table, projects: list[str], task: str, cands: list[dict] | None = None, callers=None) -> dict:
+    """Every literal use of the field a task renames, removes or retypes, in every project.
+
+    {"fields": [names], "uses": {project: {path: [lines]}}, "check": same shape}; empty when
+    the task does not change a declared field. The column form counts too (`isPaid` is
+    `is_paid` in SQL). `check` holds the same name outside the files of the entity that
+    declares it: `total` exists in orders and in invoices, and only one of them changes.
+    `callers(path)` gives the (project, file) pairs that call the endpoints next to a declaration.
+    """
+    if not _FIELD_ACTION_RE.search(_strip_accents(task or "").lower()):
+        return {}
+    declared = {m for c in cands or [] for m in re.findall(r"declaración del campo `([^`]+)`", c.get("via") or "")}
+    if not declared:
+        return {}
+    forms = {f for x in declared for f in _case_forms(x)}
+    rx = re.compile(r"(?<![\w$])(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + r")(?![\w$])")
+    states = {p: load_state(table, p) or {} for p in projects}
+    owners = {_entity_stem(c["path"]) for c in cands or []
+              if c.get("path") and "declaración del campo" in (c.get("via") or "")}
+    entities = {_entity_stem(b["path"]) for d in states.values() for b in d.get("bd", [])
+                if b.get("kind") == "DB_SCHEMA" and not _RX_MIGRATION.search(b.get("path") or "")}
+    names = "|".join(re.escape(o) for o in sorted(owners))
+    own_path = re.compile(rf"(?:^|[/._-])(?:{names})(?:e?s)?(?=[/._-]|$)")
+    # `order-line` is another entity even though it starts with `order`.
+    longer = "|".join(re.escape(e) for e in sorted(entities) if any(e.startswith(o + "-") for o in owners))
+    other_path = re.compile(rf"(?:^|[/._-])(?:{longer})(?:e?s)?(?=[/._-]|$)") if longer else None
+    linked = {pair for c in cands or [] if callers and c.get("path") and "declaración del campo" in (c.get("via") or "")
+              for pair in callers(c["path"])}
+    # `currentUser.image` and `user.image` are the same field.
+    own_access = re.compile(rf"(?:\b|(?<=[a-z]))(?:{names})\w*[?!]?\.(?:" + "|".join(map(re.escape, forms)) + r")\b", re.IGNORECASE)
+
+    def _declares_owner(body: str) -> bool:
+        """The field sits in a type named after the entity (`interface InventoryMovement`),
+        whatever the file is called (`src/api/inventory.ts`)."""
+        current = ""
+        for text in body.splitlines():
+            if m := _CLASS_DECL_RE.match(text):
+                parts = _kebab(m.group(1)).split("-")
+                current = _singular("-".join(x for x in parts if x not in _ENTITY_NOISE))
+            if current in owners and rx.search(text):
+                return True
+        return False
+
+    def _belongs(path: str, body: str) -> bool:
+        kebab = _kebab(path)
+        if not owners or own_access.search(body) or _declares_owner(body):
+            return True
+        return bool(own_path.search(kebab)) and not (other_path and other_path.search(kebab))
+
+    uses: dict[str, dict[str, list[int]]] = {}
+    check: dict[str, dict[str, list[int]]] = {}
+    for p, d in states.items():
+        found: dict[str, list[int]] = {}
+        sure: set[str] = set()
+        for c in d.get("codigo", []):
+            body = c.get("body") or ""
+            lines = [(c.get("line") or 1) + i for i, text in enumerate(body.splitlines()) if rx.search(text)]
+            if lines:
+                known = found.setdefault(c["path"], [])
+                known += [n for n in lines if n not in known]
+                if (p, c["path"]) in linked or _belongs(c["path"], body):
+                    sure.add(c["path"])
+        for path in sorted(found):
+            (uses if path in sure else check).setdefault(p, {})[path] = sorted(found[path])
+    return {"fields": sorted(declared), "uses": uses, "check": check}
+
+
+def _kebab(text: str) -> str:
+    """`src/views/OrderDetail.vue` -> `src/views/order-detail.vue`."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", text or "").lower().replace("_", "-")
+
+
+def _entity_stem(path: str) -> str:
+    """The entity a file declares, singular and in kebab-case: `order-line.entity.ts` -> `order-line`."""
+    stem = _kebab((path or "").rsplit("/", 1)[-1]).split(".", 1)[0]
+    return _singular(re.sub(r"(?<=[a-z])-(?:transformer|resource|serializer)s?$", "", stem))
 
 
 _EXPIRY_CALL = re.compile(
@@ -2230,7 +2994,8 @@ def _body_query(project: str, qualified: str, path: str) -> str:
     return f'`search_novus_knowledge({query}, type_filter="code", projects=[{json.dumps(project)}])`'
 
 
-def sections(table, res: dict, primary: str, projects: list[str], task: str) -> str:
+def sections(table, res: dict, primary: str, projects: list[str], task: str,
+             project_dir: str | None = None) -> str:
     pp = res.get("por_project") or {}
     if not pp:
         return ""
@@ -2485,12 +3250,12 @@ def sections(table, res: dict, primary: str, projects: list[str], task: str) -> 
 
     # 6. Project rules by majority (H17)
     if primary in datos:
-        nombres = _names(datos[primary])
+        nombres = _names(datos[primary], project_dir)
         if nombres:
             out.append(f"## ✍️ Cómo nombrar lo que crees en `{primary}` (patrón medido en su propio código)\n\n"
                        + "\n".join(nombres)
                        + "\n- Cada método nuevo sigue este patrón; `review_change` lo comprueba y señala el que no.")
-        reglas = [r for r in conventions_por_mayoria(datos[primary]) if r not in nombres]
+        reglas = [r for r in conventions_por_mayoria(datos[primary], project_dir) if r not in nombres]
         test_convention = re.search(r"(?m)^TESTS: .+$", datos[primary].get("conv") or "")
         if test_convention:
             reglas.append(f"- {test_convention.group()}")
@@ -2585,7 +3350,8 @@ def duplicate_fields(texto: str) -> list[tuple[int, str, str]]:
     return out
 
 
-def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
+def revisar(table, project: str, archivos: dict[str, str],
+            project_dir: str | None = None) -> list[str]:
     """Compares the edited files with the project's majority rules and
     with its impact map. Returns findings with `path:line`."""
     d = load_state(table, project)
@@ -2602,7 +3368,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
     serv = [t for p, t in fuentes.items() if ".service." in p]
     serv_sin_q = sum(1 for t in serv if not re.search(r"createQueryBuilder|\.query\(", t))
     repo_rule = serv and serv_sin_q * 3 >= len(serv) * 2
-    pats = project_patterns(d)["metodos"]
+    pats = project_patterns(d, project_dir)["metodos"]
     existentes = {m["name"] for m in d.get("metodos", [])}
     conocidos = {c["path"] for c in d.get("codigo", [])}
     tablas_existentes = {t for b in d.get("bd", []) if b["kind"] == "DB_SCHEMA" for t in b["tables"]}
@@ -2626,7 +3392,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
         for ln, clave, otra in duplicate_fields(texto):
             hallazgos.append(f"- ❌ `{rel}:{ln}` `{clave}` repite el valor de `{otra}` en el mismo objeto: un dato, "
                              "un campo. Quita el duplicado y usa el nombre que ya existe (o uno solo nuevo).")
-        P = project_patterns(d)
+        P = project_patterns(d, project_dir)
         if rel not in conocidos:
             for f in _naming.review_file(rel, P["ficheros"]):
                 hallazgos.append(f"- ❌ {f}")
@@ -2678,7 +3444,7 @@ def revisar(table, project: str, archivos: dict[str, str]) -> list[str]:
     try:
         import novus_config as _cfg
         if _cfg.memory_enabled():
-            import novus_memory as _mem
+            import novus_engram as _mem
             hallazgos += _mem.files_warning(project, list(archivos))
     except Exception:  # noqa: S110, BLE001 — without Engram nothing is remembered about these files
         pass

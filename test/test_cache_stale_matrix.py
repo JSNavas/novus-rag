@@ -256,7 +256,6 @@ def test_get_cached_context_mcp_respeta_presupuesto_y_fallos_sin_trabajo_implici
     monkeypatch.setattr(M, "_get_table", boom)
     monkeypatch.setattr(M.llm, "complete", boom)
     monkeypatch.setattr(M, "get_embedding_async", boom)
-    monkeypatch.setattr(M, "_task_memory", boom)
     for call in (
         lambda: M.get_cached_context(cid, sections=["missing"]),
         lambda: M.get_cached_context("ctx_" + "0" * 64),
@@ -371,7 +370,7 @@ def test_revision_siempre_local_fresca_y_rechaza_symlink_fuera_de_raiz(tmp_path,
     monkeypatch.setattr(M, "_get_table", lambda: None)
     monkeypatch.setattr(M, "_changed_lines", lambda *a, **k: {1})
 
-    def task_revisar(table, proj, archivos):
+    def task_revisar(table, proj, archivos, *a, **k):
         seen["task"].append(dict(archivos))
         return ["- ✅ sin hallazgos"]
 

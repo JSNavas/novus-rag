@@ -39,6 +39,10 @@ use except for errors and print for output
 def test_strategy_classification_in_both_languages():
     assert mcp._is_strategy_request("Arma un plan para conseguir estrellas y ser trending")
     assert mcp._is_strategy_request("Plan a launch strategy to get GitHub stars")
+    assert mcp._is_strategy_request("How do we get more stars?")
+    assert not mcp._is_strategy_request("Rename the rating field of reviews to stars, in the database too.")
+    assert not mcp._is_strategy_request("Muestra las estrellas de cada reseña en el listado")
+    assert not mcp._is_strategy_request("Add a retry strategy class to payments")
     assert not mcp._is_strategy_request("Fix the parser in index_project.py")
     assert not mcp._is_strategy_request("Arregla la función y agrega un test")
 

@@ -30,11 +30,10 @@ if TYPE_CHECKING:   # importlib.resources.abc (3.11+); only for the annotations
 T = {
     "es": {
         "hola": ("🧠 NOVUS RAG — configuración inicial (Enter = valor entre corchetes).\n"
-                 "NOVUS RAG usa su propio LLM (summarizer) y embeddings; el cliente MCP "
-                 "(OpenCode, Claude, Cursor, Antigravity…) solo lo llama. OpenCode es la opción "
-                 "recomendada porque cubre los dos con una cuenta."),
+                 "Para entender tu proyecto usa un modelo de texto y uno de embeddings. "
+                 "Con una cuenta de OpenCode tienes los dos."),
         "existe": "Ya existe {f}. ¿Reconfigurar? Se guarda una copia .bak (s/N)",
-        "llm": "¿Qué usas para los modelos?\n  1) OpenCode (cadena de pago por defecto)\n  2) OpenRouter (clave API)\n  3) Claude (endpoint local o clave API)\n  4) OpenAI / Codex (endpoint local o clave API)\n  5) Otro endpoint (URL)\nElige",
+        "llm": "¿Qué usas para los modelos?\n  1) OpenCode (recomendado; de pago)\n  2) OpenRouter (clave API)\n  3) Claude (endpoint local o clave API)\n  4) OpenAI / Codex (endpoint local o clave API)\n  5) Otro endpoint (URL)\nElige",
         "via": "¿Cómo te conectas?\n  1) Suscripción mediante endpoint local\n  2) Clave API\nElige",
         "url": "URL del endpoint",
         "url_api": "¿Qué formato habla ese endpoint?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nElige",
@@ -55,25 +54,19 @@ T = {
         "workspace": "Nombre del workspace (empresa o grupo de proyectos)",
         "ok": "✅ Configuración guardada en {c}",
         "ok_env": "🔐 Claves guardadas en {e} (permisos 600)",
-        "next": "Siguiente: `novus-rag mcp-config opencode` (o codex / claude) y `novus-rag sync` en un proyecto.",
+        "next": "Siguiente: `novus-rag sync` en la carpeta de tu proyecto y `novus-rag mcp-config opencode` (o codex / claude).",
         "nothing": "Sin cambios.",
         "no_tty": "Sin terminal interactiva: se escriben los valores por defecto en {c}.",
         "keep": "Se parte de tu configuración actual: Enter conserva cada valor y lo que no se pregunta no se toca.",
-        "hooks": "¿Instalar los hooks de git? (recomendado)\n  · pre-commit: revisa compilador y patrones del proyecto antes de cada commit\n  · post-merge: reindexa al mergear y cierra las tareas hechas\n  Solo actúan en proyectos indexados; en el resto no hacen nada. (S/n)",
-        "engram": "¿Activar la memoria entre chats con Engram? Guarda tareas, decisiones y tus conventions. (s/N)",
-        "engram_install": "La memoria Engram está activada pero falta el binario `engram`. ¿Instalarlo ahora con Homebrew/Go? (s/N)",
-        "engram_ok": "✅ Engram instalado: la memoria del proyecto queda activa.",
-        "engram_manual": "ℹ️  Instala Engram a mano y vuelve a lanzar `novus-rag init`: https://github.com/Gentleman-Programming/engram",
-        "engram_already": "✅ Engram ya está instalado: memoria del proyecto activa.",
+        "hooks": "¿Instalar los hooks de git? (recomendado)\n  · pre-commit: revisa compilador y patrones del proyecto antes de cada commit\n  · post-merge: reindexa al mergear\n  Solo actúan en proyectos indexados; en el resto no hacen nada. (S/n)",
         "emb_change": "⚠️ Cambias de embeddings ({a} → {b}): se usará OTRA base vectorial ({db}). Tus proyectos indexados con {a} no se verán hasta reindexarlos (la base anterior no se borra).",
     },
     "en": {
         "hola": ("🧠 NOVUS RAG — initial setup (Enter = value in brackets).\n"
-                 "NOVUS RAG uses its own LLM (summarizer) and embeddings; the MCP client "
-                 "(OpenCode, Claude, Cursor, Antigravity…) only calls it. OpenCode is the "
-                 "recommended option because it covers both with one account."),
+                 "To understand your project it uses a text model and an embedding model. "
+                 "One OpenCode account covers both."),
         "existe": "{f} already exists. Reconfigure? A .bak copy is kept (y/N)",
-        "llm": "What do you use for models?\n  1) OpenCode (paid-only default chain)\n  2) OpenRouter (API key)\n  3) Claude (local endpoint or API key)\n  4) OpenAI / Codex (local endpoint or API key)\n  5) Another endpoint (URL)\nChoose",
+        "llm": "What do you use for models?\n  1) OpenCode (recommended; paid)\n  2) OpenRouter (API key)\n  3) Claude (local endpoint or API key)\n  4) OpenAI / Codex (local endpoint or API key)\n  5) Another endpoint (URL)\nChoose",
         "via": "How do you connect?\n  1) Subscription via a local endpoint\n  2) API key\nChoose",
         "url": "Endpoint URL",
         "url_api": "Which format does that endpoint speak?\n  1) Anthropic (Messages)\n  2) OpenAI (Chat Completions)\nChoose",
@@ -93,16 +86,11 @@ T = {
         "workspace": "Workspace name (company or group of projects)",
         "ok": "✅ Configuration saved to {c}",
         "ok_env": "🔐 Keys saved to {e} (mode 600)",
-        "next": "Next: `novus-rag mcp-config opencode` (or codex / claude) and `novus-rag sync` in a project.",
+        "next": "Next: `novus-rag sync` in your project folder, then `novus-rag mcp-config opencode` (or codex / claude).",
         "nothing": "No changes.",
         "no_tty": "No interactive terminal: writing defaults to {c}.",
         "keep": "Starting from your current configuration: Enter keeps each value and anything not asked is left untouched.",
-        "hooks": "Install the git hooks? (recommended)\n  · pre-commit: checks the compiler and the project's patterns before each commit\n  · post-merge: re-indexes on merge and closes finished tasks\n  They only act in indexed projects; anywhere else they do nothing. (Y/n)",
-        "engram": "Turn on memory across chats with Engram? It keeps tasks, decisions and your conventions. (y/N)",
-        "engram_install": "Engram memory is enabled but the `engram` binary is missing. Install it now with Homebrew/Go? (y/N)",
-        "engram_ok": "✅ Engram installed: the project memory is on.",
-        "engram_manual": "ℹ️  Install Engram by hand and run `novus-rag init` again: https://github.com/Gentleman-Programming/engram",
-        "engram_already": "✅ Engram is already installed: project memory on.",
+        "hooks": "Install the git hooks? (recommended)\n  · pre-commit: checks the compiler and the project's patterns before each commit\n  · post-merge: re-indexes on merge\n  They only act in indexed projects; anywhere else they do nothing. (Y/n)",
         "emb_change": "⚠️ Changing embeddings ({a} → {b}): ANOTHER vector base will be used ({db}). Projects indexed with {a} won't show until reindexed (the old base is not deleted).",
     },
 }
@@ -231,7 +219,7 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
         r = preguntar(t["existe"].format(f=cfg.USER_CONFIG), "n").lower()
         if r not in ("s", "si", "sí", "y", "yes"):
             salida(t["nothing"])
-            extras(preguntar, salida, t)   # hooks and memory are offered even without reconfiguring
+            extras(preguntar, salida, t)   # hooks are offered even without reconfiguring
             return {}
         salida(t["keep"])
         import shutil
@@ -310,8 +298,8 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     before = p_emb.get("model") or (
         "opencode-go/gemini-embedding-2" if p_emb.get("provider") == "opencode"
         else "nomic-embed-text")
-    if "gemini" in str(before):
-        current_emb = "1"
+    if "gemini" in str(before) or (not p_emb and llm == "1"):
+        current_emb = "1"          # first setup with an OpenCode account: it covers both
     elif "nomic" in str(before):
         current_emb = "2"
     else:
@@ -355,12 +343,6 @@ def assistant(preguntar=_ask_question, secreto=_secreto, salida=print, interacti
     if not rv:
         data.pop("review", None)
 
-    # Engram project memory: off by default on new installs; an existing opt-in is
-    # kept when reconfiguring unless the user answers no.
-    had_memory = (previous.get("memory") or {}).get("enabled") is True
-    memory = preguntar(t["engram"], "s" if had_memory else "n")
-    data.setdefault("memory", {})["enabled"] = _yes(memory, default=had_memory)
-
     data.setdefault("workspace", {})["name"] = preguntar(t["workspace"], (previous.get("workspace") or {}).get("name", "default"))
     if not previous:
         data.setdefault("mcp", {}).setdefault("transport", "stdio")
@@ -382,40 +364,20 @@ def _yes(r: str, default: bool = False) -> bool:
     return value.lower() in ("s", "si", "sí", "y", "yes")
 
 
-def extras(preguntar, salida, t, instalar_hooks=None, instalar_engram=None) -> None:
-    """Everything the RAG can do, offered at install time: git hooks and Engram memory.
+def extras(preguntar, salida, t, instalar_hooks=None) -> None:
+    """Everything the RAG can do, offered at install time: git hooks.
 
-    NOTE: the name and the `instalar_hooks`/`instalar_engram` arguments are kept because
+    NOTE: the name and the `instalar_hooks` argument are kept because
     test/test_novus_setup.py calls them.
     """
-    import shutil
-    import subprocess
-    if os.environ.get("NOVUS_NO_EXTRAS") and not (instalar_hooks or instalar_engram):
+    if os.environ.get("NOVUS_NO_EXTRAS") and not instalar_hooks:
         return
-    if _yes(preguntar(t["hooks"], "s"), default=True):
+    if _yes(preguntar(t["hooks"], "s" if t is T["es"] else "y"), default=True):
         if instalar_hooks:
             instalar_hooks()
         else:
             import novus_hooks
             novus_hooks.instalar(salida)
-    # Engram is opt-in: [memory] enabled = true is the explicit switch. The
-    # installer never enables it or touches an Engram database on its own.
-    if not cfg.memory_enabled():
-        return
-    if shutil.which("engram"):
-        salida(t["engram_already"])
-        return
-    if not _yes(preguntar(t["engram_install"], "n"), default=False):
-        return
-    if instalar_engram:
-        ok = instalar_engram()
-    elif shutil.which("brew"):
-        ok = subprocess.call(["brew", "install", "gentleman-programming/tap/engram"]) == 0
-    elif shutil.which("go"):
-        ok = subprocess.call(["go", "install", "github.com/Gentleman-Programming/engram/cmd/engram@latest"]) == 0
-    else:
-        ok = False
-    salida(t["engram_ok"] if ok and shutil.which("engram") else t["engram_manual"])
 
 
 # ── novus-rag config get|set|show ─────────────────────────────────────────────
@@ -481,6 +443,7 @@ _SKILL_PREVIOUS_FINGERPRINTS = frozenset({
     "806317a0d463986b073facae1788efcce99d7d98e892a7576d7a1a0bf3d95fee",
     "d019d46396a41bc9d7c9d0ceb77df2b7382fc56b4c4c6c6bf75d43503f446130",
     "b3054537e9436e05ca5d11d4abaf9600601a54c369ecd5e2e22634ff7811735b",
+    "ae22bff25a1db480aa744c03bceeb922ea32adf8eaf8dea702ec41b02bf3d8b5",
 })
 
 _SKILL_OUTDATED_REASON = (

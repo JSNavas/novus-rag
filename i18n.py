@@ -11,7 +11,302 @@ import contextvars
 import functools
 import re
 
+from i18n_cli import PAIRS as _CLI_PAIRS
+from i18n_cli import PAIRS_EN_ES as _CLI_PAIRS_EN_ES
+from i18n_guide import PAIRS as _GUIDE_PAIRS
+
 _ES_EN = [
+    ("- ✅ Nada más que señalar en este proyecto.", "- ✅ Nothing else to report in this project."),
+    ("` ya no tiene el parámetro que llena `", "` no longer has the parameter that fills `"),
+    ("`): Laravel le dará un modelo vacío, sin error. Conserva el nombre del parámetro en la ruta "
+     "(`parameters` en un `resource`) o renombra el argumento.",
+     "`): Laravel will give it an empty model, with no error. Keep the parameter name in the route "
+     "(`parameters` in a `resource`) or rename the argument."),
+    ("\nLo mismo para: ", "\nThe same for: "),
+    ("🚨 **Falta por hacer:** otro repositorio.", "🚨 **Still to do:** another repository."),
+    ("🚨 **Falta por hacer:** ", "🚨 **Still to do:** "),
+    (" Si no puedes escribir ahí, di que el cambio está incompleto y qué líneas faltan.",
+     " If you cannot write there, say that the change is incomplete and which lines are missing."),
+    (" aviso(s) del linter en líneas que este cambio no tocó: no son parte de él.",
+     " linter finding(s) in lines this change did not touch: they are not part of it."),
+    ("Sin errores en las líneas cambiadas.", "No errors in the changed lines."),
+    ("✏️ **Esto es un cambio, no una pregunta.** Llama a `analyze_implementation_task` con la petición: da los ficheros que "
+     "hay que editar, también los de otros repositorios. Una búsqueda no los reúne.",
+     "✏️ **This is a change, not a question.** Call `analyze_implementation_task` with the request: it gives the files to "
+     "edit, also the ones in other repositories. A search does not gather them."),
+    (" Aplica allí los cambios del principio de esta revisión y vuelve a ejecutarla antes de terminar.",
+     " Make there the changes listed at the top of this review and run it again before you finish."),
+    # Route-consumer findings emitted by review (`route_consumer_findings`).
+    # Full fragments first, before the generic route and verb pairs below.
+    (": la ruta `", ": the route `"),
+    ("` ya no existe y la llaman desde otros repos: ", "` no longer exists and is called from other repos: "),
+    ("` ya no existe y su texto sigue en el código; cámbialo si se refiere a ella.",
+     "` no longer exists and its text is still in the code; change it if it refers to that route."),
+    (" — actualízalos o conserva la ruta.", " — update them or keep the route."),
+    ("- ⚠️ El campo `", "- ⚠️ The field `"),
+    ("` (de `", "` (of `"), ("`) ya no existe en este proyecto y `", "`) no longer exists in this project and `"),
+    ("` ya no existe en este proyecto y `", "` no longer exists in this project and `"),
+    (", que llama a su API, lo sigue usando: ", ", which calls its API, still uses it: "),
+    (". Cámbialo en el mismo trabajo, salvo donde sea otro dato con el mismo nombre.",
+     ". Change it in the same job, except where it is other data with the same name."),
+    # Sync/update notices when no providers are configured (non-fatal).
+    ("Sin LLM configurado: se indexan estructura, rutas, esquemas y convenciones de nombres; los resúmenes se omiten. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No LLM configured: structure, routes, schemas and naming conventions are indexed; summaries are skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin LLM configurado: el proveedor elegido (opencode) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; los resúmenes se omiten. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No LLM configured: the selected provider (opencode) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; summaries are skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin LLM configurado: el proveedor elegido (openrouter) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; los resúmenes se omiten. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No LLM configured: the selected provider (openrouter) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; summaries are skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: el proveedor elegido (opencode) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: the selected provider (opencode) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: el proveedor elegido (openrouter) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: the selected provider (openrouter) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: el proveedor elegido (custom) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: the selected provider (custom) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    (" El proveedor elegido (opencode) necesita una clave y falta.",
+     " The selected provider (opencode) needs a key and it is missing."),
+    (" El proveedor elegido (openrouter) necesita una clave y falta.",
+     " The selected provider (openrouter) needs a key and it is missing."),
+    (" El proveedor elegido (custom) necesita una clave y falta.",
+     " The selected provider (custom) needs a key and it is missing."),
+    # ── Review, commit-message, naming, task-probe and CLI review output ──────────────────────────
+    # Fixed sentences and stable fragments first, so later generic pairs never
+    # rewrite them before they match. Code spans, paths and identifiers stay.
+    # qa_review.revisar
+    ("` parece ", "` looks like "),
+    ("parece una clave de AWS. Las claves van en variables de entorno, nunca en el código.",
+     "looks like an AWS key. Keys belong in environment variables, never in the code."),
+    ("parece una clave de API. Las claves van en variables de entorno, nunca en el código.",
+     "looks like an API key. Keys belong in environment variables, never in the code."),
+    ("parece un token de GitHub. Las claves van en variables de entorno, nunca en el código.",
+     "looks like a GitHub token. Keys belong in environment variables, never in the code."),
+    ("parece un token de Slack. Las claves van en variables de entorno, nunca en el código.",
+     "looks like a Slack token. Keys belong in environment variables, never in the code."),
+    ("parece una clave privada. Las claves van en variables de entorno, nunca en el código.",
+     "looks like a private key. Keys belong in environment variables, never in the code."),
+    ("parece un secreto escrito en el código. Las claves van en variables de entorno, nunca en el código.",
+     "looks like a secret written in the code. Keys belong in environment variables, never in the code."),
+    ("Las claves van en variables de entorno, nunca en el código.",
+     "Keys belong in environment variables, never in the code."),
+    ("una clave de AWS", "an AWS key"), ("una clave de API", "an API key"),
+    ("un token de GitHub", "a GitHub token"), ("un token de Slack", "a Slack token"),
+    ("una clave privada", "a private key"),
+    ("un secreto escrito en el código", "a secret written in the code"),
+    ("es un fichero de entorno con valores reales: no va al repositorio. Deja los nombres en el `.env.example` y los valores fuera.",
+     "is an environment file with real values: it must not go into the repository. Keep the names in `.env.example` and the values out."),
+    ("La rama `", "Branch `"),
+    ("no lleva prefijo; las del proyecto sí (", "has no prefix; the project's branches do ("),
+    ("` usa el prefijo `", "` uses the prefix `"),
+    ("/`, que el proyecto no usa (usa ", "/`, which the project does not use (it uses "),
+    ("SQL con valores pegados al texto: usa parámetros (", "SQL with values pasted into the text: use parameters ("),
+    ("desactiva la verificación TLS.", "turns off TLS verification."),
+    ("`eval`/`new Function` ejecuta texto como código.", "`eval`/`new Function` executes text as code."),
+    ("mete HTML sin escapar en la página: comprueba que el contenido no viene del usuario.",
+     "injects unescaped HTML into the page: check that the content does not come from the user."),
+    ("comando de shell construido con variables: pasa los argumentos por separado.",
+     "shell command built from variables: pass the arguments separately."),
+    ("resto de depuración.", "debug leftover."),
+    ("cambio de esquema fuera de las migraciones del proyecto (",
+     "schema change outside the project's migrations ("),
+    ("dirección local fija: en otro entorno no existe; sácala a configuración.",
+     "hard-coded local address: it does not exist in another environment; move it to configuration."),
+    ("` lee `", "` reads `"),
+    ("`, que no está en el `.env.example` del proyecto: añádela ahí para que el siguiente sepa que existe.",
+     "`, which is not in the project's `.env.example`: add it there so the next person knows it exists."),
+    ("- ❌ El `.env` de la raíz no está en `.gitignore`: el próximo `git add .` sube las claves. Añade `.env` al `.gitignore`.",
+     "- ❌ The root `.env` is not in `.gitignore`: the next `git add .` uploads the keys. Add `.env` to `.gitignore`."),
+    # qa_review.review_message
+    ("- ❌ El mensaje no sigue Conventional Commits, como el resto del repo (`feat: …`, `fix: …`). → `",
+     "- ❌ The message does not follow Conventional Commits, like the rest of the repo (`feat: …`, `fix: …`). → `"),
+    ("- ⚠️ El repo escribe sus commits en español y este parece en inglés. → `",
+     "- ⚠️ The repo writes its commits in Spanish and this one looks like English. → `"),
+    ("- ⚠️ El repo escribe sus commits en inglés y este parece en español. → `",
+     "- ⚠️ The repo writes its commits in English and this one looks like Spanish. → `"),
+    ("- ❌ El mensaje lleva `Co-Authored-By`, y los commits del repo no: quítalo.",
+     "- ❌ The message contains `Co-Authored-By`, and the repo's commits do not: remove it."),
+    ("- ⚠️ El asunto tiene ", "- ⚠️ The subject has "),
+    (" caracteres: resúmelo en una línea corta y deja el detalle para el cuerpo.",
+     " characters: summarize it in one short line and leave the detail for the body."),
+    # qa_review.review_docs / review_docs_consistency
+    (" ruta `", " route `"),
+    ("`: los docs del proyecto listan sus rutas y esta no está. Añádela donde están las demás.",
+     "`: the project's docs list their routes and this one is not there. Add it where the others are."),
+    ("` no aparece en los docs del proyecto, que sí documentan sus variables de entorno.",
+     "` does not appear in the project's docs, which do document its environment variables."),
+    (" registra el comando ", " registers the command "),
+    ("`: los docs del proyecto enumeran los demás comandos y este no está. Añádelo donde están las demás.",
+     "`: the project's docs list the other commands and this one is not there. Add it where the others are."),
+    (" define la tool ", " defines the tool "),
+    ("`: los docs del proyecto documentan las demás tools del MCP y esta no está. Añádela donde están las demás.",
+     "`: the project's docs document the other MCP tools and this one is not there. Add it where the others are."),
+    (" no menciona el comando ", " does not mention the command "),
+    ("`: los docs del proyecto enumeran los demas comandos y este no esta. Anadelo donde estan las demas.",
+     "`: the project's docs list the other commands and this one is not there. Add it where the others are."),
+    (" no cubre el subcomando ", " does not cover the subcommand "),
+    ("`: anadelo a las secciones para que salga en los dos idiomas.",
+     "`: add it to the sections so it appears in both languages."),
+    ("` cambio pero su contraparte `", "` changed but its counterpart `"),
+    ("` no: posible dessincronizacion (desincronizacion) entre en y es.",
+     "` did not: possible desync between en and es."),
+    # qa_review.review_custom
+    ("La regla propia `", "The custom rule `"),
+    ("` tiene un patrón inválido.", "` has an invalid pattern."),
+    ("coincide con la regla `", "matches the rule `"),
+    ("[regla propia]", "[custom rule]"), ("regla propia", "custom rule"),
+    # qa_review.review_routes
+    ("` (líneas ", "` (lines "),
+    (": busca por un id de la URL sin comprobar que es del usuario. Cambiando el número se leen o tocan datos de otro: filtra también por el usuario (o su permiso).",
+     ": looks up by an id from the URL without checking that it belongs to the user. Changing the number reads or touches another user's data: filter by the user too (or their permission)."),
+    (": el rol o los permisos pueden venir de lo que envía el cliente (o se copia el cuerpo entero). Así alguien se registra como admin: elige los campos uno a uno.",
+     ": the role or permissions can come from what the client sends (or the whole body is copied). That way someone signs up as admin: pick the fields one by one."),
+    (": ruta de administración sin una comprobación de rol a la vista. Cualquiera que conozca la URL entra.",
+     ": admin route with no role check in sight. Anyone who knows the URL gets in."),
+    (": el precio o el importe viene del cliente. Cualquiera lo cambia en la petición: calcúlalo en el servidor a partir del producto.",
+     ": the price or amount comes from the client. Anyone can change it in the request: compute it on the server from the product."),
+    (': webhook sin verificar la firma del proveedor. Cualquiera puede enviarle un "pago confirmado" falso: comprueba la firma antes de tocar nada.',
+     ': webhook without verifying the provider\'s signature. Anyone can send it a fake "payment confirmed": check the signature before touching anything.'),
+    (": lee y luego escribe un saldo, cupón o stock sin transacción ni bloqueo. Con 100 peticiones a la vez se canjea 100 veces: hazlo atómico (una sola UPDATE con condición, o una transacción con bloqueo).",
+     ": reads and then writes a balance, coupon or stock without a transaction or lock. With 100 concurrent requests it redeems 100 times: make it atomic (a single UPDATE with a condition, or a transaction with a lock)."),
+    (": login o contraseña sin límite de intentos a la vista. Se puede probar contraseñas sin parar: limita los intentos por usuario e IP.",
+     ": login or password with no attempt limit in sight. Passwords can be tried non-stop: limit attempts per user and IP."),
+    (': sube un fichero sin comprobar su tipo ni cambiarle el nombre. Una "foto" puede ser un script que el servidor ejecuta: valida el tipo por el contenido, renómbralo y guárdalo fuera de lo que se sirve.',
+     ': uploads a file without checking its type or renaming it. A "photo" can be a script the server runs: validate the type by its content, rename it and store it outside what is served.'),
+    # qa_review.review_line_risks
+    ('` el texto del usuario entra en las instrucciones del modelo. Puede decirle "ignora lo anterior": déjalo en el mensaje del usuario, nunca en el de sistema, y no le des herramientas que no necesite.',
+     '` user text goes into the model instructions. It can tell it "ignore the above": keep it in the user message, never in the system message, and do not give it tools it does not need.'),
+    ("` borrado masivo o destructivo en el código de la aplicación. Si alguien lo alcanza, o lo alcanza un fallo, se pierde todo: confírmalo, limítalo y que haya copias.",
+     "` mass or destructive deletion in the application code. If someone reaches it, or a bug reaches it, everything is lost: confirm it, limit it and make sure there are backups."),
+    ("` se traga el error sin registrarlo. Si falla (o si alguien entra) nadie se entera durante semanas: regístralo.",
+     "` swallows the error without logging it. If it fails (or someone gets in) nobody notices for weeks: log it."),
+    # naming.py / task_resolver.py review fragments
+    # Specific naming sentences before the generic fragments below (e.g. the
+    # generic "; el proyecto usa " and "(medido sobre " would split them).
+    ("usa `console.*`; el proyecto usa su logger.", "uses `console.*`; the project uses its logger."),
+    ("fecha con otro nombre; el proyecto usa ", "date with another name; the project uses "),
+    ("**Tablas** (medido sobre ", "**Tables** (measured over "),
+    ("**Columnas** (medido sobre ", "**Columns** (measured over "),
+    ("en español; las tablas del proyecto van en inglés",
+     "in Spanish; the project's tables are in English"),
+    ("en inglés; las tablas del proyecto van en español",
+     "in English; the project's tables are in Spanish"),
+    ("en español; las columnas del proyecto van en inglés",
+     "in Spanish; the project's columns are in English"),
+    ("en inglés; las columnas del proyecto van en español",
+     "in English; the project's columns are in Spanish"),
+    ("en singular; las tablas del proyecto van en plural",
+     "singular; the project's tables are plural"),
+    ("en plural; las tablas del proyecto van en singular",
+     "plural; the project's tables are singular"),
+    ("sin el sufijo `", "without the suffix `"),
+    ("que llevan los ficheros de ", "used by files in "),
+    ("` en PascalCase", "` in PascalCase"), ("` en camelCase", "` in camelCase"),
+    ("` en snake_case", "` in snake_case"), ("` en kebab-case", "` in kebab-case"),
+    ("` en una palabra", "` in one word"), ("en una palabra", "in one word"),
+    (" (en `", " (in `"),
+    ("` repite el valor de `", "` repeats the value of `"),
+    ("` en el mismo objeto: un dato, un campo. Quita el duplicado y usa el nombre que ya existe (o uno solo nuevo).",
+     "` in the same object: one datum, one field. Remove the duplicate and use the name that already exists (or a single new one)."),
+    # novus_cli review, commit-msg and probe gate
+    ("- ⚠️ Tarea abierta sin sonda: ", "- ⚠️ Open task with no probe: "),
+    (" (define una con verify_task)", " (define one with verify_task)"),
+    ("- ❌ Falta verify de la sonda '", "- ❌ Missing probe verify for '"),
+    ("' (última: ", "' (last: "),
+    ("nunca ejecutada", "never run"),
+    ("🧠 NOVUS RAG — mensaje de commit en ", "🧠 NOVUS RAG — commit message in "),
+    ("⛔ Commit bloqueado por NOVUS RAG: corrige el mensaje. Emergencia: git commit --no-verify",
+     "⛔ Commit blocked by NOVUS RAG: fix the message. Emergency: git commit --no-verify"),
+    ("El contenido preparado en el índice difiere del archivo en disco; no se usan resultados del compilador del disco para el índice.",
+     "The staged content in the index differs from the file on disk; compiler results from disk are not used for the index."),
+    ("El cambio NO fue verificado. Declarar este SKIP al usuario.",
+     "The change was NOT verified. Report this SKIP to the user."),
+    # novus_mcp.verify_file and its helpers (OK / SKIP / FAILED / ERROR / TIMEOUT).
+    # Full sentences first; fragments around interpolated paths keep paths intact.
+    ("⛔ ESTO ES UN FALSO VERDE: la extensión SÍ es verificable, pero la herramienta no está. NO sustituir por py_compile / tests / lectura manual — no detectan lo mismo. Instalar y reintentar.",
+     "⛔ THIS IS A FALSE GREEN: the extension IS verifiable, but the tool is missing. Do NOT substitute with py_compile / tests / manual reading — they do not detect the same thing. Install it and retry."),
+    ("⚠️ Corregir las causas raíz. PROHIBIDO suprimir con `@ts-ignore` / `any` / `eslint-disable` / `@phpstan-ignore-line` / `# type: ignore`. Tras editar, llamar review_change otra vez.",
+     "⚠️ Fix the root causes. FORBIDDEN to suppress with `@ts-ignore` / `any` / `eslint-disable` / `@phpstan-ignore-line` / `# type: ignore`. After editing, call review_change again."),
+    ("El verificador no terminó. El cambio NO fue verificado.",
+     "The verifier did not finish. The change was NOT verified."),
+    ("Sin errores. Safe to proceed.", "No errors. Safe to proceed."),
+    ("Archivo no existe.", "File does not exist."),
+    ("(verificador retornó código ", "(verifier returned code "),
+    (" sin output)", " with no output)"),
+    ("(output truncado)", "(output truncated)"),
+    # _verify_skip_diagnosis details (fragments around interpolated paths)
+    ("Esta copia (", "This copy ("),
+    (") no tiene `", ") does not have `"),
+    ("`: una copia nueva del repo trae el código, no las dependencias. La copia principal sí las tiene: ",
+     "`: a fresh copy of the repo brings the code, not the dependencies. The main copy does have them: "),
+    (". Haz que esta copia las tenga (enlazándolas o instalándolas, como trabaje el proyecto) y repite review_change. Este SKIP no cuenta como intento.",
+     ". Make this copy have them (link or install them, as the project works) and repeat review_change. This SKIP does not count as an attempt."),
+    ("La extensión '", "The extension '"),
+    ("' no tiene verificador soportado. Soportadas: ", "' has no supported verifier. Supported: "),
+    ("Ni 'ruff' ni 'mypy' están en el PATH del proceso MCP. Se resuelven con shutil.which, así que instalarlos en el venv del proyecto NO basta: hacen falta globales (brew/pipx install ruff).",
+     "Neither 'ruff' nor 'mypy' is on the MCP process PATH. They are resolved with shutil.which, so installing them in the project venv is NOT enough: they must be global (brew/pipx install ruff)."),
+    ("No se encontró config de eslint en ", "No eslint config was found in "),
+    (". Buscadas: ", ". Searched: "),
+    ("No existe ", "does not exist "),
+    (" y el `tsc` global no es TypeScript (hay un paquete npm llamado `tsc` que no es el compilador). Instala TypeScript en el proyecto.",
+     " and the global `tsc` is not TypeScript (there is an npm package named `tsc` that is not the compiler). Install TypeScript in the project."),
+    ("Sin verificador available para '", "No verifier available for '"),
+    ("' en ", "' in "),
+    ("instalar verificador apropiado para esta extensión",
+     "install an appropriate verifier for this extension"),
+    ("agregar eslint.config.js + npm install --save-dev eslint",
+     "add eslint.config.js + npm install --save-dev eslint"),
+    ("composer require --dev phpstan/phpstan (o larastan en Laravel)",
+     "composer require --dev phpstan/phpstan (or larastan in Laravel)"),
+    ("brew install ruff (macOS) o pipx install ruff (Linux) — GLOBAL, no en el venv",
+     "brew install ruff (macOS) or pipx install ruff (Linux) — GLOBAL, not in the venv"),
+    # novus_mcp.review_change prose and probe section
+    ("índice no disponible (no se aplicaron reglas del proyecto ni análisis de impacto)",
+     "index unavailable (project rules and impact analysis were not applied)"),
+    ("proyecto no está indexado (no se aplicaron reglas del proyecto ni análisis de impacto)",
+     "project is not indexed (project rules and impact analysis were not applied)"),
+    ("revisor del proyecto falló (no se aplicaron reglas del proyecto ni análisis de impacto)",
+     "project reviewer failed (project rules and impact analysis were not applied)"),
+    ("motor QA no disponible (comprobaciones locales de QA no ejecutadas)",
+     "QA engine unavailable (local QA checks not run)"),
+    ("no se pudo consultar Git (se revisaron todas las líneas)",
+     "could not query Git (all lines were reviewed)"),
+    ("verificador falló para al menos un archivo", "verifier failed for at least one file"),
+    ("faltan archivos por leer", "some files could not be read"),
+    ("VERIFY_SKIP en ", "VERIFY_SKIP on "),
+    (" (verificación no ejecutada)", " (verification not run)"),
+    (". Resultado parcial: no es una aprobación global.", ". Partial result: it is not a global approval."),
+    ("- ⚠️ Revisión parcial ([REVIEW_INCOMPLETE]): no todas las comprobaciones pudieron completarse.",
+     "- ⚠️ Partial review ([REVIEW_INCOMPLETE]): not all checks could be completed."),
+    ("_el verificador falló antes de completar la comprobación._",
+     "_the verifier failed before completing the check._"),
+    ("## Sonda de la tarea", "## Task probe"),
+    ("_sin sonda: define una con verify_task(...)_", "_no probe: define one with verify_task(...)_"),
+    ("⛔ SONDA BLOQUEADA u obsoleta: no se vuelve a ejecutar. Redefínela con ",
+     "⛔ PROBE BLOCKED or stale: it will not be run again. Redefine it with "),
+    ("✅ SONDA OK", "✅ PROBE OK"),
+    ("❌ SONDA FALLIDA", "❌ PROBE FAILED"),
+    ("_Intento ", "_Attempt "),
+    # novus_mcp verify_task probe prose
+    ("⚠️ Sonda no creada para `", "⚠️ Probe not created for `"),
+    ("✅ Sonda creada para `", "✅ Probe created for `"),
+    ("`. La primera ejecución debe FALLAR: una sonda sin ejecutar no demuestra nada. Vuelve a llamar a `",
+     "`. The first run must FAIL: an unrun probe proves nothing. Call `"),
+    ("` cuando el trabajo esté hecho.", "` when the work is done."),
+    ("⚠️ La sonda de `", "⚠️ The probe `"),
+    ("` no tiene comprobaciones. Redefínela con ", "` has no checks. Redefine it with "),
+    ("⚠️ El probe `", "⚠️ The probe `"),
+    ("` no tiene sonda. Define una con ", "` is not defined yet. Define one with "),
+    ("⛔ BLOCKED — SONDA OBSOLETA para `", "⛔ BLOCKED — STALE PROBE for `"),
+    ("⛔ SONDA OBSOLETA para `", "⛔ STALE PROBE for `"),
+    ("`: el índice cambió (", "`: the index changed ("),
+    ("). Vuelve a definirla con `checks`; no se ejecuta contra un índice distinto al que la basó.",
+     "). Redefine it with `checks`; it is not run against an index different from the one it was based on."),
+    ("). Vuelve a definirla con `checks` para basarla en el índice actual.",
+     "). Redefine it with `checks` to base it on the current index."),
+    ("# Sonda — ", "# Probe — "),
+    (" comprobación(es), intento ", " check(s), attempt "),
+    ("❌ **FAIL** — la sonda no pasa; no está terminada.",
+     "❌ **FAIL** — the probe does not pass; it is not finished."),
     ("Guía de implementación", "Implementation guide"), ("Comparación — ", "Comparison — "),
     ("**Tarea:**", "**Task:**"), ("**Pregunta:**", "**Question:**"), ("**Rol del proyecto:**", "**Project role:**"),
     ("**Preparación:**", "**Readiness:**"), ("LISTO PARA EMPEZAR", "READY TO START"),
@@ -67,7 +362,7 @@ _ES_EN = [
     ("Usa solo las referencias literales del reporte; los bloques de modelo no son código fuente.",
      "Use only the literal references of the report; model blocks are not source code."),
     ("(evidencia ", "(evidence "), ("— se declara «", "— declares «"), ("— expone ", "— exposes "),
-    ("; lo llama `", "; called by `"), ("; llama a `", "; calls `"), ("(modelo `", "(model `"),
+    ("; lo llama `", "; called by `"), ("; llama a `", "; calls `"), ("— llama a `", "— calls `"), ("— lo llama `", "— called by `"), ("(modelo `", "(model `"),
     ("rutas `", "routes `"), ("tablas `", "tables `"),
     ("dominio/aplicación (lógica de negocio)", "domain/application (business logic)"),
     ("eventos/colas (listeners, observers, jobs, notificaciones)", "events/queues (listeners, observers, jobs, notifications)"),
@@ -105,6 +400,15 @@ _ES_EN = [
     ("Consumidores en OTROS proyectos del endpoint de ", "Consumers in OTHER projects of the endpoint of "),
     ("(literal del índice: llamadas HTTP y rutas de gateway)", "(literal from the index: HTTP calls and gateway routes)"),
     (" — llama directo a `", " — calls directly `"),
+    (" (línea ", " (line "),
+    ("no la llama, pero depende del texto `", "does not call it, but depends on the text `"),
+    # _remote_consumers: full phrases first so short fragments never rewrite
+    # other guides (notably bare "llama `" appears in the rules guide).
+    ("llama directo a `", "calls directly `"),
+    ("llama `", "calls `"),
+    ("gateway: expone `", "gateway: exposes `"),
+    ("` vía `", "` via `"),
+    ("(verbo de la llamada sin confirmar)", "(call verb not confirmed)"),
     ("NO_DATA: no hay tests indexados para esta tarea; créalos junto al símbolo principal.",
      "NO_DATA: no tests indexed for this task; create them next to the main symbol."),
     ("NO_DATA: no se localizaron tests para este símbolo; el índice sí registra la convención TESTS del proyecto.",
@@ -138,6 +442,11 @@ _ES_EN = [
     (" va el path (su superficie está indexada): pedirlas con ", " only the path is given (their surface is indexed): ask for them with "),
     ("NO_DATA: el fichero principal no tiene tests registrados en el índice (ver el punto 8 del plan).",
      "NO_DATA: the main file has no tests registered in the index (see point 8 of the plan)."),
+    ("Otros proyectos llaman a este módulo. Si el cambio toca un campo, una ruta o una respuesta, corrígelos en el mismo trabajo:",
+     "Other projects call this module. If the change touches a field, a route or a response, fix them in the same job:"),
+    ("Proyectos que llaman a endpoints de ", "Projects that call endpoints of "),
+    ("Ningún endpoint de este módulo tiene llamadas desde otros proyectos. Sí llaman a otros endpoints de ",
+     "No endpoint of this module is called from other projects. These do call other endpoints of "),
     ("No se encontró una relación HTTP directa entre este proyecto y los demás proyectos indexados. Esto no demuestra que no existan relaciones por eventos, colas, gRPC, configuración no indexada o código dinámico.",
      "No direct HTTP relation was found between this project and the other indexed projects. That does not prove there are no relations through events, queues, gRPC, unindexed configuration or dynamic code."),
     ("➜ atiende ", "➜ serves "), ("(llama directo a `", "(calls directly `"),
@@ -166,7 +475,7 @@ _ES_EN = [
     ("POSIBLE REGRESIÓN", "POSSIBLE REGRESSION"), ("quedó HECHA (commit", "was DONE (commit"),
     ("y la tarea dice que falla. Investiga tú qué cambió desde entonces con", "and the task says it fails. Investigate yourself what changed since then with"),
     ("y explica qué lo rompió.", "and explain what broke it."),
-    ("[rama activa: ", "[active branch: "), ("también indexada: ", "also indexed: "),
+    ("[rama activa: ", "[active branch: "), (" chunks | indexado: ", " chunks | indexed: "), ("también indexada: ", "also indexed: "),
     ("  ejecutores    modo ", "  executors     mode "), (" a la vez", " at a time"),
     ("mode multi, hasta ", "mode multi, up to "), ("mode solo, hasta ", "mode solo, up to "),
     ("  cadena prim.  ", "  chain primary "), ("  cadena resp.  ", "  chain fallback "),
@@ -223,20 +532,19 @@ _ES_EN = [
     (": handler no recuperado", ": handler not recovered"),
     ("CUERPO NO RECUPERADO", "BODY NOT RECOVERED"), ("CUERPO NO DISPONIBLE — solo se indexó la firma.", "BODY NOT AVAILABLE — only the signature was indexed."),
     ("traído por nombre exacto", "recovered by exact name"), ("recuperado por nombre exacto", "recovered by exact name"),
-    ("⚠️ Los planes de Novus están desactivados ([workflow] plans). Usa tu planificador o activa `novus-rag config set workflow.plans true`.",
-     "⚠️ Novus plans are disabled ([workflow] plans). Use your planner or run `novus-rag config set workflow.plans true`."),
+    ("⚠️ Los planes de Novus Rag están desactivados ([workflow] plans). Usa tu planificador o activa `novus-rag config set workflow.plans true`.",
+     "⚠️ Novus Rag plans are disabled ([workflow] plans). Use your planner or run `novus-rag config set workflow.plans true`."),
     ("⚠️ review_change está desactivado ([workflow] reviews). Usa tu revisor o activa `novus-rag config set workflow.reviews true`.",
      "⚠️ review_change is disabled ([workflow] reviews). Use your reviewer or run `novus-rag config set workflow.reviews true`."),
     ("⚠️ Las sondas están desactivadas ([workflow] probes). Usa tus pruebas o activa `novus-rag config set workflow.probes true`.",
      "⚠️ Probes are disabled ([workflow] probes). Use your tests or run `novus-rag config set workflow.probes true`."),
-    ("⚠️ La escritura de memoria está desactivada ([workflow] memory). Usa tu memoria o activa `novus-rag config set workflow.memory true`.",
-     "⚠️ Memory writes are disabled ([workflow] memory). Use your memory or run `novus-rag config set workflow.memory true`."),
     ("⚠️ [Frescura multi-proyecto: verificada solo para", "⚠️ [Multi-project freshness: verified only for"),
     ("los demás proyectos no se pueden verificar aquí. Relee `path:line` antes de editar.]",
      "the other projects cannot be verified here. Re-read `path:line` before editing.]"),
     ("⚠️ [Frescura multi-proyecto no verificable: ninguno de los proyectos consultados es el worktree actual. Relee `path:line` antes de editar.]",
      "⚠️ [Multi-project freshness unverifiable: none of the queried projects is the current worktree. Re-read `path:line` before editing.]"),
     ("⚠️ [Frescura no verificable:", "⚠️ [Freshness unverifiable:"),
+    ("` no es el worktree actual. ", "` is not the current worktree. "),
     ("El índice puede describir otro commit; relee `path:line` antes de editar.]",
      "The index may describe another commit; re-read `path:line` before editing.]"),
     ("Lanzar: ", "Run: "), ("RESPUESTA CORTADA POR PRESUPUESTO", "ANSWER CUT BY BUDGET"),
@@ -298,10 +606,16 @@ _ES_EN = [
     # review_change + naming pattern (naming.py)
     ("# Revisión del cambio — ", "# Change review — "), ("fichero(s) contra las reglas del proyecto ", "file(s) against the project's rules "),
     ("(medidas sobre todo el índice) y su mapa de impacto.", "(measured over the whole index) and their impact map."),
+    ("## 🚨 El cambio no está terminado: falta otro repositorio", "## 🚨 The change is not finished: another repository is missing"),
+    ("Edítalo ahora, aunque esté fuera de esta carpeta: no es un seguimiento para después.",
+     "Edit it now, even though it is outside this folder: it is not a follow-up for later."),
     ("## Compilación / linter", "## Compiler / linter"), ("## Patrón y reglas del proyecto", "## Project pattern and rules"),
     ("⚠️ No leídos: ", "⚠️ Not read: "), ("⚠️ No se pudo leer ninguno de los ficheros indicados: ", "⚠️ None of the given files could be read: "),
     ("- ✅ Sin hallazgos contra las reglas del proyecto ni llamadores pendientes.", "- ✅ No findings against the project's rules and no pending callers."),
+    ("no está indexado: no hay reglas contra las que revisar. Ejecuta `novus-rag sync`.",
+     "is not indexed: there are no rules to review against. Run `novus-rag sync`."),
     ("no está indexado: no hay reglas contra las que revisar.", "is not indexed: there are no rules to review against."),
+    ("Ejecuta `novus-rag sync`.", "Run `novus-rag sync`."),
     ("no sigue el patrón: ", "does not follow the pattern: "), ("verbo en inglés; el proyecto nombra en español", "English verb; the project names in Spanish"),
     ("verbo en español; el proyecto nombra en inglés", "Spanish verb; the project names in English"),
     ("` donde el proyecto usa `", "` where the project uses `"), ("el verbo va al principio", "the verb goes first"),
@@ -335,14 +649,14 @@ _ES_EN = [
     ("sin el sufijo `", "without the suffix `"), ("sin el prefijo `", "without the prefix `"),
     ("en singular", "singular"), ("en plural", "plural"), ("en inglés", "English"), ("en español", "Spanish"),
     ("**Tablas** (medido sobre ", "**Tables** (measured over "), ("**Columnas** (medido sobre ", "**Columns** (measured over "),
-    ("claves foráneas ", "foreign keys "), ("fechas ", "dates "), ("prefijo `", "prefix `"),
+    ("claves foráneas ", "foreign keys "), ("<entidad>_id`", "<entity>_id`"), ("id_<entidad>`", "id_<entity>`"), ("<entidad>Id`", "<entity>Id`"), ("id<Entidad>`", "id<Entity>`"), ("fechas ", "dates "), ("prefijo `", "prefix `"),
     ("**Columnas booleanas:** ", "**Boolean columns:** "), ("sin prefijo", "no prefix"), ("**Ficheros", "**Files"),
     ("**Sufijo por carpeta:** ", "**Suffix per folder:** "), ("**Rutas HTTP:** segmentos en ", "**HTTP routes:** segments in "),
     (", p. ej. ", ", e.g. "),
-    # project memory (memory.py)
+    # what the user keeps in Engram (novus_engram.py)
     ("## 🧠 Memoria del proyecto (Engram: lo que decidió el usuario)", "## 🧠 Project memory (Engram: what the user decided)"),
     ("_Lo decidido por el usuario manda sobre lo que se deduce del código._", "_What the user decided wins over what the code suggests._"),
-    ("` está APLAZADA**", "` is POSTPONED**"), (" hasta el ", " until "), ("(decidido el ", "(decided on "),
+    ("` está APLAZADA**", "` is POSTPONED**"), (" hasta el ", " until "), ("(hasta el ", "(until "), ("(decidido el ", "(decided on "),
     ("Esa fecha ya llegó: confirma con el usuario que ya se puede hacer.", "That date has arrived: confirm with the user that it can be done now."),
     ("Pregunta al usuario antes de empezar: ¿seguro que se hace ya?", "Ask the user before starting: are you sure it is done now?"),
     ("` ya está HECHA** (", "` is already DONE** ("),
@@ -350,38 +664,29 @@ _ES_EN = [
     ("` se CANCELÓ** (", "` was CANCELLED** ("), ("Pregunta antes de retomarla.", "Ask before resuming it."),
     ("** está en curso (desde ", "** is in progress (since "), ("** está pendiente (desde ", "** is pending (since "),
     (" Motivo: ", " Reason: "), ("- 📌 Decisión: ", "- 📌 Decision: "),
-    ("# 🧠 Memoria de `", "# 🧠 Memory of `"), ("## Tareas", "## Tasks"), ("**🔵 En curso**", "**🔵 In progress**"),
-    ("**🟡 Pendiente**", "**🟡 Pending**"), ("**⛔ Aplazado**", "**⛔ Postponed**"), ("**✅ Hecho**", "**✅ Done**"),
-    ("**🚫 Cancelado**", "**🚫 Cancelled**"), ("## 📌 Decisiones", "## 📌 Decisions"),
-    ("## ✍️ Convenciones del usuario (mandan)", "## ✍️ The user's conventions (they win)"),
-    ("## 🔗 Relaciones entre proyectos", "## 🔗 Relations between projects"),
-    ("_Sin memoria para `", "_No memory for `"), ("se guarda con `remember`._", "is saved with `remember`._"),
-    (". Lo que el usuario decida (tareas, aplazamientos, conventions, relaciones entre proyectos) ",
-     ". What the user decides (tasks, postponements, conventions, relations between projects) "),
-    ("🧠 Guardado en la memoria de `", "🧠 Saved in the memory of `"), ("⚠️ No se guardó: ", "⚠️ Not saved: "),
-    ("⚠️ Engram no está instalado: no hay memoria entre chats. ", "⚠️ Engram is not installed: there is no memory between chats. "),
     ("Posible relación: ", "Possibly related: "),
     ("Compruébalo con el código antes de preguntar al usuario.", "Check it against the code before asking the user."),
     ("⛔ CONFIRMAR CON EL USUARIO ANTES DE EMPEZAR (ver la memoria del proyecto) — ", "⛔ CONFIRM WITH THE USER BEFORE STARTING (see the project memory) — "),
     (" (convención del usuario)", " (the user's convention)"), ("(convención del usuario)", "(the user's convention)"),
     ("convención del usuario", "the user's convention"),
-    ("🧠 Olvidado de la memoria de `", "🧠 Forgotten from the memory of `"), ("⚠️ No se pudo forget: ", "⚠️ Could not forget: "),
-    ("⚠️ No hay nada en la memoria de `", "⚠️ There is nothing in the memory of `"), ("` que se parezca a (", "` that resembles ("),
     ("🧠 NOVUS RAG — revisión de ", "🧠 NOVUS RAG — review of "), (" fichero(s))", " file(s))"),
+    ("✅ Nada bloquea. Lee los avisos (⚠️) antes de continuar.", "✅ Nothing blocks. Read the warnings (⚠️) before continuing."),
     ("✅ OK: compilador y patrones del proyecto.", "✅ OK: compiler and the project's patterns."),
     ("⚠️ SIN VERIFICAR: hay VERIFY_SKIP; el cambio NO está verificado. Lee reason= en el detalle antes de continuar.",
      "⚠️ NOT VERIFIED: there is a VERIFY_SKIP; this change is NOT verified. Read reason= in the details before continuing."),
-    ("⛔ Commit bloqueado por NOVUS RAG. Corrige lo de arriba (cada ❌ trae el nombre a usar). Emergencia: git commit --no-verify",
-     "⛔ Commit blocked by NOVUS RAG. Fix what is above (each ❌ comes with the name to use). Emergency: git commit --no-verify"),
-    (" error(es) previos del compilador/linter fuera de tus líneas (no bloquean): líneas ",
-     " earlier compiler/linter error(s) outside your lines (not blocking): lines "),
-    ("⚠️ No se guardó: contradice la memoria de `", "⚠️ Not saved: it contradicts the memory of `"),
-    (" Pregunta al usuario cuál vale; si es la nueva, vuelve a llamar con replace=True.",
-     " Ask the user which one holds; if it is the new one, call again with replace=True."),
-    ("` contradice `", "` contradicts `"), ("ya existe una entrada casi igual: «", "an almost identical entry already exists: «"),
-    ("usa ese mismo título para actualizarla", "use that same title to update it"),
+    ("⛔ Commit bloqueado por NOVUS RAG. Corrige lo de arriba (los marcados con ❌). Emergencia: git commit --no-verify",
+     "⛔ Commit blocked by NOVUS RAG. Fix what is above (the ones marked ❌). Emergency: git commit --no-verify"),
+    ("❌ La revisión encontró fallos que corregir (los marcados con ❌).",
+     "❌ The review found problems to fix (the ones marked ❌)."),
+    (" error(es) del compilador al comprobar `", " compiler error(s) when checking `"),
+    ("`; mira si vienen de este cambio", "`; check whether they come from this change"),
+    (" error(es) del compilador/linter fuera de las líneas cambiadas (no bloquean; mira si vienen de este cambio): líneas ",
+     " compiler/linter error(s) outside the changed lines (not blocking; check whether they come from this change): lines "),
+    ("`: este cambio rompe su compilación — ", "`: this change breaks its compilation — "),
+    ("` ya no existe y lo siguen llamando: ", "` no longer exists and is still called from: "),
+    (" — actualízalos o conserva el nombre.", " — update them or keep the name."),
     ("## 📌 Lo que decidiste sobre los ficheros de esta tarea", "## 📌 What you decided about this task's files"),
-    ("- 📌 Decisión sobre ", "- 📌 Decision about "), ("- ✍️ Convención del usuario sobre ", "- ✍️ The user's convention about "),
+    ("- 📌 Decisión sobre ", "- 📌 Decision about "), ("- 📌 Recordado en Engram sobre ", "- 📌 Remembered in Engram about "), ("- 📌 Recordado en Engram: ", "- 📌 Remembered in Engram: "), (" (en `../", " (in `../"), ("- ✍️ Convención del usuario sobre ", "- ✍️ The user's convention about "),
     ("- 🟡 Tarea abierta sobre ", "- 🟡 Open task about "), ("- 🔗 Relación sobre ", "- 🔗 Relation about "),
     ("ficheros: ", "files: "),
     ("## 🕰️ Por qué el código es así (historial de git de estos ficheros)", "## 🕰️ Why the code is like this (git history of these files)"),
@@ -483,12 +788,85 @@ _ES_EN = [
       "con extensión para traer su cuerpo literal."),
      ("  I do not claim the token refers to any of them: cite the one you want "
       "with an extension to bring its literal body.")),
+    # CLI audit fixes: review/pack/telemetry/config/task/ask/graph messages.
+    ("Ningún otro repositorio indexado llama a las rutas eliminadas.",
+     "No other indexed repository calls the removed routes."),
+    ("🗄️ Esquema y migraciones fuera de la plantilla del stack:",
+     "🗄️ Schema and migrations outside the stack template:"),
+    ("🧹 Telemetría borrada.", "🧹 Telemetry cleared."),
+    ("ℹ️ No hay cambios que revisar.", "ℹ️ No changes to review."),
+    ("⚠️ Sin modelo: se muestra la guía estructural local; se omitieron los resúmenes y las relaciones semánticas.",
+     "⚠️ No model: showing the local structural guide; summaries and semantic relations were skipped."),
+    ("❌ No se pudo responder: falta el modelo, los embeddings o el proveedor.",
+     "❌ Could not answer: the model, embeddings or provider is missing."),
+    ("❌ No se pudo generar la guía: falta el modelo, los embeddings o el proveedor.",
+     "❌ Could not generate the guide: the model, embeddings or provider is missing."),
+    ("   Ejecuta `novus-rag init` para configurarlos o `novus-rag doctor` para revisar el entorno.",
+     "   Run `novus-rag init` to configure them or `novus-rag doctor` to check the environment."),
+    ("❌ Clave desconocida: ", "❌ Unknown key: "),
+    ("   ¿Quisiste decir `", "   Did you mean `"),
+    ("   Usa sección.clave; consulta las válidas con `novus-rag config show` o ejecuta `novus-rag init`.",
+     "   Use section.key; see valid keys with `novus-rag config show` or run `novus-rag init`."),
+    ("❌ Extensión no soportada: ", "❌ Unsupported extension: "),
+    (". Soportadas: ", ". Supported: "),
+    ("ℹ️ No hay nada que reprocesar: el proyecto no está indexado o no tiene ficheros de esas extensiones.",
+     "ℹ️ Nothing to reprocess: the project is not indexed or has no files with those extensions."),
+    ("   Ejecuta `novus-rag sync` primero.", "   Run `novus-rag sync` first."),
+    ("⚠️ graphify no está instalado: no se puede construir el grafo.",
+     "⚠️ graphify is not installed: the graph cannot be built."),
+    ("   Instálalo con: uv tool install graphifyy  (o: pipx install graphifyy; ./install.sh lo hace solo)",
+     "   Install it with: uv tool install graphifyy  (or: pipx install graphifyy; ./install.sh does it)"),
+    (": no se comprobaron los tipos ni el linter.", ": types and linter were not checked."),
+    (" Instala: ", " Install: "),
 ]
+# Longest first: a whole sentence must match before any shorter fragment of it.
+_ES_EN = sorted(_GUIDE_PAIRS, key=lambda pair: -len(pair[0])) + _ES_EN
 
 
-def traducir(texto: str, idioma: str) -> str:
-    if idioma != "en" or not texto:
-        return texto
+_FINDING_LINE = re.compile(r"^- (?:❌|⚠️|🔎|🧪|✅|ℹ️)")
+_CODE_SPAN = re.compile(r"`[^`\n]*`")
+_CUSTOM_FINDING = re.compile(
+    r"^(- (?:❌|⚠️|🔎|🧪|✅|ℹ️) `[^`\n]*` )(.*?)( \[)([^\]\n]*)(\] → )"
+)
+
+# User-written text (custom review rule messages and ids) that must survive
+# traducir() byte-for-byte. Bounded and deduplicated: the MCP server is long-lived.
+_VERBATIM: dict[str, None] = {}
+_VERBATIM_MAX = 512
+# Custom-rule finding slots: (message slot, id slot) -> (keep message, keep id).
+# Tells apart a user-written id equal to Novus Rag's default id from the default itself.
+_CUSTOM_SLOTS: dict[tuple[str, str], tuple[bool, bool]] = {}
+
+
+def keep_verbatim(text: str) -> str:
+    """Register a user-written segment so traducir() leaves it untouched."""
+    if text:
+        text = str(text)
+        if text in _VERBATIM:
+            _VERBATIM.pop(text)
+        elif len(_VERBATIM) >= _VERBATIM_MAX:
+            _VERBATIM.pop(next(iter(_VERBATIM)))
+        _VERBATIM[text] = None
+    return text
+
+
+def keep_custom_rule(message: str, rule_id: str, keep_message: bool, keep_id: bool) -> None:
+    """Register which slots of a custom-rule finding are user text."""
+    key = (str(message), str(rule_id))
+    if key in _CUSTOM_SLOTS:
+        _CUSTOM_SLOTS.pop(key)
+    elif len(_CUSTOM_SLOTS) >= _VERBATIM_MAX:
+        _CUSTOM_SLOTS.pop(next(iter(_CUSTOM_SLOTS)))
+    _CUSTOM_SLOTS[key] = (keep_message, keep_id)
+
+
+def _traducir_base(texto: str) -> str:
+    # "No existe <path>" -> "<path> does not exist" (value first in English).
+    texto = re.sub(
+        r"No existe ([^\s]*[/\\][^\s]*?)(?=(?:\.(?:\s|$))|\s|$)",
+        r"\1 does not exist",
+        texto,
+    )
     for a, b in _ES_EN:
         texto = texto.replace(a, b)
     texto = re.sub(r"^(  \S+ \S+) en (\S+:\d+  ::)", r"\1 in \2", texto, flags=re.MULTILINE)   # rutas literales
@@ -502,6 +880,70 @@ def traducir(texto: str, idioma: str) -> str:
     texto = re.sub(r"(`[^`\n]+`) en (`[^`\n]+`)", r"\1 in \2", texto)  # "`cancelOrder` en `src/...`"
     texto = re.sub(r"\) en (`[^`\n]+`):", r") in \1:", texto)
     return texto
+
+
+# Fenced blocks carry code from the project: they are quoted byte for byte.
+_CODE_FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,})[^\n`]*\n.*?^(?P=indent)(?P=fence)[ \t]*$",
+                         re.DOTALL | re.MULTILINE)
+
+
+# "  - `web/src/a.vue:6` → `<p>{{ article.body }}</p>`": a line of the project, cited to be edited.
+_CITED_LINE = re.compile(r"^([ \t]+- `[^`\n]+:\d+` → )(`.*`)$", re.MULTILINE)
+
+
+def traducir(texto: str, idioma: str, conservar: tuple[str, ...] = ()) -> str:
+    """Translate the finished answer; `conservar` are texts the user wrote, kept as they are."""
+    if idioma != "en" or not texto:
+        return texto
+    # A finding cites code between backticks (`...`). That span is evidence and
+    # must survive verbatim even when it contains words the table translates.
+    # Only spans that would change are protected, so pairs that include the
+    # backticks around unchanged names (naming messages) still match.
+    saved: dict[str, str] = {}
+
+    def token_for(segment: str) -> str:
+        token = f"\x00SPAN{len(saved)}\x00"
+        saved[token] = segment
+        return token
+
+    def protect(line: str) -> str:
+        match = _CUSTOM_FINDING.match(line)
+        if match:
+            prefix, message, sep, rule_id, suffix = match.groups()
+            keep_message, keep_id = _CUSTOM_SLOTS.get(
+                (message, rule_id),
+                (message in _VERBATIM, rule_id in _VERBATIM),
+            )
+            if keep_message and message:
+                message = token_for(message)
+            if keep_id and rule_id:
+                rule_id = token_for(rule_id)
+            line = prefix + message + sep + rule_id + suffix + line[match.end():]
+
+        def repl(span_match: re.Match) -> str:
+            span = span_match.group(0)
+            inner = span[1:-1]
+            if _traducir_base(inner) != inner:
+                return "`" + token_for(inner) + "`"
+            return span
+        return _CODE_SPAN.sub(repl, line)
+
+    def keep_block(match: re.Match) -> str:
+        block = match.group(0)
+        return token_for(block) if _traducir_base(block) != block else block
+
+    texto = _CODE_FENCE.sub(keep_block, texto)
+    texto = _CITED_LINE.sub(lambda m: m.group(1) + token_for(m.group(2)), texto)
+    for own in sorted(set(conservar), key=len, reverse=True):
+        if own in texto and _traducir_base(own) != own:
+            texto = texto.replace(own, token_for(own))
+    lines = texto.splitlines(keepends=True)
+    masked = "".join(protect(line) if _FINDING_LINE.match(line) else line for line in lines)
+    out = _traducir_base(masked)
+    # Newest first: a protected line may itself hold an earlier token.
+    for token, span in reversed(list(saved.items())):
+        out = out.replace(token, span)
+    return out
 
 
 _PROFUNDIDAD = contextvars.ContextVar("novus_i18n_profundidad", default=0)
@@ -523,7 +965,9 @@ def in_language(fn):
             return out
         try:
             import novus_config
-            return traducir(out, novus_config.output_language()) if isinstance(out, str) else out
+            propios = tuple(v for v in (*args, *kwargs.values())
+                            if isinstance(v, str) and len(v) >= 12 and " " in v)
+            return traducir(out, novus_config.output_language(), propios) if isinstance(out, str) else out
         except (ImportError, AttributeError, ValueError):
             return out
     return envuelta
@@ -531,12 +975,21 @@ def in_language(fn):
 
 # ── Mensajes de la CLI y del pack (frases fijas; las partes variables quedan igual) ──────────────
 CLI_ES_EN = [
+    # Route-consumer findings (review output via traducir and CLI helper parity).
+    (": la ruta `", ": the route `"),
+    ("` ya no existe y la llaman desde otros repos: ", "` no longer exists and is called from other repos: "),
+    (" — actualízalos o conserva la ruta.", " — update them or keep the route."),
+    ("llama directo a `", "calls directly `"),
+    ("gateway: expone `", "gateway: exposes `"),
+    ("llama `", "calls `"),
+    ("` vía `", "` via `"),
+    ("(verbo de la llamada sin confirmar)", "(call verb not confirmed)"),
     ("NOVUS RAG — configuración efectiva", "NOVUS RAG — effective configuration"),
     ("(no existe: valores por defecto)", "(missing: using defaults)"), ("(no existe)", "(missing)"),
     # Context-specific: the path and the suffix after the colon are user data.
     ("(no existe ", "(missing "),
     ("  claves        ", "  keys          "), ("  herramientas  ", "  tools         "), ("  idioma        ", "  language      "),
-    ("[rama activa: ", "[active branch: "), ("también indexada: ", "also indexed: "),
+    ("[rama activa: ", "[active branch: "), (" chunks | indexado: ", " chunks | indexed: "), ("también indexada: ", "also indexed: "),
     ("  ejecutores    modo ", "  executors     mode "), (" a la vez", " at a time"),
     ("mode multi, hasta ", "mode multi, up to "), ("mode solo, hasta ", "mode solo, up to "),
     ("  cadena prim.  ", "  chain primary "), ("  cadena resp.  ", "  chain fallback "),
@@ -544,7 +997,7 @@ CLI_ES_EN = [
     ("repomix, graphify y git presentes", "repomix, graphify and git present"), ("FALTAN: ", "MISSING: "),
     ("Eliminado: ", "Removed: "), ("Ya existe ", "Already exists: "), (": no se toca.", " (left untouched)."),
     ("# Si el cliente no hereda tu shell, añade las variables NOVUS_* de tu entorno a su registro.",
-     "# If the client does not inherit your shell, NOVUS reads ~/.novus-rag/ on its own; NOVUS_* vars in the registration win."),
+     "# If the client does not inherit your shell, Novus Rag reads ~/.novus-rag/ on its own; NOVUS_* vars in the registration win."),
     ("✅ Sin regresiones.", "✅ No regressions."), ("❌ Hay fallos: no des el cambio por bueno.", "❌ Failures: do not accept the change."),
     ("clientes: ", "clients: "), ("uso: ", "usage: "), ("seccion.clave valor", "section.key value"), ("seccion.clave", "section.key"),
     ("(desde la carpeta del proyecto)", "(from the project folder)"),
@@ -556,7 +1009,7 @@ CLI_ES_EN = [
     ("graphify no está instalado: se indexa sin comunidades del grafo.", "graphify is not installed: indexing without graph communities."),
     ("✅ Creado ", "✅ Created "), ("Entorno RAG-Ready. Archivos locales purgados.", "RAG-ready. Local files purged."),
     ("Mapa expuesto en la raíz: ./graph.json", "Graph exposed at the root: ./graph.json"),
-    ("caches eliminados. El índice", "caches removed. The index"), ("quedó intacto: no hace falta reindexar.", "is intact: no reindex needed."),
+    ("caches eliminados (", "caches removed ("), (" MB). El índice (", " MB). The index ("), ("quedó intacto: no hace falta reindexar.", "is intact: no reindex needed."),
     ("Nada que limpiar. El entorno ya estaba impecable.", "Nothing to clean."), ("No había caches que limpiar.", "No caches to clean."),
     ("La base activa es remota", "The active base is remote"), ("no se borra desde la CLI.", "it is not deleted from the CLI."),
     ("No hay repomix-output.xml aquí (genéralo con `novus-rag pack`).", "No repomix-output.xml here (create it with `novus-rag pack`)."),
@@ -570,17 +1023,56 @@ CLI_ES_EN = [
     ("🗑️ Base ", "🗑️ Base "), ("Eliminando rastros locales (Transferred to RAG)...", "Removing local artifacts (transferred to the RAG)..."),
     ("Iniciando Sincronización Total: ", "Starting full sync: "), ("Indexando Grafo y Código...", "Indexing graph and code..."),
     ("Iniciando purga de artefactos locales...", "Purging local artifacts..."),
-    ("(menos plans/, logs/ y demas descartes)", "(minus plans/, logs/ and other exclusions)"),
+    ("(menos plans/, logs/ y demás descartes)", "(minus plans/, logs/ and other exclusions)"),
     ("ficheros de codigo, hermano de uno ya incluido", "code files, sibling of an included one"), ("ficheros de codigo", "code files"),
     ("omitido: el manifiesto de la raiz lo declara dependencia", "skipped: the root manifest declares it a dependency"),
     ("!= esperado", "!= expected"), ("verifica con ", "verify with "), ("Pack listo: ", "Pack ready: "),
     ("repomix fallo", "repomix failed"), ("No se indexa un pack a medias.", "A partial pack is not indexed."),
     ("repomix no está instalado", "repomix is not installed"),
-    ("Documentacion del proyecto (se indexa como type=documentation):", "Project documentation (indexed as type=documentation):"),
+    ("Documentación del proyecto (se indexa como type=documentation):", "Project documentation (indexed as type=documentation):"),
     ("Autodetectados directorios de codigo fuera de la plantilla del stack:", "Auto-detected code directories outside the stack template:"),
     ("Detectando firma tecnológica del proyecto...", "Detecting the project's tech stack..."),
     ("Falta configurar: ", "Not configured yet: "), (" y embeddings", " and embeddings"),
     ("Ejecuta `novus-rag init` para elegir proveedor y save la clave (en ", "Run `novus-rag init` to pick a provider and save the key (in "),
+    # Sync/update notices when no providers are configured (non-fatal).
+    ("Sin LLM configurado: se indexan estructura, rutas, esquemas y convenciones de nombres; los resúmenes se omiten. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No LLM configured: structure, routes, schemas and naming conventions are indexed; summaries are skipped. To add them: `novus-rag init` and another `sync`."),
+    ("no está indexado: no hay reglas contra las que revisar. Ejecuta `novus-rag sync`.",
+     "is not indexed: there are no rules to review against. Run `novus-rag sync`."),
+    ("⛔ Commit bloqueado por NOVUS RAG. Corrige lo de arriba (los marcados con ❌). Emergencia: git commit --no-verify",
+     "⛔ Commit blocked by NOVUS RAG. Fix what is above (the ones marked ❌). Emergency: git commit --no-verify"),
+    ("❌ La revisión encontró fallos que corregir (los marcados con ❌).",
+     "❌ The review found problems to fix (the ones marked ❌)."),
+    ("Sin LLM configurado: el proveedor elegido (opencode) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; los resúmenes se omiten. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No LLM configured: the selected provider (opencode) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; summaries are skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin LLM configurado: el proveedor elegido (openrouter) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; los resúmenes se omiten. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No LLM configured: the selected provider (openrouter) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; summaries are skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: el proveedor elegido (opencode) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: the selected provider (opencode) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: el proveedor elegido (openrouter) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: the selected provider (openrouter) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    ("Sin embeddings configurados: el proveedor elegido (custom) necesita una clave y falta; se indexan estructura, rutas, esquemas y convenciones de nombres; la búsqueda semántica se omite. Para añadirlos: `novus-rag init` y otro `sync`.",
+     "No embeddings configured: the selected provider (custom) needs a key and it is missing; structure, routes, schemas and naming conventions are indexed; semantic search is skipped. To add them: `novus-rag init` and another `sync`."),
+    (" El proveedor elegido (opencode) necesita una clave y falta.",
+     " The selected provider (opencode) needs a key and it is missing."),
+    (" El proveedor elegido (openrouter) necesita una clave y falta.",
+     " The selected provider (openrouter) needs a key and it is missing."),
+    (" El proveedor elegido (custom) necesita una clave y falta.",
+     " The selected provider (custom) needs a key and it is missing."),
+    # --base / restricted review errors and the truthful demo notice.
+    ("❌ --base no se puede combinar con --staged: revisa los cambios confirmados o sin confirmar contra la base, o solo lo preparado.",
+     "❌ --base cannot be combined with --staged: review committed or uncommitted changes against the base, or only what is staged."),
+    ("❌ No se pudo calcular el merge-base con `", "❌ Could not compute the merge-base with `"),
+    ("`: la referencia no existe o el clon no comparte historia común. Ejecuta `git fetch` para traerla o clona con `fetch-depth: 0`.",
+     "`: the ref does not exist or the clone has no common history. Run `git fetch` to fetch it or clone with `fetch-depth: 0`."),
+    ("Se ejecuta en tu equipo, sin claves ni llamadas a modelos, y no indexa nada tuyo.",
+     "It runs on your machine, with no keys and no model calls, and indexes nothing of yours."),
+    ("En tu proyecto, `sync` añade resúmenes y búsqueda semántica.",
+     "In your own project, `sync` adds summaries and semantic search."),
+    ("⚠️ El análisis de la demo continuó sin modelo/embeddings; se muestra la evidencia estructural local.",
+     "⚠️ The demo analysis continued without model/embeddings; local structural evidence is shown."),
     ("Estructura: ", "Structure: "), ("sin package.json identificable", "no identifiable package.json"), (" Detectado", " detected"), ("Empaquetando lógica vital (Inclusión Forzada): ", "Packing (forced includes): "),
     ("Sin plantilla de stack conocida; empaquetando todo el repo con exclusiones...", "No known stack template; packing the whole repo with exclusions..."),
     ("(sin plantilla de stack: fallback total)", "(no stack template: whole repo)"), ("(todo el repo menos las exclusiones)", "(whole repo minus exclusions)"),
@@ -592,7 +1084,7 @@ CLI_ES_EN = [
     ("(no hay graph.json: se indexa sin comunidades).", "(no graph.json: indexing without communities)."),
     ("Se indexa sin refrescar el grafo; el resto del sync continúa.",
      "Indexing without refreshing the graph; the rest of the sync continues."),
-    ("HOME proceso", "process HOME"), ("Home NOVUS", "NOVUS home"), ("DB efectiva", "effective DB"),
+    ("HOME proceso", "process HOME"), ("Home Novus Rag", "Novus Rag home"), ("DB efectiva", "effective DB"),
     ("modelo/dim.", "model/dim."),
     ("Cobertura del índice no disponible", "Index coverage not available"),
     ("Evidencia estructural:", "Structural evidence:"), ("archivos publicados", "files published"),
@@ -695,12 +1187,99 @@ CLI_ES_EN = [
      "❌ novus-rag eval needs pytest (dev extra), which is not a release dependency."),
     ("Ejecútalo desde un checkout con las fuentes: uv sync --extra dev && uv run novus-rag eval (o: pip install -e '.[dev]' && novus-rag eval)",
      "Run it from a source checkout: uv sync --extra dev && uv run novus-rag eval (or: pip install -e '.[dev]' && novus-rag eval)"),
+    # CLI audit fixes: review/pack/telemetry/config/task/ask/graph/relang messages.
+    ("Ningún otro repositorio indexado llama a las rutas eliminadas.",
+     "No other indexed repository calls the removed routes."),
+    ("🗄️ Esquema y migraciones fuera de la plantilla del stack:",
+     "🗄️ Schema and migrations outside the stack template:"),
+    ("🧹 Telemetría borrada.", "🧹 Telemetry cleared."),
+    ("ℹ️ No hay cambios que revisar.", "ℹ️ No changes to review."),
+    ("⚠️ Sin modelo: se muestra la guía estructural local; se omitieron los resúmenes y las relaciones semánticas.",
+     "⚠️ No model: showing the local structural guide; summaries and semantic relations were skipped."),
+    ("❌ No se pudo responder: falta el modelo, los embeddings o el proveedor.",
+     "❌ Could not answer: the model, embeddings or provider is missing."),
+    ("❌ No se pudo generar la guía: falta el modelo, los embeddings o el proveedor.",
+     "❌ Could not generate the guide: the model, embeddings or provider is missing."),
+    ("   Ejecuta `novus-rag init` para configurarlos o `novus-rag doctor` para revisar el entorno.",
+     "   Run `novus-rag init` to configure them or `novus-rag doctor` to check the environment."),
+    ("❌ Clave desconocida: ", "❌ Unknown key: "),
+    ("   ¿Quisiste decir `", "   Did you mean `"),
+    ("   Usa sección.clave; consulta las válidas con `novus-rag config show` o ejecuta `novus-rag init`.",
+     "   Use section.key; see valid keys with `novus-rag config show` or run `novus-rag init`."),
+    ("❌ Extensión no soportada: ", "❌ Unsupported extension: "),
+    (". Soportadas: ", ". Supported: "),
+    ("ℹ️ No hay nada que reprocesar: el proyecto no está indexado o no tiene ficheros de esas extensiones.",
+     "ℹ️ Nothing to reprocess: the project is not indexed or has no files with those extensions."),
+    ("   Ejecuta `novus-rag sync` primero.", "   Run `novus-rag sync` first."),
+    ("⚠️ graphify no está instalado: no se puede construir el grafo.",
+     "⚠️ graphify is not installed: the graph cannot be built."),
+    ("   Instálalo con: uv tool install graphifyy",
+     "   Install it with: uv tool install graphifyy"),
+    (": no se comprobaron los tipos ni el linter.", ": types and linter were not checked."),
+    (" Instala: ", " Install: "),
+    # Sync/update preflight, structure-only and status progress lines.
+    ("❌ Faltan el LLM y los embeddings: ejecuta `novus-rag init` para configurarlos (o usa `novus-rag sync --structure-only` en CI).",
+     "❌ Missing both the LLM and embeddings: run `novus-rag init` to configure them (or use `novus-rag sync --structure-only` in CI)."),
+    ("❌ Falta el LLM: ejecuta `novus-rag init` para configurar un proveedor de modelos (o usa `novus-rag sync --structure-only` en CI).",
+     "❌ Missing the LLM: run `novus-rag init` to configure a model provider (or use `novus-rag sync --structure-only` in CI)."),
+    ("❌ Faltan los embeddings: ejecuta `novus-rag init` para configurarlos (o usa `novus-rag sync --structure-only` en CI).",
+     "❌ Missing embeddings: run `novus-rag init` to configure them (or use `novus-rag sync --structure-only` in CI)."),
+    ("🧱 Solo estructura: se omiten los resúmenes y la búsqueda semántica.",
+     "🧱 Structure only: summaries and semantic search are left out."),
+    ("   Sin resúmenes ni búsqueda semántica. Añádelos con `novus-rag init` y `novus-rag sync`.",
+     "   No summaries or semantic search. Add them with `novus-rag init` and `novus-rag sync`."),
+    (" — sin indexar. Ejecuta: novus-rag sync",
+     " — not indexed. Run: novus-rag sync"),
+    (" — indexado al ", " — indexed to "),
+    ("indexación detenida al ", "indexing stopped at "),
+    (". Ejecuta `novus-rag sync` para reanudar.",
+     ". Run `novus-rag sync` to resume."),
+    (" · faltan ~", " · remaining ~"),
+    ("(solo estructura)", "(structure only)"),
+    ("Sin estado de sincronización progresiva para ",
+     "No progressive sync state for "),
+    ("   Ejecuta `novus-rag sync` en ese proyecto para crearlo (o se indexó antes de P7).",
+     "   Run `novus-rag sync` in that project to create it (or it was indexed before P7)."),
+    ("No hay estados de sincronización progresiva registrados aún.",
+     "No progressive sync states recorded yet."),
+    ("    Ejecuta `novus-rag sync` en un proyecto para crear uno.",
+     "    Run `novus-rag sync` in a project to get one."),
+    ("[Nivel de índice]", "[Index level]"),
+    (" | rama ", " | branch "),
+    (" | estado: ", " | state: "),
+    (" | actualizado ", " | updated "),
+    ("Estructural (AST, esquema, negocio):",
+     "Structural (AST, schema, business):"),
+    ("Resúmenes:", "Summaries:"),
+    ("Grafo:", "Graph:"),
+    ("Convenciones:", "Conventions:"),
+    ("Indexado en segundo plano: EN MARCHA — el índice se completa solo.",
+     "Background indexing: RUNNING — the index completes on its own."),
+    ("Indexado en segundo plano DETENIDO antes de terminar. Reanúdalo desde este proyecto con `novus-rag sync` (continúa, no reinicia).",
+     "Background indexing STOPPED before finishing. Resume it from this project with `novus-rag sync` (it continues, it does not restart)."),
+    ("Enriquecimiento pausado o parcial. La evidencia publicada sigue disponible. Ejecuta `novus-rag sync` desde este proyecto para reanudarlo.",
+     "Enrichment paused or partial. Published evidence is still available. Run `novus-rag sync` from this project to resume."),
+    ("Índice completo — todo queryable.",
+     "Index complete — everything queryable."),
+    ("query_timeout sin límite", "query_timeout no deadline"),
+    ("carpeta de configuración", "config dir"),
+    ("carpeta config", "config dir"),
+    ("  configuración ", "  config        "),
+    ("  almacenamiento ", "  storage       "),
+    ("telemetría    no disponible (", "telemetry     unavailable ("),
+    # Structure-only ask message.
+    ("❌ Este índice se construyó sin resúmenes ni búsqueda semántica (solo estructura).",
+     "❌ This index was built without summaries or semantic search (structure only)."),
+    ("   Ejecuta `novus-rag init` y después `novus-rag sync` para completarlo.",
+     "   Run `novus-rag init` and then `novus-rag sync` to complete it."),
     # Deliberately NOT in this table: bare "archivos", "patrones",
     # "no instalado" and "pendiente". They used to be global replacements, so a
     # user path, branch or model id containing those words was rewritten in
     # English. The call sites that print them as standalone literals now call
     # cli_value() explicitly (see below).
 ]
+CLI_ES_EN = sorted(_CLI_PAIRS, key=lambda pair: -len(pair[0])) + CLI_ES_EN
+CLI_EN_ES = sorted(_CLI_PAIRS_EN_ES, key=lambda pair: -len(pair[0]))
 
 
 # Exact standalone CLI values, translated only when a call site passes the
@@ -736,6 +1315,8 @@ def cli(texto: str) -> str:
     try:
         import novus_config
         if novus_config.output_language() == "es":
+            for en, es in CLI_EN_ES:
+                texto = texto.replace(en, es)
             return texto
     except (ImportError, AttributeError, ValueError):
         return texto

@@ -174,26 +174,24 @@ def _state_with_progress(phase_started_at, done=25, total=100, phase="llm-contin
 
 def test_status_shows_eta_while_indexing_in_the_background(capsys):
     started = (datetime.now(UTC) - timedelta(seconds=100)).isoformat()
-    cli._print_index_state(_state_with_progress(started), alive=True)
+    cli._print_proyecto_progreso("p", "b", _state_with_progress(started))
     out = capsys.readouterr().out
-    assert "ETA estimado" in out or "Estimated ETA" in out
-    assert "~5m" in out
+    assert "faltan ~5 min" in out
 
 
 def test_status_says_calculating_when_there_are_no_samples_yet(capsys):
     started = datetime.now(UTC).isoformat()
-    cli._print_index_state(_state_with_progress(started, done=0, phase="background"),
-                           alive=True)
+    cli._print_proyecto_progreso("p", "b", _state_with_progress(started, done=0, phase="background"))
     out = capsys.readouterr().out
-    assert "ETA estimado" in out or "Estimated ETA" in out
-    assert "calculando" in out or "not enough samples" in out
+    assert "calculando" in out and "faltan" not in out
 
 
-def test_status_does_not_claim_eta_when_the_background_job_is_dead(capsys):
+def test_status_does_not_claim_eta_when_the_background_job_is_dead(capsys, monkeypatch):
     started = (datetime.now(UTC) - timedelta(seconds=100)).isoformat()
-    cli._print_index_state(_state_with_progress(started), alive=False)
+    monkeypatch.setattr(ip, "state_process_alive", lambda *_: False)
+    cli._print_proyecto_progreso("p", "b", {**_state_with_progress(started), "pid": 4242})
     out = capsys.readouterr().out
-    assert "ETA estimado" not in out and "Estimated ETA" not in out
+    assert "detenida" in out and "faltan" not in out
 
 
 def test_old_state_uses_the_process_start_not_the_moving_state_write(capsys, monkeypatch):
@@ -212,9 +210,9 @@ def test_old_state_uses_the_process_start_not_the_moving_state_write(capsys, mon
     # pid is not a real process, so pin that verdict and test the clock alone.
     monkeypatch.setattr(ip, "state_process_alive", lambda *_: True)
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: _Done())
-    cli._print_index_state(estado, alive=True)
+    cli._print_proyecto_progreso("p", "b", estado)
     out = capsys.readouterr().out
-    assert "~5m" in out, "ETA must come from the process start ~100 s ago"
+    assert "~5 min" in out, "ETA must come from the process start ~100 s ago"
 
 
 def test_live_intent_line_explains_the_core_selection(capsys, monkeypatch):
@@ -239,6 +237,6 @@ def test_old_state_eta_uses_its_total_not_all_code_files(capsys):
     started = (datetime.now(UTC) - timedelta(seconds=100)).isoformat()
     estado = _state_with_progress(started, done=0, total=224)
     live = {"coverage": {"intent_files": (100, 1149)}}
-    cli._print_index_state(estado, alive=True, live=live)
+    cli._print_proyecto_progreso("p", "b", estado, live=live)
     out = capsys.readouterr().out
-    assert "~2m" in out, "24 of 224 selected files remain, not 1049 of 1149"
+    assert "~2 min" in out, "24 of 224 selected files remain, not 1049 of 1149"

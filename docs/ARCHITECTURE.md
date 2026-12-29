@@ -10,13 +10,12 @@ and stack detection.
 | Component | Role | Why |
 |---|---|---|
 | **LanceDB** | Local vector database + hybrid full-text search | Serverless (no Docker), embedded in the process, Apache Arrow: zero ops. |
-| **Embeddings** | Chunk vectorization | **Default:** OpenCode Gemini 3072d (measured best: 12/12 business, 50/50 routes). **Free/offline:** `nomic-embed-text` on Ollama (768d; 10/12 business in the clean A/B). **Cloud:** `openai/text-embedding-3-small` through OpenRouter (1536d). Each model keeps its own database. **Account policy:** `[accounts] pinned` makes every provider call (LLM and embeddings) use that one account, even over `NOVUS_EMBED_API_KEY`; `auto` tries accounts in numeric order and switches on the first quota/auth error with no sleep, pausing the exhausted account for the next calls. |
+| **Embeddings** | Chunk vectorization | **Default:** OpenCode Go `gemini-embedding-2` via `/zen/v1` (3072d) when an OpenCode key is configured; without a key it falls back to `nomic-embed-text` on Ollama (768d). **Free/offline:** `nomic-embed-text` on Ollama (768d; `nomic-local` preset). **Cloud:** `text-embedding-3-small` through OpenRouter (1536d). `[embeddings]` (or `NOVUS_EMBED_*`) can override the preset model and dimension, for example `bge-m3` (1024d) on Ollama; each resolved model keeps its own database and hashes (only the historical `text-embedding-3-small` keeps the unsuffixed path), so dimensions never mix. **Account policy:** `[accounts] pinned` makes every provider call (LLM and embeddings) use that one account, even over `NOVUS_EMBED_API_KEY`; `auto` tries the configured accounts in numeric order and switches on the first quota/auth error with no sleep, pausing the exhausted account for the next calls (an explicit `NOVUS_EMBED_API_KEY` keeps its single-key behavior in `auto`). |
 | **tree-sitter** | AST parser for TS/JS/Python/PHP/Rust (and Vue's `<script>`) | Extracts methods, classes and contracts without running the code. One extension map (`LANG_MAP` in `index_project.py`); whatever has no parser is split by lines with its real line numbers. Pinned versions: grammar changes break compatibility. |
 | **[graphify](https://github.com/Graphify-Labs/graphify)** | The project's dependency graph (`graph.json`) | Finds real communities (Louvain): what is structurally connected, not what looks similar. Runs on the local AST, no keys. |
-| **Native packer** | In-memory file pack (no Node/XML) | Default source for bulk indexing; avoids N filesystem reads. Repomix XML is only an optional fallback. |
+| **Native packer** | In-memory file pack (no Node/XML) | Source for sync and bulk indexing; avoids N filesystem reads. The Repomix XML parser survives only as internal compatibility when the native pack module is unavailable. |
 | **LLM** | Short summaries, triage, conventions and answer synthesis | **Default:** OpenCode Go, paid-only: `hy4-flash` → `deepseek-v4.1-flash`, rotating across your accounts on `/zen/go/v1`. The RAG's own chain is paid-only: no free models are used for triage, summaries or subqueries; sub-agent model choice belongs to the client. **Other providers:** OpenRouter, or any Anthropic-compatible endpoint (`[llm] base_url`). The model never writes code, schemas or routes: those come literally from the index. |
-| **FastMCP** | MCP server (stdio) | Exposes the 12 neutral tools (`search_novus_knowledge`, `novus_latency_summary`, `novus_rag_contract`, `list_indexed_projects`, `get_cached_context`, `analyze_implementation_task`, `remember`, `forget`, `project_memory`, `verify_task`, `review_change`, `analyze_feature`), the local context cache and the versioned skill manual to any MCP client. |
-| **Engram** (optional) | Persistent memory across sessions (separate MCP) | Opt-in project memory, disabled by default (`[memory] enabled = false`) with zero access when disabled. The RAG knows today's code; Engram knows yesterday's decisions, bugs and conventions. |
+| **FastMCP** | MCP server (stdio) | Exposes the 9 neutral tools (`search_novus_knowledge`, `novus_latency_summary`, `novus_rag_contract`, `list_indexed_projects`, `get_cached_context`, `analyze_implementation_task`, `verify_task`, `review_change`, `analyze_feature`), the local context cache and the versioned skill manual to any MCP client. |
 
 ---
 
@@ -129,7 +128,7 @@ simply skipped. A `B-LOGIC.md` at the root is still read. Each `##/###/####` sec
 
 ```
 native pack (`novus_pack.pack_files`) → file list in memory
-  → (fallback) repomix-output.xml → parse <file> tags
+  → (internal compatibility only) repomix-output.xml → parse <file> tags
   → should_ignore? (node_modules, dist, .spec.ts, vendor, test/, …)
   → short LLM summary per file (intent + observed conventions)
   → AST chunks via tree-sitter
@@ -137,13 +136,15 @@ native pack (`novus_pack.pack_files`) → file list in memory
   → Pillar 2: extract_dependencies()
   → Pillar 3: extract_health()
   → Pillar 4: extract_db_impact()
-  → embeddings with the active model (nomic-embed-text 768d or text-embedding-3-small 1536d)
+  → embeddings with the resolved model (e.g. gemini-embedding-2 3072d, nomic-embed-text 768d, bge-m3 1024d or text-embedding-3-small 1536d)
   → upsert into LanceDB by path + project
   → Pillar 5: index_conventions() — one chunk per project
   → Pillar 6: index_business_rules() — business-rule docs in docs/
   → AUTO-PATCH: indexes files on disk that the pack missed
   → full-text index rebuilt
 ```
+
+`novus-rag sync` needs both an LLM and embeddings (configured with `novus-rag init`); if either is missing it stops before indexing and says which one. Add a provider and run `sync` again.
 
 **Patch mode**: `python index_project.py src/auth.service.ts` indexes only that file.
 
@@ -155,36 +156,47 @@ index is usable at once (symbols, routes, tables, FTS); the real embeddings, sum
 in afterwards, and `novus-rag status` shows the semantic coverage until it reaches 100%.
 
 > Switching the embeddings model does NOT require deleting anything: the database, hashes and
-> caches are **namespaced by model**, so the cloud database (`~/.novus_rag_db`) and the nomic one
-> (`~/.novus_rag_db_nomic-embed-text`) live side by side. Each one is filled with `novus-rag sync`,
-> and deleting one is always an explicit decision.
+> caches are **namespaced by model**, using the last segment of the resolved model name, so e.g.
+> the `gemini-embedding-2` (`~/.novus_rag_db_gemini-embedding-2`), `nomic-embed-text`
+> (`~/.novus_rag_db_nomic-embed-text`) and `bge-m3` (`~/.novus_rag_db_bge-m3`) databases live side
+> by side; only the historical `text-embedding-3-small` keeps the unsuffixed `~/.novus_rag_db`,
+> with hashes in `~/.novus_rag_hashes_<slug>.json` (`~/.novus_rag_hashes.json` for that historical
+> model). Each one is filled with `novus-rag sync`, and deleting one is always an explicit decision.
 
 ---
 
 ## 🎨 Deterministic stack detection
 
-`novus_pack.py` reads `package.json` / `composer.json` / `krakend.*` instead of guessing from
+`novus_pack.py` / `index_project.py` read the project manifests (`go.mod`, `package.json`,
+`composer.json`, `krakend.*`, `requirements.txt`, `pyproject.toml`, …) instead of guessing from
 folders (what each level of support means: [STACKS.md](STACKS.md)):
 
 | Stack | Marker |
 |---|---|
-| **Monorepo (apps/packages)** | `pnpm-workspace.yaml` / `turbo.json` / `nx.json` / `lerna.json` or `apps/` + `packages/` |
-| Laravel | `composer.json` (not Node) |
-| NestJS | `@nestjs/core` |
-| Next.js | `next` |
+| **KrakenD / API Gateway** | `krakend-flexible-config.tmpl`, `krakend.tmpl`, `krakend.json` or `krakend.yaml` |
+| **Monorepo (apps/packages)** | `pnpm-workspace.yaml` / `turbo.json` / `nx.json` / `lerna.json` or `apps/` + `packages/`; also `backend/`, `frontend/` or `api/` directories |
+| Laravel | `composer.json` (+ `app/` and `routes/`) |
+| Symfony | `composer.json` + `src/`, `config/` and `templates/` |
+| NestJS | `@nestjs/core` (or `nest-cli.json` / `nestjs.json`) |
+| Next.js | `next` (or `next.config.js` / `next.config.ts`) |
 | Remix | `@remix-run/{dev,node,react,serve}` |
 | **React Router 7** | `@react-router/{dev,node,serve}` |
 | Nuxt | `nuxt` |
 | SvelteKit | `@sveltejs/kit` |
-| Angular | `@angular/core` |
+| Angular | `@angular/core` (or `angular.json`) |
 | Vue | `vue` (without nuxt) |
 | Svelte | `svelte` (without sveltekit) |
 | React (Vite/CRA) | `react` or `react-dom` (without remix/next/react-router) |
 | Express / Fastify / Node | `express` / `fastify` / fallback |
+| **Gin (Go)** | `go.mod` containing `github.com/gin-gonic/gin` |
+| Django | `requirements.txt` / `pyproject.toml` containing `django` |
+| **Python / FastAPI / Flask (generic)** | `requirements.txt` / `pyproject.toml` (FastAPI and Flask share the generic `python` extractor; `setup.py` / `setup.cfg` also mark the pack) |
+| Generic | no recognisable manifest or framework marker |
 
 **Ordered by specificity**: a Next project also has `react`, but Next is more specific. NestJS
-before Express, Nuxt before Vue, SvelteKit before Svelte. The monorepo is checked first: its root
-`package.json` has no framework marker, only workspaces.
+before Express, Nuxt before Vue, SvelteKit before Svelte. Gin (`go.mod` + `github.com/gin-gonic/gin`)
+is checked before the JS/Python stacks, and Django before generic Python. The monorepo is checked
+first: its root `package.json` has no framework marker, only workspaces.
 
 ---
 

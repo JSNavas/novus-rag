@@ -73,7 +73,7 @@ table.add([
         type="conventions", indexed_at="2026-12-05T00:00:00Z",
         commit_sha="old"),
 ])
-ip.save_hashes({{}})
+ip.save_hashes({{ip.branch_hash_key('p', 'main'): {{}}}}, ip.branch_hash_key('p', 'main'))
 ip.write_index_state(
     "project", "main", phase={phase!r}, pid={state_pid}, commit_sha={commit!r},
     pillars={{"summaries": {{"done": 0, "total": 1, "status": "running"}},

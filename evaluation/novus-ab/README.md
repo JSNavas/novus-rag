@@ -6,13 +6,18 @@ credentials are included.
 
 ## What it measures
 
-For each case, the same question is answered twice with the same model and the same
-scoring, changing only the context:
+For each case, the same plain-language question—with no file paths—is answered twice
+with the same model and the same scoring, changing only how context is obtained:
 
-- **with RAG** — the context returned by `search_novus_knowledge` from an isolated
-  index of the public repo (literal mode, with the paths named in the case);
-- **without RAG** — the full contents of those exact files, i.e. what a developer
-  or an agent with `rg` would open. This is the honest `rg`/`fd` baseline.
+- **with RAG** — one `search_novus_knowledge` call over an already-built isolated
+  index of the public repo;
+- **without RAG** — an `rg`-style agent: it searches the keywords a developer would
+  search and opens up to 5 of the best-matching files in full (`--baseline grep`,
+  the default).
+
+The earlier explicit-path method (`--baseline exact`), which handed the no-RAG arm the
+exact files named in the query, and the unfair alphabetical baseline (`--baseline
+search`) are discarded and kept only as a historical record.
 
 Scoring is literal and auditable: each case has 4 needles, checked by casefolded
 substring in the answer. The report records wall time, retrieval time, context
@@ -29,7 +34,8 @@ are claimed because the provider does not report them.
 | `flask` | `pallets/flask` | BSD-3-Clause | `49943b5a94413a530761350f04e896f76e8d620e` |
 | `fastify` | `fastify/fastify` | MIT | `45a7975dd39237ec7c129564d6dc5248d3422f08` |
 
-Each has 5 tasks × 4 needles. Cases live in `cases/<name>.json`.
+The simple sets have 5 NestJS tasks, 3 Flask tasks and 3 Fastify tasks, each task
+with 4 needles. Cases live in `cases/<name>-simple.json`.
 
 ## Run it
 
@@ -59,13 +65,10 @@ git -C "$SRC" checkout b60a70f089f6b783205f6ffd3a0e6e82c2de1ef3
 python evaluation/novus-ab/index_repo.py \
   --name nestjs --source "$SRC" --workdir "$WORKDIR" --account auto
 
-# 3. Run the VALID simple-question A/B (no paths in the question)
+# 3. Run the valid simple-question A/B (no paths in the question)
 python evaluation/novus-ab/run_ab.py \
   --name nestjs --source "$SRC" --workdir "$WORKDIR" --account auto \
   --cases evaluation/novus-ab/cases/nestjs-simple.json --phase one --baseline grep
-
-# The old explicit-path cases are kept only to document the discarded method:
-#   --cases evaluation/novus-ab/cases/nestjs.json --baseline exact
 
 # 4. Inspect results/one/report-one.json
 ```
@@ -82,18 +85,21 @@ explicit-path run is void and kept only as a record of the flawed method.
 
 ## Limitations (do not overstate)
 
-- The queries include exact paths. A case where the RAG must *find* the relevant
-  files from a natural-language question is not covered here and remains open.
-- Needles are substrings, not semantic judgements: they check that the answer
-  names the right files and symbols, not that every sentence is correct.
+- Queries in the valid protocol are plain-language questions without file paths;
+  wording changes affect retrieval, and the stable run is the one published.
+- Needles are casefolded substrings, not semantic judgements: they check that the
+  answer names the right files and symbols, not that every sentence is correct.
+- Token accounting comes from noisier replication runs; one NestJS route case
+  returned no context in the replication.
 - Wall time includes provider latency and varied substantially between runs.
-  Treat sub-30% differences as noise.
+  Treat sub-30% differences as noise; no universal speedup is claimed.
 - The first version of this harness used an unfair alphabetical baseline and a
   12,000-character truncation; those runs were discarded and the reference run
   was redone with full files. Do not mix them with these numbers.
-- A wrong ground-truth needle (`RequestContext` for a Flask commit where
-  `request_context()` returns `AppContext`) was corrected before the reference
-  run. Ground truth in `cases/` is the audited version.
+- Ground truth was corrected before the reference run, and two NestJS needles
+  were revised after inspecting the answers; the same saved answers were
+  re-scored without new model calls. Ground truth in `cases/` is the audited
+  version.
 
 ## Privacy
 

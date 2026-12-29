@@ -25,8 +25,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_VERSION = "11.9.251"
-EXPECTED_SKILL_VERSION = "1.2.0"
+EXPECTED_VERSION = "11.9.252"
+EXPECTED_SKILL_VERSION = "1.2.1"
 SKILL_REFERENCES = (
     "queries",
     "literal",
@@ -249,12 +249,12 @@ assert novus_skill.skill_version() in instructions
 root = Path(str(novus_skill.skill_root())).resolve()
 assert root == (site / "novus_rag_skill").resolve(), root
 assert (root / "SKILL.md").is_file()
-assert novus_skill.skill_version() == "1.2.0"
+assert novus_skill.skill_version() == "1.2.1"
 full = novus_skill.contract_text("all", "es")
 english = novus_skill.contract_text("all", "en")
 # The user-facing ES language never rewrites the English technical contract.
 assert full == english
-assert full.startswith("NOVUS RAG 1.2.0")
+assert full.startswith("NOVUS RAG 1.2.1")
 assert novus_skill.contract_text("client-brief", "es") == novus_skill.contract_text(
     "client-brief", "en")
 try:
@@ -280,7 +280,7 @@ source = novus_skill.skill_root()
 assert novus_setup.inspect_skill(dest, source)["status"] == "missing"
 installed = novus_setup.install_skill(dest, source)
 assert installed["status"] == "installed"
-assert installed["version"] == "1.2.0"
+assert installed["version"] == "1.2.1"
 expected_files = {"SKILL.md"} | {
     f"references/{name}.md" for name in (
         "queries", "literal", "gaps", "freshness", "evidence", "review",
@@ -291,7 +291,7 @@ actual_files = {
 }
 assert actual_files == expected_files, actual_files
 inspected = novus_setup.inspect_skill(dest, source)
-assert inspected["status"] == "unchanged" and inspected["version"] == "1.2.0"
+assert inspected["status"] == "unchanged" and inspected["version"] == "1.2.1"
 assert novus_setup.install_skill(dest, source)["status"] == "unchanged"
 # Simulated customization in its own copy: ``dest`` must stay pristine for the
 # byte-exact checkout/wheel/install parity asserted after this script.
@@ -300,23 +300,23 @@ assert novus_setup.install_skill(custom_dest, source)["status"] == "installed"
 (custom_dest / "SKILL.md").write_text("---\\nname: novus-rag\\nmetadata:\\n  version: '9.9.9'\\n---\\ncustom\\n", encoding="utf-8")
 assert novus_setup.inspect_skill(custom_dest, source)["status"] == "custom"
 
-# Config defaults/template: memory opt-in disabled, retired sections absent.
+# Config defaults/template: reading Engram is off, conventions rules supported.
 cfg.load_state.cache_clear()
-assert cfg.DEFAULTS["memory"]["enabled"] is False
+assert cfg.DEFAULTS["memory"] == {"enabled": False}
 assert cfg.memory_enabled() is False
-assert "[memory]" in novus_cli._TEMPLATE
-assert "enabled = false" in novus_cli._TEMPLATE
+assert "[memory]\\nenabled = false" in novus_cli._TEMPLATE
+assert "[conventions]" in novus_cli._TEMPLATE
+assert callable(cfg.conventions_rules)
 for legacy in ("[workflow]", "[executors]"):
     assert legacy not in novus_cli._TEMPLATE
 assert Path(cfg.USER_CONFIG).resolve().is_relative_to(tmp), cfg.USER_CONFIG
 novus_setup.assistant(interactivo=False, salida=lambda *a: None)
 config_text = Path(cfg.USER_CONFIG).read_text(encoding="utf-8")
 config_data = tomllib.loads(config_text)
-assert config_data["memory"]["enabled"] is False
+assert config_data.get("memory", {}).get("enabled", False) is False
 assert "workflow" not in config_data and "executors" not in config_data
 assert "[workflow]" not in config_text and "[executors]" not in config_text
 cfg.load_state.cache_clear()
-assert cfg.memory_enabled() is False
 assert cfg.ignored_legacy_sections() == []
 
 # Importing the package or config never installs the skill or starts the MCP.
@@ -337,10 +337,11 @@ for rel in (".claude/skills/novus-rag", ".agents/skills/novus-rag",
     # Every link of the installed guide resolves to an installed file.
     skill_text = (dest / "SKILL.md").read_text(encoding="utf-8")
     links = SKILL_LINK_RE.findall(skill_text)
-    assert len(links) == len(SKILL_REFERENCES), links
-    assert set(links) == {
+    expected_links = {
         f"references/{name}.md" for name in SKILL_REFERENCES
     }
+    assert len(links) == len(expected_links), links
+    assert set(links) == expected_links
     assert not any(link.endswith(".es.md") for link in links)
     for link in links:
         assert (dest / link).is_file(), link
@@ -359,7 +360,7 @@ def test_clean_install_contract_default_overview(installed_wheel, tmp_path):
 import novus_skill
 
 assert novus_skill.contract_text() == novus_skill.contract_text("overview")
-assert novus_skill.contract_text().startswith("NOVUS RAG 1.2.0")
+assert novus_skill.contract_text().startswith("NOVUS RAG 1.2.1")
 assert "Query the indexed map with NOVUS RAG" in novus_skill.contract_text()
 """,
         lang="en",
@@ -382,7 +383,7 @@ tmp = Path(os.environ["NOVUS_TEST_TMP"]).resolve()
 assert Path(novus_cli.__file__).resolve().is_relative_to(site)
 
 dist = metadata.distribution("novus-rag")
-assert dist.version == "11.9.251", dist.version
+assert dist.version == "11.9.252", dist.version
 entries = [
     (ep.name, ep.value)
     for ep in dist.entry_points
@@ -519,18 +520,16 @@ assert cache == (tmp / "context-cache").resolve()
 def boom(*args, **kwargs):
     raise AssertionError("external work must not be called")
 
-# Sentinels: no model, embeddings, memory, index read or subprocess during cache miss.
+# Sentinels: no model, embeddings, index read or subprocess during cache miss.
 original_table = M._get_table
 M.llm.complete = boom
 M.get_embedding_async = boom
 M.get_all_scores = boom
-M._task_memory = boom
-M._engram_seeds = boom
 M.subprocess.run = boom
 M._get_table = boom
 
 full = asyncio.run(M.novus_rag_contract("all"))
-assert full.startswith("NOVUS RAG 1.2.0")
+assert full.startswith("NOVUS RAG 1.2.1")
 assert "## memory" in full and "## installation" in full
 
 miss = json.loads(asyncio.run(M.get_cached_context("ctx_" + "0" * 64)))
@@ -562,7 +561,7 @@ import asyncio
 import novus_mcp as M
 
 contract = asyncio.run(M.novus_rag_contract())
-assert contract.startswith("NOVUS RAG 1.2.0")
+assert contract.startswith("NOVUS RAG 1.2.1")
 assert "Query the indexed map with NOVUS RAG" in contract
 assert "## memory" not in contract
 """,

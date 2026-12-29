@@ -38,7 +38,6 @@ def guide_cache_race(monkeypatch):
     monkeypatch.setattr(n, "_read_guide_cache", _read)
     monkeypatch.setattr(n, "_save_guide_cache", _save)
     monkeypatch.setattr(n, "_GUIA_EN_CURSO", {})
-    monkeypatch.setattr(n, "_task_memory", _fake_memoria)
     monkeypatch.setattr(n, "_implementation_cross_project_context", _fake_cross_context)
     monkeypatch.setattr(n, "_definiciones_literales", lambda p, t: [])
     monkeypatch.setattr(_tr, "resolve_symbol", lambda table, projects, task: None)

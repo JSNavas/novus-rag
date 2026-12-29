@@ -132,28 +132,41 @@ def test_llm_progress_write_keeps_pid_and_token(live_process):
 
 # ── status CLI reports the same verdict ─────────────────────────────────────
 
-def test_status_reports_running_for_a_matching_identity(live_process, capsys):
-    pid, _ = live_process
-    cli._print_index_state(_state(pid, _current_token(pid)), alive=False)
-    assert "RUNNING" in capsys.readouterr().out
+def _use_english(monkeypatch):
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
+    monkeypatch.setattr(cfg, "output_language", lambda: "en")
 
 
-def test_status_reports_stopped_for_a_reused_pid(live_process, capsys):
+def test_status_reports_running_for_a_matching_identity(live_process, capsys, monkeypatch):
+    _use_english(monkeypatch)
     pid, _ = live_process
-    cli._print_index_state(_state(pid, "Mon Jan  1 00:00:00 2001"), alive=False)
+    cli._print_proyecto_progreso("p", "main", _state(pid, _current_token(pid)))
     out = capsys.readouterr().out
-    assert "RUNNING" not in out
-    assert "STOPPED" in out
+    assert "indexed " in out
+    assert "stopped" not in out
 
 
-def test_status_legacy_live_pid_is_still_running(live_process, capsys):
+def test_status_reports_stopped_for_a_reused_pid(live_process, capsys, monkeypatch):
+    _use_english(monkeypatch)
     pid, _ = live_process
-    cli._print_index_state(_state(pid), alive=False)   # no token: legacy
-    assert "RUNNING" in capsys.readouterr().out
+    cli._print_proyecto_progreso("p", "main", _state(pid, "Mon Jan  1 00:00:00 2001"))
+    out = capsys.readouterr().out
+    assert "indexing stopped at" in out
+    assert "indexed " not in out
+
+
+def test_status_legacy_live_pid_is_still_running(live_process, capsys, monkeypatch):
+    _use_english(monkeypatch)
+    pid, _ = live_process
+    cli._print_proyecto_progreso("p", "main", _state(pid))   # no token: legacy
+    out = capsys.readouterr().out
+    assert "indexed " in out
+    assert "stopped" not in out
 
 
 def test_cmd_status_does_not_claim_running_on_a_reused_pid(live_process, capsys,
                                                            monkeypatch):
+    _use_english(monkeypatch)
     pid, _ = live_process
     ip.write_index_state("p", "main", phase="llm-continuation", pid=pid)
     path = ip.index_state_path("p", "main")
@@ -168,8 +181,8 @@ def test_cmd_status_does_not_claim_running_on_a_reused_pid(live_process, capsys,
     monkeypatch.setattr(cli, "_live_coverage", lambda *_: None)
     assert cli.cmd_status(type("A", (), {"proyecto": "p"})) == 0
     out = capsys.readouterr().out
-    assert "STOPPED" in out
-    assert "RUNNING" not in out
+    assert "indexing stopped at" in out
+    assert "indexed " not in out
 
 
 # ── TZ/locale independence: the token describes the process, not the observer ─
@@ -260,6 +273,7 @@ def test_finalize_leaves_a_live_continuation_state_untouched(live_process, monke
 
 def test_status_ignores_a_global_pgrep_hit_from_another_project(capsys, monkeypatch):
     """pgrep seeing any continuation must not revive this project's dead state."""
+    _use_english(monkeypatch)
     estado = _state(99999999, "Sat Dec 12 14:29:39 2026")
     estado["pid_start_token_v"] = 2
 
@@ -276,10 +290,10 @@ def test_status_ignores_a_global_pgrep_hit_from_another_project(capsys, monkeypa
 
     monkeypatch.setattr(cli.subprocess, "run", run_fake)
     assert cli._continuation_viva("p", "main", estado) is False
-    cli._print_index_state(estado, alive=True)
+    cli._print_proyecto_progreso("p", "main", estado)
     out = capsys.readouterr().out
-    assert "STOPPED" in out
-    assert "RUNNING" not in out
+    assert "indexing stopped at" in out
+    assert "indexed " not in out
 
 
 # ── fractional UTC zones: a legacy token is not evidence of a recycled PID ──
@@ -355,14 +369,15 @@ def test_off_grid_legacy_token_keeps_existence_only(live_process):
 def test_status_keeps_running_and_eta_with_a_fractional_legacy_token(
         live_process, monkeypatch, capsys):
     """Status must not print STOPPED or drop the ETA for a live legacy process."""
+    _use_english(monkeypatch)
     pid, _ = live_process
     legacy = _token_with_env(pid, LC_ALL="C", LANG="C", TZ="Asia/Kathmandu")
     estado = _state(pid, legacy)
     estado["phase_started_at"] = (datetime.now(UTC) - timedelta(seconds=100)).isoformat()
     estado["pillars"]["summaries"] = {"done": 25, "total": 100, "status": "partial"}
     monkeypatch.setenv("TZ", "Pacific/Honolulu")
-    cli._print_index_state(estado, alive=False)
+    cli._print_proyecto_progreso("p", "main", estado)
     out = capsys.readouterr().out
-    assert "RUNNING" in out
-    assert "ETA" in out
-    assert "STOPPED" not in out
+    assert "indexed " in out
+    assert "about 5 min left" in out
+    assert "stopped" not in out

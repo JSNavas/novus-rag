@@ -15,13 +15,14 @@ import atexit
 import importlib.util
 import inspect
 import os
+import pwd
 import shutil
 import sys
 import tempfile
 
 import pytest
 
-# The setup wizard must never install real git hooks or Engram from a test.
+# The setup wizard must never install real git hooks from a test.
 os.environ.setdefault("NOVUS_NO_EXTRAS", "1")
 # The canonical warning text and several fixtures are authored in Spanish. CI
 # has no user config, so pin the default before any test imports i18n; tests
@@ -33,6 +34,22 @@ os.environ.setdefault("NOVUS_OUTPUT_LANGUAGE", "es")
 _ISOLATED_HOME = tempfile.mkdtemp(prefix="novus-rag-test-home-")
 atexit.register(shutil.rmtree, _ISOLATED_HOME, ignore_errors=True)
 os.environ["NOVUS_HOME"] = _ISOLATED_HOME
+# The index, hashes, logs and caches live in the account's home itself, outside NOVUS_HOME, and
+# ignore $HOME on purpose. Without this, the suite writes in the real home of whoever runs it.
+_real_getpwuid = pwd.getpwuid
+
+
+def _isolated_account(uid):
+    entry = list(_real_getpwuid(uid))
+    if uid == os.getuid():
+        entry[5] = _ISOLATED_HOME
+    return pwd.struct_passwd(entry)
+
+
+pwd.getpwuid = _isolated_account
+for _name, _file in (("NOVUS_RAG_HASHES", "hashes.json"), ("NOVUS_MCP_LOG", "mcp.log"),
+                     ("NOVUS_SUMMARIZER_CACHE", "summarizer.json")):      # and for its child processes
+    os.environ[_name] = os.path.join(_ISOLATED_HOME, _file)
 for _name in list(os.environ):
     if _name.startswith(("NOVUS_EMBED_", "NOVUS_ACCOUNT", "OPENCODE_API_KEY")):
         del os.environ[_name]
@@ -58,6 +75,9 @@ def _recargar_config_tras_cada_test():
     if _mcp is not None and hasattr(_mcp, "_reset_exploration_budget"):
         _mcp._reset_exploration_budget()
     yield
+    # The CLI marks its own process as quiet or without banner: no other test may inherit it.
+    for name in ("NOVUS_VERBOSE", "NOVUS_NO_BANNER"):
+        os.environ.pop(name, None)
     import novus_config
     novus_config.load_state.cache_clear()
     importlib.reload(novus_config)

@@ -1,66 +1,64 @@
 #!/usr/bin/env python3
-"""Regression tests for the indexer-stamp persistence bug (11.9.158).
+"""An index knows which extractor wrote it, one project at a time.
 
-The warning "The indexer changed since the last run" used to repeat on every
-`novus-rag sync` of an unchanged project: load_hashes() discarded the stored
-hashes on a stamp mismatch, and the early "everything in sync" shortcut
-returned before save_hashes() could persist the new stamp.
+The stamp used to be a single global key: after an upgrade only the first project
+that ran `sync` was renewed, and the rest reported "everything in sync" with old data.
 """
 import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import index_project as indexer
 
 
-def _write_hash_db(path, data):
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
+@pytest.fixture
+def state_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(indexer._cfg, "USER_DIR", str(tmp_path / "user"))
+    return tmp_path
 
 
-def _normal_argv(monkeypatch):
+def _seal(project, stamp):
+    indexer.write_index_state(project, "main", phase="done",
+                              pillars={"structural": {"status": "done"}}, stamp=stamp)
+    return indexer.read_index_state(project, "main")
+
+
+def test_each_project_keeps_its_own_stamp(state_home):
+    first = _seal("first", "an-older-extractor")
+    second = _seal("second", "an-older-extractor")
+    assert indexer.index_from_older_extractor(first)
+    assert indexer.index_from_older_extractor(second)
+
+    # Renewing one project says nothing about the other.
+    assert not indexer.index_from_older_extractor(_seal("first", indexer.indexer_stamp()))
+    assert indexer.index_from_older_extractor(indexer.read_index_state("second", "main"))
+
+
+def test_a_progress_write_keeps_the_stamp(state_home):
+    _seal("first", indexer.indexer_stamp())
+    indexer.write_index_state("first", "main", phase="llm-continuation",
+                              pillars={"graph": {"status": "pending"}})
+    assert not indexer.index_from_older_extractor(indexer.read_index_state("first", "main"))
+
+
+def test_old_global_stamp_does_not_discard_the_hashes(monkeypatch, tmp_path):
+    db = tmp_path / "hashes.json"
+    db.write_text(json.dumps({"__indexer_stamp__": "older", "p::main": {"a.py": "h1"}}))
     monkeypatch.setattr(sys, "argv", ["index_project.py"])
-
-
-def test_mismatch_discards_hashes_sets_flag_and_warns(monkeypatch, tmp_path, capsys):
-    _normal_argv(monkeypatch)
-    db = tmp_path / "hashes.json"
-    _write_hash_db(db, {"__indexer_stamp__": "not-the-current-stamp", "a.py": "h1"})
     monkeypatch.setattr(indexer, "HASH_DB_PATH", str(db))
 
-    hashes = indexer.load_hashes()
-
-    assert hashes == {}                       # force the re-index
-    assert indexer._STAMP_MISMATCH is True    # the sync must re-chunk and re-seal
-    assert "The indexer changed since the last run" in capsys.readouterr().out
+    assert indexer.load_hashes() == {"p::main": {"a.py": "h1"}}
 
 
-def test_matching_stamp_keeps_hashes_and_clears_flag(monkeypatch, tmp_path):
-    _normal_argv(monkeypatch)
-    db = tmp_path / "hashes.json"
-    _write_hash_db(db, {"__indexer_stamp__": indexer.indexer_stamp(), "a.py": "h1"})
-    monkeypatch.setattr(indexer, "HASH_DB_PATH", str(db))
-    # Simulate a previous mismatch inside the same process: it must reset.
-    indexer._STAMP_MISMATCH = True
-
-    hashes = indexer.load_hashes()
-
-    assert hashes == {"a.py": "h1"}
-    assert indexer._STAMP_MISMATCH is False
-
-
-def test_missing_db_is_not_a_mismatch(monkeypatch, tmp_path):
-    _normal_argv(monkeypatch)
+def test_missing_hash_file_is_empty(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["index_project.py"])
     monkeypatch.setattr(indexer, "HASH_DB_PATH", str(tmp_path / "missing.json"))
-
     assert indexer.load_hashes() == {}
-    assert indexer._STAMP_MISMATCH is False
 
 
-def test_stamp_is_stable_for_the_same_sources(tmp_path, monkeypatch):
-    """Same code and version → same stamp. Unstable stamps would turn every
-    sync into a full re-index even without any real change."""
-    first = indexer.indexer_stamp()
-    second = indexer.indexer_stamp()
-    assert first == second
+def test_stamp_is_stable_for_the_same_sources():
+    """An unstable stamp would re-read every file on every sync."""
+    assert indexer.indexer_stamp() == indexer.indexer_stamp()

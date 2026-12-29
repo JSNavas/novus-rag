@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-This brief defines how a client requests evidence from NOVUS RAG with minimal retrieval. It is a usage reference: the client decides when to consult, how much context to reuse and when to accept a GAP. The MCP and the NOVUS skill do not impose operating limits or work plans; any limit or control belongs to the client or T3.
+This brief defines how a client requests evidence from NOVUS RAG with minimal retrieval. It is a usage reference: the client decides when to consult, how much context to reuse and when to accept a GAP. The MCP and the Novus Rag skill do not impose operating limits or work plans; any limit or control belongs to the client.
 
 ## 2. Allowed files and symbols
 
@@ -19,7 +19,7 @@ Use `context_id` returned earlier by an analysis tool (format `ctx_...`) only if
 
 Cache handoff (optional): when work is split across sessions or agents, sharing the existing `context_id` and retrieved evidence with `path:line` in the next prompt is an optional suggestion; never invent a `context_id`. If a shared `context_id` is available, `get_cached_context(context_id=..., sections=..., symbols=..., max_tokens=...)` can retrieve partial or complete cached context when useful. If the cache returns `CACHE_MISS` (including `SCOPE_MISMATCH`), the evidence priority order remains available and the client decides any next bounded query.
 
-Handoff beyond cache (optional): sharing review or probe context is also a suggestion, not a requirement. `review_change` can be used independently; `verify_task` is voluntary and a `SKIP` never counts as `PASS`; `remember` applies only when memory is opt-in, and a continuation point or subtask note can be shared if useful. These handoff notes are optional suggestions.
+Handoff beyond cache (optional): sharing review or probe context is also a suggestion, not a requirement. `review_change` can be used independently; `verify_task` is voluntary and a `SKIP` never counts as `PASS`, and a continuation point or subtask note can be shared if useful. These handoff notes are optional suggestions.
 
 ## 5. Evidence priority order
 
@@ -40,7 +40,7 @@ Prefer this order and stop once the required evidence is supplied:
 - Review is counted as a separate operation and is not discounted from the above counts.
 - `CACHE_MISS` is a valid structured response. It does not authorize regenerating anything implicitly or running hidden searches; the client decides the next bounded query or accepts the GAP.
 - A GAP states the exact pending query, the scope tested and the limitation. Do not repeat the same query in a loop and do not invent paths, tables or contracts.
-- Operating limits and controls (including fixed ratios such as 15/5/2) belong to the client or T3; they are never controls of the MCP or the NOVUS skill. This brief does not hand off work, require a plan or set deadlines.
+- Operating limits and controls belong to the client; they are never controls of the MCP or the Novus Rag skill. This brief does not hand off work, require a plan or set deadlines.
 
 ## 7. Example brief for a bounded change
 

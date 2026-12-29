@@ -1,4 +1,4 @@
-"""Indexing imposes no Novus deadline on a model response by default.
+"""Indexing imposes no Novus Rag deadline on a model response by default.
 
 Offline, hermetic coverage of the three indexing chat phases (file intents,
 graph communities and conventions): a fake model that "takes" 4000 s returns a

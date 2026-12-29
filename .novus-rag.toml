@@ -1,7 +1,7 @@
 # NOVUS RAG — configuration for indexing this repository.
 #
 # bench-projects/ holds the two demo repositories (bench-api and bench-web) used
-# by the test suite. They are separate projects: indexing them as part of NOVUS
+# by the test suite. They are separate projects: indexing them as part of Novus Rag
 # pollutes retrieval with fixture code and doubles the sync time.
 # build/ is a duplicate copy of the package (build/lib): never index it.
 [index]

@@ -85,7 +85,6 @@ def _wire_impl(monkeypatch):
 
     monkeypatch.setattr(M, "_existing_plan_notice", _none)
     monkeypatch.setattr(M, "_existing_implementation_scan", _impl_scan)
-    monkeypatch.setattr(M, "_task_memory", _memory)
     monkeypatch.setattr(M, "_replace_unretrieved_gaps", _identity)
     monkeypatch.setattr(M, "_save_guide_cache", lambda *a, **k: None)
     monkeypatch.setattr(M, "_read_guide_cache", lambda key: {
@@ -157,8 +156,6 @@ def _wire_feature(monkeypatch, version=7):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _await(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _await({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _await(([], [])))
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _await(""))
-    monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _await(([], [])))
 
 
 def test_analyze_feature_returns_context_id_and_reader_hit(monkeypatch):
@@ -324,8 +321,6 @@ def test_cache_miss_paths_never_call_external_work(monkeypatch):
     monkeypatch.setattr(M, "get_embedding_async", _boom)
     monkeypatch.setattr(M, "get_all_scores", _boom)
     monkeypatch.setattr(M.llm, "complete", _boom)
-    monkeypatch.setattr(M, "_task_memory", _boom)
-    monkeypatch.setattr(M, "_engram_seeds", _boom)
     monkeypatch.setattr(M.subprocess, "run", _boom)
 
     for call in (
@@ -523,9 +518,6 @@ def test_search_never_executes_engram_binary_or_helpers(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     os.chmod(fake, 0o755)
-    monkeypatch.setattr(M, "_ENGRAM_BIN", str(fake))
-    monkeypatch.setattr(M, "_engram_get_cached_map", _aboom)
-    monkeypatch.setattr(M, "_engram_save_map", _aboom)
 
     commands = []
     real_run = M.subprocess.run
@@ -649,3 +641,9 @@ def test_review_change_rejects_path_escaping_root_by_symlink(monkeypatch, tmp_pa
     out = asyncio.run(M.review_change(["link.txt"], project="proj"))
     assert "escapes worktree" in out
     assert "SECRET_ESCAPED_CONTENT" not in out
+
+
+def test_context_line_follows_the_configured_language(monkeypatch):
+    monkeypatch.setattr(M, "_language_output", lambda: "en")
+    assert M._with_context_id_line("body", "ctx_1") == "body\n\n[Local cache · state: stored] context_id: ctx_1"
+    assert M._with_context_id_line("body", None) == "body"

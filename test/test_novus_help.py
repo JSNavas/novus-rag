@@ -20,7 +20,8 @@ def _subcommands() -> set[str]:
     finally:
         argparse.ArgumentParser.parse_args = real
     sub = next(a for a in captured["p"]._actions if isinstance(a, argparse._SubParsersAction))
-    return set(sub.choices) - {"help"}
+    # `memory` is a silent no-op kept for Git hooks installed by earlier versions.
+    return set(sub.choices) - {"help", "memory"}
 
 
 def test_help_lists_every_subcommand():

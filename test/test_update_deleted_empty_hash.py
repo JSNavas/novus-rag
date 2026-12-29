@@ -225,7 +225,7 @@ table.add([
     # hash is empty: it must be rescued and refreshed from disk.
     row("asset.json", "OLD ASSET MARKER", "", "documentation"),
 ])
-ip.save_hashes({})
+ip.save_hashes({ip.branch_hash_key('p', 'main'): {}}, ip.branch_hash_key('p', 'main'))
 """
 
 # Same index plus one real chunk under the synthetic pseudo-path. A path-granular

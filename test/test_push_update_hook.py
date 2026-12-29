@@ -49,7 +49,7 @@ def wait_for_file(path, seconds=12):
 def test_successful_push_updates_after_remote_confirmation_and_preserves_foreign_hook(push_project):
     repo, remote, marker, refs = push_project
     run_git(repo, "push", "origin", "main")
-    assert wait_for_file(marker), (repo / '.novus-reindex.log').read_text()
+    assert wait_for_file(marker)
     assert marker.read_text().splitlines() == ["updated"]
     assert "refs/heads/main" in refs.read_text()
     assert run_git(remote, "rev-parse", "refs/heads/main").stdout.strip() == run_git(repo, "rev-parse", "HEAD").stdout.strip()
@@ -156,3 +156,37 @@ def test_rejected_push_does_not_run_update(push_project):
     deny.chmod(0o755)
     assert run_git(repo, "push", "origin", "main", check=False).returncode != 0
     assert not wait_for_file(marker, seconds=4)
+
+
+def test_a_successful_push_leaves_no_log_and_deletes_the_old_one(push_project):
+    repo, _, marker, _ = push_project
+    (repo / ".novus-reindex.log").write_text("old\n")
+    run_git(repo, "push", "origin", "main")
+    assert wait_for_file(marker)
+    assert wait_for_file(repo / ".git" / "novus-reindex-head")
+    end = time.monotonic() + 5
+    while time.monotonic() < end and (repo / ".git" / "novus-reindex.lock").exists():
+        time.sleep(0.1)
+    assert not (repo / ".novus-reindex.log").exists()
+    assert not (repo / ".git" / "novus-reindex.log").exists()
+
+
+def test_a_failed_update_keeps_its_reason_inside_git(push_project):
+    repo, _, marker, _ = push_project
+    cli = marker.parent / "fake-novus"
+    cli.write_text('#!/bin/sh\n[ "$1" = update ] && { echo "no key"; echo x > "$NOVUS_TEST_MARKER"; exit 1; }\nexit 0\n')
+    run_git(repo, "push", "origin", "main")
+    assert wait_for_file(marker)
+    end = time.monotonic() + 5
+    while time.monotonic() < end and (repo / ".git" / "novus-reindex.lock").exists():
+        time.sleep(0.1)
+    assert "no key" in (repo / ".git" / "novus-reindex.log").read_text()
+    assert run_git(repo, "status", "--short").stdout == ""
+
+
+def test_a_log_the_user_committed_is_kept(push_project):
+    repo, *_ = push_project
+    (repo / ".novus-reindex.log").write_text("mine\n")
+    run_git(repo, "add", ".novus-reindex.log")
+    novus_hooks.remove_old_log(str(repo))
+    assert (repo / ".novus-reindex.log").exists()

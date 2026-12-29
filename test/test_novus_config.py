@@ -69,7 +69,7 @@ def test_everything_in_english_by_default(monkeypatch, tmp_path):
     c, _ = _cfg(monkeypatch, tmp_path)
     import i18n
     assert c.output_language() == "en"
-    assert i18n.cli("🧹 [Novus-Clean] Iniciando purga de artefactos locales...") == "🧹 [Novus-Clean] Purging local artifacts..."
+    assert i18n.cli("🧹 [Novus Rag Clean] Iniciando purga de artefactos locales...") == "🧹 [Novus Rag Clean] Purging local artifacts..."
 
 
 def test_stale_policy_default_env_and_invalid(monkeypatch, tmp_path):
@@ -94,7 +94,6 @@ def test_private_client_home_does_not_fork_storage_or_memory(monkeypatch, tmp_pa
     import pwd
 
     import novus_config as cfg
-    import novus_memory
 
     shared = tmp_path / "real"
     client = tmp_path / "client"
@@ -109,5 +108,4 @@ def test_private_client_home_does_not_fork_storage_or_memory(monkeypatch, tmp_pa
     assert cfg._user_dir() == str(shared / ".novus-rag")
     assert cfg.db_path() == str(shared / ".novus_rag_db_nomic-embed-text")
     assert cfg.hashes_path() == str(shared / ".novus_rag_hashes_nomic-embed-text.json")
-    assert novus_memory._db_path() == str(shared / ".engram" / "engram.db")
     assert not client.exists()

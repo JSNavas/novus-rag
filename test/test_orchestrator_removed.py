@@ -18,16 +18,14 @@ PRODUCT_FILES = (
     "novus_hooks.py",
     "task_resolver.py",
 )
-RETIRED_TOOLS = ("register_plan", "update_subtask", "plan_status")
+RETIRED_TOOLS = ("register_plan", "update_subtask", "plan_status",
+                 "remember", "forget", "project_memory")
 ACTIVE_TOOLS = {
     "search_novus_knowledge",
     "novus_latency_summary",
     "novus_rag_contract",
     "list_indexed_projects",
     "analyze_implementation_task",
-    "remember",
-    "forget",
-    "project_memory",
     "verify_task",
     "review_change",
     "analyze_feature",

@@ -1,4 +1,4 @@
-"""Lightweight reader for NOVUS index state files.
+"""Lightweight reader for Novus Rag index state files.
 
 The query path only needs the JSON written by the indexer under
 ``<USER_DIR>/state/<project>-<branch>.json``. Importing ``index_project`` for

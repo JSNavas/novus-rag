@@ -78,8 +78,6 @@ def _preparar(monkeypatch, idioma_codigo, *, faltantes, encontradas,
     monkeypatch.setattr(M, "_nearest_indexed", nearest)
     monkeypatch.setattr(M, "_has_conventions", conv)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
-    monkeypatch.setattr(M, "_task_memory", memoria)
-    monkeypatch.setattr(M, "_engram_seeds", no_seeds)
     return lanzadas
 
 

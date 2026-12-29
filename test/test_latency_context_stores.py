@@ -85,7 +85,6 @@ def hermetic_context(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_HOME", str(home))
     monkeypatch.setenv("NOVUS_CONTEXT_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("USER", "tester")
-    monkeypatch.setattr(C, "memory_enabled", lambda: False)
     monkeypatch.setattr(C, "output_language", lambda: "es")
     monkeypatch.setattr(M, "_context_git", _fake_git)
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
@@ -188,7 +187,6 @@ def _wire_impl_full(monkeypatch, saved):
     monkeypatch.setattr(M, "_get_table", lambda: None)
     monkeypatch.setattr(M, "_existing_plan_notice", _none)
     monkeypatch.setattr(M, "_existing_implementation_scan", _scan)
-    monkeypatch.setattr(M, "_task_memory", _empty)
     monkeypatch.setattr(M, "_replace_unretrieved_gaps", _identity)
     monkeypatch.setattr(M, "_implementation_cross_project_context", _empty)
     monkeypatch.setattr(M, "_cross_project_file_candidates", _candidates)
@@ -277,8 +275,6 @@ def _wire_feature(monkeypatch, inner):
     monkeypatch.setattr(M, "_nearest_indexed", _empty_str)
     monkeypatch.setattr(M, "_index_header_stamp", _empty_map)
     monkeypatch.setattr(M, "_kw_sin_match", _empty_pair)
-    monkeypatch.setattr(M, "_task_memory", _empty_str)
-    monkeypatch.setattr(M, "_engram_seeds", _empty_pair)
 
 
 @pytest.mark.asyncio

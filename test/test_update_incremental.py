@@ -50,7 +50,7 @@ for path in ("main.py", "build/lib/main.py"):
         indexed_at="2026-12-05T00:00:00Z", commit_sha="old",
         file_hash=ip.get_file_hash(Path(path).read_text())))
 table.add(rows)
-ip.save_hashes({})
+ip.save_hashes({ip.branch_hash_key('p', 'main'): {}}, ip.branch_hash_key('p', 'main'))
 """])
     graph_result = run([sys.executable, "-c", """
 import novus_cli
@@ -89,7 +89,8 @@ Path(str(stamp) + ".sources").write_text(json.dumps({
 """])
     import time
     started = time.perf_counter()
-    result = run([sys.executable, "-c", "import novus_cli; raise SystemExit(novus_cli.cmd_update([]))"])
+    result = run([sys.executable, "-c", "import novus_cli, types; "
+                  "raise SystemExit(novus_cli.cmd_update(types.SimpleNamespace(verbose=True)))"])
     elapsed = time.perf_counter() - started
     assert "Source unchanged" in result
     assert "Everything in sync" in result

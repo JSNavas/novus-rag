@@ -1,4 +1,4 @@
-"""The configured model is never cut off by a Novus deadline.
+"""The configured model is never cut off by a Novus Rag deadline.
 
 Default behaviour: no asyncio.wait_for around a model call, no socket deadline
 on the chat client, no budget inferred from query size, prompt length, provider
@@ -163,26 +163,6 @@ def test_project_toml_precedence_is_real(monkeypatch, tmp_path):
     assert D.query_timeout(str(project)) == 45.0
     monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "")
     assert D.query_timeout(str(project)) is None
-
-
-def test_memory_hint_honours_explicit_query_deadline(monkeypatch):
-    seen = {}
-
-    class Client:
-        def with_options(self, **kwargs):
-            seen["client_timeout"] = kwargs["timeout"]
-            return self
-
-    async def complete(*args, **kwargs):
-        seen["call_timeout"] = kwargs["timeout"]
-        return type("Response", (), {"text": "1"})()
-
-    monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "2")
-    monkeypatch.setattr(m, "_triage_client", Client())
-    monkeypatch.setattr(llm, "complete", complete)
-    result = asyncio.run(m._memory_by_meaning("task", [{"id": 1, "title": "task"}]))
-    assert result == {1}
-    assert seen == {"client_timeout": 2.0, "call_timeout": 2.0}
 
 
 def test_signature_tracks_only_explicit_deadlines(monkeypatch):
@@ -571,8 +551,6 @@ def test_single_search_has_no_wait_for_by_default(monkeypatch):
         return "ok"
 
     monkeypatch.setattr(m, "_indexed_project_names", indexed)
-    monkeypatch.setattr(m, "_engram_get_cached_map", no_cache)
-    monkeypatch.setattr(m, "_engram_save_map", skip_cache_write)
     monkeypatch.setattr(m, "_search_novus_knowledge_inner", inner)
 
     clock = ControlledClock()
@@ -604,8 +582,6 @@ def test_explicit_search_deadline_is_used(monkeypatch):
         return "ok"
 
     monkeypatch.setattr(m, "_indexed_project_names", indexed)
-    monkeypatch.setattr(m, "_engram_get_cached_map", no_cache)
-    monkeypatch.setattr(m, "_engram_save_map", skip_cache_write)
     monkeypatch.setattr(m, "_search_novus_knowledge_inner", inner)
 
     clock = ControlledClock()
@@ -617,10 +593,8 @@ def test_explicit_search_deadline_is_used(monkeypatch):
 
 def test_analyze_cache_keys_change_with_explicit_deadline_only(monkeypatch):
     monkeypatch.setattr(m, "_index_stamp", lambda projects: "")
-    engram = m._engram_cache_tag(["bench-api"], "auto", query="snippet of X")
     analyze = m._analyze_cache_key("feature", "bench-api", "main", "v1")
     guide = m._guide_cache_key("feature", ["bench-api"])
     monkeypatch.setenv("NOVUS_RAG_QUERY_TIMEOUT", "120")
-    assert m._engram_cache_tag(["bench-api"], "auto", query="snippet of X") != engram
     assert m._analyze_cache_key("feature", "bench-api", "main", "v1") != analyze
     assert m._guide_cache_key("feature", ["bench-api"]) != guide

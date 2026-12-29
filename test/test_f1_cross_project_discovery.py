@@ -142,7 +142,6 @@ def _install_impl_mocks(monkeypatch, rows, catalog, tmp_path):
     monkeypatch.setattr(M, "_get_table", lambda: _IndexTable(rows))
     monkeypatch.setattr(M, "list_indexed_projects", lambda *a, **k: _as_awaitable(catalog))
     monkeypatch.setattr(M, "_latest_branch", lambda *a, **k: _as_awaitable(None))
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_existing_plan_notice", lambda *a, **k: _as_awaitable(None))
     monkeypatch.setattr(M, "_existing_implementation_scan",
                         lambda *a, **k: _as_awaitable((None, None)))

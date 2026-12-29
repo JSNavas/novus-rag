@@ -234,7 +234,7 @@ def _is_timeout(exc: BaseException) -> bool:
 async def _await_provider(call: Awaitable[Completion], timeout: float | None) -> Completion:
     """Await one attempt, telling its worker when the caller has given up.
 
-    ``timeout=None`` means NO Novus deadline: the configured model is awaited
+    ``timeout=None`` means NO Novus Rag deadline: the configured model is awaited
     until it answers, fails on its own, or the caller cancels. asyncio.wait_for
     with None also propagates an external task.cancel() as CancelledError.
 
@@ -350,8 +350,27 @@ def _es_opencode(model: str | None) -> bool:
     return bool(model) and model.startswith("opencode:")
 
 
+# Models that answered 400 to `reasoning_effort`: they are asked without it from then on.
+_no_reasoning_field: set[str] = set()
+
+
+def _opencode_reasoning(model: str) -> dict[str, str]:
+    """Turn the model's thinking off, as the other providers already do.
+
+    Novus Rag asks for scoring, rephrasing or transcribing. Measured on hy4-flash:
+    scoring 26 chunks took 42-64 s thinking, and one of every three answers was cut
+    short without a single score; 4-5 s without thinking and every chunk scored. The
+    summaries of 121 files name the same members and identifiers either way, and a
+    whole sync went from 762 s to 95 s. NOVUS_LLM_REASONING_EFFORT replaces the value.
+    """
+    if model in _no_reasoning_field:
+        return {}
+    return {"reasoning_effort": (os.getenv("NOVUS_LLM_REASONING_EFFORT") or "").strip() or "none"}
+
+
 async def _complete_opencode(spec: str, prompt: str, system: str | None,
-                             max_tokens: int, timeout: float | None) -> Completion:
+                             max_tokens: int, timeout: float | None,
+                             _plain: bool = False) -> Completion:
     import json
     import urllib.error
     import urllib.request
@@ -363,9 +382,11 @@ async def _complete_opencode(spec: str, prompt: str, system: str | None,
         raise LLMUnavailableError(f"OpenCode: key {idx + 1} is not configured")
     messages = ([{"role": "system", "content": system}] if system else []) + \
         [{"role": "user", "content": prompt}]
+    reasoning = {} if _plain else _opencode_reasoning(model)
     req = urllib.request.Request(
         _opencode_url(model),
-        data=json.dumps({"model": model, "max_tokens": max_tokens, "messages": messages}).encode(),
+        data=json.dumps({"model": model, "max_tokens": max_tokens, "messages": messages,
+                         **reasoning}).encode(),
         headers={"Authorization": f"Bearer {keys[idx]}", "Content-Type": "application/json",
                  "User-Agent": "novus-rag", "x-opencode-session": _OPENCODE_SESSION})
 
@@ -414,7 +435,16 @@ async def _complete_opencode(spec: str, prompt: str, system: str | None,
             novus_usage.record_request(kind="llm", model=model, error=_cancelled() or e,
                                       elapsed=time.monotonic() - started, phase=_usage_phase.get())
             raise
-    data = await asyncio.to_thread(_call)
+    try:
+        data = await asyncio.to_thread(_call)
+    except LLMUnavailableError as exc:
+        if not reasoning or exc.status_code != 400:
+            raise
+        # The model may not know the field: ask once without it, and remember
+        # only if that was really the reason.
+        plain = await _complete_opencode(spec, prompt, system, max_tokens, timeout, _plain=True)
+        _no_reasoning_field.add(model)
+        return plain
     choice = (data.get("choices") or [{}])[0]
     text = (choice.get("message") or {}).get("content") or ""
     usage = data.get("usage") or {}
@@ -642,6 +672,8 @@ def _warn_transition(current: str | None, nxt: str | None) -> None:
     if key in _warned_transitions:
         return
     _warned_transitions.add(key)
+    if os.environ.get("NOVUS_VERBOSE") == "0":       # a quiet sync only reports it when nothing answers
+        return
     print(f"⚠️ LLM {_account_label(current)} not available in time; "
           f"using {_account_label(nxt)}.", file=sys.stderr, flush=True)
 
@@ -738,14 +770,14 @@ async def complete(
 ) -> Completion:
     """One chat completion. Raises LLMUnavailableError when the provider is down.
 
-    ``timeout=None`` is the default policy of the MCP query path: NO Novus
+    ``timeout=None`` is the default policy of the MCP query path: NO Novus Rag
     deadline. The configured model is awaited until it answers, fails by
     itself, or the caller cancels. A finite ``timeout`` is an explicit,
     user-configured deadline and is honoured on the endpoint path.
 
     ``openrouter`` is the call site's own client: its socket timeout and retries
     stay under the caller's control (None disables the SDK timeout there too).
-    Provider-side limits and SDK defaults are documented in docs/TIMEOUTS.md.
+    Provider-side limits and SDK defaults are documented in docs/internals/TIMEOUTS.md.
     """
     _usage_phase.set(usage_phase)
     base_url = endpoint_base_url()

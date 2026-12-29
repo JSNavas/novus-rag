@@ -1,6 +1,6 @@
 """Offline regressions for the private controlled-comparison ledger findings.
 
-Four NOVUS ledger rows were ``TimeoutError`` with no usage, and the token
+Four Novus Rag ledger rows were ``TimeoutError`` with no usage, and the token
 totals of the successful rows had to stay separate from those unknown tokens.
 No test here talks to a provider: urllib is replaced and no account key is read.
 """

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""`ask` answers free questions with index context + project memory + the
-uncommitted diff + an LLM; `task` keeps the implementation guide. Here: the
-dead-chain fail fast, the context builder (dedup per file, size cap, memory and
-diff blocks) and the query-expansion second search."""
+"""`ask` answers free questions with index context + the uncommitted diff + an
+LLM; `task` keeps the implementation guide. Here: the dead-chain fail fast,
+the context builder (dedup per file, size cap and diff blocks) and the
+query-expansion second search."""
 import asyncio
 import os
 import sys
@@ -28,7 +28,6 @@ def _isolated(monkeypatch):
     async def _no_variant(*a, **k):
         return None
 
-    monkeypatch.setattr(novus_mcp, "_task_memory", _no_memory)
     monkeypatch.setattr(novus_cli, "_rephrase", _no_variant)
     monkeypatch.setattr(novus_cli, "_git_diff_inflight", lambda *a, **k: "")
 
@@ -94,18 +93,13 @@ def test_context_dedups_files_and_caps_size(monkeypatch):
     assert "SAME LANGUAGE" in captured["system"]              # the question sets the language
 
 
-def test_project_memory_goes_into_the_prompt(monkeypatch):
-    async def _memory(*a, **k):
-        return "DECISION #2292: el tren privado no publica"
-
-    monkeypatch.setattr(novus_mcp, "_task_memory", _memory)
+def test_ask_prompt_has_no_engram_memory_block(monkeypatch):
     monkeypatch.setattr(novus_mcp, "get_embedding_async", _empty_emb())
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: _fake_table([]))
     captured = _capture(monkeypatch)
     asyncio.run(novus_cli._answer_question("por que el privado no publica", ["example-app"]))
-    assert "MEMORIA DEL PROYECTO" in captured["prompt"]
-    assert "DECISION #2292" in captured["prompt"]
-    assert "WHY a decision" in captured["system"]
+    assert "MEMORIA DEL PROYECTO" not in captured["prompt"]
+    assert "remember" not in captured["prompt"] and "project_memory" not in captured["prompt"]
 
 
 def test_uncommitted_diff_goes_into_the_prompt(monkeypatch):
@@ -154,7 +148,7 @@ def test_without_variant_only_one_search(monkeypatch):
 
 
 def test_ask_answer_has_no_internal_model_deadline(monkeypatch):
-    """`ask` no longer imposes a Novus answer deadline: only the explicit user
+    """`ask` no longer imposes a Novus Rag answer deadline: only the explicit user
     query_timeout is passed to the model, whatever the host config says."""
     seen = []
 
@@ -176,7 +170,7 @@ def test_ask_answer_has_no_internal_model_deadline(monkeypatch):
 
 def test_rephrase_has_no_internal_model_deadline(monkeypatch):
     """The rephrase helper awaits the model; it does not wrap it in wait_for
-    and does not carry a hard-coded 15/20 s Novus deadline."""
+    and does not carry a hard-coded 15/20 s Novus Rag deadline."""
     seen = []
 
     async def _complete(prompt, **k):

@@ -1,6 +1,6 @@
 """Pruebas del brief de cliente NOVUS RAG (``client-brief.md``), herméticas y sin red/modelo.
 
-El contrato operativo v1.2.0 es único y en inglés: no hay `client-brief.es.md`
+El contrato operativo v1.2.1 es único y en inglés: no hay `client-brief.es.md`
 ni secciones ES/EN que traducir ni duplicar. Se validan las firmas reales de
 las herramientas usadas en el ejemplo con AST (sin ejecutar los snippets y
 omitiendo el pseudocódigo), el orden de prioridad de la evidencia, los
@@ -186,7 +186,7 @@ def test_seccion_context_identifiers_handoff_de_cache():
         "context_id", "get_cached_context", "CACHE_MISS", "SCOPE_MISMATCH",
         "Cache handoff", "optional", "across sessions or agents", "path:line",
         "never invent", "Handoff beyond cache", "not a requirement",
-        "review_change", "verify_task", "SKIP", "PASS", "remember", "opt-in",
+        "review_change", "verify_task", "SKIP", "PASS",
         "continuation point", "subtask",
     ):
         assert token in section4, f"falta en sección 4: {token!r}"
@@ -216,8 +216,21 @@ def test_estructura_unica_sin_traduccion_ni_duplicados():
     assert briefs == ["client-brief.md"], briefs
     # El mismo contrato de respuesta aparece una sola vez por bloque.
     for token in ("src/ejemplo/servicio.py", "Servicio.validar", "CACHE_MISS",
-                  "ctx_ejemplo", "max_tokens=4000", "15/5/2"):
+                  "ctx_ejemplo", "max_tokens=4000"):
         assert token in text, token
+    for forbidden in ("T3", "15/5/2"):
+        assert forbidden not in text, forbidden
+
+
+def test_brief_y_manual_completo_sin_t3_ni_15_5_2():
+    import novus_skill
+
+    brief = read_brief(BRIEF)
+    for lang in ("es", "en"):
+        full = novus_skill.contract_text("all", lang)
+        for forbidden in ("T3", "15/5/2"):
+            assert forbidden not in full, (lang, forbidden)
+            assert forbidden not in brief, (lang, forbidden)
 
 
 def test_gap_sin_bucles_y_cache_miss_sin_busquedas_ocultas():

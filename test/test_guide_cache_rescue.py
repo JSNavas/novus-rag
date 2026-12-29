@@ -127,19 +127,8 @@ def _wire_cache_hit_response(monkeypatch, tmp_path):
     async def _no_impl(project, task):
         return None, ""
 
-    async def _no_memory(projects, text):
-        return ""
-
     monkeypatch.setattr(m, "_existing_plan_notice", _no_plan)
     monkeypatch.setattr(m, "_existing_implementation_scan", _no_impl)
-    monkeypatch.setattr(m, "_task_memory", _no_memory)
-
-    class _NoMemoryModule:
-        @staticmethod
-        def files_warning(project, paths):
-            return []
-
-    monkeypatch.setitem(sys.modules, "novus_memory", _NoMemoryModule())
 
     saved = []
     monkeypatch.setattr(

@@ -678,7 +678,7 @@ def booleanas_nuevas(texto: str) -> list[tuple[str, int]]:
     return list(dict.fromkeys(_with_line(texto, _RX_NEW_BOOL)))
 
 
-# ── The user's own conventions (Engram) win over the measured pattern ─────
+# ── The user's own conventions ([conventions] config) win over the measured pattern ─────
 _FORCED = {"value": None, "share": 1.0, "n": 99, "user": True}
 
 

@@ -2,7 +2,17 @@ import argparse
 import os
 import subprocess
 
+import pytest
+
 import novus_cli
+
+
+@pytest.fixture(autouse=True)
+def _isolate_git_config(tmp_path_factory, monkeypatch):
+    empty_config = tmp_path_factory.mktemp("git-config") / "gitconfig"
+    empty_config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 CONFIG = """[review]
 mode = "block"
@@ -45,7 +55,7 @@ def _run_review(monkeypatch, capsys, repo, *, staged=True, paths=(), verify_outp
         return (f"✅ [VERIFY_OK | stack=ts | file={path} | tool=fake]\n"
                 "Sin errores. Safe to proceed.")
 
-    def check_fake_task(table, project, archivos):
+    def check_fake_task(table, project, archivos, **_k):
         calls["task"] = dict(archivos)
         return []
 

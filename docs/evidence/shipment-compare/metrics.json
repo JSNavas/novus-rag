@@ -8,7 +8,7 @@
     "bench-gateway": "630886e",
     "bench-api": "8bdf1fc"
   },
-  "mode": "plan-only; one run per side",
+  "mode": "plan-only; three runs per side",
   "with_rag": {
     "wall_seconds_median": 10,
     "wall_seconds_range": [

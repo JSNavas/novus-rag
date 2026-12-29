@@ -69,6 +69,7 @@ def test_old_workflow_and_executors_load_ignored_and_file_is_untouched(monkeypat
     assert state["embeddings"]["model"] == "nomic-embed-text"
     assert novus_config.ignored_legacy_sections() == ["workflow", "executors"]
     assert novus_config.ignored_legacy_sections(str(proj)) == ["workflow", "executors"]
+    # `[workflow] memory = true` is a retired switch: it never turns on reading Engram.
     assert novus_config.memory_enabled() is False
     assert not hasattr(novus_config, "workflow_enabled")
 
@@ -90,26 +91,28 @@ def test_legacy_values_do_not_reactivate_memory_tools_or_delegation(monkeypatch,
     assert novus_config.memory_enabled() is False
     assert not hasattr(novus_config, "workflow_enabled")
     assert not hasattr(M, "_WORKFLOW_DISABLED")
-    for name in ("register_plan", "update_subtask", "plan_status"):
+    for name in ("register_plan", "update_subtask", "plan_status",
+                 "remember", "forget", "project_memory"):
         assert not hasattr(M, name)
-    for coro in (M.remember("task", "x"), M.forget("task", "x"), M.project_memory("p")):
-        out = asyncio.run(coro)
-        assert "disabled" in out.lower() or "desactiv" in out.lower(), out
     assert novus_config.ignored_legacy_sections(tmp_path) == ["workflow", "executors"]
     novus_config.load_state.cache_clear()
 
 
-def test_memory_only_follows_explicit_memory_section(monkeypatch, tmp_path):
-    cases = [
-        ('[workflow]\nmemory = true\n', False),
-        ('[workflow]\nmemory = true\n[executors]\nmax_parallel = 4\n', False),
-        ('[workflow]\nmemory = true\n[memory]\nenabled = false\n', False),
-        ('[workflow]\nmemory = true\n[memory]\nenabled = true\n', True),
-        ('[memory]\nenabled = true\n[workflow]\nmode = "evidence"\nmemory = false\n', True),
-    ]
-    for toml, expected in cases:
-        _isolate(monkeypatch, tmp_path, toml)
-        assert novus_config.memory_enabled() is expected, toml
+def test_memory_section_only_opts_in_to_reading_engram(monkeypatch, tmp_path):
+    cases = (
+        ('[memory]\nenabled = true\n', True, []),
+        ('[memory]\nenabled = false\n', False, []),
+        ('[memory]\nenabled = "true"\n', False, []),   # exactly true, nothing that looks like it
+        ('[workflow]\nmemory = true\n', False, ["workflow"]),
+        ('[memory]\nenabled = true\n[workflow]\nmemory = false\n', True, ["workflow"]),
+    )
+    for toml, enabled, retired in cases:
+        config, _proj = _isolate(monkeypatch, tmp_path, toml)
+        before = config.read_bytes()
+        assert novus_config.memory_enabled() is enabled
+        assert not hasattr(M, "remember") and not hasattr(M, "forget")
+        assert novus_config.ignored_legacy_sections() == retired
+        assert config.read_bytes() == before
     novus_config.load_state.cache_clear()
 
 
@@ -175,14 +178,12 @@ def test_cli_config_show_and_notice_report_ignored_sections(monkeypatch, tmp_pat
     novus_config.load_state.cache_clear()
 
 
-def test_new_cli_template_has_memory_optin_and_no_retired_sections(monkeypatch, tmp_path, capsys):
+def test_new_cli_template_has_no_retired_sections(monkeypatch, tmp_path, capsys):
     import novus_cli
 
     template = novus_cli._TEMPLATE
     assert "[workflow]" not in template and "[executors]" not in template
-    assert "[memory]" in template
-    mem_block = template.split("[memory]", 1)[1].split("\n[", 1)[0]
-    assert "enabled = false" in mem_block
+    assert "[memory]\nenabled = false" in template   # reading Engram is off by default
 
     _isolate(monkeypatch, tmp_path, "")
     Path(novus_config.USER_CONFIG).unlink()
@@ -194,8 +195,7 @@ def test_new_cli_template_has_memory_optin_and_no_retired_sections(monkeypatch, 
     assert rc == 0
     written = Path(novus_config.USER_CONFIG).read_text(encoding="utf-8")
     assert "[workflow]" not in written and "[executors]" not in written
-    assert "[memory]" in written and "enabled = false" in written
-    assert "[memory]" in written
+    assert "[memory]\nenabled = true" not in written
     novus_config.load_state.cache_clear()
 
 
@@ -222,12 +222,10 @@ def test_reconfiguring_old_config_drops_retired_sections_and_asks_memory_default
     assert loaded["llm"]["model"] == "opencode-go/hy4-flash"
     assert loaded["embeddings"]["model"] == "nomic-embed-text"
     assert loaded["pack"]["ignore_extra"] == ["**/old/**"]
-    assert novus_config.memory_enabled() is False
+    assert "memory" not in loaded and "workflow" not in loaded
     joined = " ".join(prompts).lower()
     for retired in ("workflow", "executor", "ejecutor", "sub-agent", "subagente",
-                    "max_parallel", "evidence", "solo/multi"):
+                    "max_parallel", "evidence", "solo/multi", "engram", "memoria",
+                    "memory"):
         assert retired not in joined, retired
-    # The installer now asks about Engram explicitly; legacy workflow.memory does not opt in,
-    # so the default answer keeps it disabled (already asserted above).
-    assert any("Engram" in p for p in prompts)
     novus_config.load_state.cache_clear()

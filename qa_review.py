@@ -20,6 +20,8 @@ import re
 import subprocess
 import sys
 
+import i18n
+
 _CODE = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php", ".go", ".rb", ".java", ".kt", ".vue")
 _TESTS = re.compile(r"(\.(spec|test|stories|e2e)\.|/tests?/|/e2e/|__tests__/|/storybook/|/fixtures?/|test_\w+\.py$)")
 _CONFIG = re.compile(r"(\.config\.|/config/|vite\.config|docker|\.env|settings\.py$|\.ya?ml$|\.json$)")
@@ -46,13 +48,19 @@ _ENV_BUILTIN = {"NODE_ENV", "HOME", "PATH", "PWD", "USER", "SHELL", "TZ", "LANG"
                 "VITE_USER_NODE_ENV", "DEV", "PROD", "MODE", "SSR", "BASE_URL"}
 
 # B. Security.
-_SQL_WORD = re.compile(r"(?i)\b(select\s+[\w*.,\s()]+?\s+from\s+\w|insert\s+into\s+\w|update\s+\w+\s+set\s|delete\s+from\s+\w)")
+# A sentence is not SQL: no column or table is called "the" or "your" ("Select an option from the list").
+_SQL_PROSE = r"(?!(?:an?|the|your|our|this|these|one|any)\b)"
+_SQL_WORD = re.compile(rf"(?i)\b(select\s+{_SQL_PROSE}[\w*.,\s()]+?\s+from\s+{_SQL_PROSE}\w|insert\s+into\s+{_SQL_PROSE}\w"
+                       rf"|update\s+\w+\s+set\s|delete\s+from\s+{_SQL_PROSE}\w)")
 _SQL_PASTE = [
     re.compile(r"(?<![\w.`])`[^`]*\b(?i:select|insert|update|delete|where)\b[^`]*\$\{(?!\s*(placeholders|cols|columns|campos)\b)[^}]+\}[^`]*`"),
     re.compile(r"(?i)\"\s*(select|insert|update|delete)\b[^\"]*\"\s*\+\s*\w"),
     re.compile(r"(?i)'\s*(select|insert|update|delete)\b[^']*'\s*\+\s*\w"),
-    re.compile(r"(?i)\bf(['\"])[^'\"]*\b(select|insert|update|delete|where)\b[^'\"]*\{[^}]+\}"),
-    re.compile(r"(?i)(['\"])[^'\"]*\b(select|insert|update|delete|where)\b[^'\"]*\1\s*%\s*\(?\w"),
+    # The other kind of quote belongs to the SQL: f"… WHERE name = '{name}'".
+    re.compile(r"(?i)\bf\"[^\"]*\b(select|insert|update|delete|where)\b[^\"]*\{[^}]+\}"),
+    re.compile(r"(?i)\bf'[^']*\b(select|insert|update|delete|where)\b[^']*\{[^}]+\}"),
+    re.compile(r"(?i)\"[^\"]*\b(select|insert|update|delete|where)\b[^\"]*\"\s*%\s*\(?\w"),
+    re.compile(r"(?i)'[^']*\b(select|insert|update|delete|where)\b[^']*'\s*%\s*\(?\w"),
 ]
 _TLS_OFF = re.compile(r"rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0|verify\s*=\s*False|"
                       r"CURLOPT_SSL_VERIFYPEER\s*,\s*(false|0)|InsecureSkipVerify\s*:\s*true")
@@ -436,8 +444,35 @@ _ROUTE_DEF = re.compile(
     r"""(?:\b(?:router|app|r|route|Route|api|server)\.(get|post|put|patch|delete)\(\s*['"`]([^'"`]+)['"`]"""
     r"""|@(Get|Post|Put|Patch|Delete)\(\s*['"`]?([^'"`)]*)"""
     r"""|@\w+\.(get|post|put|patch|delete|route)\(\s*['"]([^'"]+)['"])""")
-_PARAM_ID = re.compile(r"(params\.(\w*id\w*)|params\[['\"](\w*id\w*)['\"]\]|@Param\(['\"](\w*id\w*)['\"]\)|\{(\w*id\w*)\}|:(\w*id\w*)\b)",
-                       re.IGNORECASE)
+def _id_like_param(name: str) -> bool:
+    """True for route/handler parameter names that identify a resource.
+
+    `status` or `slug` are not ids even when they appear in a handler or a
+    decorator (`@Param('status')` used to trigger the IDOR check).
+    """
+    name = (name or "").strip()
+    if not name:
+        return False
+    if name.lower() in ("id", "uuid"):
+        return True
+    return name.endswith(("Id", "_id", "Uuid", "ID", "_ID", "UUID"))
+
+
+def _route_takes_id(route: str) -> bool:
+    return any(_id_like_param(m.group(1))
+               for m in re.finditer(r"[:{]\s*(\w+)", route or ""))
+
+
+def _block_uses_id_param(block: str) -> bool:
+    if re.search(r"@Param\(\s*\)", block):
+        return True
+    patterns = (
+        r"params\.(\w+)",
+        r"params\[['\"](\w+)['\"]\]",
+        r"@Param\(\s*['\"]([^'\"]+)['\"]",
+    )
+    return any(_id_like_param(m.group(1))
+               for rx in patterns for m in re.finditer(rx, block))
 _OWNER_RE = re.compile(r"(?i)user_?id|owner|userId|res\.locals\.user|req\.user|current_?user|auth\(\)|session\.user|"
                     r"tenant|organization_?id|company_?id|policy|authorize|can\(|ensure\w*Owner|owns\w*\(|"
                     r"belongsTo|where\(\s*['\"]user")
@@ -491,8 +526,8 @@ def review_routes(files: dict[str, str]) -> list[str]:
             where = f"`{rel}:{ini}` (líneas {ini}-{end}) `{verb} {route}`".replace("  ", " ")
             route_l, block_l = route.lower(), bloque.lower()
             # 1. Another user's id in the URL (IDOR)
-            if not protected_route and (re.search(r"[:{](\w*id\w*)\b", route, re.IGNORECASE)
-                                  or re.search(r"params\.\w*id|params\[['\"]\w*id|@Param\(", bloque, re.IGNORECASE)) \
+            if not protected_route and (_route_takes_id(route)
+                                  or _block_uses_id_param(bloque)) \
                     and re.search(r"(?i)find|select|get|query|where|update|delete|"
                                                                      r"destroy|first\(|fetch", bloque) \
                     and not _OWNER_RE.search(bloque):
@@ -675,6 +710,10 @@ def review_custom(root: str | None, files: dict[str, str]) -> list[str]:
     import fnmatch
     out: list[str] = []
     for rule in get_custom_rules(root):
+        if rule.get("message"):
+            i18n.keep_verbatim(str(rule["message"]))
+        if rule.get("id"):
+            i18n.keep_verbatim(str(rule["id"]))
         try:
             rx = re.compile(rule["pattern"])
         except re.error:
@@ -682,6 +721,12 @@ def review_custom(root: str | None, files: dict[str, str]) -> list[str]:
             continue
         icon = "❌" if str(rule.get("level", "warn")).lower() in ("block", "error") else "⚠️"
         message = rule.get("message") or f"coincide con la regla `{rule.get('id', rule['pattern'])}`"
+        rule_id = rule.get("id", "regla propia")
+        i18n.keep_custom_rule(
+            str(message), str(rule_id),
+            keep_message=bool(rule.get("message")),
+            keep_id=bool(rule.get("id")),
+        )
         for rel, text in files.items():
             if rule.get("files") and not fnmatch.fnmatch(rel, rule["files"]):
                 continue

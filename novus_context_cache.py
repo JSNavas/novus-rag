@@ -1,4 +1,4 @@
-"""Local context/evidence cache for NOVUS RAG (stdlib only, no Engram, no model calls).
+"""Local context/evidence cache for NOVUS RAG (stdlib only, no model calls).
 
 The cache is a deterministic store of already-produced context keyed by an opaque
 ``context_id`` derived from query, effective params, selected sections/symbols,
@@ -750,7 +750,7 @@ def make_local_scope(
     embeddings=None,
     permissions=None,
 ) -> dict:
-    """Build a validated local scope (never reads Engram)."""
+    """Build a validated local scope from local metadata only."""
     scope = {
         "layer": "local",
         "user": user,
@@ -1192,6 +1192,39 @@ def save_context(
         return context_id
 
 
+_REASONS_EN = {
+    "UNKNOWN_CONTEXT": "There is no cache entry for this context_id.",
+    "EXPIRED": "The cache entry expired (TTL reached).",
+    "INDEX_CHANGED": "The index changed since the entry was saved.",
+    "INDEX_INCOMPLETE": "An index is in partial/error state; the cache is not used.",
+    "SCOPE_MISMATCH": "The scope (layer, user, repo, worktree/gitdir/branch/dirty or permissions) does not match.",
+    "SCOPE_UNPROVEN": "The scope is not validated or has no proof/authorization.",
+    "CONFIG_CHANGED": "The configuration or the embeddings changed since the entry was saved.",
+    "MEMORY_CHANGED": "The local memory fingerprint changed since the entry was saved.",
+    "CORRUPT_ENTRY": "The stored entry is not valid JSON or does not follow the schema.",
+    "MISSING_SECTION": "Requested sections are missing from the stored entry.",
+    "MISSING_SYMBOL": "Requested symbols are missing from the stored entry.",
+    "BUDGET_TOO_SMALL": "The token budget cannot fit any selected entry.",
+    "No se pudo leer la entrada de caché (error de permisos o E/S).":
+        "The cache entry could not be read (permission or I/O error).",
+    "La entrada no contiene una huella verificable del directorio de caché.":
+        "The entry has no verifiable fingerprint of the cache directory.",
+    "No se pudo comprobar la huella del directorio de caché.":
+        "The fingerprint of the cache directory could not be checked.",
+    "La huella del directorio de caché cambió respecto a la entrada guardada.":
+        "The fingerprint of the cache directory changed since the entry was saved.",
+}
+
+
+def _reason_text(reason, foundation: str | None = None) -> str:
+    """Why the cache missed, in the configured output language."""
+    if novus_config.output_language() == "en":
+        text = _REASONS_EN.get(foundation or reason)
+        if text:
+            return text
+    return foundation or CACHE_MISS_REASONS.get(reason) or "CACHE_MISS"
+
+
 def _miss(reason: str, context_id, missing=None, foundation: str | None = None) -> dict:
     """Build a full CACHE_MISS envelope (counted once as a miss).
 
@@ -1201,7 +1234,7 @@ def _miss(reason: str, context_id, missing=None, foundation: str | None = None) 
     envelope never exceeds the requested budget.
     """
     _inc("miss")
-    text = foundation or CACHE_MISS_REASONS.get(reason) or "CACHE_MISS"
+    text = _reason_text(reason, foundation)
     return {
         "status": "CACHE_MISS",
         "reason": reason,
@@ -1253,7 +1286,7 @@ def format_miss_response(
 
     missing_list = list(missing or [])
     reason_text = reason if isinstance(reason, str) and reason else "BUDGET_TOO_SMALL"
-    foundation_text = foundation or CACHE_MISS_REASONS.get(reason_text) or "CACHE_MISS"
+    foundation_text = _reason_text(reason_text, foundation)
 
     if max_tokens is None:
         payload = {

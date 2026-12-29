@@ -499,8 +499,8 @@ def includes(raiz: str = ".", log=None) -> tuple[list[str], str]:
                 log(f"   + {e}")
             inc += schema
         if _has_markdown(raiz):
-            log("📚 Documentacion del proyecto (se indexa como type=documentation):")
-            log("   + **/*.md (menos plans/, logs/ y demas descartes)")
+            log("📚 Documentación del proyecto (se indexa como type=documentation):")
+            log("   + **/*.md (menos plans/, logs/ y demás descartes)")
             inc += ["**/*.md", "**/*.mdx"]
     return inc, label
 

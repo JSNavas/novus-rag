@@ -14,7 +14,7 @@ def _environment(monkeypatch, tmp_path):
 
 def test_assistant_opencode_with_two_accounts_and_gemini(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "2", "1", "", "n", "acme", "n"])  # language, provider, #accounts, embeddings=Gemini, review, engram, ws, hooks
+    answers = iter(["en", "1", "2", "1", "", "acme", "n"])  # language, provider, #accounts, embeddings=Gemini, review, ws, hooks
     keys = iter(["K1", "K2"])
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -130,7 +130,7 @@ def test_warns_when_embeddings_change(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     Path(cfg.USER_CONFIG).write_text('[embeddings]\nmodel = "nomic-embed-text"\n')
-    answers = iter(["es", "s", "2", "", "3", "", "", "default", "n"])  # language, reconfigure, OpenRouter, model (Enter), cloud, review, engram, ws, hooks
+    answers = iter(["es", "s", "2", "", "3", "", "default", "n"])  # language, reconfigure, OpenRouter, model (Enter), cloud, review, ws, hooks
     outputs = []
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: "sk-x",
                     salida=outputs.append, interactivo=True)
@@ -160,50 +160,35 @@ def test_existing_key_keep_prompt_is_localized(monkeypatch, tmp_path):
     assert setup.T["en"]["oc_key_keep"] == " (Enter = keep)"
 
 
-def test_extras_offers_hooks_and_engram(monkeypatch, tmp_path):
-    import shutil
-
+def test_extras_offers_only_hooks(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     os.makedirs(cfg.USER_DIR, exist_ok=True)
     Path(cfg.USER_CONFIG).write_text("[memory]\nenabled = true\n")
     cfg.load_state.cache_clear()
-    monkeypatch.setattr(shutil, "which", lambda x: None)
-    done, said = [], []
-    setup.extras(lambda txt, d="": "s", said.append, setup.T["es"],
-                 instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram") or True)
-    assert done == ["hooks", "engram"]
-    done.clear()
-    setup.extras(lambda txt, d="": "n", said.append, setup.T["es"],
-                 instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram"))
-    assert done == []
-
-
-def test_extras_does_not_offer_engram_without_optin(monkeypatch, tmp_path):
-    import shutil
-
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    os.makedirs(cfg.USER_DIR, exist_ok=True)
-    # Legacy workflow.memory = true does not opt in to the new [memory] section.
-    Path(cfg.USER_CONFIG).write_text("[workflow]\nmemory = true\n")
-    cfg.load_state.cache_clear()
-    monkeypatch.setattr(shutil, "which", lambda x: None)
     asked, done = [], []
 
     def preguntar(txt, d=""):
-        asked.append(txt)
+        asked.append((txt, d))
         return "s"
 
     setup.extras(preguntar, lambda *a: None, setup.T["es"],
-                 instalar_hooks=lambda: done.append("hooks"), instalar_engram=lambda: done.append("engram"))
+                 instalar_hooks=lambda: done.append("hooks"))
     assert done == ["hooks"]
-    assert not any("Engram" in q for q in asked)
+    assert asked == [(setup.T["es"]["hooks"], "s")]
+    assert not any("engram" in txt.lower() or "memoria" in txt.lower() or "memory" in txt.lower()
+                   for txt, _d in asked)
+    done.clear()
+    setup.extras(lambda txt, d="": "n", lambda *a: None, setup.T["es"],
+                 instalar_hooks=lambda: done.append("hooks"))
+    assert done == []
 
 
-def test_non_interactive_wizard_never_enables_memory(monkeypatch, tmp_path):
+def test_non_interactive_wizard_writes_no_memory_section(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     data = setup.assistant(interactivo=False)
-    assert data.get("memory", {}).get("enabled") is not True
-    assert cfg._load_toml(cfg.USER_CONFIG).get("memory", {}).get("enabled") is not True
+    assert not data.get("memory", {}).get("enabled")
+    assert not cfg._load_toml(cfg.USER_CONFIG).get("memory", {}).get("enabled")
+    assert "engram" not in setup.T["en"] and "engram" not in setup.T["es"]
 
 
 def test_non_interactive_existing_file_is_not_rewritten_and_returns_its_data(monkeypatch, tmp_path):
@@ -234,7 +219,7 @@ def test_non_interactive_existing_file_is_not_rewritten_and_returns_its_data(mon
     assert data["llm"]["rules"]["nested"] == "keep"
 
 
-def test_new_interactive_install_memory_disabled_by_default(monkeypatch, tmp_path):
+def test_new_interactive_install_asks_no_engram_memory_question(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     monkeypatch.setenv("NOVUS_NO_EXTRAS", "1")
     prompts = []
@@ -246,170 +231,28 @@ def test_new_interactive_install_memory_disabled_by_default(monkeypatch, tmp_pat
     setup.assistant(preguntar=preguntar, secreto=lambda t: "K1",
                     salida=lambda *a: None, interactivo=True)
     c = cfg._load_toml(cfg.USER_CONFIG)
-    assert c["memory"]["enabled"] is False
-    engram_qs = [(text, default) for text, default in prompts if "Engram" in text]
-    assert engram_qs == [(setup.T["en"]["engram"], "n")]
+    assert "memory" not in c
+    assert not any("engram" in text.lower() or "memoria" in text.lower() or "memory" in text.lower()
+                   for text, _default in prompts)
     import qa_review
 
     texts = [text for text, _ in prompts]
     review_prompt = setup.T["en"]["review"].format(n=len(qa_review.CHECKS))
-    assert texts.index(review_prompt) < texts.index(setup.T["en"]["engram"]) \
-        < texts.index(setup.T["en"]["workspace"])
+    assert texts.index(review_prompt) < texts.index(setup.T["en"]["workspace"])
 
 
-def test_new_interactive_install_accepts_engram_memory(monkeypatch, tmp_path):
+def test_config_set_and_get_conventions_rules(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    monkeypatch.setenv("NOVUS_NO_EXTRAS", "1")
-
-    def preguntar(text, default=""):
-        return "s" if text == setup.T["en"]["engram"] else default
-
-    setup.assistant(preguntar=preguntar, secreto=lambda t: "K1",
-                    salida=lambda *a: None, interactivo=True)
-    c = cfg._load_toml(cfg.USER_CONFIG)
-    assert c["memory"]["enabled"] is True
-    assert "[memory]\nenabled = true" in Path(cfg.USER_CONFIG).read_text()
-
-
-def _seed_memory_config(cfg):
-    os.makedirs(cfg.USER_DIR, exist_ok=True)
-    Path(cfg.USER_CONFIG).write_text(
-        '[output]\nlanguage = "en"\n[llm]\nprovider = "opencode"\n'
-        '[embeddings]\nmodel = "nomic-embed-text"\n[memory]\nenabled = true\n')
-
-
-def test_reconfiguring_keeps_memory_enabled_with_default(monkeypatch, tmp_path):
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    monkeypatch.setenv("NOVUS_NO_EXTRAS", "1")
-    _seed_memory_config(cfg)
-    seen = []
-
-    def preguntar(text, default=""):
-        if "already exists" in text:
-            return "s"
-        if text == setup.T["en"]["engram"]:
-            seen.append(default)
-            return default
-        return default
-
-    setup.assistant(preguntar=preguntar, secreto=lambda t: "",
-                    salida=lambda *a: None, interactivo=True)
-    assert seen == ["s"]
-    assert cfg._load_toml(cfg.USER_CONFIG)["memory"]["enabled"] is True
-
-
-def test_reconfiguring_can_turn_memory_off(monkeypatch, tmp_path):
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    monkeypatch.setenv("NOVUS_NO_EXTRAS", "1")
-    _seed_memory_config(cfg)
-
-    def preguntar(text, default=""):
-        if "already exists" in text:
-            return "s"
-        if text == setup.T["en"]["engram"]:
-            return "n"
-        return default
-
-    setup.assistant(preguntar=preguntar, secreto=lambda t: "",
-                    salida=lambda *a: None, interactivo=True)
-    assert cfg._load_toml(cfg.USER_CONFIG)["memory"]["enabled"] is False
-
-
-def test_non_interactive_does_not_ask_and_writes_memory_false(monkeypatch, tmp_path):
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    asked = []
-    data = setup.assistant(preguntar=lambda *a: asked.append(a), secreto=lambda t: "",
-                           salida=lambda *a: None, interactivo=False)
-    assert asked == []
-    assert data["memory"]["enabled"] is False
-    assert cfg._load_toml(cfg.USER_CONFIG)["memory"]["enabled"] is False
-
-
-def test_extras_never_asks_engram_when_memory_disabled(monkeypatch, tmp_path):
-    import shutil
-
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    os.makedirs(cfg.USER_DIR, exist_ok=True)
-    Path(cfg.USER_CONFIG).write_text("[memory]\nenabled = false\n")
-    cfg.load_state.cache_clear()
-    monkeypatch.setattr(shutil, "which", lambda x: None)
-    asked, done = [], []
-
-    def preguntar(txt, d=""):
-        asked.append((txt, d))
-        return "n"
-
-    setup.extras(preguntar, lambda *a: None, setup.T["en"],
-                 instalar_hooks=lambda: done.append("hooks"),
-                 instalar_engram=lambda: done.append("engram"))
-    assert done == []
-    assert asked == [(setup.T["en"]["hooks"], "s")]
-
-
-def test_extras_missing_engram_uses_install_question_default_n(monkeypatch, tmp_path):
-    import shutil
-
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    os.makedirs(cfg.USER_DIR, exist_ok=True)
-    Path(cfg.USER_CONFIG).write_text("[memory]\nenabled = true\n")
-    cfg.load_state.cache_clear()
-    monkeypatch.setattr(shutil, "which", lambda x: None)
-    asked, done, said = [], [], []
-
-    def decline(txt, d=""):
-        asked.append((txt, d))
-        return "n"
-
-    setup.extras(decline, said.append, setup.T["es"],
-                 instalar_hooks=lambda: done.append("hooks"),
-                 instalar_engram=lambda: done.append("engram") or True)
-    assert done == []
-    assert (setup.T["es"]["engram_install"], "n") in asked
-    assert not any(txt == setup.T["es"]["engram"] for txt, _ in asked)
-
-    asked.clear()
-    said.clear()
-
-    def accept(txt, d=""):
-        asked.append((txt, d))
-        if txt == setup.T["es"]["engram_install"]:
-            return "s"
-        return "n"
-
-    setup.extras(accept, said.append, setup.T["es"],
-                 instalar_hooks=lambda: done.append("hooks"),
-                 instalar_engram=lambda: done.append("engram") or True)
-    assert done == ["engram"]
-    assert setup.T["es"]["engram_manual"] in said
-
-
-def test_extras_with_engram_present_does_not_ask_install(monkeypatch, tmp_path):
-    import shutil
-
-    setup, cfg = _environment(monkeypatch, tmp_path)
-    os.makedirs(cfg.USER_DIR, exist_ok=True)
-    Path(cfg.USER_CONFIG).write_text("[memory]\nenabled = true\n")
-    cfg.load_state.cache_clear()
-    monkeypatch.setattr(shutil, "which",
-                        lambda x: "/usr/bin/engram" if x == "engram" else None)
-    asked, done, said = [], [], []
-
-    def preguntar(txt, d=""):
-        asked.append(txt)
-        return "n"
-
-    setup.extras(preguntar, said.append, setup.T["en"],
-                 instalar_hooks=lambda: done.append("hooks"),
-                 instalar_engram=lambda: done.append("engram") or True)
-    assert done == []
-    assert setup.T["en"]["engram_already"] in said
-    assert not any("Engram" in q or "engram" in q for q in asked)
+    setup.config_set("conventions.rules", "lang=en; case=camelCase; verb.delete=remove")
+    assert setup.config_get("conventions.rules") == "lang=en; case=camelCase; verb.delete=remove"
+    assert cfg.conventions_rules() == {
+        "lang": "en", "case": "camelCase", "verb.delete": "remove"}
 
 
 def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 4 (OpenAI/Codex), via 2 (API key), model (Enter), embeddings 3 (cloud), review, engram, ws, hooks
-    answers = iter(["es", "4", "2", "", "3", "", "n", "default", "n"])
+    # language, profile 4 (OpenAI/Codex), via 2 (API key), model (Enter), embeddings 3 (cloud), review, workspace, hooks
+    answers = iter(["es", "4", "2", "", "3", "", "default", "n"])
     keys = iter(["sk-test"])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -424,8 +267,8 @@ def test_codex_with_api_key_uses_openai_for_llm_and_embeddings(monkeypatch, tmp_
 
 def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 3 (Claude), via 1 (local endpoint), URL (Enter), model (Enter), embeddings 2 (nomic), review, engram, ws, hooks
-    answers = iter(["en", "3", "1", "", "", "2", "", "n", "default", "n"])
+    # language, profile 3 (Claude), via 1 (local endpoint), URL (Enter), model (Enter), embeddings 2 (nomic), review, workspace, hooks
+    answers = iter(["en", "3", "1", "", "", "2", "", "default", "n"])
     keys = iter([""])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -438,8 +281,8 @@ def test_claude_subscription_through_local_endpoint_and_local_embeddings(monkeyp
 
 def test_any_endpoint_speaking_openai(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    # language, profile 5, URL, format 2 (OpenAI), model, embeddings 2 (nomic), review, engram, ws, hooks
-    answers = iter(["en", "5", "http://127.0.0.1:8082/v1", "2", "deepseek-v4-flash", "2", "", "n", "default", "n"])
+    # language, profile 5, URL, format 2 (OpenAI), model, embeddings 2 (nomic), review, workspace, hooks
+    answers = iter(["en", "5", "http://127.0.0.1:8082/v1", "2", "deepseek-v4-flash", "2", "", "default", "n"])
     keys = iter([""])
     setup.assistant(preguntar=lambda t, d="": next(answers) or d, secreto=lambda t: next(keys),
                     salida=lambda *a: None, interactivo=True)
@@ -465,7 +308,7 @@ def test_llm_routes_an_openai_endpoint(monkeypatch):
 def test_wizard_has_no_workflow_or_executor_steps(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
     prompts = []
-    answers = iter(["en", "1", "1", "1", "", "n", "default", "n"])
+    answers = iter(["en", "1", "1", "1", "", "default", "n"])
     setup.assistant(preguntar=lambda t, d="": prompts.append(t) or next(answers) or d,
                     secreto=lambda t: "K1", salida=lambda *a: None, interactivo=True)
     c = cfg._load_toml(cfg.USER_CONFIG)
@@ -477,7 +320,7 @@ def test_wizard_has_no_workflow_or_executor_steps(monkeypatch, tmp_path):
 
 def test_the_wizard_turns_review_checks_off(monkeypatch, tmp_path):
     setup, cfg = _environment(monkeypatch, tmp_path)
-    answers = iter(["en", "1", "1", "1", "idor, nonsense, debug-leftovers", "n", "default", "n"])
+    answers = iter(["en", "1", "1", "1", "idor, nonsense, debug-leftovers", "default", "n"])
     setup.assistant(preguntar=lambda t, d="": next(answers), secreto=lambda t: "K1",
                     salida=lambda *a: None, interactivo=True)
     assert cfg._load_toml(cfg.USER_CONFIG)["review"]["disable"] == ["idor", "debug-leftovers"]

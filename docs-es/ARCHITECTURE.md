@@ -10,13 +10,12 @@ indexado y la detección de stack.
 | Componente | Función | Por qué |
 |---|---|---|
 | **LanceDB** | Base vectorial local + búsqueda full-text híbrida | Sin servidor (sin Docker), embebida en el proceso, Apache Arrow: cero operación. |
-| **Embeddings** | Vectorización de chunks | **Por defecto:** OpenCode Gemini 3072d (la mejor medida: 12/12 negocio, 50/50 rutas). **Gratis/offline:** `nomic-embed-text` en Ollama (768d; 10/12 negocio en el A/B limpio). **Nube:** `openai/text-embedding-3-small` por OpenRouter (1536d). Cada modelo tiene su propia base. **Política de cuentas:** con `[accounts] pinned`, todas las llamadas (LLM y embeddings) usan esa cuenta, incluso sobre `NOVUS_EMBED_API_KEY`; en `auto` se prueban las cuentas en orden numérico y se cambia en el primer error de cuota/auth sin `sleep`, pausando la cuenta agotada para las siguientes llamadas. |
+| **Embeddings** | Vectorización de chunks | **Por defecto:** OpenCode Go `gemini-embedding-2` por `/zen/v1` (3072d) cuando hay una clave de OpenCode configurada; sin clave cae a `nomic-embed-text` en Ollama (768d). **Gratis/offline:** `nomic-embed-text` en Ollama (768d; preset `nomic-local`). **Nube:** `text-embedding-3-small` por OpenRouter (1536d). `[embeddings]` (o `NOVUS_EMBED_*`) puede sobrescribir el modelo y la dimensión del preset, por ejemplo `bge-m3` (1024d) en Ollama; cada modelo resuelto tiene su propia base y hashes (solo el histórico `text-embedding-3-small` conserva la ruta sin sufijo), así las dimensiones nunca se mezclan. **Política de cuentas:** con `[accounts] pinned`, todas las llamadas (LLM y embeddings) usan esa cuenta, incluso sobre `NOVUS_EMBED_API_KEY`; en `auto` se prueban las cuentas configuradas en orden numérico y se cambia en el primer error de cuota/auth sin `sleep`, pausando la cuenta agotada para las siguientes llamadas (una `NOVUS_EMBED_API_KEY` explícita conserva su comportamiento de clave única en `auto`). |
 | **tree-sitter** | Parser AST de TS/JS/Python/PHP/Rust (y el `<script>` de Vue) | Extrae métodos, clases y contratos sin ejecutar el código. Un solo mapa de extensiones (`LANG_MAP` en `index_project.py`); lo que no tiene parser se trocea por líneas con su número real. Versiones fijadas: los cambios de gramática rompen la compatibilidad. |
 | **[graphify](https://github.com/Graphify-Labs/graphify)** | Grafo de dependencias del proyecto (`graph.json`) | Encuentra comunidades reales (Louvain): lo que está conectado estructuralmente, no lo que se parece. Corre sobre el AST local, sin claves. |
-| **Empaquetador nativo** | Pack en memoria (sin Node/XML) | Fuente por defecto para el indexado masivo; evita N lecturas del filesystem. El XML de Repomix es solo un fallback opcional. |
+| **Empaquetador nativo** | Pack en memoria (sin Node/XML) | Fuente del sync y del indexado masivo; evita N lecturas del filesystem. El parser XML de Repomix solo queda como compatibilidad interna si el módulo nativo no está disponible. |
 | **LLM** | Resúmenes cortos, triage, convenciones y síntesis de respuestas | **Por defecto:** OpenCode Go, solo de pago: `hy4-flash` → `deepseek-v4.1-flash`, rotando entre tus cuentas en `/zen/go/v1`. La cadena propia del RAG es solo de pago: no se usan modelos free para triage, resúmenes ni subconsultas; la elección de modelos de subagentes pertenece al cliente. **Otros proveedores:** OpenRouter o cualquier endpoint compatible con Anthropic (`[llm] base_url`). El modelo nunca escribe código, esquemas ni rutas: salen literales del índice. |
-| **FastMCP** | Servidor MCP (stdio) | Expone las 12 tools neutrales (`search_novus_knowledge`, `novus_latency_summary`, `novus_rag_contract`, `list_indexed_projects`, `get_cached_context`, `analyze_implementation_task`, `remember`, `forget`, `project_memory`, `verify_task`, `review_change`, `analyze_feature`), la caché local de contexto y el manual versionado de la skill a cualquier cliente MCP. |
-| **Engram** (opcional) | Memoria persistente entre sesiones (MCP aparte) | Memoria de proyecto opt-in, desactivada por defecto (`[memory] enabled = false`) y con acceso cero cuando está desactivada. El RAG conoce el código de hoy; Engram conoce las decisiones, bugs y convenciones de ayer. |
+| **FastMCP** | Servidor MCP (stdio) | Expone las 9 tools neutrales (`search_novus_knowledge`, `novus_latency_summary`, `novus_rag_contract`, `list_indexed_projects`, `get_cached_context`, `analyze_implementation_task`, `verify_task`, `review_change`, `analyze_feature`), la caché local de contexto y el manual versionado de la skill a cualquier cliente MCP. |
 
 ---
 
@@ -127,7 +126,7 @@ convierte en un chunk `business_rule` con su ruta de títulos: `BUSINESS_RULE: [
 
 ```
 pack nativo (`novus_pack.pack_files`) → lista de ficheros en memoria
-  → (fallback) repomix-output.xml → parseo de las etiquetas <file>
+  → (solo compatibilidad interna) repomix-output.xml → parseo de las etiquetas <file>
   → should_ignore? (node_modules, dist, .spec.ts, vendor, test/, …)
   → resumen corto del LLM por fichero (intent + convenciones observadas)
   → chunks AST con tree-sitter
@@ -135,13 +134,15 @@ pack nativo (`novus_pack.pack_files`) → lista de ficheros en memoria
   → Pilar 2: extract_dependencies()
   → Pilar 3: extract_health()
   → Pilar 4: extract_db_impact()
-  → embeddings con el modelo activo (nomic-embed-text 768d o text-embedding-3-small 1536d)
+  → embeddings con el modelo resuelto (p. ej. gemini-embedding-2 3072d, nomic-embed-text 768d, bge-m3 1024d o text-embedding-3-small 1536d)
   → upsert en LanceDB por path + proyecto
   → Pilar 5: index_conventions() — un chunk por proyecto
   → Pilar 6: index_business_rules() — documentos de reglas de negocio en docs/
   → AUTO-PATCH: indexa los ficheros del disco que el pack no trajo
   → índice full-text regenerado
 ```
+
+`novus-rag sync` necesita un LLM y embeddings (configurados con `novus-rag init`); si falta alguno se detiene antes de indexar y dice cuál es. Añade un proveedor y ejecuta `sync` otra vez.
 
 **Modo parche**: `python index_project.py src/auth.service.ts` indexa solo ese fichero.
 
@@ -154,36 +155,48 @@ así que el índice se puede usar al momento (símbolos, rutas, tablas, FTS); lo
 resúmenes y el grafo llegan después, y `novus-rag status` muestra la cobertura semántica hasta el 100 %.
 
 > Cambiar de modelo de embeddings NO obliga a borrar nada: la base, los hashes y las cachés se
-> **separan por modelo**, así que la base de la nube (`~/.novus_rag_db`) y la de nomic
-> (`~/.novus_rag_db_nomic-embed-text`) conviven. Cada una se llena con `novus-rag sync`, y borrar una es
-> siempre una decisión explícita.
+> **separan por modelo**, usando el último segmento del nombre del modelo resuelto, así que p. ej.
+> las bases de `gemini-embedding-2` (`~/.novus_rag_db_gemini-embedding-2`), `nomic-embed-text`
+> (`~/.novus_rag_db_nomic-embed-text`) y `bge-m3` (`~/.novus_rag_db_bge-m3`) conviven; solo el
+> histórico `text-embedding-3-small` conserva la ruta sin sufijo `~/.novus_rag_db`, con los hashes
+> en `~/.novus_rag_hashes_<slug>.json` (`~/.novus_rag_hashes.json` para ese modelo histórico).
+> Cada una se llena con `novus-rag sync`, y borrar una es siempre una decisión explícita.
 
 ---
 
 ## 🎨 Detección de stack determinista
 
-`novus_pack.py` lee `package.json` / `composer.json` / `krakend.*` en vez de adivinar por
+`novus_pack.py` / `index_project.py` leen los manifiestos del proyecto (`go.mod`, `package.json`,
+`composer.json`, `krakend.*`, `requirements.txt`, `pyproject.toml`, …) en vez de adivinar por
 carpetas (qué significa cada nivel de soporte: [STACKS.md](STACKS.md)):
 
 | Stack | Marcador |
 |---|---|
-| **Monorepo (apps/packages)** | `pnpm-workspace.yaml` / `turbo.json` / `nx.json` / `lerna.json` o `apps/` + `packages/` |
-| Laravel | `composer.json` (no Node) |
-| NestJS | `@nestjs/core` |
-| Next.js | `next` |
+| **KrakenD / API Gateway** | `krakend-flexible-config.tmpl`, `krakend.tmpl`, `krakend.json` o `krakend.yaml` |
+| **Monorepo (apps/packages)** | `pnpm-workspace.yaml` / `turbo.json` / `nx.json` / `lerna.json` o `apps/` + `packages/`; también directorios `backend/`, `frontend/` o `api/` |
+| Laravel | `composer.json` (+ `app/` y `routes/`) |
+| Symfony | `composer.json` + `src/`, `config/` y `templates/` |
+| NestJS | `@nestjs/core` (o `nest-cli.json` / `nestjs.json`) |
+| Next.js | `next` (o `next.config.js` / `next.config.ts`) |
 | Remix | `@remix-run/{dev,node,react,serve}` |
 | **React Router 7** | `@react-router/{dev,node,serve}` |
 | Nuxt | `nuxt` |
 | SvelteKit | `@sveltejs/kit` |
-| Angular | `@angular/core` |
+| Angular | `@angular/core` (o `angular.json`) |
 | Vue | `vue` (sin nuxt) |
 | Svelte | `svelte` (sin sveltekit) |
 | React (Vite/CRA) | `react` o `react-dom` (sin remix/next/react-router) |
 | Express / Fastify / Node | `express` / `fastify` / fallback |
+| **Gin (Go)** | `go.mod` con `github.com/gin-gonic/gin` |
+| Django | `requirements.txt` / `pyproject.toml` con `django` |
+| **Python / FastAPI / Flask (genérico)** | `requirements.txt` / `pyproject.toml` (FastAPI y Flask comparten el extractor `python` genérico; `setup.py` / `setup.cfg` también marcan el pack) |
+| Genérico | sin manifiesto ni marcador de framework reconocible |
 
 **Orden por especificidad**: un proyecto Next también tiene `react`, pero Next es más específico.
-NestJS antes que Express, Nuxt antes que Vue, SvelteKit antes que Svelte. El monorepo se evalúa
-primero: su `package.json` raíz no tiene marcador de framework, solo workspaces.
+NestJS antes que Express, Nuxt antes que Vue, SvelteKit antes que Svelte. Gin (`go.mod` +
+`github.com/gin-gonic/gin`) se comprueba antes que los stacks JS/Python, y Django antes que Python
+genérico. El monorepo se evalúa primero: su `package.json` raíz no tiene marcador de framework,
+solo workspaces.
 
 ---
 

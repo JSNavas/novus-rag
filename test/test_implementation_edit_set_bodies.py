@@ -72,7 +72,6 @@ def _contract_row(project, path, text, branch="main"):
 def _install_world(monkeypatch, rows, sections_text, *,
                    defs=None, literal_consumers=None,
                    registered_tests=None, workspace_root=None):
-    import novus_memory as MEM
     import task_resolver as TR
 
     cache = {}
@@ -89,7 +88,6 @@ def _install_world(monkeypatch, rows, sections_text, *,
         raise AssertionError("guide assembly must not call the LLM")
 
     monkeypatch.setattr(M.llm, "complete", _no_llm)
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _await(""))
     monkeypatch.setattr(M, "_existing_plan_notice", lambda *a, **k: _await(None))
     monkeypatch.setattr(M, "_existing_implementation_scan",
                         lambda *a, **k: _await((None, "")))
@@ -118,7 +116,6 @@ def _install_world(monkeypatch, rows, sections_text, *,
     monkeypatch.setattr(M, "_writes_of", lambda *a, **k: [])
     monkeypatch.setattr(M, "_shared_contracts", lambda *a, **k: "")
     monkeypatch.setattr(M, "_remote_consumers", lambda *a, **k: [])
-    monkeypatch.setattr(MEM, "files_warning", lambda *a, **k: [])
     monkeypatch.setattr(M, "_cross_project_file_candidates",
                         lambda *a, **k: _await(("", [])))
     monkeypatch.setattr(M, "_implementation_cross_project_context",

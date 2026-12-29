@@ -28,9 +28,6 @@ TOOLS = (
     "novus_rag_contract",
     "list_indexed_projects",
     "analyze_implementation_task",
-    "remember",
-    "forget",
-    "project_memory",
     "verify_task",
     "review_change",
     "analyze_feature",
@@ -183,7 +180,7 @@ def test_mcp_instructions_minimal_fallback_without_skill_version(monkeypatch):
 def test_tool_docstrings_are_complete_and_neutral():
     en = _en_docstrings()
     assert set(en) == set(TOOLS)
-    assert len(en) == 12
+    assert len(en) == 9
     for name in TOOLS:
         doc = en[name]
         assert doc.strip(), name
@@ -277,7 +274,6 @@ def _wire_analyze(monkeypatch, tmp_path, *, cache_hit=False, plan=None, existing
 
     monkeypatch.setattr(M, "_existing_plan_notice", _plan_notice)
     monkeypatch.setattr(M, "_existing_implementation_scan", _impl_scan)
-    monkeypatch.setattr(M, "_task_memory", _memory)
     monkeypatch.setattr(M, "_replace_unretrieved_gaps", _identity)
     monkeypatch.setattr(M, "_save_guide_cache", lambda *a, **k: None)
     if cache_hit:

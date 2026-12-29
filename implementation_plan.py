@@ -401,7 +401,8 @@ def _plan_file_paths(primary: str, relevant: list[tuple[int, str, str]],
         return candidate[1].rsplit(":", 1)[0]
 
     def _append_unique(target: list[str], route: str) -> None:
-        if route and route not in target:
+        # `project/src/x` and `src/x` of the primary project are the same file.
+        if route and route not in target and route.removeprefix(primary + "/") not in target:
             target.append(route)
 
     for candidate in relevant:
@@ -427,7 +428,7 @@ def _plan_file_paths(primary: str, relevant: list[tuple[int, str, str]],
     selected: list[str] = []
 
     def _select(route: str) -> bool:
-        if route and route not in selected and len(selected) < 10:
+        if route and route not in selected and route.removeprefix(primary + "/") not in selected and len(selected) < 10:
             selected.append(route)
             return True
         return False
@@ -471,7 +472,10 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
               evidencia: dict[str, str] | None = None,
               impact_tecnico: bool = False,
               file_candidates: list[tuple[int, str, str]] | None = None,
-              test_evidence_context: str = "") -> str:
+              test_evidence_context: str = "",
+              almacenamiento: tuple[list[str], list[str]] = ([], []),
+              usos: dict | None = None,
+              ruta: list[str] | None = None) -> str:
     cands = candidatos if candidatos else update_candidates(feature_context, task)
     # FQ.2 — final backstop: whatever the extractor supplied, a keyword or a
     # bare builtin call is not an editable declaration. The occurrence is not
@@ -519,10 +523,45 @@ def plantilla(task: str, primary: str, feature_context: str, consumers: str,
                      "NO_DATA: ningún snippet literal coincide con la tarea. Lanzar "
                      f"`analyze_feature(\"<NombreExacto>\", projects=[\"{primary}\"])`.")
     paths = _plan_file_paths(primary, path_relevant, related, file_candidates)
+    # What the task stores goes in even with the list full: a plan without its entity is a gap.
+    entities, migrations = almacenamiento
+    missing = [e for e in entities if e not in paths]
+    if missing:
+        paths = [*paths[:1], *missing, *paths[1:]][:max(10, len(missing) + 1)]
+    # A route is edited where it is declared and wherever it is called; what the module
+    # merely imports (logger, DTOs, entity) does not change with it.
+    if ruta:
+        evidenced = {c[1].rsplit(":", 1)[0] for c in path_relevant}
+        paths = list(dict.fromkeys([*ruta, *(r for r in paths if r in evidenced)]))[:max(10, len(ruta))]
+    # A field change is edited exactly where the field is written: the index knows every
+    # line, so files that merely resemble the task would only mislead.
+    exact = [(p, path, lines) for p, files in ((usos or {}).get("uses") or {}).items()
+             for path, lines in files.items() if not re.search(r"(^|/)migrations?/", path)]
+    if exact:
+        names = ", ".join(f"`{x}`" for x in usos["fields"])
+        paths = list(dict.fromkeys(
+            [r for r in paths[:1] if any(r == path and p == primary for p, path, _ in exact)]
+            + [path if p == primary else f"{p}/{path}" for p, path, _ in sorted(exact, key=lambda x: x[0] != primary)]))
+        evidencia = {**(evidencia or {}), **{p: f"usa {names}: cámbialo en el mismo trabajo"
+                                             for p, _path, _lines in exact if p != primary}}
+        consumers = (f"Usos literales de {names} en este proyecto y los conectados con él (cámbialos todos):\n"
+                     + "\n".join(f"- `{p}`: `{path}` — líneas {', '.join(map(str, lines[:12]))}" for p, path, lines in exact)
+                     + "\n\n" + consumers)
+    doubtful = [(p, path, lines) for p, files in ((usos or {}).get("check") or {}).items()
+                for path, lines in files.items() if not re.search(r"(^|/)migrations?/", path)]
+    if doubtful:
+        names = ", ".join(f"`{x}`" for x in usos["fields"])
+        consumers += (f"\n\nEl nombre {names} también aparece aquí. Abre cada uno: si es el mismo dato, "
+                      "cámbialo en el mismo trabajo; si es de otra entidad, déjalo:\n"
+                      + "\n".join(f"- `{p}`: `{path}` — líneas {', '.join(map(str, lines[:6]))}"
+                                  for p, path, lines in doubtful[:12]))
     modify = "\n".join(f"- `{r}` — {route_layer(r)}" for r in paths) or "- NO_DATA."
     create = ("- Ninguno obligatorio: el símbolo principal ya existe. Un endpoint/DTO/test nuevo va junto a "
              "sus homólogos de la lista anterior." if relevant else
              "- Probablemente sí: ningún símbolo cubre la tarea; ubícalo en la capa de dominio junto al servicio más cercano.")
+    if migrations:
+        create = "\n".join(migrations) + ("\n- Lo demás ya existe: un endpoint/DTO/test nuevo va junto a sus "
+                                           "homólogos de la lista anterior." if relevant else "\n" + create)
     layers = {route_layer(r) for r in paths}
     layer_txt = ("La lógica va en la capa **dominio/aplicación**; el adapter-in (controlador) solo delega y "
                 "la persistencia va en el adapter-out (repositorio)." if DOMINIO in layers else

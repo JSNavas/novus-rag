@@ -10,7 +10,7 @@ labels: bug
 ```
 ```
 
-**`novus-rag status`**
+**`novus-rag status --all`**
 ```
 ```
 

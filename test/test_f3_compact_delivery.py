@@ -371,28 +371,29 @@ def _install_guide_world(monkeypatch):
     `implementation_plan.plantilla`, compact helpers and cache-key suffix.
     """
     import implementation_plan as IP
-    import novus_memory as MEM
     import task_resolver as TR
 
     cache = {}
     builds = {"feature": 0}
 
     monkeypatch.setattr(M, "_get_table", lambda: _Table([]))
+    # Context ids depend on the real worktree state and index generation; keep
+    # this synthetic guide world isolated from the shared context cache.
+    monkeypatch.setattr(M, "_store_tool_context", lambda *a, **k: None)
 
     async def _no_llm(*_a, **_k):
         raise AssertionError("compact guide must not call the LLM")
 
     monkeypatch.setattr(M.llm, "complete", _no_llm)
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _await(
-        "## Memoria del proyecto\n\n"
-        + "\n".join(
-            f"- Decisión {i}: el flujo de pedidos mantiene la validación "
-            "y no reintenta pagos."
-            for i in range(100)
-        ) + "\n\n"))
+    _weak = ("## Memoria del proyecto\n\n"
+             + "\n".join(
+                 f"- Decisión {i}: el flujo de pedidos mantiene la validación "
+                 "y no reintenta pagos."
+                 for i in range(100)
+             ) + "\n\n")
     monkeypatch.setattr(M, "_existing_plan_notice", lambda *a, **k: _await(None))
     monkeypatch.setattr(M, "_existing_implementation_scan",
-                        lambda *a, **k: _await((None, "")))
+                        lambda *a, **k: _await((None, _weak)))
     monkeypatch.setattr(M, "_guide_cache_key", lambda *a, **k: "guide-key")
     monkeypatch.setattr(M, "_read_guide_cache", lambda k: cache.get(k))
     monkeypatch.setattr(M, "_save_guide_cache",
@@ -415,7 +416,6 @@ def _install_guide_world(monkeypatch):
     monkeypatch.setattr(M, "_remote_consumers",
                         lambda *a, **k: [("storefront-web", "src/api/orders.ts:14",
                                           "POST /orders")])
-    monkeypatch.setattr(MEM, "files_warning", lambda *a, **k: [])
 
     async def _empty_candidates(*a, **k):
         return ("", [])

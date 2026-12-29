@@ -33,10 +33,10 @@ repos and never block a repo that does not use the RAG.
 - **`post-commit`** re-indexes in the background after a direct commit on the indexed branch, so
   committing does not leave the RAG behind. Merge commits are left to `post-merge`, so the same
   update is never requested twice.
-- **`post-merge`** re-indexes in the background; any memory hook work is a no-op unless project memory is explicitly enabled with `[memory] enabled = true`.
+- **`post-merge`** re-indexes in the background.
 - **`post-rewrite`** does the same re-index after a rebase (`git pull --rebase`, `git rebase`),
   which moves the branch without running `post-merge`. Not after `commit --amend`.
-- **`pre-push`** keeps memory mirroring the repository only when project memory is enabled (what each pushed branch carries, saved as the rolling «state at last push» entry); with memory disabled it is a no-op. It never blocks a push; `git config novus-rag.pushstate off` turns it off for a repo.
+- **`pre-push`** tracks the push so the index catches up once the remote confirms the commit (see below). It never blocks a push.
 
   When the checked-out commit of an indexed branch is pushed to a branch, the hook also waits in the
   background until the remote confirms that commit, then runs `novus-rag update`. A rejected
@@ -50,7 +50,7 @@ in seconds to about a minute (the last full reindex, triggered because the index
 changed, took **2 min** from `novus-reindex-desired` to `novus-reindex-head`; the graph rebuild was
 52 s). To confirm it finished, the two files `.git/novus-reindex-desired` and
 `.git/novus-reindex-head` must contain the same `refs/heads/main <sha>`, and the RAG answer header
-must show ✅ **RAG FRESCO** with that commit. The full history is in `.novus-reindex.log`. If disk
+must show ✅ **RAG FRESCO** with that commit. A failed update leaves its output in `.git/novus-reindex.log`; the next one that works deletes it. If disk
 space is insufficient for LanceDB to rewrite the index, the update is **paused** with a clear
 message (how much is missing and what to do) instead of a traceback; free space and push again —
 the index you already have stays intact and the update resumes automatically.
@@ -70,7 +70,7 @@ rewritten; installing twice leaves one block, with the CLI pinned to your real `
 `core.hooksPath` is set for these repos. `novus-rag hooks status` tells you which is active, and
 you still add `novus-rag review --staged` to the repo's pre-commit.
 In a clone or sandbox of an indexed project, `git config novus-rag.postmerge off` turns off the
-automatic re-index after commits, merges and rebases and the memory hook part (so it does not overwrite
+automatic re-index after commits, merges and rebases (so it does not overwrite
 the shared index); the pre-commit review stays on. `novus-rag hooks status` to see them, `uninstall`
 to remove them.
 
@@ -82,8 +82,12 @@ cd ~/my-project && novus-rag sync     # on the branch you want to index (usually
 
 `sync` is **progressive**: the structural index (AST, schema, business rules) is queryable in about a
 minute (READY); embeddings, summaries, graph and conventions continue in the background (COMPLETE)
-and an interrupted run resumes where it stopped. `novus-rag sync --wait` waits for the LLM phases;
-`--force` reindexes from zero, and `--no-hints` silences the exclusion recommendations.
+and an interrupted run resumes where it stopped. You can work meanwhile: answers improve until it
+reaches 100 %. Measured once on `nestjs/nest` (788 files indexed, 11,728 code fragments, OpenCode
+models): READY in 49 s, COMPLETE in 10 minutes. The time depends mostly on your embedding provider. `novus-rag sync --wait` waits for the LLM phases;
+`--force` reindexes from zero, and `--no-hints` silences the exclusion recommendations. You can `sync`
+several projects at once: each is ready to use as soon as its own fast part ends, and only the
+background part takes turns.
 After every write the indexer compacts the LanceDB table and prunes old versions older than 10
 minutes, so repeated updates do not accumulate fragments without invalidating queries still in
 flight (zero is unsafe: it deletes fragments a concurrent reader has open). `NOVUS_COMPACT_OLDER_THAN_MINUTES`
@@ -103,12 +107,12 @@ From then on the hook recognizes the project.
    You do not need to index your branch. By default, the RAG only refuses if the project has **no**
    indexed branch at all.
 2. **You merge into `main`** (or `git pull`): the hook fires, takes an atomic lock in
-   `.git/novus-reindex.lock`, runs `novus-rag update` in the background and logs
-   to `$repo/.novus-reindex.log`.
-3. **If the hook fails** (no network, no key): the index's `commit_sha` no longer matches
+   `.git/novus-reindex.lock`, and runs `novus-rag update` in the background. Nothing is
+   written in your project folder.
+3. **If the hook fails** (no network, no key): the reason is in `.git/novus-reindex.log`, and the index's `commit_sha` no longer matches
    `git rev-parse main`. By default (`[mcp] stale_policy = "warn"`) the RAG still answers from
    the indexed commit, showing `abc12345 → def67890` and the command that fixes it; set
-   `stale_policy = "refuse"` to keep the old behaviour of not answering.
+   `stale_policy = "refuse"` makes it not answer instead.
 
 ### When to run each command by hand
 
@@ -119,7 +123,7 @@ From then on the hook recognizes the project.
 | You committed straight to the indexed branch | `novus-rag update` (or `sync` if you moved files) |
 | You want continuous freshness while editing | `novus-rag watch` (optional) |
 | You changed the extractor of ONE language (e.g. PHP) | `novus-rag relang php` from the project folder: reprocesses only those indexed files (156 PHP files in ~7 min vs ~86 min for a full sync). Never touches the graph or conventions |
-| You still use the Repomix fallback and upgraded it | `python -m pytest test/test_repomix_contract.py` **before** trusting the index, run from the repo checkout (the native packer is the default) |
+| You still use the Repomix fallback and upgraded it | `python -m pytest test/test_repomix_contract.py` **before** trusting the index, run from the repo checkout: `novus-rag sync` uses the native packer (`novus_pack`) and reads `repomix-output.xml` only when `novus_pack` is absent |
 
 ### Before accepting a change (no regressions)
 
@@ -134,11 +138,11 @@ It runs the test suite and `test/eval_local_cases.py`, which reads **your own re
 local file that is never versioned (`~/.novus-rag/casos_reales.json`). Every case you fix goes there,
 so no later change can break it without you noticing.
 
-### What you no longer need to do
+### What Novus Rag keeps up to date for you
 
-- **No** `sync` after every batch of edits: editing does not make the index stale.
-- **No** re-indexing when you switch branches: the RAG tells you which branch it describes.
-- **Nothing** to remember after a merge: the hook does it.
+- Editing does not make the index stale, so no `sync` is needed after every batch of edits.
+- Switching branches needs no re-indexing: the RAG tells you which branch it describes.
+- After a merge the hook updates the index; no action is needed.
 
 ## 🛠️ Maintenance commands
 
@@ -150,12 +154,11 @@ See also the [command reference](COMMANDS.md).
 | `novus-rag sync` | **Full sync**: cleans artifacts, extracts the graph, packs and re-indexes everything, per `project::branch`. Does **not** write `CLAUDE.md`: the contract is delivered by the MCP. |
 | `novus-rag update` | **Incremental**: compares the disk hash with LanceDB's `file_hash` and indexes ONLY what changed; removes from the index what no longer exists on disk. Same exclusions as the sync. Needs an initial sync. |
 | `novus-rag watch` | Incremental in a loop with debounce (`--debounce`, `--intervalo`, `--once`); watches exactly what the indexer indexes. |
-| `novus-rag clean` | Removes local artifacts (`repomix-output.xml` — legacy —, `graph.json`, `.graphify_analysis.json`). Does **not** touch `graphify-out/` (the graph's AST cache). |
+| `novus-rag clean` | Removes local artifacts (`repomix-output.xml`, `.graphify_analysis.json`, `graph.json`). Does **not** touch `graphify-out/` (the graph's AST cache) or client configuration (`.claude/settings.json`, `.claude/settings.local.json`, `.claudecode.json`, `CLAUDE.md`). |
 | `novus-rag clean-cache` | **Caches only** for the active embeddings route (indexer and MCP embeddings, summarizer, cached implementation guides, hashes, log). Stops the MCP. **The index is untouched: no re-indexing needed.** |
-| `novus-rag clean-db --yes` | **Destructive**: deletes the **active** database (the one in `novus-rag status`) and its caches; you must re-index everything afterwards. Without `--yes` it only warns. |
+| `novus-rag clean-db --yes` | **Destructive**: deletes the **active** database (the one in `novus-rag status --all`) and its caches; you must re-index everything afterwards. Without `--yes` it only warns. |
 | `novus-rag restart [--cliente PID]` | Stops the MCP; it restarts on the next query. With `--cliente`, only the one of that session. |
 | `novus-rag stats` | Files and estimated tokens of the current native pack. |
-| `novus-rag memory [show\|add\|done\|forget]` | Opt-in Engram project memory; when disabled (`[memory] enabled = false` by default) it explains that and touches no Engram data. State is visible in the CLI and `novus-rag doctor`. |
 | `novus-rag skill install --to <destination>` | Installs an exact copy of the bundled `novus-rag` skill; identical copies are not rewritten and customized destinations are preserved. |
 
 **`clean-cache` vs `clean-db`:** use `clean-cache` to free space or force fresh answers **without
@@ -178,9 +181,9 @@ Configuration lives in files:
 | `NOVUS_*` variables | Still work and **win** over the files. |
 
 Precedence: environment > project `.novus-rag.toml` > `~/.novus-rag/workspaces/<ws>.toml` >
-`~/.novus-rag/config.toml` > defaults. `novus-rag status` shows the effective configuration.
+`~/.novus-rag/config.toml` > defaults. `novus-rag status --all` shows the effective configuration.
 
-Project memory is opt-in: `[memory] enabled = false` by default and, while disabled, Novus has zero access to Engram and memory hooks are no-ops; old data stays intact and explicit `[memory] enabled = true` activates it. The retired `[workflow]` and `[executors]` sections still load in old files but are ignored and never rewritten automatically. `novus-rag mcp-config` installs the `novus-rag` skill by default for compatible clients without overwriting personalizations or editing `AGENTS.md`, `CLAUDE.md`, `.cursorrules` or custom configs; `novus_rag_contract()` is the fallback when no skill is available.
+Project conventions go in `[conventions] rules` (see [REVIEW.md](REVIEW.md)). `[memory] enabled = true` lets guides and reviews read your Engram memory, read-only; it is off by default (see [ENGRAM.md](ENGRAM.md)). `[workflow]` and `[executors]` sections are ignored if present and are never rewritten automatically. `novus-rag mcp-config` installs the `novus-rag` skill by default for compatible clients without overwriting personalizations or editing `AGENTS.md`, `CLAUDE.md`, `.cursorrules` or custom configs; `novus_rag_contract()` is the fallback when no skill is available.
 
 **Language.** `[output] language` (`en` by default, or `es`) sets everything a person or an agent reads: CLI and indexer messages, the agent contract, the tool descriptions, the answers, and the summaries and conventions the LLM writes while indexing. After changing it, `novus-rag restart`; summaries and conventions change on the next `novus-rag sync`.
 
@@ -194,7 +197,7 @@ is the strongest storage override: when set, `storage_uri()` uses it as-is (expa
 `[storage] uri`, so the model-specific path is not applied. `novus-rag mcp-config` prints the client
 command and, with `--home`, a `HOME` entry; it does not set or clear `NOVUS_RAG_DB`.
 
-1. Run `novus-rag status` and note the process `HOME`, `Home NOVUS`, config directory and effective
+1. Run `novus-rag status --all` and note the process `HOME`, `Novus Rag home`, config directory and effective
    DB. Compare them with the client profile and the environment of the MCP process (`HOME`,
    `NOVUS_HOME`, `NOVUS_RAG_DB`), including variables inherited from the launcher. A different
    client profile/`HOME`, `NOVUS_HOME` or an old `NOVUS_RAG_DB` can leave the CLI and the MCP reading
@@ -246,13 +249,100 @@ ignore_remove = ["**/tests/**"]      # remove one of the previous ones (e.g. to 
 # ignore = [...]                     # replace the whole list from this layer
 ```
 
+The pack also ignores, by default, generated reports, translation catalogues, test snapshots,
+fixtures, datasets, notebooks, coverage output, example apps and integration fixture suites
+(`**/reports/**`, `**/locales/**`, `**/__snapshots__/**`, `**/*.snap`, `**/fixtures/**`,
+`**/datasets/**`, `**/coverage/**`, `**/sample/**`, `**/examples/**`, `**/integration/**`…). These
+patterns were measured on the pinned public repos: they added files
+and embedding cost without product logic (nestjs alone packed 706 `sample/` + 518 `integration/`
+files). If a project keeps real code there, remove the pattern in `[pack] ignore_remove`; they
+are defaults, not locks. Business docs and SQL migrations stay included because they carry rules
+and schema.
+
 `NOVUS_MASTER_IA_IGNORE`, if set, **replaces** everything (compatibility). `novus-rag pack
 --dry-run` shows how many patterns apply.
 
+## Installation details
+
+This section covers supported Python, packages, what `install.sh` does, repository installs,
+development dependencies and compatibility.
+
+### Measured Python matrix
+
+| Python | Status | Evidence |
+|---|---|---|
+| 3.11 | Unsupported | `uv pip install -r requirements.txt` fails: `numpy==2.5.5` requires Python ≥3.12 |
+| 3.12 | Supported | Full suite on 3.12.10: 1243 passed, 3 skipped; CLI `--help` and imports OK. Metadata: `requires-python = ">=3.12,<3.16"`, classifiers 3.12–3.15. |
+| 3.13 / 3.14 / 3.15 | Supported | CI matrix and local 3.15 run |
+
+`init --defaults` without any key configures local embeddings (`nomic-local`) in `config.toml`, but
+it does not configure an LLM. `sync` needs both an LLM and embeddings and stops before indexing if
+either is missing, pointing to `novus-rag init`. With Ollama running, `doctor` reports
+`Ollama + nomic-embed-text: ready`.
+
+### Packages
+
+| Package | Install | What it is for |
+|---|---|---|
+| **`lancedb`** | `requirements.txt` | Local vector database (Apache Arrow). Each embeddings model has its own (`~/.novus_rag_db_nomic-embed-text`, `~/.novus_rag_db`). Vector + full-text search in the same query. |
+| **`openai`**, **`anthropic`** (SDKs) | `requirements.txt` | Async HTTP clients for OpenRouter, Ollama (OpenAI-compatible) and Anthropic-compatible endpoints. |
+| **`mcp` + `fastmcp`** | `requirements.txt` | Model Context Protocol server over stdio. |
+| **`tree-sitter==0.27.0`** + **`tree-sitter-language-pack==1.28.0`** | `requirements.txt` | Multi-language AST parser (modular grammars). Novus Rag runs on Python 3.12–3.15. |
+| **native packer** | (bundled with Python) | Packs the project files in memory (no Node or XML). It is the only packer used by `sync`; no external binary is required. |
+| **`graphify`** (optional) | `install.sh` puts it in `~/.novus-rag/.graphify-venv/` (or `uv tool install graphifyy` / `pipx install graphifyy`) | Extracts the project's dependency graph to `graph.json` from the local AST (no keys). The Louvain communities behind the `architecture` chunks come from it. Its own venv because it needs a newer tree-sitter, which is why it is not a PyPI dependency of `novus-rag`; without it the index still answers, and `doctor` shows a warning (not a failure). |
+| **`ruff`** | `brew install ruff` / `pipx install ruff` | Python checker run by `review_change` (falls back to `mypy`). Global, resolved through PATH. |
+
+> ℹ️ tree-sitter grammars are modular (`tree-sitter-language-pack`) and the extractor keeps parity with the pinned set. Use `tree-sitter-language-pack`, not `tree-sitter-languages`.
+
+### install.sh and repository install
+
+Or from the repo (development):
+
+```bash
+git clone https://github.com/JSNavas/novus-rag.git
+cd novus-rag && ./install.sh
+```
+
+`install.sh` creates the venvs under `~/.novus-rag` (Python 3.13 via `uv`), installs the
+checkout requirements (`requirements-dev.txt` when present, otherwise `requirements.txt`), and `graphify` in its own venv
+(`~/.novus-rag/.graphify-venv/`), links `novus-rag` into `~/.local/bin` and runs
+`novus-rag init`, an **interactive wizard** that asks for language, LLM provider, keys, embeddings,
+workspace (without an interactive terminal it writes the commented template). It also asks about
+the optional extras (Git hooks and optional packages, described in [INSTALL.md](INSTALL.md)), even
+when you keep your configuration.
+
+**Reinstalling or updating is safe.** With an existing install, `install.sh` reuses the venv,
+updates dependencies and the CLI, and **does not touch** your configuration, keys or index (vector
+database, hashes, caches). `novus-rag init` asks before reconfiguring (Enter = no); if you say yes,
+it starts from your current configuration (Enter keeps each value, unasked values are kept, and a
+`.bak` copy is saved) and warns you if changing embeddings would move you to another database.
+
+### Development dependencies
+
+The published package installs runtime dependencies only. For tests, create a development environment from the checkout:
+
+```bash
+uv venv .venv --python 3.13
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+.venv/bin/python -m pytest test
+```
+
+`pip install '.[dev]'` installs the same test tools with the package; `uv run pytest test` uses the development dependency group. Native dependencies retain exact versions; SDK ranges permit compatible updates, but only the versions recorded in a validation run are tested.
+
+### Compatibility
+
+- **Python** 3.12–3.15 (managed automatically by `uv`; system Python is not required) · **OS**: macOS (Apple Silicon validated), Linux
+- **Embeddings**: OpenCode Gemini 3072d (default), `nomic-embed-text` (768d, free/offline
+  Ollama) or `openai/text-embedding-3-small` (1536d, OpenRouter)
+- **LLM**: OpenCode (`hy4-flash` → `deepseek-v4.1-flash`, both paid), OpenRouter or any Anthropic-compatible
+  endpoint
+- **tree-sitter**: `0.27.0` + `tree-sitter-language-pack` `1.28.0` (modular; Novus Rag runs on Python 3.12-3.15)
+
 ## Chat models: primary, fallbacks and accounts (OpenCode)
 
-With `provider = "opencode"` the RAG calls OpenCode directly (`llm.py`), with no gateway in
-between.
+With `provider = "opencode"` the RAG calls OpenCode directly (`llm.py`), with no gateway in between.
+
+**Defaults** — in `novus_config.py`, `[llm]` defaults to `provider = "opencode"`, `model = "opencode-go/hy4-flash"` and `fallback_models = ["opencode-go/deepseek-v4.1-flash"]`. `primary_timeout` defaults to `None`: no deadline is imposed on the configured model unless a caller sets an explicit deadline. Environment variables win over the file.
 
 **Keys** — `~/.novus-rag/.env` (mode 600):
 
@@ -262,60 +352,35 @@ OPENCODE_API_KEY_2=...
 # OPENCODE_API_KEY_3=...   ← add the accounts you have; the number is the order
 ```
 
-`OPENCODE_API_KEY` without a number counts as 1, a gap in the numbering does not cut the list, and
-an environment variable with the same name wins over the `.env`.
+`OPENCODE_API_KEY` without a number counts as 1, a gap in the numbering does not cut the list, and an environment variable with the same name wins over the `.env`.
 
 **Models** — in `~/.novus-rag/config.toml` (`[llm]`); the environment equivalent wins over the file:
 
 ```bash
 export NOVUS_LLM_PROVIDER="opencode"
-export NOVUS_LLM_MODEL="opencode-go/hy4-flash"                     # paid primary
-export NOVUS_LLM_FALLBACK_MODELS="opencode-go/deepseek-v4.1-flash" # paid fallback, no free
-export NOVUS_LLM_PRIMARY_TIMEOUT="240"                              # per attempt (long guides)
+export NOVUS_LLM_MODEL="opencode-go/hy4-flash"
+export NOVUS_LLM_FALLBACK_MODELS="opencode-go/deepseek-v4.1-flash"
+export NOVUS_LLM_PRIMARY_TIMEOUT="240"  # optional per-attempt deadline; unset by default
 # Endpoints (rarely needed): free models on /zen/v1, Go models on /zen/go/v1
 export NOVUS_OPENCODE_FREE_URL="https://opencode.ai/zen/v1/chat/completions"
 export NOVUS_OPENCODE_URL="https://opencode.ai/zen/go/v1/chat/completions"
 ```
 
-Low-cost tier models (`opencode/*-free`) are served on `/zen/v1`; OpenCode Go (`opencode-go/*`) on
-`/zen/go/v1`, with the same keys. `llm.py` picks the path per model.
+Models whose name ends in `-free` are served on `/zen/v1`; `opencode-go/*` models on `/zen/go/v1`, with the same keys. `llm.py` picks the path per model.
 
-**Fallback order: model × key.** With 2 accounts:
-`hy4-flash#1 → #2 → #3 → #4 → deepseek-flash#1 → … → #4`. Each attempt has its own deadline and the
-first valid answer is returned as soon as it arrives. Depending on the error, that key/model is
-paused:
+**Fallback order: model × key.** In `llm.py` the chain is model × key: each model tries the configured keys in order (`K1 -> K2 -> ...`) before moving to the next model. Each attempt has its own deadline when one is configured, and the first valid answer is returned as soon as it arrives. Depending on the error, that key/model is paused:
 
 | OpenCode error | Meaning | Pause |
 |---|---|---|
 | 429 `rate_limit_error` | too many requests per minute | **20 s**; if the whole chain is in that state, it **waits and retries** instead of giving up |
-| 429 `FreeUsageLimitError` | the machine's free bucket is used up | 1 h, **for every free entry** (one 429 is enough: the bucket is shared) |
-| 429 `GoUsageLimitError` | the account's weekly/monthly quota is used up | 1 h |
+| 429 `FreeUsageLimitError` | free-tier usage limit reported by OpenCode | 1 h, **for every free entry** |
+| 429 `GoUsageLimitError` | usage limit reported by OpenCode | 1 h |
 | 401 / 403 | invalid or revoked key | 1 h |
 | no answer in time | slow or down model | **120 s** (`NOVUS_LLM_TIMEOUT_COOLDOWN`), even when the caller's budget is below `PRIMARY_TIMEOUT` |
 
-**A provider timeout is not a quota error.** A model that does not answer within a caller's
-explicit deadline is cooled; the next query fails in milliseconds with "the whole model chain is
-cooling down" instead of paying the same 30–90 s again. The message distinguishes `did not answer
-within the timeout (not a quota error)` from a real quota error. Triage no longer scales a socket
-or `wait_for` deadline with the batch: the configured model is awaited for as long as it takes, and
-client cancellation still reaches the caller. See `docs/TIMEOUTS.md` for the opt-in deadlines and
-the precise provider/client limits.
+**A provider timeout is not a quota error.** A model that does not answer within a caller's explicit deadline is cooled; the next query fails in milliseconds with "the whole model chain is cooling down" instead of waiting again. The message distinguishes `did not answer within the timeout (not a quota error)` from a real quota error. Triage does not scale a socket or `wait_for` deadline with the batch: the configured model is awaited for as long as it takes, and client cancellation still reaches the caller. See `docs/internals/TIMEOUTS.md` for the opt-in deadlines and the precise provider/client limits.
 
-**Two different free buckets.** For the RAG's API keys, the free quota is one bucket shared by
-every key on the machine: rotating keys or listing several free models does not add quota. Do not
-build a long free chain expecting more — the current default skips the free tier entirely. Client OAuth
-sessions are separate: each account has its own free quota, and a client can hand off to the next
-account when one is exhausted. The RAG cannot see the OAuth bucket; it only knows its API keys.
-
-**Parallelism.** In OpenCode mode the indexer runs at most **8** calls at once
-(`NOVUS_OPENCODE_MAX_PARALLEL`, matching the default `NOVUS_INTENT_WORKERS=8`). With 24, the
-account throttled the burst with rate-limit 429s and the sync aborted.
-
-**Cost.** `opencode/*-free` costs nothing (one shared bucket); `hy4-flash`, `deepseek-v4.1-flash`,
-`glm-5.3-flash` and `gpt-6-luna` are billed per token. `beam-free` was deprecated by OpenCode
-(HTTP 410; use `beam-contributor` with the data-training setting enabled). Both current chains are
-paid-only: `hy4-flash` is the primary and `deepseek-v4.1-flash` the single fallback. The free tier
-that answered consistently in the old planner benchmark is kept only in the historical results.
+**Parallelism.** In OpenCode mode `parallel_limit()` in `llm.py` caps concurrent indexer calls at `NOVUS_OPENCODE_MAX_PARALLEL`, default **8**, never above the caller's limit.
 
 **Which account and model are answering.** Every hop of the chain is logged (to stderr):
 
@@ -323,17 +388,13 @@ that answered consistently in the old planner benchmark is kept only in the hist
 ⚠️ LLM opencode:hy4-flash#1 not available in time; using opencode:hy4-flash#2.
 ```
 
-`#N` is the key number. With no such line, the first link (hy4-flash on key 1) is answering. To
-count them in a sync: `grep -o "using opencode:[^ ]*" <log> | sort | uniq -c`.
+`#N` is the key number. With no such line, the first link (the configured primary model on key 1) is answering. To count them in a sync: `grep -o "using opencode:[^ ]*" <log> | sort | uniq -c`.
 
-**If every account fails**, the error says why, account by account, and suggests adding another
-`OPENCODE_API_KEY_N` or waiting for the quota to renew.
+**If every account fails**, the error says why, account by account, and suggests adding another `OPENCODE_API_KEY_N` or waiting for the limit to reset.
 
-The graph is extracted from the AST without an LLM. Changing models or accounts does not require
-re-indexing; restart the MCP (`novus-rag restart`). The Nomic embeddings and their database are
-independent of this choice.
+The graph is extracted from the AST without an LLM. Changing models or accounts does not require re-indexing; restart the MCP (`novus-rag restart`). The Nomic embeddings and their database are independent of this choice.
 
-Incremental updates reuse the graph when indexed source content is unchanged. Python packaging copies under build/lib are excluded. The pre-commit hook reviews changes, the pre-push hook saves memory, and commit/merge/rebase hooks update the index. A direct commit on the indexed branch now refreshes it too.
+Incremental updates reuse the graph when indexed source content is unchanged. Python packaging copies under build/lib are excluded. The pre-commit hook reviews changes, the pre-push hook triggers the update after a confirmed push, and commit/merge/rebase hooks update the index. A direct commit on the indexed branch refreshes it too.
 
 Release builds use a fresh build directory. Publication verifies both archives, excludes maintainer-only benchmark files that are not published and stale build files, and smoke-tests the installed CLI and demo generator outside the checkout.
 
@@ -395,7 +456,7 @@ and summaries; changes beyond displayed members/dependencies and moved source li
 still invalidate the cached evidence. Existing communities without a full signature
 are conservatively regenerated once.
 
-## Piloting Novus inside another harness
+## Piloting Novus Rag inside another harness
 
 Use `list_indexed_projects()` first: the indexed name is not necessarily the GitHub repository
 name: it indexes under the project name, not the GitHub repository name. A missing project already lists
@@ -404,12 +465,12 @@ the valid candidates.
 For an isolated pilot: point `NOVUS_HOME` and `NOVUS_RAG_DB` to a scratch directory, set
 `NOVUS_TELEMETRY=0` and `NOVUS_USAGE_LOG` to a private ledger, and do not install the git hooks
 (or uninstall them first). Expose only the query tools you want if the host supports allow-lists.
-The user decides the flow; the limits 15/5/2 and delegation belong to T3 or the client, not to the MCP or the skill. Engram memory is opt-in, probes are optional, and Novus only supplies evidence.
+The user decides the flow; operating limits and delegation belong to the client and its harness, not to the MCP or the skill, and the client controls its own flow and retries. Probes are optional, and Novus Rag only supplies evidence.
 
 Compare the same task, model and starting commit with and without the index. Measure cold and
 warm retrieval, input tokens, context bytes and how many times files are re-read. The index is a
 map of the **committed** state: with worktrees or uncommitted changes, read the exact
 `path:line` again before editing. In that comparison `rg`/`fd` is the faster baseline for a single
 known file; with a known path or symbol `literal=True` returns the indexed text in ~1 s without a
-model call. Novus is meant for questions that cross layers or projects.
+model call. Novus Rag is meant for questions that cross layers or projects.
 

@@ -46,7 +46,7 @@ def account_home() -> str:
 
 
 def expand_data_path(path: str) -> str:
-    """Resolve NOVUS data paths without inheriting a client's private HOME."""
+    """Resolve Novus Rag data paths without inheriting a client's private HOME."""
     if path == "~":
         return account_home()
     if path.startswith("~/"):
@@ -104,8 +104,8 @@ DEFAULTS = {
             "stale_policy": "warn"},
     "workspace": {"name": "default"},
     "output": {"language": "en"},
-    # Project memory (Engram) is opt-in: disabled unless [memory] enabled = true.
-    # Keeping it off means no Engram binary, SQLite database or subprocess is touched.
+    # Reading what the user keeps in Engram is opt-in and read-only (novus_engram.py).
+    # Off means Engram's database is not even opened. Novus Rag never writes to it.
     "memory": {"enabled": False},
     # Default profile (docs/README/INSTALL): OpenCode Go paid-only. The RAG's own
     # model calls (triage, summaries, subqueries) are latency-sensitive, so the
@@ -171,7 +171,12 @@ def load_state(project_dir: str | None = None) -> dict:
     """
     cfg = DEFAULTS
     for _name, layer in layers(project_dir):
-        cfg = _merge(cfg, layer)
+        if not isinstance(layer, dict):
+            continue
+        # Retired sections ([workflow], [executors]) load without
+        # error but are ignored: they never enter the effective state.
+        active = {k: v for k, v in layer.items() if k not in LEGACY_SECTIONS}
+        cfg = _merge(cfg, active)
     return cfg
 
 
@@ -244,14 +249,57 @@ def explicit_value(section: str, key: str, env: str | None = None,
 
 
 def memory_enabled(proyecto_dir: str | None = None) -> bool:
-    """Whether project memory (Engram) is explicitly enabled.
-
-    Opt-in only: True when the effective configuration has `[memory] enabled = true`
-    (the exact boolean true). Missing section, false, other types or a legacy
-    `[workflow] memory = true` (now ignored) do not enable it. Never touches Engram.
-    """
+    """Whether Novus Rag may READ the user's Engram memory (`[memory] enabled = true`, exactly true)."""
     section = load_state(proyecto_dir).get("memory")
     return isinstance(section, dict) and section.get("enabled") is True
+
+
+def conventions_rules(proyecto_dir: str | None = None) -> dict[str, str]:
+    """Conventions the user dictates for a project, from the `[conventions]` section.
+
+    Accepts either `rules = "lang=en; case=camelCase; verb.delete=remove"` or the
+    same keys directly in the table (`lang = "en"`, `verb.delete = "remove"`).
+    Reads the effective config (project `.novus-rag.toml` over global config).
+    Invalid values are ignored: this never raises and never breaks a review.
+    """
+    try:
+        section = load_state(proyecto_dir).get("conventions")
+    except Exception:
+        return {}
+    if not isinstance(section, dict):
+        return {}
+    allowed = {"lang", "order", "case", "table_lang", "table_case", "table_plural",
+               "col_lang", "col_case", "fk", "route_case", "file_case"}
+    rules: dict[str, str] = {}
+
+    def _put(key, value):
+        key = str(key).strip()
+        value = str(value).strip()
+        if not key or not value:
+            return
+        if not (key in allowed or key.startswith("verb.")):
+            return
+        if key.startswith("verb.") and len(key) <= len("verb."):
+            return
+        rules[key] = value
+
+    raw = section.get("rules")
+    if isinstance(raw, str):
+        for part in raw.split(";"):
+            if "=" not in part:
+                continue
+            key, value = part.split("=", 1)
+            _put(key, value)
+    elif isinstance(raw, dict):
+        for key, value in raw.items():
+            if isinstance(value, str):
+                _put(key, value)
+    for key, value in section.items():
+        if key == "rules":
+            continue
+        if isinstance(value, str):
+            _put(key, value)
+    return rules
 
 
 # ── Embeddings and storage ───────────────────────────────────────────────────
@@ -308,7 +356,7 @@ def hashes_path() -> str:
 
 # ── Execution ────────────────────────────────────────────────────────────────
 def python_exe() -> str:
-    """The interpreter NOVUS runs with (the user's venv one, with no fixed paths)."""
+    """The interpreter Novus Rag runs with (the user's venv one, with no fixed paths)."""
     import sys
     return os.environ.get("NOVUS_PYTHON") or sys.executable
 
@@ -419,7 +467,7 @@ def stale_policy() -> str:
 
 
 def query_timeout() -> float | None:
-    """Explicit whole-query deadline in seconds; None = no Novus deadline.
+    """Explicit whole-query deadline in seconds; None = no Novus Rag deadline.
 
     Kept as a thin delegate so every caller (CLI display, analyze subqueries,
     the MCP search wrapper) agrees with novus_deadlines on what "explicit"

@@ -334,7 +334,8 @@ def test_the_real_skill_installs_into_a_temp_destination_and_every_link_resolves
     assert _files(dest) == _files(src)                    # every manifest file delivered
     skill_md = (dest / "SKILL.md").read_text(encoding="utf-8")
     links = re.findall(r"\]\((references/[^)\s]+\.md)\)", skill_md)
-    assert set(links) == set(FILES[1:])                   # every reference linked from SKILL.md
+    assert set(FILES[1:]) <= set(links)
+    assert set(links) <= set(FILES[1:])
     for link in links:
         assert (dest / link).is_file(), link              # and every link is a real file
     assert novus_setup.inspect_skill(dest, src)["status"] == "unchanged"

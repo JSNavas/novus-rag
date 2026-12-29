@@ -1,7 +1,6 @@
-"""Matriz Fase 10 — clientes, skill, instalación, versiones, Engram, config y circuitos.
+"""Matriz Fase 10 — clientes, skill, instalación, versiones, config y circuitos.
 
-Hermético: todo trabaja en ``tmp_path`` sin red, sin HOME real, sin Engram real
-y sin el índice real. Las filas de la matriz obligatoria de Fase 10 se mapean a
+Hermético: todo trabaja en ``tmp_path`` sin red, sin HOME real y sin el índice real. Las filas de la matriz obligatoria de Fase 10 se mapean a
 las pruebas de este archivo en ``bench/evidence/mcp-neutral/phase-10/matrix.json``.
 """
 from __future__ import annotations
@@ -26,9 +25,8 @@ import pytest
 import novus_cli
 import novus_config
 import novus_context_cache as cc
-import novus_hooks  # noqa: F401 - import must work without Engram
+import novus_hooks  # noqa: F401 - import must work standalone
 import novus_mcp as M
-import novus_memory
 import novus_probes as P
 import novus_rules as R
 import novus_setup
@@ -37,11 +35,11 @@ import novus_skill_clients as SC
 
 TOOLS = (
     "search_novus_knowledge", "novus_latency_summary", "novus_rag_contract",
-    "list_indexed_projects", "analyze_implementation_task", "remember", "forget",
-    "project_memory", "verify_task", "review_change", "analyze_feature",
-    "get_cached_context",
+    "list_indexed_projects", "analyze_implementation_task", "verify_task",
+    "review_change", "analyze_feature", "get_cached_context",
 )
-RETIRED = ("register_plan", "update_subtask", "plan_status")
+RETIRED = ("register_plan", "update_subtask", "plan_status",
+           "remember", "forget", "project_memory")
 
 
 @pytest.fixture(autouse=True)
@@ -56,11 +54,9 @@ def _hermetic(tmp_path, monkeypatch):
     monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
     monkeypatch.setattr(novus_config, "account_home", lambda: str(home))
     novus_config.load_state.cache_clear()
-    novus_memory._CACHE.clear()
     cc.reset_counters()
     yield tmp_path
     novus_config.load_state.cache_clear()
-    novus_memory._CACHE.clear()
     cc.reset_counters()
 
 
@@ -112,7 +108,7 @@ def _local_scope(tmp_path):
     )
 
 
-# ---------------------------------------------------------------- MCP básico / T3 / Gentle Shell
+# ---------------------------------------------------------------- MCP básico / clientes neutrales
 
 
 def test_mcp_basico_contracto_lista_contexto_cache_y_revision(tmp_path, monkeypatch):
@@ -168,9 +164,9 @@ def test_mcp_basico_contracto_lista_contexto_cache_y_revision(tmp_path, monkeypa
     assert "[VERIFY_OK]" in review and _forbidden(review) == []
 
 
-def test_t3_gentle_shell_y_cliente_sin_skills_mismo_contrato_sin_limites_de_flujo(monkeypatch):
+def test_clientes_neutrales_sin_skills_mismo_contrato_sin_limites_de_flujo(monkeypatch):
     docs = _tool_docstrings()
-    assert set(docs) == set(TOOLS) and len(docs) == 12
+    assert set(docs) == set(TOOLS) and len(docs) == 9
     for name in TOOLS:
         assert _forbidden(docs[name]) == [], (name, "en")
         # The catalog is the real English docstring in every configuration.
@@ -192,17 +188,15 @@ def test_t3_gentle_shell_y_cliente_sin_skills_mismo_contrato_sin_limites_de_fluj
         assert not re.search(r"\b15\s*min\b|\b5\s*min\b|\b2\s*min\b|\b2\s*intentos?\b",
                              _prose(instructions), flags=re.IGNORECASE)
         full = S.contract_text("all", lang)
-        # La skill solo menciona 15/5/2 para atribuirlo al cliente/T3, nunca como
-        # límite impuesto por el MCP.
-        for line in full.splitlines():
-            if "15/5/2" in line:
-                assert ("T3" in line or "cliente" in line.lower() or "client" in line.lower())
-                assert "nunca" in line.lower() or "never" in line.lower()
+        brief = S.contract_text("client-brief", lang)
+        # Ni el manual completo ni el brief mencionan nombres o límites fijos.
+        for text in (full, brief):
+            assert "T3" not in text and "15/5/2" not in text
         assert not re.search(r"\b15\s*min\b|\b5\s*min\b|\b2\s*intentos?\b",
                              full, flags=re.IGNORECASE)
 
-    # Mismos herramientas y contrato para T3 controlador y Gentle Shell sin skills.
-    for _client in ("t3", "gentle-shell", "no-skills"):
+    # Las mismas herramientas y contrato para clientes neutrales, con o sin skills.
+    for _client in ("neutral-controller", "neutral-client", "no-skills"):
         assert {t.name for t in asyncio.run(M.mcp.list_tools())} == set(TOOLS)
         assert asyncio.run(M.novus_rag_contract("queries")) == S.contract_text("queries", "en")
 
@@ -292,8 +286,8 @@ def test_fallback_por_permiso_destino_ambiguo_y_cliente_sin_skills(tmp_path, mon
         readonly.chmod(0o700)
     assert res["status"] == "missing" and res["channel"] == SC.CONTRACT_CHANNEL
     assert "permiso" in res["reason"] and calls == []
-    text = SC.format_skill_status(res, lang="es", memory_enabled=False)
-    assert "novus_rag_contract" in text and "Engram: desactivado" in text
+    text = SC.format_skill_status(res, lang="es")
+    assert "novus_rag_contract" in text and "Engram" not in text
 
     codex = str(home / ".agents" / "skills" / "novus-rag")
     claude = str(home / ".claude" / "skills" / "novus-rag")
@@ -399,7 +393,7 @@ def test_versiones_desfasadas_detecta_y_usa_fallback_contract(monkeypatch):
         assert _forbidden(instructions) == []
 
 
-# ---------------------------------------------------------------- Engram
+# ---------------------------------------------------------------- config antigua / retirados
 
 
 def _configure_toml(monkeypatch, tmp_path, toml):
@@ -413,168 +407,6 @@ def _configure_toml(monkeypatch, tmp_path, toml):
     monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
     monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
     novus_config.load_state.cache_clear()
-    novus_memory._CACHE.clear()
-
-
-def _decoy_db(tmp_path, monkeypatch):
-    data_dir = tmp_path / "engram-data"
-    data_dir.mkdir(exist_ok=True)
-    db = data_dir / "engram.db"
-    con = sqlite3.connect(db)
-    con.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY, type TEXT, title TEXT, "
-                "content TEXT, project TEXT, topic_key TEXT, updated_at TEXT, deleted_at TEXT)")
-    con.execute("INSERT INTO observations (type,title,content,project,topic_key,updated_at,"
-                "deleted_at) VALUES ('task','Tarea antigua','STATUS: pending','shop-api',"
-                "'novus/shop-api/task/tarea-antigua','2026-11-27 10:00:00',NULL)")
-    con.commit()
-    con.close()
-    monkeypatch.setenv("ENGRAM_DATA_DIR", str(data_dir))
-    monkeypatch.delenv("NOVUS_ENGRAM_DB", raising=False)
-    before = (db.read_bytes(), db.stat().st_mtime_ns)
-    return data_dir, db, before
-
-
-def test_engram_instalado_desactivado_cero_accesos_y_datos_intactos(tmp_path, monkeypatch):
-    _configure_toml(monkeypatch, tmp_path, "[memory]\nenabled = false\n")
-    _data, db, before = _decoy_db(tmp_path, monkeypatch)
-    marker = tmp_path / "engram-called"
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    fake = bindir / "engram"
-    fake.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 0\n", encoding="utf-8")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
-
-    def forbidden(*_a, **_k):
-        raise AssertionError("memoria desactivada no debe acceder a Engram")
-
-    monkeypatch.setattr(subprocess, "run", forbidden)
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
-    monkeypatch.setattr(novus_memory.shutil, "which", lambda *a, **k: pytest.fail("which"))
-    monkeypatch.setattr(novus_memory.sqlite3, "connect", lambda *a, **k: pytest.fail("sqlite"))
-
-    assert novus_memory.available() is False
-    assert novus_memory.read("shop-api") == []
-    assert novus_memory.related("shop-api", "tarea antigua") == []
-    assert novus_memory.task_warning("shop-api", "tarea antigua") == ""
-    assert novus_memory.conventions("shop-api") == []
-    assert novus_memory.forget("shop-api", "task", "Tarea antigua") == 0
-    with pytest.raises(RuntimeError, match="disabled"):
-        novus_memory.save("shop-api", "task", "Nueva tarea", status="pending")
-    with pytest.raises(RuntimeError, match="disabled"):
-        novus_memory.save("shop-api", "relation", "x", **{"with": "y"})
-
-    monkeypatch.setattr(M, "_language_output", lambda: "en")
-    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
-    for out in (
-        asyncio.run(M.remember("task", "Nueva", project="shop-api", status="pending")),
-        asyncio.run(M.forget("task", "Tarea antigua", project="shop-api")),
-        asyncio.run(M.project_memory("shop-api")),
-    ):
-        assert "disabled" in out.lower() or "desactiv" in out.lower(), out
-    assert asyncio.run(M._task_memory(["shop-api"], "tarea antigua")) == ""
-
-    monkeypatch.setattr(novus_cli, "cfg", novus_config)
-    monkeypatch.setattr(novus_cli, "_memory_enabled_safe", lambda: False)
-    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(""))
-    for accion, resto, esperado in (
-        ("show", [], 0),
-        ("add", ["task", "Nueva tarea"], 1),
-        ("done", ["task", "Nueva tarea"], 1),
-        ("forget", ["task", "Tarea antigua"], 1),
-        ("close-merged", [], 0),
-        ("push-state", [], 0),
-    ):
-        args = argparse.Namespace(accion=accion, resto=resto, project="shop-api",
-                                  status=None, until=None, why=None, rule=None,
-                                  detail=None, files=None, replace=False)
-        assert novus_cli.cmd_memory(args) == esperado, accion
-    assert not marker.exists()
-    assert (db.read_bytes(), db.stat().st_mtime_ns) == before
-
-
-FAKE_ENGRAM = r"""#!{python}
-import os, sqlite3, sys
-a = sys.argv[1:]
-assert a[0] == "save", a
-title, content = a[1], a[2]
-def opt(name): return a[a.index(name) + 1]
-kind, project, topic = opt("--type"), opt("--project"), opt("--topic")
-db = os.path.join(os.environ["ENGRAM_DATA_DIR"], "engram.db")
-con = sqlite3.connect(db)
-row = con.execute("SELECT id FROM observations WHERE project = ? AND topic_key = ? "
-                  "AND deleted_at IS NULL", (project, topic)).fetchone()
-if row:
-    con.execute("UPDATE observations SET title = ?, content = ?, updated_at = datetime('now') "
-                "WHERE id = ?", (title, content, row[0]))
-    oid = row[0]
-else:
-    cur = con.execute("INSERT INTO observations (type,title,content,project,topic_key,"
-                      "updated_at,deleted_at) VALUES (?,?,?,?,?,datetime('now'),NULL)",
-                      (kind, title, content, project, topic))
-    oid = cur.lastrowid
-con.commit()
-con.close()
-with open(os.environ["FAKE_ENGRAM_LOG"], "a", encoding="utf-8") as fh:
-    fh.write(f"save {{kind}} {{title}}\n")
-print(f"Memory saved: #{{oid}}")
-"""
-
-
-def test_engram_activado_explicitamente_solo_operaciones_pedidas_conservan_datos(
-    tmp_path, monkeypatch, capsys
-):
-    _configure_toml(monkeypatch, tmp_path, "[memory]\nenabled = true\n")
-    _data_dir, db, _before = _decoy_db(tmp_path, monkeypatch)
-    log = tmp_path / "engram.log"
-    monkeypatch.setenv("FAKE_ENGRAM_LOG", str(log))
-    bindir = tmp_path / "bin-on"
-    bindir.mkdir()
-    fake = bindir / "engram"
-    fake.write_text(FAKE_ENGRAM.format(python=sys.executable), encoding="utf-8")
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(novus_config, "output_language", lambda: "en")
-    monkeypatch.setattr(M, "_language_output", lambda: "en")
-    monkeypatch.setattr(M, "_project_purpose", lambda project: "")
-    monkeypatch.setattr(novus_cli, "cfg", novus_config)
-    monkeypatch.setattr(novus_cli, "_repo", lambda: None)
-
-    assert novus_config.memory_enabled() is True
-    assert novus_memory.available() is True
-    assert "Tarea antigua" in [e["title"] for e in novus_memory.read("shop-api")]
-
-    out = asyncio.run(M.remember("task", "Tarea MCP", project="shop-api", status="pending",
-                                 why="motivo", until="2099-12-01"))
-    assert "Saved" in out or "Guardado" in out, out
-    rel = novus_memory.save("shop-api", "relation", "shop-web es el front", role="front",
-                            **{"with": "shop-web"})
-    assert rel.startswith(("novus/", "#"))
-    shown = asyncio.run(M.project_memory("shop-api"))
-    assert "Tarea MCP" in shown and "shop-web" in shown
-    out_forget = asyncio.run(M.forget("task", "Tarea antigua", project="shop-api"))
-    assert "Forgotten" in out_forget or "Olvidado" in out_forget, out_forget
-    assert "Tarea antigua" not in [e["title"] for e in novus_memory.read("shop-api")]
-
-    args = argparse.Namespace(accion="add", resto=["task", "Tarea CLI"], project="shop-api",
-                              status=None, until=None, why=None, rule=None, detail=None,
-                              files=None, replace=False)
-    assert novus_cli.cmd_memory(args) == 0
-    assert "saved" in capsys.readouterr().out.lower()
-    lines = log.read_text(encoding="utf-8").splitlines()
-    assert len(lines) >= 3  # remember, relation y CLI add
-    assert all(line.startswith("save ") for line in lines)
-    # Los datos antiguos que siguen vivos se conservan; el resto de la tabla intacto.
-    con = sqlite3.connect(db)
-    rows = con.execute("SELECT title FROM observations WHERE deleted_at IS NULL").fetchall()
-    con.close()
-    titles = {r[0] for r in rows}
-    assert "Tarea antigua" not in titles  # olvidada explícitamente
-    assert {"Tarea MCP", "shop-web es el front", "Tarea CLI"} <= titles
-
-
-# ---------------------------------------------------------------- config antigua / retirados
 
 
 OLD_CONFIG = '''[output]
@@ -617,8 +449,6 @@ def test_config_antigua_carga_avisa_ignora_y_no_reactiva(tmp_path, monkeypatch):
     assert not hasattr(M, "_WORKFLOW_DISABLED")
     for name in RETIRED:
         assert not hasattr(M, name)
-    out = asyncio.run(M.remember("task", "x", project="p"))
-    assert "disabled" in out.lower() or "desactiv" in out.lower()
 
 
 def test_herramientas_retiradas_ausentes_del_registro_y_no_invocables():

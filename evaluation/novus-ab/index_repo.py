@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Index a public benchmark repository into an isolated Novus DB.
+"""Index a public benchmark repository into an isolated Novus Rag DB.
 
 A whole account is selected (--account N or --account auto) and used for
 embeddings *and* the LLM. No private paths or credentials are embedded: keys

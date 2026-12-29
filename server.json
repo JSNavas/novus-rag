@@ -2,17 +2,17 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.JSNavas/novus-rag",
   "title": "Novus Rag",
-  "description": "Gives coding agents a local structural map of repositories with path:line evidence.",
+  "description": "RAG that gives coding agents your project's knowledge and context across repos, with path:line.",
   "repository": {
     "url": "https://github.com/JSNavas/novus-rag",
     "source": "github"
   },
-  "version": "11.9.247",
+  "version": "11.9.252",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "novus-rag",
-      "version": "11.9.247",
+      "version": "11.9.252",
       "transport": {
         "type": "stdio"
       }

@@ -166,7 +166,6 @@ async def test_guide_cold_and_hot_keep_identical_warning(
     monkeypatch.setattr(m, "_index_stamp", lambda projects: "fixed-stamp")
     monkeypatch.setattr(m.novus_config, "output_language", lambda: language)
     monkeypatch.setattr(m.novus_deadlines, "signature", lambda: "fixed-deadline")
-    monkeypatch.setattr(m, "_task_memory", lambda _p, _t: asyncio.sleep(0, result=""))
     monkeypatch.setattr(m, "_implementation_cross_project_context",
                         lambda *_a, **_k: asyncio.sleep(0, result=""))
     monkeypatch.setattr(m, "_definiciones_literales", lambda *_a, **_k: [])

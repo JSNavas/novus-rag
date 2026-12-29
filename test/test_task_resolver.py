@@ -199,8 +199,8 @@ Route::resource('/addresses', AddressController::class);
 """
     out = ip._laravel_routes(php, "routes/web.php")
     assert any(r[1:] == ("GET", "/invoices", "InvoicesController.__invoke") for r in out)
-    assert any(r[1:] == ("DELETE", "/addresses/{id}", "AddressController.destroy") for r in out)
-    assert len([r for r in out if r[3].startswith("AddressController.")]) == 7
+    assert any(r[1:] == ("DELETE", "/addresses/{address}", "AddressController.destroy") for r in out)
+    assert len([r for r in out if r[3].startswith("AddressController.")]) == 8    # `update` answers PUT and PATCH
 
 
 def test_parts_strip_participle_and_gerund():
@@ -402,9 +402,9 @@ def test_mixed_literal_api_and_inferred_ui_attribution_en_es(isolated_cache):
     assert "La tarea dice **api, interfaz**" not in es       # no false joint quote
     assert "**principal** (evidencia 7.1)" in es             # role/score unchanged
     en = i18n.traducir(es, "en")                             # real i18n table
-    assert "(la tarea dice api; selection signals: interfaz)" in en
+    assert "(the task says api; selection signals: interfaz)" in en
     assert "señales de selección" not in en                   # translated, no Spanish leak
-    assert "La tarea dice **api**" in en                      # literal citation survives
+    assert "La tarea dice" not in en and "**api**" in en      # translated, the quoted term survives
 
 
 def test_inferred_site_signal_is_not_a_task_quote(isolated_cache):
@@ -422,7 +422,7 @@ def test_inferred_site_signal_is_not_a_task_quote(isolated_cache):
     assert "(la tarea dice la tarea lo nombra" not in es
     assert "se declara «Payments API»" in es                  # evidence/roles kept
     en = i18n.traducir(es, "en")
-    assert "- Selection signals: **la tarea lo nombra como sitio del cambio**" in en
+    assert "- Selection signals: **the task names it as the change site**" in en
 
 
 def test_rare_task_token_coverage_beats_repeated_common_token(isolated_cache, monkeypatch):

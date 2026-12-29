@@ -154,7 +154,6 @@ def _install_f1_mocks(monkeypatch, rows, catalog):
     monkeypatch.setattr(M, "list_indexed_projects",
                         lambda *a, **k: _await(catalog))
     monkeypatch.setattr(M, "_latest_branch", lambda *a, **k: _await(None))
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _await(""))
     monkeypatch.setattr(M, "_existing_plan_notice", lambda *a, **k: _await(None))
     monkeypatch.setattr(M, "_existing_implementation_scan",
                         lambda *a, **k: _await((None, None)))
@@ -391,7 +390,6 @@ def test_dedupe_preserves_distinct_fenced_bodies_and_fence_contents():
 
 def _guide_world(monkeypatch, *, memory=None, impact=None, sections=None):
     import implementation_plan as IP
-    import novus_memory as MEM
     import task_resolver as TR
 
     cache = {}
@@ -411,10 +409,9 @@ def _guide_world(monkeypatch, *, memory=None, impact=None, sections=None):
         raise AssertionError("guide build must not call the LLM")
 
     monkeypatch.setattr(M.llm, "complete", _no_llm)
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _await(memory_text))
     monkeypatch.setattr(M, "_existing_plan_notice", lambda *a, **k: _await(None))
     monkeypatch.setattr(M, "_existing_implementation_scan",
-                        lambda *a, **k: _await((None, "")))
+                        lambda *a, **k: _await((None, memory_text)))
     monkeypatch.setattr(M, "_index_stamp", lambda *a, **k: "f4-index")
     monkeypatch.setattr(M.novus_deadlines, "signature", lambda: "f4-sig")
     monkeypatch.setattr(M, "_read_guide_cache", lambda k: cache.get(k))
@@ -431,7 +428,6 @@ def _guide_world(monkeypatch, *, memory=None, impact=None, sections=None):
     monkeypatch.setattr(M, "_writes_of", lambda *a, **k: [])
     monkeypatch.setattr(M, "_shared_contracts", lambda *a, **k: "")
     monkeypatch.setattr(M, "_remote_consumers", lambda *a, **k: [])
-    monkeypatch.setattr(MEM, "files_warning", lambda *a, **k: [])
     monkeypatch.setattr(M, "_cross_project_file_candidates",
                         lambda *a, **k: _await(("", [])))
     monkeypatch.setattr(M, "_implementation_cross_project_context",

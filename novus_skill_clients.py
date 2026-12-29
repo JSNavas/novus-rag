@@ -187,6 +187,15 @@ def _skill_status(client, home, source, *, enabled, install, inspect_fn,
                 "copia compatible reutilizada; sin escritura",
                 SKILL_CHANNEL,
             )
+        if OUTDATED_STATUS in statuses and all(
+                s in (OUTDATED_STATUS, "installed", "unchanged") for s in statuses):
+            # Official copies nobody edited: say which one is old, not that it was customized.
+            cand, info = next((c, i) for c, i in present if i.get("status") == OUTDATED_STATUS)
+            return _result(
+                client, OUTDATED_STATUS, info.get("path") or str(cand), info.get("version"),
+                info.get("reason") or "varias copias oficiales; alguna obsoleta; sin escritura",
+                CONTRACT_CHANNEL,
+            )
         return _result(
             client, "custom", None, None,
             "varias copias compatibles encontradas; sin escritura",
@@ -265,8 +274,8 @@ _STATUS_EN = {
 }
 
 
-def format_skill_status(result, *, lang, memory_enabled):
-    """Resumen breve ES/EN: ruta, versión, estado, canal, respaldo, Engram.
+def format_skill_status(result, *, lang):
+    """Resumen breve ES/EN: ruta, versión, estado, canal, respaldo.
 
     Declara que la activación en el cliente no es comprobable y no afirma la
     desactivación de copias externas.
@@ -292,10 +301,6 @@ def format_skill_status(result, *, lang, memory_enabled):
             fallback = "fallback novus_rag_contract available"
         else:
             fallback = "fallback novus_rag_contract active (skill unavailable)"
-        if memory_enabled:
-            engram = "Engram: enabled (opt-in)"
-        else:
-            engram = "Engram: disabled by default"
         extra = ""
         if no_skill:
             extra += " · --no-skill mode: installation disabled"
@@ -314,7 +319,6 @@ def format_skill_status(result, *, lang, memory_enabled):
             + " · version=" + str(version)
             + " · channel=" + channel_txt
             + " · " + fallback
-            + " · " + engram
             + extra
             + " · activation in the client not verifiable;"
             + " deactivation of external copies not guaranteed."
@@ -326,10 +330,6 @@ def format_skill_status(result, *, lang, memory_enabled):
         fallback = "respaldo novus_rag_contract disponible"
     else:
         fallback = "respaldo novus_rag_contract activo (skill no disponible)"
-    if memory_enabled:
-        engram = "Engram: activado (opt-in)"
-    else:
-        engram = "Engram: desactivado por defecto"
     extra = ""
     if no_skill:
         extra += " · modo --no-skill: instalación desactivada"
@@ -348,7 +348,6 @@ def format_skill_status(result, *, lang, memory_enabled):
         + " · versión=" + str(version)
         + " · canal=" + channel_txt
         + " · " + fallback
-        + " · " + engram
         + extra
         + " · activación en el cliente no comprobable;"
         + " no se garantiza la desactivación de copias externas."

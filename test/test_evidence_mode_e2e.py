@@ -87,11 +87,9 @@ def test_retired_tools_absent_memory_disabled_review_and_verify_stay_available(
         return "[VERIFY_OK]"
 
     monkeypatch.setattr(M, "verify_file", _verify)
-    for retired in ("register_plan", "update_subtask", "plan_status"):
+    for retired in ("register_plan", "update_subtask", "plan_status",
+                    "remember", "forget", "project_memory"):
         assert not hasattr(M, retired)
-    for coro in (M.remember("task", "x"), M.forget("task", "x"), M.project_memory("proj")):
-        out = asyncio.run(coro)
-        assert "disabled" in out.lower() or "desactiv" in out.lower(), out
 
     review = asyncio.run(M.review_change(["src/a.ts"], project="proj"))
     assert "[VERIFY_OK]" in review
@@ -108,14 +106,14 @@ def test_retired_tools_absent_memory_disabled_review_and_verify_stay_available(
     created = asyncio.run(M.verify_task(
         "vol", checks=[{"kind": "command", "run": "true", "expect": ""}],
         project="proj"))
-    assert "sonda" in created.lower()
+    assert "probe created" in created.lower() or "sonda" in created.lower()
     assert "disabled" not in created and "desactiv" not in created
     out = asyncio.run(M.verify_task("vol", project="proj"))
     assert "PASS" in out
     assert "disabled" not in out and "desactiv" not in out
 
 
-def test_init_extras_keep_hooks_and_only_offer_memory_on_optin(tmp_path, monkeypatch):
+def test_init_extras_keep_hooks_and_never_ask_engram(tmp_path, monkeypatch):
     _isolated_config(tmp_path, monkeypatch)
     monkeypatch.delenv("NOVUS_NO_EXTRAS", raising=False)
     calls, asked = [], []
@@ -125,8 +123,7 @@ def test_init_extras_keep_hooks_and_only_offer_memory_on_optin(tmp_path, monkeyp
         return "s"
 
     novus_setup.extras(answer, lambda *_a: None, novus_setup.T["en"],
-                       instalar_hooks=lambda: calls.append("hooks"),
-                       instalar_engram=lambda: calls.append("engram"))
+                       instalar_hooks=lambda: calls.append("hooks"))
     assert calls == ["hooks"]
-    assert not any("Engram" in q for q in asked)
+    assert not any("engram" in q.lower() or "memory" in q.lower() for q in asked)
     assert cfg.memory_enabled() is False

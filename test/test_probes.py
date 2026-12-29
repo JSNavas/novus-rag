@@ -912,7 +912,7 @@ def test_review_change_keeps_static_review_and_runs_no_probe(review_env, monkeyp
     assert "Intento" not in out
 
 
-# ---------------------------------------------------------------- P67: pre-commit gate
+# ---------------------------------------------------------------- review --staged
 
 @pytest.fixture
 def cli_env(tmp_path, monkeypatch):
@@ -920,19 +920,13 @@ def cli_env(tmp_path, monkeypatch):
 
     import novus_cli as C
     import novus_mcp as M
-    import novus_memory
     import novus_telemetry as T
     import qa_review
     import task_resolver
 
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    config = home / "config.toml"
-    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
     monkeypatch.setenv("NOVUS_HOME", str(home))
-    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
-    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
-    novus_config.load_state.cache_clear()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(T, "TELEMETRY_FILE", str(tmp_path / "telemetry.json"))
     monkeypatch.setattr(C, "_repo", lambda: (str(tmp_path), "proj", "main"))
@@ -946,61 +940,12 @@ def cli_env(tmp_path, monkeypatch):
         return "[VERIFY_OK]"
 
     monkeypatch.setattr(M, "verify_file", _ok)
-    monkeypatch.setattr(novus_memory, "from_files",
-                        lambda project, paths: [(TASK, ["a.py"])] if TASK else [])
-    return SimpleNamespace(cli=C, novus_memory=novus_memory)
-
-
-TASK = {"kind": "task", "title": "P67-A: probe gate", "files": "a.py", "status": "pending"}
+    return SimpleNamespace(cli=C)
 
 
 def _run_review(env):
     from types import SimpleNamespace
     return env.cli.cmd_review(SimpleNamespace(staged=True, paths=[]))
-
-
-def _set_task(env, monkeypatch, task):
-    monkeypatch.setattr(env.novus_memory, "from_files",
-                        lambda project, paths: [(task, ["a.py"])] if task else [])
-
-
-def test_staged_file_of_a_task_with_failing_probe_blocks(cli_env, monkeypatch, capsys):
-    _set_task(cli_env, monkeypatch, TASK)
-    P.save_probe("proj", P.new_probe("proj", "P67-A", [_check("command", "true")],
-                                     index_version="proj:main:x"))
-    P.record_result("proj", "P67-A", {"passed": False, "evidence": [
-        {"kind": "command", "ok": False, "reason": "exit 1"}]})
-
-    code = _run_review(cli_env)
-    out = capsys.readouterr().out
-
-    assert code == 1
-    assert "Falta verify de la sonda 'P67-A: probe gate'" in out
-    assert "última: FAIL" in out
-
-
-def test_staged_file_of_a_task_with_passing_probe_does_not_block(cli_env, monkeypatch, capsys):
-    _set_task(cli_env, monkeypatch, TASK)
-    P.save_probe("proj", P.new_probe("proj", "P67-A", [_check("command", "true")],
-                                     index_version="proj:main:x"))
-    P.record_result("proj", "P67-A", {"passed": True, "evidence": [
-        {"kind": "command", "ok": True, "reason": "exit 0"}]})
-
-    code = _run_review(cli_env)
-    out = capsys.readouterr().out
-
-    assert code == 0
-    assert "Falta verify" not in out
-
-
-def test_unrelated_staged_file_does_not_block(cli_env, monkeypatch, capsys):
-    _set_task(cli_env, monkeypatch, None)
-
-    code = _run_review(cli_env)
-    out = capsys.readouterr().out
-
-    assert code == 0
-    assert "Falta verify" not in out
 
 
 def test_verify_skip_is_not_reported_as_ok(cli_env, monkeypatch, capsys):
@@ -1009,7 +954,6 @@ def test_verify_skip_is_not_reported_as_ok(cli_env, monkeypatch, capsys):
     import novus_mcp as M
 
     Path("a.py").write_text("x = 1\n")
-    _set_task(cli_env, monkeypatch, None)
 
     async def _skip(_path):
         return "⚠️ [VERIFY_SKIP | file=a.py | reason=verifier_not_installed]\n"

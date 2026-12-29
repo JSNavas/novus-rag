@@ -70,8 +70,6 @@ def _install_single_mocks(monkeypatch, seen):
         return "ok"
 
     monkeypatch.setattr(M, "_indexed_project_names", indexed)
-    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
-    monkeypatch.setattr(M, "_engram_save_map", skip_cache_write)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
 
 
@@ -151,7 +149,6 @@ def _install_analyze_mocks(monkeypatch, payload, touch_trace=True):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
 
 
 def test_analyze_trace_respects_the_budget(monkeypatch):

@@ -3,7 +3,7 @@
 Cubren solo el contenido de `skills/novus-rag/SKILL.md`, sus 10 referencias
 (`references/{queries,literal,gaps,freshness,evidence,review,multi,memory,
 packaging,installation}.md`) y el brief único `references/client-brief.md`
-del contrato operativo en inglés v1.2.0: metadata de nombre y versión,
+del contrato operativo en inglés v1.2.1: metadata de nombre y versión,
 guía operativa sin secciones de traducción ES/EN duplicadas, enlaces válidos
 sin traversal y sin duplicados, ausencia de mandatos de roles/planes/
 delegación, de presupuesto de exploración, de primera acción o shell, de
@@ -130,7 +130,7 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     "evidence": set(),
     "review": {"review_change", "verify_task"},
     "multi": {"list_indexed_projects", "search_novus_knowledge"},
-    "memory": {"remember", "project_memory"},
+    "memory": {"mem_save"},
     "packaging": set(),
     "installation": {"novus_rag_contract"},
 }
@@ -173,8 +173,8 @@ REQUIRED_PHRASES: dict[str, tuple[str, ...]] = {
                "`SKIP`", "`PASS`", "does not credit", "person's approval"),
     "multi": ("`list_indexed_projects()`", "Before a multi-project search",
               "`projects=[...]`"),
-    "memory": ("disabled by default", "opt-in",
-               "does not call the memory tools", "user decision"),
+    "memory": ("Novus Rag never writes to Engram", "mem_search", "mem_save",
+               "topic_key", "Status"),
     "packaging": ("resource of the package itself", "sdist", "wheel",
                   "pyproject.toml", "`postinstall`", "MCP startup",
                   "does not alter the MCP contract"),
@@ -254,8 +254,6 @@ TOOL_NAMES: tuple[str, ...] = (
     "verify_task",
     "list_indexed_projects",
     "novus_rag_contract",
-    "remember",
-    "project_memory",
 )
 
 _CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -368,7 +366,7 @@ def test_skill_metadata_nombre_y_version():
     assert block is not None, "SKILL.md sin frontmatter"
     assert frontmatter_field(block, "name") == "novus-rag"
     version = frontmatter_field(block, "version")
-    assert version == "1.2.0", f"metadata.version esperada 1.2.0: {version!r}"
+    assert version == "1.2.1", f"metadata.version esperada 1.2.1: {version!r}"
     description = frontmatter_field(block, "description") or ""
     assert "NOVUS RAG" in description and "index" in description, (
         "la descripción no describe el mapa indexado en inglés"
@@ -389,7 +387,6 @@ def test_skill_guia_operativa_en_ingles_sin_traduccion_duplicada():
     assert "get_cached_context" in text
     assert "literal=True" in text
     assert "review_change" in text and "voluntary" in text and "verify_task" in text
-    assert "memory is opt-in only" in text
     assert "path:line" in text
 
 
@@ -436,6 +433,9 @@ def test_documentos_sin_mandatos_de_roles_planes_delegacion(path: Path):
     chunks = {"frontmatter": frontmatter_block(text) or "", "contenido": text}
     for label, chunk in chunks.items():
         found = find_forbidden(chunk)
+        if path.name == "memory.md":
+            # memory.md is Engram's own guidance, not a Novus Rag role mandate.
+            found = [item for item in found if item != "mandato de rol"]
         assert found == [], f"{path.name} [{label}]: mandatos prohibidos {found}"
 
 
@@ -470,6 +470,10 @@ def test_ejemplos_invocados_validados_contra_firmas_reales():
     import novus_mcp
 
     for path in (SKILL_FILE, *REFERENCE_PATHS):
+        if path.stem == "memory":
+            # memory.md documents Engram's own tools; they are not Novus Rag MCP tools.
+            assert tool_names(read_doc(path)) == EXPECTED_TOOLS["memory"]
+            continue
         examples = invoked_examples(read_doc(path))
         expected = (
             {"novus_rag_contract"} if path == SKILL_FILE
@@ -500,18 +504,18 @@ def test_negativo_review_sin_tope_de_intentos_ni_orden_de_parada():
         assert forced not in text, f"review.md no debe imponer parada: {forced!r}"
 
 
-def test_memory_desactivada_por_defecto_y_opt_in():
+def test_memory_belongs_to_engram_and_novus_never_writes():
     text = read_doc(REFERENCES_DIR / "memory.md")
-    assert "opt-in" in text
-    assert "disabled by default" in text
+    assert "Novus Rag never writes to Engram" in text
+    assert "own tools" in text and "mem_search" in text and "mem_save" in text
+    assert "project_memory" not in text and "remember(" not in text
 
 
-def test_memory_protocolo_de_punto_de_continuacion():
+def test_memory_continuation_point_uses_engram_format():
     text = read_doc(REFERENCES_DIR / "memory.md")
-    for phrase in ("[memory] enabled = true", "PUNTO DE CONTINUACIÓN",
-                   "project_memory", "detail", "plan", "pending"):
+    for phrase in ("mem_save(", "topic_key", "Status:", "pending", "in_progress",
+                   "Until:", "Why:", "mem_session_summary"):
         assert phrase in text, f"memory.md falta: {phrase!r}"
-    assert "10 subtasks" in text and "7 remaining" in text
 
 
 def test_skill_orientacion_neutral_sin_primera_accion_ni_ordenes_de_shell():
@@ -520,7 +524,7 @@ def test_skill_orientacion_neutral_sin_primera_accion_ni_ordenes_de_shell():
     assert "before any filesystem or git command" not in text
     for term in ("Prefer existing evidence", "0 additional MCP calls",
                  "get_cached_context", "literal=True", "declare GAPs",
-                 "review_change", "voluntary", "verify_task", "opt-in only",
+                 "review_change", "voluntary", "verify_task",
                  "overview by default", '"all"', "path:line"):
         assert term in text, f"SKILL.md falta: {term!r}"
     for command in ("shell", "git status", "glob", "grep"):
@@ -537,15 +541,13 @@ def test_skill_handoff_path_line_sin_exigir_primera_accion_ni_workflow():
         assert phrase not in text, f"SKILL.md no debe imponer: {phrase!r}"
 
 
-def test_memory_opt_in_sin_ordenes_de_shell_ni_plan_impuesto():
+def test_memory_guia_sin_ordenes_de_shell_ni_plan_impuesto():
     text = read_doc(REFERENCES_DIR / "memory.md")
-    assert "disabled by default" in text and "opt-in" in text
+    assert "Novus Rag never writes to Engram" in text
     assert "before any file read" not in text
     assert "shell" not in text and "grep" not in text
     assert "analyze_implementation_task" in text
-    assert "saved plan" in text
-    assert "Optional task entries" in text
-    assert "PUNTO DE CONTINUACIÓN" in text
+    assert "What to save" in text and "Continuation points" in text
 
 
 # --- Pruebas negativas con textos de ejemplo -------------------------------
@@ -965,16 +967,7 @@ def test_resumen_init_y_doctor_es_en_por_cliente_y_doctor_solo_lectura(
     def no_resolve(*args, **kwargs):
         raise ValueError("no embeddings")
 
-    for lang, expected in (
-        ("es", {"client_label": "cliente", "path": "ruta=", "version": "versión=",
-                "state": "estado=", "channel": "canal=",
-                "fallback": "respaldo novus_rag_contract",
-                "engram": "Engram: desactivado por defecto", "verified": "no comprobable"}),
-        ("en", {"client_label": "client", "path": "path=", "version": "version=",
-                "state": "state=", "channel": "channel=",
-                "fallback": "fallback novus_rag_contract",
-                "engram": "Engram: disabled by default", "verified": "not verifiable"}),
-    ):
+    for lang, installed in (("es", "instalada"), ("en", "installed")):
         sub = tmp_path / lang
         sub.mkdir()
         _isolated_setup(sub, monkeypatch, lang=lang)
@@ -983,9 +976,10 @@ def test_resumen_init_y_doctor_es_en_por_cliente_y_doctor_solo_lectura(
         assert novus_cli.cmd_init(argparse.Namespace(defaults=True, no_skill=False)) == 0
         out_init = capsys.readouterr().out
         for client in ("codex", "claude", "opencode"):
-            assert f"{expected['client_label']} {client}:" in out_init
-        for key in ("path", "version", "state", "channel", "fallback", "engram", "verified"):
-            assert expected[key] in out_init
+            # Nothing is installed yet: `mcp-config` is the next step init already prints.
+            assert f"{client}: " not in out_init, out_init
+        assert "mcp-config" in out_init
+        assert "novus_rag_contract" not in out_init and "canal=" not in out_init
 
         before = snapshot(sub)
         with monkeypatch.context() as m:
@@ -998,9 +992,8 @@ def test_resumen_init_y_doctor_es_en_por_cliente_y_doctor_solo_lectura(
         out_doctor = capsys.readouterr().out
         assert rc_doctor in (0, 1)
         for client in ("codex", "claude", "opencode"):
-            assert f"{expected['client_label']} {client}:" in out_doctor
-        for key in ("path", "version", "state", "channel", "fallback", "engram", "verified"):
-            assert expected[key] in out_doctor
+            assert re.search(rf"{client}: .*{installed}", out_doctor), out_doctor
+        assert "novus_rag_contract" not in out_doctor and "canal=" not in out_doctor
         assert snapshot(sub) == before
 
 
@@ -1047,7 +1040,13 @@ def test_contrato_completo_y_por_secciones_sin_duplicar_contexto(lang: str):
     for name in novus_skill.SECTIONS:
         headings = re.findall(rf"^## {re.escape(name)}[ \t]*$", full, re.MULTILINE)
         assert len(headings) == 1, (lang, name, len(headings))
-    assert find_forbidden(full) == [], (lang, find_forbidden(full))
+    checked = re.sub(r"^## memory\n.*?(?=^## (?:packaging|installation|client-brief)$)", "", full,
+                     flags=re.MULTILINE | re.DOTALL)
+    assert find_forbidden(checked) == [], (lang, find_forbidden(checked))
+    brief = novus_skill.contract_text("client-brief", lang)
+    for forbidden in ("T3", "15/5/2"):
+        assert forbidden not in full, (lang, forbidden)
+        assert forbidden not in brief, (lang, forbidden)
 
     for name in novus_skill.SECTIONS:
         section = novus_skill.contract_text(name, lang)
@@ -1068,7 +1067,9 @@ def test_contrato_paridad_estructural_es_en():
         orders[lang] = re.findall(r"^## ([a-z]+(?:-[a-z]+)*)[ \t]*$", full,
                                   re.MULTILINE)
         assert orders[lang] == list(novus_skill.SECTIONS), lang
-        assert find_forbidden(full) == [], (lang, find_forbidden(full))
+        checked = re.sub(r"^## memory\n.*?(?=^## (?:packaging|installation|client-brief)$)", "", full,
+                         flags=re.MULTILINE | re.DOTALL)
+        assert find_forbidden(checked) == [], (lang, find_forbidden(checked))
     assert orders["es"] == orders["en"]
 
 

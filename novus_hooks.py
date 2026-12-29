@@ -11,11 +11,9 @@ running `git commit` and `git merge`, so that is where the brain checks the hand
   post-commit re-indexes in the background after a direct commit on the indexed
               branch, so committing does not leave the RAG behind. Merge commits
               are left to post-merge: the same update is never requested twice.
-  post-merge  re-indexes in the background (`update`) and closes, in the
-              project memory, the tasks whose files the merge brought in.
+  post-merge  re-indexes in the background (`update`).
   `git config novus.postmerge off` in a clone or sandbox turns off the automatic
-  re-index (post-commit, post-merge and post-rewrite) and the task closing; the
-  pre-commit review stays on.
+  re-index (post-commit, post-merge and post-rewrite); the pre-commit review stays on.
   post-rewrite  the same re-index after a rebase (`git pull --rebase`), which moves
               the branch without running post-merge. Not on `commit --amend`.
   pre-push   refreshes the current indexed branch after the remote confirms
@@ -125,20 +123,19 @@ if [ "$(git config --get novus-rag.postcommit || git config --get novus.postcomm
     _novus_start="$(git rev-parse HEAD)"
     _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
     {cli} telemetry record commit --kind fs >/dev/null 2>&1 || true
-    {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
+    {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >/dev/null 2>&1 || true
   fi
 fi
 {fin}
 ''',
     "post-merge": '''{ini}
-# NOVUS RAG: re-index in the background and close remembered tasks the merge delivered.
+# NOVUS RAG: re-index in the background after a merge.
 if [ "$(git config --get novus-rag.postmerge || git config --get novus.postmerge)" != "off" ] && {cli} indexed >/dev/null 2>&1; then
   _novus_root="$(git rev-parse --show-toplevel)"
   _novus_start="$(git rev-parse HEAD)"
   _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
   {cli} telemetry record merge --kind fs >/dev/null 2>&1 || true
-  {cli} memory close-merged >/dev/null 2>&1 || true
-  {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
+  {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >/dev/null 2>&1 || true
 fi
 {fin}
 ''',
@@ -150,16 +147,11 @@ if [ "$1" = "rebase" ] && [ "$(git config --get novus-rag.postmerge || git confi
   _novus_start="$(git rev-parse HEAD)"
   _novus_branch="$(git symbolic-ref -q HEAD 2>/dev/null)"
   {cli} telemetry record rebase --kind fs >/dev/null 2>&1 || true
-  {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
+  {runner} spawn request "$_novus_root" "$_novus_branch" "$_novus_start" {cli_path} </dev/null >/dev/null 2>&1 || true
 fi
 {fin}
 ''',
     "pre-push": '''{ini}
-# NOVUS RAG: the memory mirrors what is PUSHED, not the sessions. git hands this hook the
-# refs being pushed on stdin; the memory saves the project's rolling state and NEVER blocks.
-if [ "$(git config --get novus-rag.pushstate || git config --get novus.pushstate)" != "off" ] && {cli} indexed --any-branch >/dev/null 2>&1; then
-  {cli} memory push-state >/dev/null 2>&1 || true
-fi
 # Git has no post-push hook. Wait in the background until the remote actually
 # contains the pushed commit; failed/rejected pushes never start an update.
 # Only the indexed branch of a project that uses the RAG gets a watcher: a
@@ -173,7 +165,7 @@ if [ "$(git config --get novus-rag.pushupdate)" != "off" ] && {cli} indexed >/de
   while IFS=' ' read -r _novus_local _novus_sha _novus_target _novus_old; do
     case "$_novus_target" in refs/heads/*) ;; *) continue ;; esac
     [ -n "$_novus_branch" ] && [ "$_novus_sha" = "$_novus_head" ] || continue
-    {runner} spawn watch-push "$_novus_root" "$_novus_remote" "$_novus_target" "$_novus_branch" "$_novus_sha" "$_novus_push_pid" {cli_path} </dev/null >> "$_novus_root/.novus-reindex.log" 2>&1 || true
+    {runner} spawn watch-push "$_novus_root" "$_novus_remote" "$_novus_target" "$_novus_branch" "$_novus_sha" "$_novus_push_pid" {cli_path} </dev/null >/dev/null 2>&1 || true
   done <<_NOVUS_PUSH_REFS_
 $_novus_push_refs
 _NOVUS_PUSH_REFS_
@@ -366,7 +358,8 @@ def instalar(salida=print) -> bool:
     ours = ours or os.path.exists(_DUENO)
     os.makedirs(d, exist_ok=True)
     for h in HOOKS:
-        salida(f"🪝 {h}: {_put(os.path.join(d, h), h, chain=True)} ({os.path.join(d, h)})")
+        _put(os.path.join(d, h), h, chain=True)
+    salida(f"🪝 Git hooks installed in {d}: {', '.join(HOOKS)}")
     salida("   Global: they act only in indexed projects; any other repo is left alone.")
     return True
 
@@ -469,6 +462,20 @@ def update_stop(process: subprocess.Popen) -> None:
         pass
 
 
+def remove_old_log(root: str) -> None:
+    """Delete the log that hooks of earlier versions left in the project, unless the user committed it."""
+    path = os.path.join(root, ".novus-reindex.log")
+    if not os.path.isfile(path) or os.path.islink(path):
+        return
+    try:
+        if subprocess.run(["git", "ls-files", "--error-unmatch", "--", ".novus-reindex.log"], cwd=root,
+                          capture_output=True, check=False).returncode == 0:
+            return
+        os.remove(path)
+    except OSError:
+        pass    # cosmetic: never stops an update
+
+
 def update_request(root: str, branch: str, sha: str, cli: str) -> None:
     """Coalesce requests; interrupt an older automatic update for the latest."""
     gitdir = _git(["rev-parse", "--absolute-git-dir"], cwd=root)
@@ -489,12 +496,17 @@ def update_request(root: str, branch: str, sha: str, cli: str) -> None:
         except FileExistsError:
             time.sleep(0.2)
     process = None
+    failed = False
+    # Inside .git, only for this run, and kept only when the update fails.
+    log_path = os.path.join(gitdir, "novus-reindex.log")
+    log = None
     previous_handlers = {}
     def stop_manager(signum, _frame):
         raise SystemExit(128 + signum)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         previous_handlers[sig] = signal.signal(sig, stop_manager)
     try:
+        log = open(log_path, "w", encoding="utf-8")
         while True:
             target = _read_text_or_empty(desired)
             if "\t" not in target:
@@ -505,18 +517,21 @@ def update_request(root: str, branch: str, sha: str, cli: str) -> None:
                 return
             if _read_text_or_empty(completed) == target:
                 return
-            print(f"[Novus Rag] updating {target_branch} {target_sha[:12]}", flush=True)
+            print(f"[Novus Rag] updating {target_branch} {target_sha[:12]}", file=log, flush=True)
             env = dict(os.environ, NOVUS_REINDEX_MANAGED="1")
             process = subprocess.Popen([cli, "update"], cwd=root, stdin=subprocess.DEVNULL,
+                                       stdout=log, stderr=subprocess.STDOUT,
                                        start_new_session=True, env=env)
             cancelled = False
             while process.poll() is None:
                 if _read_text_or_empty(desired) != target:
-                    print("[Novus Rag] superseded by a newer push; stopping the older update", flush=True)
+                    print("[Novus Rag] superseded by a newer push; stopping the older update",
+                          file=log, flush=True)
                     update_stop(process)
                     cancelled = True
                     break
                 time.sleep(0.2)
+            failed = not cancelled and process.returncode != 0
             latest = _read_text_or_empty(desired)
             if (not cancelled and process.returncode == 0 and latest == target
                     and _git(["rev-parse", "HEAD"], cwd=root) == target_sha
@@ -527,6 +542,10 @@ def update_request(root: str, branch: str, sha: str, cli: str) -> None:
     finally:
         if process is not None and process.poll() is None:
             update_stop(process)
+        if log is not None:
+            log.close()
+            if not failed:
+                os.remove(log_path)
         os.rmdir(lock)
         for sig, handler in previous_handlers.items():
             signal.signal(sig, handler)
@@ -570,6 +589,7 @@ def _watch_push(root: str, remote: str, ref: str, branch: str, sha: str, parent:
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else "install"
     if action == "spawn" and len(sys.argv) > 2 and sys.argv[2] in ("request", "watch-push"):
+        remove_old_log(sys.argv[3])     # a hook of an earlier version has just written it
         # Detach from the Git command's process group so the watcher survives
         # shells and agent runtimes that clean up background jobs on exit.
         subprocess.Popen([sys.executable, os.path.abspath(__file__), *sys.argv[2:]],

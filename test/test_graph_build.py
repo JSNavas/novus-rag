@@ -128,6 +128,7 @@ def test_cmd_update_refreshes_graph_before_smart_all(monkeypatch, tmp_path):
 
     llamadas = _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
+    monkeypatch.setattr(novus_cli, "_never_indexed", lambda *_: False)
     monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
     monkeypatch.setattr(novus_hooks, "global_instalado", lambda: False)
 
@@ -139,6 +140,7 @@ def test_cmd_update_refreshes_graph_before_smart_all(monkeypatch, tmp_path):
 def test_cmd_update_indexes_code_even_when_graph_refresh_fails(monkeypatch, tmp_path):
     _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
+    monkeypatch.setattr(novus_cli, "_never_indexed", lambda *_: False)
     monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
 
     def falla(*args):
@@ -211,6 +213,7 @@ def test_update_still_indexes_code_when_graphify_fails(monkeypatch, tmp_path):
 
     _preparar_grafo(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)
+    monkeypatch.setattr(novus_cli, "_never_indexed", lambda *_: False)
     monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
     monkeypatch.setattr(novus_hooks, "global_instalado", lambda: False)
     monkeypatch.setattr(novus_cli, "cmd_graph_build", lambda: 1)
@@ -255,6 +258,7 @@ def test_sync_graph_provenance_survives_root_copy_cleanup(monkeypatch, tmp_path)
     monkeypatch.setattr(novus_cli, '_graphify', lambda: '/fake/graphify')
     monkeypatch.setattr(novus_cli.subprocess, 'run', run_fake('update <path>'))
     monkeypatch.setenv('NOVUS_COMMUNITY_LLM_MAX', '0')
+    monkeypatch.setenv('NOVUS_VERBOSE', '1')
     (tmp_path / 'src').mkdir()
     (tmp_path / 'src/a.py').write_text('def a(): return 1\n')
     graph = {'nodes': [{'id': str(i), 'label': f'fn{i}', 'community': 1} for i in range(3)], 'links': []}

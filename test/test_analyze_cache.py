@@ -58,8 +58,6 @@ def _install_mocks(monkeypatch, version):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
-    monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _as_awaitable(([], [])))
     return lanzadas
 
 

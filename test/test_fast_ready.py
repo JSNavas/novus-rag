@@ -161,9 +161,8 @@ def test_status_text_distinguishes_ready_from_complete(capsys):
                                       "status": "running"}}}
     novus_cli._print_index_state(ready, alive=True)
     out = capsys.readouterr().out
-    assert ("listo para programar" in out or "ready to code" in out)
-    assert ("Cobertura del último checkpoint: 30% (3/10" in out
-            or "Last-checkpoint coverage: 30% (3/10" in out)
+    assert ("Estructura lista para usar" in out or "Structure ready to use" in out)
+    assert "3/10" in out and "Índice listo" not in out and "Index ready" not in out
 
     done = {"project": "p", "branch": "main", "phase": "done",
             "pillars": {"structural": {"status": "done"},
@@ -172,8 +171,7 @@ def test_status_text_distinguishes_ready_from_complete(capsys):
     novus_cli._print_index_state(done, alive=False)
     out = capsys.readouterr().out
     assert ("completo" in out or "complete" in out)
-    assert ("Cobertura del último checkpoint: 100% (10/10" in out
-            or "Last-checkpoint coverage: 100% (10/10" in out)
+    assert "10/10" in out and ("Índice listo" in out or "Index ready" in out)
 
 
 # ── default excludes: backtests are not product code ────────────────────────
@@ -352,17 +350,15 @@ def test_symlink_database_uses_the_physical_writer_lock(tmp_path, monkeypatch):
     real.mkdir()
     alias = tmp_path / "alias-index"
     alias.symlink_to(real, target_is_directory=True)
-    monkeypatch.setattr(index_project, "_DB_LOCKS", [])
     monkeypatch.setattr(index_project, "DB_PATH", str(alias))
     monkeypatch.setattr(index_project._cfg, "USER_DIR", str(tmp_path / "other-home"))
+    lock = tmp_path / ".real-index.writer.lock"
 
-    index_project._lock_db()
-    try:
-        with (tmp_path / ".real-index.writer.lock").open("a") as second, pytest.raises(BlockingIOError):
+    with index_project._db_write(), index_project._db_write():      # reentrant
+        with lock.open("a") as second, pytest.raises(BlockingIOError):
             fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    finally:
-        for lock in index_project._DB_LOCKS:
-            lock.close()
+    with lock.open("a") as second:                                  # and released at once
+        fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_continuation_rejects_a_late_result_after_branch_switch(tmp_path, monkeypatch):

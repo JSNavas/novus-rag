@@ -43,7 +43,6 @@ def _hermetic_config(monkeypatch, tmp_path):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
-    monkeypatch.setattr(M, "_engram_save_map", _no_cache_save)
     C.load_state.cache_clear()
     yield
     C.load_state.cache_clear()
@@ -85,8 +84,6 @@ def test_single_search_uses_the_configured_timeout(monkeypatch):
         return "ok"
 
     monkeypatch.setattr(M, "_indexed_project_names", indexed)
-    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
-    monkeypatch.setattr(M, "_engram_save_map", skip_cache_write)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
 
     seen = {}
@@ -117,7 +114,6 @@ def test_cancellation_is_not_turned_into_a_timeout(monkeypatch):
         raise asyncio.CancelledError
 
     monkeypatch.setattr(M, "_indexed_project_names", indexed)
-    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", cancel)
 
     with pytest.raises(asyncio.CancelledError):
@@ -144,7 +140,6 @@ def test_unknown_project_offers_candidates_without_auto_search(monkeypatch):
         raise AssertionError("no se debe buscar automáticamente en otros proyectos")
 
     monkeypatch.setattr(M, "_indexed_project_names", indexed)
-    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", forbidden)
 
     out = asyncio.run(M._search_novus_knowledge_public_impl(
@@ -175,8 +170,6 @@ def test_when_index_cannot_be_listed_the_search_is_not_blocked(monkeypatch):
         return "respuesta normal"
 
     monkeypatch.setattr(M, "_indexed_project_names", no_index)
-    monkeypatch.setattr(M, "_engram_get_cached_map", no_cache)
-    monkeypatch.setattr(M, "_engram_save_map", skip_cache_write)
     monkeypatch.setattr(M, "_search_novus_knowledge_inner", inner)
 
     out = asyncio.run(M._search_novus_knowledge_public_impl(

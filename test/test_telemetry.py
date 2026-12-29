@@ -64,7 +64,7 @@ def test_warns_when_contract_not_followed(monkeypatch, tmp_path):
     _cfg(monkeypatch, tmp_path)
     telemetry.record("staged_review", project="p", kind="fs")
     d = telemetry.summary(project="p", as_text=False)
-    assert any("contrato no seguido" in w for w in d["warnings"])
+    assert any("review_change" in w for w in d["warnings"])
 
 
 def test_aliases(monkeypatch, tmp_path):

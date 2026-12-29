@@ -14,11 +14,11 @@ import warnings
 from contextlib import nullcontext
 from contextvars import ContextVar
 from datetime import datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 
 # FastMCP/pydantic-settings warns about its own unresolved `lifespan` forward
 # reference on some versions. It is a false positive from the dependency, not a
-# NOVUS error, and it was printed on every CLI command. Silence only that
+# Novus Rag error, and it was printed on every CLI command. Silence only that
 # category; everything else keeps flowing.
 try:
     from pydantic_settings.sources.utils import IncompleteFieldDefinitionWarning
@@ -66,7 +66,7 @@ from novus_telemetry import LatencyTracker, latency_summary, record_latency
 # MCP tool hints. Hosts use them to warn before a destructive call, and some
 # directories reject tools that do not declare all four explicitly. They must
 # describe the REAL handler: a "read" tool that writes its local cache/log is
-# not read-only, and `forget` really deletes a memory entry.
+# not read-only.
 def _hints(read: bool, write_cache: bool = False, *, destructive: bool = False,
            open_world: bool = False, idempotent: bool = True) -> ToolAnnotations:
     return ToolAnnotations(
@@ -351,7 +351,7 @@ def _render_analyze_trace(entries: list[dict]) -> str:
 # NOTE: multi-project no longer needs special caps. The wrapper
 # search_novus_knowledge splits multi into N internal single calls;
 # each subquery uses the normal MAX_CHARS=30000 and max_tokens=5000.
-# NOVUS imposes NO deadline on a model response. These names stay for old
+# Novus Rag imposes NO deadline on a model response. These names stay for old
 # callers: None means the configured model is awaited until it answers, fails
 # on its own, or the caller cancels. A finite deadline exists only when the user
 # explicitly configured one (novus_deadlines).
@@ -497,7 +497,7 @@ _default_headers = {
 
 # Compatibility aliases: None = no socket deadline on a chat client. The SDK
 # (and the provider behind it) may still impose its own limits; see
-# docs/TIMEOUTS.md. Embeddings are not a chat response and keep a finite client
+# docs/internals/TIMEOUTS.md. Embeddings are not a chat response and keep a finite client
 # timeout for local safety.
 SUMMARIZER_SOCKET_TIMEOUT = None
 
@@ -571,15 +571,6 @@ _LATENCY_CTX: ContextVar = ContextVar("novus_latency", default=None)
 # flag is task-local so independent public calls keep storing their context.
 _CONTEXT_STORE_SUPPRESSED: ContextVar[bool] = ContextVar(
     "novus_context_store_suppressed", default=False)
-
-
-def _memory_disabled_message() -> str:
-    """Explicit ES/EN notice when project memory (Engram) is disabled by config."""
-    if _language_output() == "es":
-        return ("⚠️ La memoria del proyecto (Engram) está desactivada "
-                "([memory] enabled = true para activarla).")
-    return ("⚠️ Project memory (Engram) is disabled "
-            "([memory] enabled = true to enable it).")
 
 
 def _latency_span(dimension: str):
@@ -1271,8 +1262,17 @@ Sin explicaciones."""
 
     return [cached_scores[i] for i in range(len(results))]
 
+# A question ABOUT the rules ("what are the rules for cancelling an order?") wants the
+# documented rule. A symbol search that merely contains the word `rule` does not.
+_RULES_QUESTION_RE = re.compile(
+    r"\b(?:what|which)\b[^.?!\n]{0,40}?\brules?\b|\brules\s+(?:for|of|about|on|when)\b"
+    r"|\b(?:qué|que|cuál|cual|cuáles|cuales)\b[^.?!\n]{0,40}?\breglas?\b", re.IGNORECASE)
+
+
 def detect_type_hint(query: str) -> str | None:
     """Infer the best type_filter from query keywords. Returns None if query is multi-topic."""
+    if _RULES_QUESTION_RE.search(query):
+        return "business_rule"
     q = query.lower()
     matched = [t for t, kws in TYPE_HINTS.items() if any(kw in q for kw in kws)]
     # If the query touches multiple types, do not filter — use general search
@@ -1705,7 +1705,7 @@ def _freshness_badge(timestamps: list[str], now=None, *, project: str | None = N
     if _viejo == _nuevo:
         _txt = f"chunks indexados: {_viejo}"
     else:
-        _txt = (f"chunks indexados entre {_viejo} y {_nuevo} "
+        _txt = (f"chunks indexados: {_viejo} → {_nuevo} "
                 f"(reindexado incremental: lo que no cambio conserva su fecha)")
     return (f"\n✅ [RAG FRESCO — fuente de verdad | {_txt}]\n"
             "⚠️ [Esto mide la antigüedad del índice, no la rama: verifica el commit antes de "
@@ -3296,6 +3296,10 @@ def _is_orphan_business_part(text: str) -> bool:
     return bool(m and int(m.group(1)) >= 2)
 
 
+# Same cut as the business fast path: nearer than this, a documented rule is on topic.
+_NEAR_RULE_DISTANCE = 1.15
+
+
 def _business_fast_section(row: dict) -> str:
     """Exact indexed rule text plus its source path; never invents a line."""
     body = (row.get("text") or "").strip()
@@ -4873,7 +4877,14 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 br_results = _br_clean[:3]
             elif not br_results and br_raw:
                 br_results = br_raw[:3]
-            if br_results:
+            # The type was only guessed from the wording: with no documented rule, the
+            # code that enforces it is the answer, not an empty section.
+            _rule_guessed = intent is None and type_filter == "auto"
+            if not br_results and _rule_guessed:
+                resolved_type = None
+                type_label = "all"
+                code_query = is_code_query(intent, type_filter, None)
+            elif br_results:
                 _motivo_br = await loop.run_in_executor(
                     None, _branch_moved, br_results, os.getcwd(), cwd_branch,
                     cwd_project)
@@ -6066,8 +6077,8 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # and in multi (without snippets) — they are different answers.
         _mode_tag = "map" if map_only else "full"
         # P2.16 — `NOVUS_RAG_VERSION` in the summarizer cache key.
-        # Third and last versioned cache (P2.9: engram-multi, P2.13:
-        # engram-single, P2.16: summarizer). Fixed bug: the key depended
+        # Third and last versioned cache (P2.9: multi maps, P2.13:
+        # single maps, P2.16: summarizer). Fixed bug: the key depended
         # only on query+context. If a fix changed the INTERPRETATION of the
         # context (e.g. P2.14 — how the CODE INDEX is built) or the summarizer
         # prompt, `raw_context` stayed identical → cache hit →
@@ -6243,6 +6254,16 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
             _extractive_mixed, summary_task, business_task,
             raw_context, scored_results,
         )
+        # A free question ("when does an order become paid?") is often answered by the
+        # docs. The nearest rules cost one local search with the embedding already
+        # computed: no model call and no extra coroutine.
+        if _extractive_mixed and not business_chunks and not suppress_auto_inject_business:
+            _near_rules = await _search_lancedb(
+                table, emb, f"{base_where} AND type = 'business_rule'", 6,
+                f"{current_project}:{_resolved_branch}:{q_hash}:near_rules")
+            business_chunks = [
+                row for row in _near_rules or []
+                if row.get("_distance", 999) < _NEAR_RULE_DISTANCE][:3]
         stale_files = []  # already validated and rejected above if anything was stale
 
         if trace is not None:
@@ -6278,10 +6299,10 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
         # evidence actually came from.
         _business_block = ""
         if business_chunks:
-            _br_text = "\n\n---\n\n".join(c.get('text', '') for c in business_chunks)
+            _br_text = "\n\n---\n\n".join(_business_fast_section(c) for c in business_chunks)
             _br_provenance = (
-                "Estas filas `business_rule` ya estaban en el contexto de la "
-                "búsqueda; la ruta extractiva no ejecuta la variante LLM. "
+                "Filas `business_rule` literales del índice, por cercanía a la "
+                "pregunta y sin variante LLM. "
                 if _extractive_mixed else
                 "P3.4: el MCP hizo DOS búsquedas en paralelo — la query "
                 "original (lenguaje técnico) + una variante en español "
@@ -6684,9 +6705,11 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                           for i in _body.split(";") if i.strip()]
                 _bloques.append("\n".join(f"  {i}" for i in _items))
             if _bloques:
+                _bloques, _externas = _with_external_callers(current_project, _bloques)
                 _rutas_block = (f"\n\n{_CAB_RUTAS} (literal del índice)\n"
                                 "_El orden importa: una ruta literal declarada después de una "
                                 "paramétrica no se alcanza. Lista completa, sin filtrar._\n"
+                                + (_EXTERNAL_CALLERS_NOTE if _externas else "")
                                 + "\n\n".join(_bloques))
 
         # The LITERAL schema (`_schema_block`) was computed above, before
@@ -7012,6 +7035,12 @@ async def _search_novus_knowledge_inner(query: str, type_filter: str = "auto",
                 await _graph_rows_for(current_project, _resolved_branch),
                 query=query)
             _graph_block = "\n\n" + _graph_block
+        if _extractive_mixed:
+            summary = _drop_sections_shown_below(summary, _esquema_block, _rutas_block)
+            if _business_block:
+                # What the docs say about the question comes before the rows around it.
+                summary = f"{_business_block.strip()}\n\n{summary}"
+                _business_block = ""
         # V11.9.110 — cap distribution, same as in `analyze_feature`.
         # The header, prose and literal bodies ARE the answer and are not
         # touched; the three literal blocks are focused and trimmed by
@@ -7269,16 +7298,6 @@ async def _run_single(query: str, type_filter: str, project: str, timeout: float
     return (project, result)
 
 
-# ============================================================
-# AUTO-CACHE IN ENGRAM (multi-project)
-# The MCP automatically saves every multi map in engram with a stable
-# tag, and before generating a new one checks whether a recent one
-# already exists. Without relying on the agent: caching works even if
-# CLAUDE.md does not require mem_search/mem_save.
-# ============================================================
-_ENGRAM_BIN = "/opt/homebrew/bin/engram"
-_ENGRAM_CACHE_TTL_HOURS = 168  # 7 days — enough for a typical session
-
 # P2.6 — VS CODE CLIENT PROTECTION
 # The VS Code Claude Code client processes the MCP stdio stream
 # serially: if answers arrive faster than the UI can draw them, the
@@ -7452,137 +7471,13 @@ def _index_stamp(projects: list[str]) -> str:
         newest = max((r.get("indexed_at") or "" for r in rows), default="")
     except Exception:
         newest = ""
-    # Hash, NOT the literal date: an ISO inside the tag breaks the
-    # freshness parser of _engram_get_cached_map, which looks for "the first date in
-    # the block" and would find the tag's own date. Hashing the generation in
+    # Hash, NOT the literal date: an ISO inside the tag could be misread as the
+    # stale date of the block. Hashing the generation in
     # catches rewrites that leave `newest` identical.
     stamp = (hashlib.md5(f"{generation}|{newest}".encode()).hexdigest()[:8]
              if newest or generation is not None else "")
     _INDEX_STAMP_CACHE[key] = (generation, now, stamp)
     return stamp
-
-
-def _engram_cache_tag(projects: list[str], type_filter: str,
-                       intent: str | None = None,
-                       query: str | None = None) -> str:
-    """Stable tag: depends on (projects + type_filter + intent + query
-        semantic keywords + MCP version).
-
-        P2.5 — includes a hash of non-stopword keywords: different queries with
-        the same projects+type no longer collide.
-
-        P2.9 — includes `NOVUS_RAG_VERSION` in the tag. When we bump it
-        (e.g. P2.8 changed the shape by allowing multiple methods per file),
-        the cache is invalidated automatically. Without this, pipeline fixes
-        stay invisible to cached queries — the agent receives pre-fix answers
-        with holes the new code would no longer produce.
-
-        Bump rule: bump the patch in _version.py when a change affects what
-        content goes into the answer (boost, dedup, regex, filters). Do NOT bump
-        for cosmetic changes (logs, comments, refactors with no shape change).
-
-    """
-    base = ("#multi-arch-" + "+".join(sorted(projects)) +
-            f"-type-{type_filter}")
-    # The state of the INDEX is part of the answer's identity. Without
-    # this, a `novus-rag sync` invalidated nothing: the agent kept receiving
-    # answers from the old index, including GAPs for chunks that now existed.
-    # It bit us while validating the schema extractor: the tool said "no
-    # DB_IMPACT chunk for note_tags" with the freshly indexed chunk.
-    _stamp = _index_stamp(projects)
-    if _stamp:
-        base += f"-idx-{_stamp}"
-    if intent:
-        base += f"-intent-{intent}"
-    if query is not None:
-        base += f"-q-{_query_keywords_hash(query)}"
-    # A change to an EXPLICIT deadline can turn a complete answer into a cut
-    # one: include that policy so an answer produced under a short user-set
-    # deadline is not served after the deadline is removed or changed.
-    base += f"-b-{novus_deadlines.signature()}"
-    # P2.9 — MCP version in the tag: bump = automatic cache invalidation
-    base += f"-v-{NOVUS_VER}"
-    return base
-
-
-async def _engram_get_cached_map(loop, tag: str, ttl_hours: int) -> str | None:
-    """Looks in engram for a map cached by tag. If there is a recent hit
-        (< ttl_hours), returns its content; otherwise None.
-
-        Implementation: `engram search` subprocess. It does NOT block the event
-        loop (runs in run_in_executor). Fails silently: if engram is not
-        available, returns None and we proceed without cache.
-
-    """
-    if not novus_config.memory_enabled():
-        return None
-    import subprocess
-    from datetime import datetime, timedelta, timezone
-
-    def _query():
-        try:
-            r = subprocess.run(
-                [_ENGRAM_BIN, "search", tag, "--limit", "5"],
-                capture_output=True, text=True, timeout=8,
-            )
-            if r.returncode != 0:
-                return None
-            return r.stdout
-        except Exception:
-            return None
-
-    out = await loop.run_in_executor(None, _query)
-    if not out:
-        return None
-    # The engram miss is printed as: No memories found for: "<tag>".
-    # That is, the failure message CONTAINS the tag, so `tag in out` does
-    # not distinguish hit from miss — it only worked by accident because
-    # that text carries no dates and the freshness parser below returned None.
-    if "No memories found" in out or "no memories found" in out:
-        return None
-    if tag not in out:
-        return None
-    # Simple parsing: lines with "Created: <ISO>" indicate a date.
-    # We take the first one and check TTL.
-    threshold = datetime.now(timezone.utc) - timedelta(hours=ttl_hours)
-    # Find the block containing the tag and extract its Created date
-    blocks = out.split("\n---\n") if "\n---\n" in out else [out]
-    for block in blocks:
-        if tag not in block:
-            continue
-        # Engram emits "Created: 2026-05-19 01:00:00" local format
-        # or similar. We look for any ISO in the block.
-        import re as _re
-        m = _re.search(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})", block)
-        if not m:
-            continue
-        try:
-            ts_str = m.group(1).replace(" ", "T")
-            ts = datetime.fromisoformat(ts_str)
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            if ts < threshold:
-                continue
-            # `engram search` TRUNCATES long content and wraps it in its
-            # own listing. Returning the block as-is handed the agent a half
-            # answer ("...the body was comple...") that looked complete —
-            # worse than not caching. We strip the wrapper and, if there is
-            # a truncation signal, treat the hit as a miss: we pay one RAG
-            # call and return the full answer.
-            line_values = [
-                l for l in block.strip().split("\n")
-                if not l.startswith("Found ")
-                and not _re.match(r"\s*\[\d+\]\s+#\d+", l)
-                and not _re.match(r"\s*\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}\s*\|", l)
-            ]
-            content_value = "\n".join(line_values).strip()
-            if not content_value or content_value.rstrip().endswith(("...", "…")):
-                _mcp_log(f"CACHE truncated -> ignoring hit tag={tag}")
-                return None
-            return content_value
-        except Exception:
-            continue
-    return None
 
 
 def _cross_call_matches_focus(
@@ -7648,7 +7543,7 @@ def _cross_project_relationship_summary(
     names = list(dict.fromkeys(projects))
     if len(names) < 2:
         return ""
-    joined = " y ".join(f"`{name}`" for name in names)
+    joined = ", ".join(f"`{name}`" for name in names)
     owner_relations = _owner_project_relationships(names)
     owner_note = (
         "\n\nRelación de producto/arquitectura declarada por el propietario "
@@ -7682,6 +7577,12 @@ def _cross_project_relationship_summary(
         "Esto no descarta eventos, colas, gRPC, bases compartidas ni llamadas "
         "dinámicas no indexadas."
     )
+
+
+def _verbs_match(call_verb: str, route_verb: str) -> bool:
+    """HTTP verb match where `ALL` (unknown verb) is a wildcard on either side."""
+    call_verb, route_verb = (call_verb or "").upper(), (route_verb or "").upper()
+    return call_verb == route_verb or "ALL" in (call_verb, route_verb)
 
 
 async def _build_cross_project_section(
@@ -7779,12 +7680,13 @@ async def _build_cross_project_section(
     def _who_handles(_proj: str, _verb: str, _ruta: str, _destino_p: str | None) -> tuple[list, bool]:
         _c = _normalize_path(_ruta)
         _cands = [p for p in proveedores
-                  if p[0] != _proj and p[1] in (_verb.upper(), "ALL") and p[2] != "/"]
+                  if p[0] != _proj and _verbs_match(_verb, p[1]) and p[2] != "/"]
         if _destino_p:
             _cands = [p for p in _cands if p[0] == _destino_p]
 
         def _without_facades(_lista: list) -> list:
-            _term = [p for p in _lista if (_verb.upper(), _c) not in _llama.get(p[0], set())]
+            _term = [p for p in _lista
+                     if (_verb.upper(), _c) not in _llama.get(p[0], set())]
             return _term or _lista
         _exactos = _without_facades([p for p in _cands if p[2] == _c])
         if _exactos:
@@ -7794,7 +7696,7 @@ async def _build_cross_project_section(
     _LINE_CAP = 120   # ~12 KB: the share of the cap allotted to a multi answer
     lines = [
         "\n═══════════════════════════════════════════════════════",
-        "🌉 CROSS-PROJECT CALLS (HTTP outbound detectado)",
+        "🌉 CROSS-PROJECT CALLS (llamadas HTTP salientes)",
         "═══════════════════════════════════════════════════════",
         "_`➜` = el endpoint que atiende la llamada, en otro de los proyectos consultados "
         "(ruta indexada, con su fichero:línea). `✗` = el destino no declara esa ruta, o "
@@ -7916,35 +7818,6 @@ def _is_cacheable_multi_payload(result: str | None) -> bool:
         "CUERPO NO RECUPERADO",
     )
     return not any(m in result for m in bad_markers)
-
-
-async def _engram_save_map(loop, tag: str, content: str, project_hint: str) -> bool:
-    """Saves a multi map in engram. Fails silently.
-        Returns True if it was saved OK.
-
-    """
-    if not novus_config.memory_enabled():
-        return False
-    import subprocess
-
-    def _save():
-        try:
-            # Short title, content = full map. type=architecture
-            # so it shows up in mem_search by type. topic = the tag
-            # (engram uses it as a grouping key).
-            title = f"multi-arch cached map ({tag})"
-            r = subprocess.run(
-                [_ENGRAM_BIN, "save", title, content,
-                 "--type", "architecture",
-                 "--project", project_hint,
-                 "--topic", tag],
-                capture_output=True, text=True, timeout=10,
-            )
-            return r.returncode == 0
-        except Exception:
-            return False
-
-    return await loop.run_in_executor(None, _save)
 
 
 def _local_cache_label() -> str:
@@ -9603,6 +9476,19 @@ async def _literal_evidence_answer(query: str, projects: list[str] | str | None,
     return rendered
 
 
+_CHANGE_REQUEST = re.compile(
+    r"\b(?:renam\w*|remov\w*|delet\w*|drop|mov\w*|replac\w*|renombr\w*|elimin\w*|borr\w*|quit\w*|muev\w*|cambi\w*|chang\w*)\b"
+    r"[^.?¿]{0,80}?(?:\b(?:fields?|columns?|propert\w+|routes?|endpoints?|campos?|columnas?|propiedad\w*|rutas?)\b|\s/\w)", re.I)
+
+
+def _change_request_note(query: str) -> str:
+    """Points a change written as a search to the tool that lists what it touches in every repository."""
+    if not _CHANGE_REQUEST.search(query or "") or re.match(r"\s*(?:[¿]|how|why|who|where|what|when|c[oó]mo|qu[eé]|qui[eé]n|d[oó]nde)", query, re.I):
+        return ""
+    return ("✏️ **Esto es un cambio, no una pregunta.** Llama a `analyze_implementation_task` con la petición: da los "
+            "ficheros que hay que editar, también los de otros repositorios. Una búsqueda no los reúne.\n\n")
+
+
 @mcp.tool(annotations=_hints(False, True, open_world=True))
 @_with_directive
 @_i18n.in_language
@@ -9695,7 +9581,7 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
             # in a raw exception that breaks the MCP tool.
             _mcp_log(f"LITERAL_CRITICAL {_safe_failure_signature(exc)}")
             answer = _failure_notice("Error Crítico en modo literal")
-        return _compact_mcp_answer(answer)
+        return ("" if offset else _change_request_note(query)) + _compact_mcp_answer(answer)
     async with _RAG_GLOBAL_SEM:
         # DB reads are lines inside the db_impact chunks; there is no "db_read" type. The RAG's own
         # cut-section hint used to suggest it and the call came back as INTENT NO DETECTADO.
@@ -9703,7 +9589,7 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
             type_filter = "db_impact"
         answer = await _search_novus_knowledge_public_impl(
             query, type_filter, projects, candidates=candidates, depth=depth)
-    return _compact_mcp_answer(answer)
+    return _change_request_note(query) + _compact_mcp_answer(answer)
 
 
 @mcp.tool(annotations=_hints(True))
@@ -9755,7 +9641,7 @@ async def _search_novus_knowledge_public_impl(query: str, type_filter: str,
     # === MULTI-PROJECT = N INTERNAL SINGLES IN PARALLEL ===
     if _n >= 2:
         # NO deadline is derived from the project count. Parallel subqueries
-        # take about the time of the slowest one, but Novus does not cut them
+        # take about the time of the slowest one, but Novus Rag does not cut them
         # off: only an explicit [mcp] query_timeout / NOVUS_RAG_QUERY_TIMEOUT
         # bounds the whole multi query and each subquery.
         _timeout_each = _search_timeout()
@@ -10329,7 +10215,7 @@ async def list_indexed_projects() -> str:
             b = next(iter(branches))
             n = counts[(p, b)]
             warn = _sparse(p, b)
-            lines.append(f"  - {p}  [rama: {b} | {n} chunks | indexed: {pb[p][b][:10]}]{warn}")
+            lines.append(f"  - {p}  [rama: {b} | {n} chunks | indexado: {pb[p][b][:10]}]{warn}")
         else:
             # 2+ branches: "más reciente" is the fallback for foreign projects. The cwd
             # repo answers from its checked-out branch when that branch is indexed.
@@ -10338,8 +10224,8 @@ async def list_indexed_projects() -> str:
             warn = _sparse(p, latest)
             others = sorted(b for b in branches if b != latest)
             lines.append(
-                f"  - {p}  [rama más reciente: {latest} | {n} chunks | indexed: {pb[p][latest][:10]}; "
-                f"también indexada: {others}]{warn}"
+                f"  - {p}  [rama más reciente: {latest} | {n} chunks | indexado: {pb[p][latest][:10]}; "
+                f"también indexada: {', '.join(others)}]{warn}"
             )
     return "📚 Proyectos indexados:\n" + "\n".join(lines)
 
@@ -11504,7 +11390,7 @@ async def _index_header_stamp(project: str) -> dict:
 
         MIND THE NAME. It was born as `_index_stamp` in V11.9.59 and that
         OVERRODE the `_index_stamp(projects: list[str]) -> str` further up,
-        which is a different thing: the stamp that invalidates the engram cache
+        which is a different thing: the stamp that invalidates the map cache
         after a novus-rag sync. Python does not warn about a module-level homonym,
         the last one wins. Consequences, live from V11.9.59 to V11.9.62:
           - SINGLE path: `search_novus_knowledge` with an explicit project
@@ -11512,7 +11398,7 @@ async def _index_header_stamp(project: str) -> dict:
             str". Totally broken, in production.
           - MULTI path: `_index_stamp(projects)` returned a COROUTINE, which is
             truthy, so the tag became "-idx-<coroutine object at 0x...>" with
-            a different address on every call: the multi engram cache never
+            a different address on every call: the multi map cache never
             hit, silently.
         It went unnoticed because `analyze_feature` (the default path) does not go
         through the public impl, and the only test touching it sent a query with
@@ -14780,6 +14666,10 @@ _ROUTE_SECTION_ROW = re.compile(
     r"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b[^\n]*?\s/\S[^\n]*")
 
 
+_ROW_OWN_PATH = re.compile(
+    r"(?:@\s*|[(\[])((?:[\w.@-]+/)*[\w.@-]+\.[A-Za-z]{1,5}(?::\d+)?)(?=[)\]\s]|$)")
+
+
 def _answer_rows_with_sources(
         sources: list[tuple[str, str]], pattern: re.Pattern,
         limit: int = 24) -> list[tuple[str, str]]:
@@ -14797,7 +14687,11 @@ def _answer_rows_with_sources(
             row = match.group(0).strip()
             if not row:
                 continue
-            source = _table_source_label(text_value, match.start()) or label
+            # A row that names its own file is cited there, not at whatever file
+            # happened to be printed before it.
+            own = _ROW_OWN_PATH.search(row)
+            source = (own.group(1) if own else
+                      _table_source_label(text_value, match.start()) or label)
             entry = (row, source)
             if entry in seen:
                 continue
@@ -15189,6 +15083,25 @@ def _extractive_all_summary(raw_context: str, scored_results: list) -> str:
     _cab = ("_Respuesta extractiva: `type_filter=all` se renderiza de las "
             "filas del índice, sin prosa del modelo._")
     return _cab + "\n\n" + "\n\n".join(_parts)
+
+
+def _drop_sections_shown_below(summary: str, schema_block: str, routes_block: str) -> str:
+    """The mixed answer lists tables and routes twice when the literal blocks follow.
+
+    The block below is the complete one, so the summary's partial copy goes; the same for
+    a "no ROUTES rows" line that the route block right below contradicts.
+    """
+    def _section(title: str) -> re.Match | None:
+        return re.search(rf"(?ms)^{re.escape(title)}\n.*?(?=^### |\Z)", summary)
+
+    if schema_block and (found := _section("### 🗄️ TABLAS DB")):
+        rows = re.findall(r"`((?:DB_\w+)\s*:[^`]*)`", found.group(0))
+        if rows and all(row.rstrip("…. ")[:120] in schema_block for row in rows):
+            summary = summary.replace(found.group(0), "", 1)
+    if routes_block and (found := _section("### 🔍 ARCHIVOS Y RUTAS")) \
+            and "_Sin filas ROUTES" in found.group(0):
+        summary = summary.replace(found.group(0), "", 1)
+    return summary
 
 
 def _business_chunks_from_context(scored_results: list) -> list:
@@ -15686,6 +15599,18 @@ def _language_notice_text(project: str, missing_terms: list[str],
     """One clear line: code is in X, query is in Y, repeat it in X.
 
     """
+    if _language_output() == "en":
+        name = {"es": "Spanish", "en": "English"}
+        code = name.get(idioma_codigo, idioma_codigo)
+        words = ", ".join(f"'{word}'" for word in missing_terms)
+        text = (f"🌐 The code of {project} mixes Spanish and English (mostly Spanish identifiers)"
+                if mixed and idioma_codigo == "es" else f"🌐 The code of {project} is in {code}")
+        text += (f"; {words} {'is' if len(missing_terms) == 1 else 'are'} not in it because the query is in "
+                 f"{name.get(idioma_consulta, idioma_consulta)}. Repeat the query in {code} for an exact answer.")
+        if encontradas:
+            found = ", ".join(f"'{word}'" for word in encontradas)
+            text += f" These words of your query do exist in the code: {found}."
+        return text
     _cod = _LANGUAGE_NAME.get(idioma_codigo, idioma_codigo)
     _q = _LANGUAGE_NAME.get(idioma_consulta, idioma_consulta)
     _kws = ", ".join(f"'{_w}'" for _w in missing_terms)
@@ -17314,7 +17239,8 @@ def _literal_task_routes(text: str, primary: str) -> list[str]:
 
 def _immediate_action_block(primary: str, symbol: str | None,
                             edit_paths: list[str],
-                            literal_text: str = "") -> str:
+                            literal_text: str = "",
+                            projects: list[str] | None = None) -> str:
     """Short 'edit now' lead only when the first edit route has literal backing."""
     if not symbol or not edit_paths:
         return ""
@@ -17371,6 +17297,14 @@ def _immediate_action_block(primary: str, symbol: str | None,
     def _render(symbol_value: str, path_value: str,
                 routes: list[str]) -> str:
         joined = ", ".join(routes)
+        # A silent cut read as "these are all": the files left out were never edited.
+        rest = len(edit_paths) - len(routes)
+        # Another project is the file an agent forgets first: name it even when cut.
+        others = ", ".join(f"`{p}`" for p in projects or [] if p != primary
+                           and any(x.startswith(p + "/") for x in edit_paths[len(routes):]))
+        if rest > 0:
+            joined += (f" (+{rest} más en el punto 3 del plan{', también en ' + others if others else ''})" if spanish
+                       else f" (+{rest} more in point 3 of the plan{', also in ' + others if others else ''})")
         if spanish:
             return (
                 f"▶️ **Acción inmediata:** empieza a editar ya '{symbol_value}' en "
@@ -17383,7 +17317,12 @@ def _immediate_action_block(primary: str, symbol: str | None,
             "package (impact, tests, bodies) is below."
         )
 
+    # Five files of this project would hide that another one changes too: the last place is for it.
+    remote = [p for p in edit_paths if any(p.startswith(f"{x}/") for x in projects or [] if x != primary)]
     routes = list(edit_paths[:5])
+    if remote and not set(remote) & set(routes):
+        routes = [*edit_paths[:4], remote[0]]
+        edit_paths = [*routes, *(p for p in edit_paths if p not in routes)]
     while routes:
         block = _render(symbol, main_path, routes)
         if len(block.encode("utf-8")) <= _ACTION_BLOCK_MAX_BYTES:
@@ -17395,6 +17334,46 @@ def _immediate_action_block(primary: str, symbol: str | None,
     if len(block.encode("utf-8")) > _ACTION_BLOCK_MAX_BYTES:
         block = _byte_prefix(block, _ACTION_BLOCK_MAX_BYTES - 3).rstrip() + "…"
     return block
+
+
+def _with_repo_locations(primary: str, guide: str) -> str:
+    """Says where on disk the other repositories of the edit set are.
+
+    Measured: an agent told that `bench-web` also changes answered "not present in this
+    repository" with the folder right next to it. Computed on every delivery, never cached:
+    it depends on this machine.
+    """
+    action = re.search(r"(?m)^▶️ .*$", guide or "")
+    root = _project_workspace_root(primary, primary) if action else None
+    if not root:
+        return guide
+    line = action.group()
+    named = re.findall(r"(?:^|[\s,('])([\w.\-]+)/[\w./\-]+", line) + re.findall(r"`([\w.\-]+)`", line)
+    parent = os.path.dirname(os.path.abspath(root))
+    others = [p for p in dict.fromkeys(named)
+              if p != primary and os.path.exists(os.path.join(parent, p, ".git"))]
+    if not others:
+        callers = re.search(r"(?m)^(?:Otros proyectos llaman a|Other projects call) .*\n((?:- `.*(?:\n|\Z))+)", guide)
+        names = list(dict.fromkeys(re.findall(r"(?m)^- `([\w.\-]+)`", callers.group(1)))) if callers else []
+        if not names:
+            return guide
+        where = ", ".join(f"`{p}`" + (f" → `../{p}`" if os.path.exists(os.path.join(parent, p, ".git")) else "")
+                          for p in names[:4])
+        note = (f"📂 **Otro proyecto llama a este módulo:** {where}. Si el cambio toca un campo, una ruta o una "
+                "respuesta, edítalo también." if _language_output() == "es" else
+                f"📂 **Another project calls this module:** {where}. If the change touches a field, a route or a "
+                "response, edit it too.")
+        return guide[:action.end()] + "\n\n" + note + guide[action.end():]
+    where = ", ".join(f"`{p}` → `../{p}`" for p in others[:4])
+    if _language_output() == "es":
+        note = (f"📂 **Otro repositorio en este cambio:** {where} (junto a `{primary}`). "
+                "Forma parte de la tarea aunque esté fuera de esta carpeta: edítalo también. "
+                "Al terminar llama a `review_change`: dice si a alguno de los dos le falta algo.")
+    else:
+        note = (f"📂 **Another repository in this change:** {where} (next to `{primary}`). "
+                "It is part of the task even though it is outside this folder: edit it too. "
+                "When you finish, call `review_change`: it says if either of them is missing something.")
+    return guide[:action.end()] + "\n\n" + note + guide[action.end():]
 
 
 def _guide_fenced_bodies(text: str) -> set[str]:
@@ -17495,6 +17474,15 @@ def _build_edit_set_bodies_section(
                 continue
             route_keys.add(key)
             clean_blocks.append((ref, body_text, key))
+        # A class chunk already carries its methods: sending them again costs tokens
+        # and adds nothing.
+        clean_blocks = [b for b in clean_blocks
+                        if not any(b[1] != other[1] and b[1] in other[1] for other in clean_blocks)]
+        # `src/api/orders.ts` exists in more than one repo: say whose file it is.
+        clean_blocks = [
+            (f"{ref}` ({owner})" if (owner := route.removesuffix(re.sub(r":\d+$", "", ref)).rstrip("/"))
+             and owner != route else f"{ref}`", body, key)
+            for ref, body, key in clean_blocks]
         if not has_body:
             piece = f"- NO_DATA para {route}"
             if not _add_piece(piece):
@@ -17514,7 +17502,7 @@ def _build_edit_set_bodies_section(
             priority_file_cap if index < priority_files else per_file_cap)
         remaining_total = content_budget - used - 2
         route_budget = min(route_file_cap, max(0, remaining_total))
-        block_pieces = [f"`{ref}`\n```\n{body}\n```" for ref, body, _ in clean_blocks]
+        block_pieces = [f"`{ref}\n```\n{body}\n```" for ref, body, _ in clean_blocks]
         full_route = "\n\n".join(block_pieces)
         if len(full_route.encode("utf-8")) <= route_budget:
             for _ref, _body, key in clean_blocks:
@@ -17532,7 +17520,7 @@ def _build_edit_set_bodies_section(
         budget_for_blocks = max(0, route_budget - note_bytes - 2)
         block_used = 0
         for ref, body, key in clean_blocks:
-            header = f"`{ref}`\n```\n"
+            header = f"`{ref}\n```\n"
             suffix = "\n```"
             overhead = len((header + suffix).encode("utf-8"))
             sep = 2 if pieces else 0
@@ -18162,6 +18150,23 @@ def _compact_guide_feature_context(feature_context: str, sections: str,
 _RE_CROSS_CALL_FULL = re.compile(
     r"CROSS_CALL:\s+(\S+)\s+(\S+)\s+FROM\s+(\S+)"
     r"(?:\s+TO\s+(\S+))?(?:\s+\[([^\]]+)\])?")
+
+
+def _cross_call_parts(text: str, fallback_path: str = ""):
+    """`(verb, route, caller, destination, file)` from a `CROSS_CALL:` row.
+
+    The trailing `[file]` is optional: newer index rows keep the file only in
+    the row's `path` column. `fallback_path` is used when the bracket is absent.
+    A trailing `()` on the caller is stripped.
+    """
+    m = _RE_CROSS_CALL_FULL.search(text or "")
+    if not m:
+        return None
+    verb, route, caller, destination, location = m.groups()
+    caller = re.sub(r"\(\)$", "", caller)
+    return verb, route, caller, destination, location or fallback_path or ""
+
+
 _RE_ROUTE_LOCATED = re.compile(
     r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|ALL) (/\S*) en (\S+?):(\d+)")
 
@@ -18461,7 +18466,7 @@ async def _analyze_cross_project_calls(
             route_path = _normalize_cross_path(route["path"])
             same = (call_path == route_path or call_path.endswith(route_path)
                     or route_path.endswith(call_path))
-            if not same or route["verb"] not in (call["verb"], "ALL"):
+            if not same or not _verbs_match(call["verb"], route["verb"]):
                 continue
             key = (call["project"], call["verb"], call_path,
                    call["source"], route["project"], route["file"], route["line"])
@@ -18571,7 +18576,13 @@ async def _cross_project_file_candidates(
             section = await _analyze_cross_project_calls([left, right], task)
             if not section or "Sin evidencia" in section:
                 continue
-            for line in section.splitlines():
+            # One client file holds several calls and the note names one of them: the one with
+            # the verb the task writes ("GET /orders/:id/detail" is not about `deleteOrder`).
+            verbs = {v.upper() for v in re.findall(r"\b(GET|POST|PUT|PATCH|DELETE)\s+`?/", task or "")}
+            section_lines = section.splitlines()
+            if verbs:
+                section_lines.sort(key=lambda ln: not any(ln.startswith(f"- `{v} ") for v in verbs))
+            for line in section_lines:
                 m = re.match(r"- `(\w+) (\S+)` ← `(.+?)\(\)` @ `([^`]+)`", line)
                 if m:
                     _verb, _path, func, file = m.groups()
@@ -18735,11 +18746,18 @@ async def _discover_related_projects(
             for suffix in _cross_path_suffixes(normalized):
                 route_suffix.setdefault((verb, suffix), set()).add(owner)
 
+    known_route_verbs = (
+        {v for v, _ in route_exact} | {v for v, _ in route_suffix}
+    )
+
     def _route_owners(verb: str, path: str) -> set[str]:
         owners: set[str] = set()
-        for candidate_verb in {verb, "ALL"}:
+        candidate_verbs = (known_route_verbs if verb == "ALL"
+                           else {verb, "ALL"})
+        suffixes = _cross_path_suffixes(path)
+        for candidate_verb in candidate_verbs:
             owners |= route_exact.get((candidate_verb, path), set())
-            for suffix in _cross_path_suffixes(path):
+            for suffix in suffixes:
                 owners |= route_exact.get((candidate_verb, suffix), set())
             owners |= route_suffix.get((candidate_verb, path), set())
         return owners
@@ -18852,7 +18870,7 @@ async def _implementation_cross_project_context(
 
 
 def _normalize_ip_path(r: str) -> str:
-    r = re.sub(r"\{[^}]*\}|:[A-Za-z_]\w*|\$\{[^}]*\}|\*", "{}", (r or "").split("?")[0])
+    r = re.sub(r"\{[^}]*\}|:[A-Za-z_]\w*|\$\{[^}]*\}|\*|<[^>]*>", "{}", (r or "").split("?")[0])
     return "/" + "/".join(x for x in r.strip("/").split("/") if x)
 
 
@@ -18861,51 +18879,581 @@ def _routes_match(a: str, b: str) -> bool:
     return a == b or a.endswith(b) or b.endswith(a) if min(len(a), len(b)) > 3 else a == b
 
 
-def _remote_consumers(primary: str, symbol: str) -> list[tuple[str, str, str]]:
+def _consumers_of_routes(primary: str, routes: list[tuple[str, str]],
+                         limit: int = 20) -> list[tuple[str, str, str]]:
+    """Consumers in OTHER projects of the given (VERB, path) routes of `primary`.
+
+    Matches cross_call rows directly or through a gateway (frontend → public
+    route → gateway → `primary`). No LLM; never raises when the table is absent.
+    """
+    if not routes:
+        return []
+    try:
+        t = _get_table()
+    except Exception:  # noqa: BLE001 - no index means no evidence, not a crash
+        return []
+    out: list[tuple[tuple[str, str, str], bool]] = []
+    sufijo = " (verbo de la llamada sin confirmar)"
+    llamadas = (t.search().where(f"type = 'cross_call' AND project != '{primary}'").limit(200000)
+                .select(["project", "text", "path", "branch", "indexed_at"]).to_list())
+    publicas = []  # (VERB, ruta pública, gateway)
+    for c in llamadas:
+        parts = _cross_call_parts(c.get("text") or "", c.get("path") or "")
+        if not parts:
+            continue
+        verb, route_value, desde, destination, fich = parts
+        sin_confirmar = verb.upper() == "ALL"
+        for v, r in routes:
+            if _verbs_match(verb, v) and _routes_match(route_value, r) and (destination in (None, primary)):
+                if desde.startswith("gateway:"):
+                    publicas.append((v, "/" + desde.split(":", 1)[1], c["project"]))
+                    como = f"gateway: expone `{v} /{desde.split(':', 1)[1]}` → `{v} {r}`"
+                    if sin_confirmar:
+                        como += sufijo
+                    out.append(((c["project"], fich, como), sin_confirmar))
+                else:
+                    como = f"llama directo a `{v} {r}`"
+                    if sin_confirmar:
+                        como += sufijo
+                    out.append(((c["project"], f"{fich} ({desde})", como), sin_confirmar))
+    for v, pub, gw in publicas:
+        for c in llamadas:
+            parts = _cross_call_parts(c.get("text") or "", c.get("path") or "")
+            if parts and _verbs_match(parts[0], v) and c["project"] != gw \
+                    and not parts[2].startswith("gateway:") and _routes_match(parts[1], pub):
+                verb_b, route_b, desde_b, _dest_b, fich_b = parts
+                sin_confirmar = verb_b.upper() == "ALL"
+                como = f"llama `{v} {route_b}` vía `{gw}`"
+                if sin_confirmar:
+                    como += sufijo
+                out.append(((c["project"], f"{fich_b} ({desde_b})", como), sin_confirmar))
+    orden: list[tuple[str, str, str]] = []
+    dudosos: dict[tuple[str, str, str], bool] = {}
+    for item, sin_confirmar in out:
+        if item not in dudosos:
+            orden.append(item)
+            dudosos[item] = sin_confirmar
+        elif dudosos[item] and not sin_confirmar:
+            dudosos[item] = False
+    confirmados = [x for x in orden if not dudosos[x]]
+    pendientes = [x for x in orden if dudosos[x]]
+    return (confirmados + pendientes)[:limit]
+
+
+_EXTERNAL_CALLERS_NOTE = ("_`⇐` = quién llama a esa ruta desde otro proyecto indexado: si la cambias, "
+                          "cámbialo en el mismo trabajo._\n")
+
+
+def _with_external_callers(project: str, blocks: list[str]) -> tuple[list[str], bool]:
+    """The ROUTES lines of `project`, each with its callers in other projects.
+
+    An agent that only searched saw the route and not who depends on it: it changed the API
+    and left the client calling the old path.
+    """
+    line = re.compile(r"^\s*(GET|POST|PUT|PATCH|DELETE)\s+(\S+)")
+    try:
+        routes = [m.groups() for b in blocks for x in b.split("\n") if (m := line.match(x))]
+        callers: dict[tuple[str, str], list[str]] = {}
+        for proj, where, how in _consumers_of_routes(project, routes, limit=400):
+            target = re.search(r"llama directo a `([A-Z]+) (\S+)`", how)
+            if target:
+                callers.setdefault(target.groups(), []).append(f"`{proj}` {where}")
+    except Exception as _e:  # noqa: BLE001 - an extra note never breaks the answer
+        _mcp_log(f"external callers skipped: {type(_e).__name__}")
+        return blocks, False
+    if not callers:
+        return blocks, False
+
+    def _mark(text: str) -> str:
+        m = line.match(text)
+        found = list(dict.fromkeys(callers.get(m.groups(), []))) if m else []
+        extra = f" (+{len(found) - 3})" if len(found) > 3 else ""
+        return text + (" ⇐ " + ", ".join(found[:3]) + extra if found else "")
+
+    return ["\n".join(_mark(x) for x in b.split("\n")) for b in blocks], True
+
+
+_NO_HTTP_RELATION = "No se encontró una relación HTTP directa"
+
+
+def _module_callers(primary: str, path: str) -> set[tuple[str, str]]:
+    """(project, file) of the other projects that call the endpoints next to `path`."""
+    import task_resolver as _tr
+    module = os.path.dirname(path or "")
+    routes = (_tr.load_state(_get_table(), primary) or {}).get("rutas") or []
+    return {(pr, fi.split(" (")[0]) for pr, fi, _how in _consumers_of_routes(
+        primary, [(r["verb"], r["route"]) for r in routes if module and os.path.dirname(r["path"]) == module], limit=400)}
+
+
+def _module_callers_notice(primary: str, path: str) -> str:
+    """Who calls the endpoints next to `path` from other projects, when the task itself led to none.
+
+    The edited method may have no remote caller while a sibling endpoint of the same module
+    does (nobody calls PATCH /payments, the web client reads GET /payments): saying "no HTTP
+    relation" there is false, and the project they come from may not even be in the request.
+    Empty when no other project calls `primary`.
+    """
+    import task_resolver as _tr
+    routes = (_tr.load_state(_get_table(), primary) or {}).get("rutas") or []
+    module = os.path.dirname(path or "")
+    near = _consumers_of_routes(primary, [(r["verb"], r["route"]) for r in routes
+                                          if module and os.path.dirname(r["path"]) == module])
+    if near:
+        return ("Otros proyectos llaman a este módulo. Si el cambio toca un campo, una ruta o una respuesta, "
+                "corrígelos en el mismo trabajo:\n"
+                + "\n".join(f"- `{pr}`: `{fi}` — {how}" for pr, fi, how in near[:8]))
+    far = sorted({pr for pr, _fi, _how in _consumers_of_routes(primary, [(r["verb"], r["route"]) for r in routes])})
+    if far and not module:
+        return f"Proyectos que llaman a endpoints de `{primary}`: " + ", ".join(f"`{p}`" for p in far) + "."
+    if far:
+        return ("Ningún endpoint de este módulo tiene llamadas desde otros proyectos. Sí llaman a otros "
+                f"endpoints de `{primary}`: " + ", ".join(f"`{p}`" for p in far) + ".")
+    return ""
+
+
+def _remote_consumers(primary: str, symbol: str, path: str = "") -> list[tuple[str, str, str]]:
     """(project, `path:line` or file, how) of those who call the
         endpoint exposed by `symbol` in `primary` over HTTP: directly, or through a
         gateway (frontend → public route → gateway → `primary`). No LLM.
 
+        A generic handler (`get`, `update`) exists in every controller: with `path`,
+        only the routes of its own module count.
     """
+    from task_resolver import _NOMBRES_GENERICOS
+    module = os.path.dirname(path) if path and symbol in _NOMBRES_GENERICOS else None
     if not re.fullmatch(r"[A-Za-z_$][\w$]{2,80}", symbol or "") or not re.fullmatch(r"[\w.\-]{1,120}", primary or ""):
         return []
     t = _get_table()
     routes = []  # (VERB, path interno)
     for f in t.search().where(f"project = '{primary}' AND type = 'contract' AND text LIKE 'ROUTES:%' "
                               f"AND text LIKE '%{symbol}%'").limit(50).select(["text"]).to_list():
-        for m in re.finditer(r"(GET|POST|PUT|PATCH|DELETE)\s+(\S+)\s+en\s+\S+?:\d+\s+::[^;]*?\b" + re.escape(symbol) + r"\b", f["text"]):
-            routes.append((m.group(1), m.group(2)))
+        for m in re.finditer(r"(GET|POST|PUT|PATCH|DELETE)\s+(\S+)\s+en\s+(\S+?):\d+\s+::[^;]*?\b" + re.escape(symbol) + r"\b", f["text"]):
+            if module is None or os.path.dirname(m.group(3)) == module:
+                routes.append((m.group(1), m.group(2)))
     if not routes:
         return []
-    out: list[tuple[str, str, str]] = []
-    llamadas = (t.search().where(f"type = 'cross_call' AND project != '{primary}'").limit(200000)
-                .select(["project", "text", "branch", "indexed_at"]).to_list())
-    publicas = []  # (VERB, ruta pública, gateway)
-    for c in llamadas:
-        m = re.match(r"CROSS_CALL:\s+(\w+)\s+(\S+)\s+FROM\s+(\S+?)(?:\(\))?\s+(?:TO\s+([\w.\-]+)\s+)?\[([^\]]+)\]", c["text"] or "")
-        if not m:
-            continue
-        verb, route_value, desde, destination, fich = m.groups()
-        for v, r in routes:
-            if verb == v and _routes_match(route_value, r) and (destination in (None, primary)):
-                if desde.startswith("gateway:"):
-                    publicas.append((v, "/" + desde.split(":", 1)[1], c["project"]))
-                    out.append((c["project"], fich, f"gateway: expone `{v} /{desde.split(':', 1)[1]}` → `{v} {r}`"))
-                else:
-                    out.append((c["project"], f"{fich} ({desde})", f"llama directo a `{v} {r}`"))
-    for v, pub, gw in publicas:
-        for c in llamadas:
-            m = re.match(r"CROSS_CALL:\s+(\w+)\s+(\S+)\s+FROM\s+(\S+?)(?:\(\))?\s+(?:TO\s+\S+\s+)?\[([^\]]+)\]", c["text"] or "")
-            if m and m.group(1) == v and c["project"] != gw and not m.group(3).startswith("gateway:") \
-                    and _routes_match(m.group(2), pub):
-                out.append((c["project"], f"{m.group(4)} ({m.group(3)})", f"llama `{v} {m.group(2)}` vía `{gw}`"))
-    vistos, res = set(), []
-    for x in out:
-        if x not in vistos:
-            vistos.add(x)
-            res.append(x)
-    return res[:20]
+    return _consumers_of_routes(primary, routes)
 
+
+def _routes_of_text(rel: str, text: str, routers: Any = None) -> list[tuple[str, str]]:
+    """(VERB, path) routes of a file text, using the indexer's ROUTES extractor."""
+    try:
+        import index_project as _ip
+        import task_resolver as _tr
+    except Exception:  # noqa: BLE001 - extractor unavailable means no route evidence
+        return []
+    lang = _ip.LANG_MAP.get(os.path.splitext(rel or "")[1].lower())
+    if not lang:
+        return []
+    extracted = _ip.extract_all_chunks(rel, text or "", lang, routers)
+    routes: list[tuple[str, str]] = []
+    for contract in extracted.get("contracts", []) or []:
+        if not isinstance(contract, str) or not contract.startswith("ROUTES:"):
+            continue
+        for item in _tr._parse_routes_contract(contract):
+            verb, route = str(item.get("verb") or "").upper(), str(item.get("route") or "")
+            if verb and route:
+                routes.append((verb, route))
+    return routes
+
+
+def _routers_around(root: str | None, old: dict[str, str], new: dict[str, str],
+                    also_new: dict[str, str]) -> tuple[Any, Any, dict[str, str]]:
+    """(routers before, routers after, untouched files whose routes the change moves).
+
+    A prefix lives in the file that mounts the router: changing it there moves the routes of
+    files that did not change.
+    """
+    import route_prefixes
+    if not root or not any(rel.endswith((".py", ".js", ".ts", ".mjs", ".cjs", ".mts", ".cts"))
+                           for rel in (*old, *new)):
+        plain = route_prefixes.Routers(root) if root else None      # it still says where the project is
+        return plain, plain, {}
+    touched = set(old) | set(new)
+    before = route_prefixes.Routers(root, {rel: old.get(rel) for rel in touched})
+    after = route_prefixes.Routers(root, {**also_new, **{rel: new.get(rel) for rel in touched}})
+    files = {}
+    for rel in before.mounted_from(touched) | after.mounted_from(touched):
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8", errors="ignore") as handle:
+                files[rel] = handle.read()
+        except OSError:
+            continue
+    return before, after, files
+
+
+def _call_lines(root: str | None, project: str, where: str, route: str) -> list[str]:
+    """`path:line` → code of the calls to `route` in the file next to `root`, to edit without searching."""
+    fixed = [x for x in _normalize_ip_path(route).split("/") if x and x != "{}"]
+    rel = where.split(" (")[0]
+    if not root or not fixed:
+        return []
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(root)), project, rel),
+                  encoding="utf-8", errors="ignore") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return []
+    word = re.compile(rf"(?<![\w.-]){re.escape(fixed[-1])}(?![\w-])")
+    return [f"`{project}/{rel}:{n}` → `{x.strip()[:140]}`" for n, x in enumerate(lines, 1)
+            if word.search(x) and re.search(r"['\"`]", x)][:4]
+
+
+# A screen of the web client can have the same path as an endpoint (`/login`).
+_OWN_NAVIGATION = re.compile(r"\b(?:navigate\w*|redirect\w*|push|replace)\s*\(|\brouter\w*\s*[=.\]]"
+                             r"|\b(?:href|to|link)\s*=(?!=)|\b(?:path|to|link|href)\s*:", re.IGNORECASE)
+
+
+def _written_route_lines(lines: list[str], path: str) -> list[int]:
+    """Lines that write the whole path as a text (`req.url.endsWith('/user')`), other than navigation or comments."""
+    text = re.compile(rf"['\"`]{re.escape(path)}/?['\"`]")
+    return [n for n, x in enumerate(lines, 1) if text.search(x) and not _OWN_NAVIGATION.search(x)
+            and not x.lstrip().startswith(("*", "//", "#", "/*"))]
+
+
+def _routes_written_elsewhere(primary: str, routes: list[tuple[str, str]],
+                              known: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """Same shape as `_consumers_of_routes`: files of the callers that name the path without calling it."""
+    import task_resolver as _tr
+    called = {(pr, fi.split(" (")[0]) for pr, fi, _how in known}
+    out = []
+    for pr in dict.fromkeys(pr for pr, _fi, _how in known if pr != primary):
+        code = (_tr.load_state(_get_table(), pr) or {}).get("codigo") or []
+        for path in dict.fromkeys(r for _v, r in routes if len(r) > 2 and not re.search(r"[:{<*]", r)):
+            for c in code:
+                if (pr, c["path"]) in called or _tr._layer(c["path"]) == "test":
+                    continue
+                for n in _written_route_lines((c.get("body") or "").splitlines(), path):
+                    out.append((pr, f"{c['path']} (línea {(c.get('line') or 1) + n - 1})",
+                                f"no la llama, pero depende del texto `{path}`"))
+    return list(dict.fromkeys(out))[:6]
+
+
+def _written_route_findings(root: str | None, removed: dict[str, set[str]]) -> list[str]:
+    """Texts with a removed path left in the repositories that called it, read from disk."""
+    out = []
+    for path, projects in removed.items():
+        if not root or len(path) < 3 or re.search(r"[:{<*]", path):
+            continue
+        for project in sorted(projects):
+            folder = os.path.join(os.path.dirname(os.path.abspath(root)), project)
+            if not os.path.isdir(folder):
+                continue
+            left = [f"`{project}/{rel}:{n}` → `{x.strip()[:140]}`" for rel, n, x in _grep_word(folder, [path])
+                    if _written_route_lines([x], path) and not re.search(r"(^|/)(tests?|__tests__|e2e|spec)/|[._](spec|test)\.", rel)]
+            if left:
+                out.append(f"- ⚠️ `{project}`: la ruta `{path}` ya no existe y su texto sigue en el código; "
+                           "cámbialo si se refiere a ella." + "".join(f"\n  - {x}" for x in left[:4]))
+    return out
+
+
+def _sibling_note(root: str | None, project: str) -> str:
+    """` (en `../bench-web`)` when that repository is the folder next to `root`."""
+    if root and os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(root)), project)):
+        return f" (en `../{project}`)"
+    return ""
+
+
+def _consumer_already_updated(root: str | None, project: str, where: str, how: str) -> bool:
+    """True when the caller's file on disk makes HTTP calls and none is the removed route.
+
+    The index of the other repository is as old as its last sync. Anything that cannot be
+    read, or a file where no call is recognised, keeps the warning.
+    """
+    target = re.search(r"llama (?:directo a )?`([A-Z]+) (\S+)`", how)
+    if not root or not target:
+        return False
+    rel = where.split(" (")[0]
+    file = os.path.join(os.path.dirname(os.path.abspath(root)), project, rel)
+    try:
+        if os.path.getsize(file) > 1_000_000:
+            return False
+        with open(file, encoding="utf-8", errors="ignore") as fh:
+            text = fh.read()
+        import index_project as _ip
+        lang = _ip.LANG_MAP.get(os.path.splitext(rel)[1].lower())
+        calls = [(p[0], p[1]) for c in (_ip.extract_all_chunks(rel, text, lang).get("cross_calls") or []
+                                        if lang else [])
+                 if (p := _cross_call_parts(c, rel))]
+        calls += [(c["method"], c["path"]) for c in _ip._outbound_http_calls(
+            rel, text, root=os.path.join(os.path.dirname(os.path.abspath(root)), project))]
+    except Exception:  # noqa: BLE001 - unreadable evidence never hides a warning
+        return False
+    return bool(calls) and not any(
+        _verbs_match(v, target.group(1)) and _routes_match(r, target.group(2))
+        for v, r in calls)
+
+
+def _unbound_model_findings(old: dict[str, str], new: dict[str, str], also_new: dict[str, str],
+                            root: str | None) -> list[str]:
+    """Laravel: controller arguments that stop receiving their model because the route renamed its parameter."""
+    import laravel_routes as _lr
+    out: list[str] = []
+    for rel, text in new.items():
+        if not rel.endswith(".php") or rel not in old:
+            continue
+        before, after = _lr.routes(old[rel]), _lr.routes(text)
+        if before == after:
+            continue
+        code: dict[str, str] = {}
+        for owner in {h.partition(".")[0] for *_x, h in after if h}:
+            known = next((t for r, t in {**also_new, **new}.items() if os.path.basename(r) == f"{owner}.php"), None)
+            if known is None and root:
+                found = subprocess.run(["git", "ls-files", "--", f"*/{owner}.php", f"{owner}.php"], cwd=root,
+                                       capture_output=True, text=True, check=False).stdout.splitlines()
+                # Two controllers with the same name: which one it is cannot be told from the route alone.
+                if len(found) == 1:
+                    with open(os.path.join(root, found[0]), encoding="utf-8", errors="ignore") as handle:
+                        known = handle.read()
+            if known:
+                code[owner] = known
+        out += [f"- ⚠️ `{rel}:{line}`: la ruta `{path}` ya no tiene el parámetro que llena `{model} ${argument}` "
+                f"(`{handler}`): Laravel le dará un modelo vacío, sin error. Conserva el nombre del "
+                "parámetro en la ruta (`parameters` en un `resource`) o renombra el argumento."
+                for line, path, handler, model, argument in _lr.unbound_models(before, after, code)]
+    return out
+
+
+def route_consumer_findings(project: str, old: dict[str, str], new: dict[str, str],
+                            also_new: dict[str, str] | None = None,
+                            root: str | None = None) -> list[str]:
+    """Findings for HTTP routes removed/renamed by a change that other indexed
+    projects still call. `old`/`new` map repo-relative path -> full text before/
+    after the change (deleted file absent from `new`; new file absent from `old`).
+    `also_new` maps other changed/untracked repo files to their text and is used
+    ONLY as evidence that a route still exists (never as removed routes).
+    `root` is the reviewed repo: a consumer already corrected in the folder next
+    to it is no longer reported, even before that project is indexed again.
+
+    Never raises: without an index/table, or with unsupported files, returns [].
+    """
+    try:
+        if not re.fullmatch(r"[\w.\-]{1,120}", project or ""):
+            return []
+        old = old if isinstance(old, dict) else {}
+        new = new if isinstance(new, dict) else {}
+        new_routes: list[tuple[str, str]] = []
+        before, after, remounted = _routers_around(root, old, new, also_new or {})
+        old, new = {**remounted, **old}, {**remounted, **new}
+        for rel, text in new.items():
+            try:
+                new_routes.extend(_routes_of_text(rel, text, after))
+            except Exception:  # noqa: BLE001 - one unreadable file does not stop review
+                continue
+        if isinstance(also_new, dict):
+            for rel, text in also_new.items():
+                try:
+                    new_routes.extend(_routes_of_text(rel, text, after))
+                except Exception:  # noqa: BLE001 - one unreadable file does not stop review
+                    continue
+        new_normalized = [(nv.upper(), _normalize_ip_path(np)) for nv, np in new_routes]
+        findings: list[str] = []
+        gone: dict[str, set[str]] = {}
+        seen: set[tuple[str, str, str]] = set()
+        for rel, text in old.items():
+            try:
+                old_routes = _routes_of_text(rel, text, before)
+            except Exception:  # noqa: BLE001
+                continue
+            for verb, path in old_routes:
+                if (rel, verb, path) in seen:
+                    continue
+                seen.add((rel, verb, path))
+                path_norm = _normalize_ip_path(path)
+                still_there = any(
+                    nv == verb.upper() and np == path_norm
+                    for nv, np in new_normalized
+                )
+                if still_there:
+                    continue
+                every = _consumers_of_routes(project, [(verb, path)])
+                if every and not any(np == path_norm for _nv, np in new_normalized):
+                    gone.setdefault(path, set()).update(c[0] for c in every)
+                consumers = [c for c in every if not _consumer_already_updated(root, *c)]
+                if not consumers:
+                    continue
+                parts = [f"`{pr}`{_sibling_note(root, pr)} → `{where}` ({how})"
+                         for pr, where, how in consumers[:5]]
+                line = (f"- ⚠️ `{rel}`: la ruta `{verb} {path}` ya no existe y la "
+                        f"llaman desde otros repos: " + "; ".join(parts))
+                if len(consumers) > 5:
+                    line += f" (+{len(consumers) - 5} más)"
+                line += " — actualízalos o conserva la ruta."
+                code = dict.fromkeys(x for pr, where, _how in consumers[:5] for x in _call_lines(root, pr, where, path))
+                findings.append(line + "".join(f"\n  - {x}" for x in code))
+        listed = "\n".join(findings)
+        findings += [x for x in _written_route_findings(root, gone)
+                     if any(ref not in listed for ref in re.findall(r"\n  - (`[^`]+`)", x))]
+        findings += _unbound_model_findings(old, new, also_new or {}, root)
+        return findings + _field_consumer_findings(project, old, {**(also_new or {}), **new}, root)
+    except Exception:  # noqa: BLE001 - route check must never break review
+        return []
+
+
+
+_SIMPLE_TYPE = r"(?:readonly\s+)?[A-Za-z_][\w.]*(?:<[^>=]*>|\[[^\]=]*\])*(?:\[\])*(?:\s*\|\s*[\w\[\]'\"]+)*"
+_FIELD_DECLARATION = re.compile(
+    # `readonly bio?: string;`, `@Column() bio: string`, `bio: Optional[str] = None`, `'bio' => $this->bio`
+    r"^\s*(?:@[\w.]+\([^)]*\)\s*)?(?:(?:public|protected|private|readonly|static|declare)\s+)*"
+    rf"((?!default\b)[A-Za-z_$][\w$]{{2,}})[?!]?\s*:\s*{_SIMPLE_TYPE}\s*(?:=[^,]*[^,(\[{{])?;?\s*$"
+    r"|^\s*['\"]([A-Za-z_]\w{2,})['\"]\s*=>")
+_SOURCE_GLOBS = ("*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.vue", "*.py", "*.php")
+
+
+def _grep_word(folder: str, words: list[str]) -> list[tuple[str, int, str]]:
+    """(path, line, text) of the versioned sources of `folder` that contain any of the words."""
+    args = [x for w in words for x in ("-e", w)]
+    done = subprocess.run(["git", "grep", "-n", "-I", "-w", "-F", *args, "--", *_SOURCE_GLOBS], cwd=folder,
+                          capture_output=True, text=True, errors="ignore", timeout=20, check=False)
+    out = []
+    for row in done.stdout.splitlines():
+        path, line, text = (row.split(":", 2) + ["", ""])[:3]
+        if line.isdigit() and not re.search(r"(^|/)(dist|build|vendor|node_modules|migrations?)/|\.min\.", path):
+            out.append((path, int(line), text))
+    return out
+
+
+_TYPE_OPENING = re.compile(r"^(\s*)(?:export\s+|default\s+|abstract\s+|final\s+|readonly\s+|declare\s+)*"
+                           r"(?:class|interface|type|trait)\s+([A-Za-z_]\w*)")
+# `CommentInCreate`, `ListOfCommentsInResponse`, `CreateCommentDto` and `Comment` are the same data.
+_TYPE_NOISE = frozenset("list of in for from to with create created update updated edit new response request reply input "
+                        "output dto entity model schema state type props data base public private resource transformer "
+                        "serializer interface payload form view store reducer get".split())
+
+
+def _entity_of_type(name: str) -> str:
+    import task_resolver as _tr
+    parts = [x for x in _tr._kebab(name).split("-") if x and x not in _TYPE_NOISE]
+    return "-".join([*parts[:-1], _tr._singular(parts[-1])]) if parts else ""
+
+
+def _declared_by_type(text: str) -> dict[str, dict[str, set[str]]]:
+    """{entity: {type: fields}} of the classes, interfaces and types of a file."""
+    out: dict[str, dict[str, set[str]]] = {}
+    fields: set[str] | None = None
+    for line in (text or "").splitlines():
+        if m := _TYPE_OPENING.match(line):
+            fields = out.setdefault(_entity_of_type(m.group(2)), {}).setdefault(m.group(2), set())
+        elif fields is not None and len(line) < 200 and (m := _FIELD_DECLARATION.match(line)):
+            fields.add(m.group(1) or m.group(2))
+    return out
+
+
+def _entity_fields_gone(old: dict[str, str], new: dict[str, str], root: str, aside: re.Pattern) -> list[tuple[str, str]]:
+    """(entity, field) a type lost while another entity of the project keeps a field with that name.
+
+    `body` leaves `Comment` and stays in `Article`: the name is alive, and the client that reads
+    `comment.body` is broken all the same.
+    """
+    kept: dict[str, set[str]] = {}
+    for rel, text in new.items():
+        if not aside.search(rel):
+            for entity, types in _declared_by_type(text).items():
+                kept.setdefault(entity, set()).update(*types.values())
+    gone = []
+    for rel, text in old.items():
+        if aside.search(rel) or rel not in new:
+            continue
+        now = {name for types in _declared_by_type(new[rel]).values() for name in types}
+        for entity, types in _declared_by_type(text).items():
+            for name, fields in types.items():
+                if entity and name in now:
+                    gone += [(entity, f) for f in sorted(fields) if f not in kept.get(entity, set())
+                             and (entity, f) not in gone]
+    if not gone:
+        return []
+    for path in {p for p, _n, _t in _grep_word(root, list(dict.fromkeys(f for _e, f in gone))[:20])
+                 if p not in new and not aside.search(p)}:
+        with open(os.path.join(root, path), encoding="utf-8", errors="ignore") as handle:
+            types = _declared_by_type(handle.read())
+        gone = [(e, f) for e, f in gone if not any(f in x for x in types.get(e, {}).values())]
+    return gone
+
+
+def _entity_field_lines(folder: str, entity: str, forms: list[str], used: re.Pattern) -> dict[str, list[int]]:
+    """{path: lines} of `folder` where the field is the one of that entity, not of another type."""
+    files: dict[str, list[int]] = {}
+    word = "".join(x.capitalize() for x in entity.split("-"))
+    # `comment.body`, `newComment?.body`, `comments[0].body`
+    access = re.compile(rf"(?:\b{word[0].lower()}{word[1:]}|{word})(?:s|\w*\])?[!?]?\.(?:{'|'.join(map(re.escape, forms))})\b")
+    hits: dict[str, list[tuple[int, str]]] = {}
+    for path, line, text in _grep_word(folder, forms):
+        hits.setdefault(path, []).append((line, text))
+    for path, found in hits.items():
+        about = _entity_of_type(re.split(r"[.]", os.path.basename(path))[0]) == entity
+        with open(os.path.join(folder, path), encoding="utf-8", errors="ignore") as handle:
+            source = handle.read().splitlines()
+        for line, text in found:
+            owner = next((m.group(2) for x in reversed(source[:line - 1]) if (m := _TYPE_OPENING.match(x))), "")
+            declares = _FIELD_DECLARATION.match(text) and _entity_of_type(owner) == entity
+            if declares or access.search(text) or (about and used.search(text)):
+                files.setdefault(path, []).append(line)
+    return files
+
+
+def _field_consumer_findings(project: str, old: dict[str, str], new: dict[str, str], root: str | None) -> list[str]:
+    """Fields the change removed or renamed that a project calling this API still uses.
+
+    The compiler of this repository cannot see it, and the route did not change either. Read
+    from the folder next to `root`, so a consumer already corrected is not reported.
+    """
+    if not root:
+        return []
+    words = re.compile(r"[A-Za-z_$][\w$]*")
+    # A test that checks the field is gone, or the migration that renames it, still names it.
+    aside = re.compile(r"(^|/)(tests?|__tests__|migrations?|factories|seeds|dist|build)/|\.(?:spec|test)\.")
+    alive = {w for rel, text in new.items() if not aside.search(rel) for w in words.findall(text or "")}
+    gone = []
+    for rel, text in old.items():
+        if aside.search(rel):
+            continue
+        for line in (text or "").splitlines():
+            m = _FIELD_DECLARATION.match(line) if len(line) < 200 else None
+            name = m and (m.group(1) or m.group(2))
+            if name and name not in alive and name not in gone:
+                gone.append(name)
+    # Declared somewhere else in this project: it is still part of the API.
+    if gone:
+        elsewhere = {(m.group(1) or m.group(2)) for path, _n, text in _grep_word(root, gone[:20])
+                     if not aside.search(path) and (m := _FIELD_DECLARATION.match(text))}
+        gone = [g for g in gone[:20] if g not in elsewhere]
+    lost = [("", g) for g in gone] + [x for x in _entity_fields_gone(old, new, root, aside) if x[1] not in gone][:20]
+    if not lost:
+        return []
+    import task_resolver as _tr
+    routes = [(r["verb"], r["route"]) for r in (_tr.load_state(_get_table(), project) or {}).get("rutas") or []]
+    base = os.path.dirname(os.path.abspath(root))
+    callers = [p for p in dict.fromkeys(c[0] for c in _consumers_of_routes(project, routes, limit=400))
+               if p != project and os.path.isdir(os.path.join(base, p))]
+    findings = []
+    for entity, name in lost:
+        camel = re.sub(r"_([a-z0-9])", lambda m: m.group(1).upper(), name)
+        forms = list(dict.fromkeys([name, camel]))
+        used = re.compile(r"(?:\?\.|\.)(?:%(n)s)\b|\b(?:%(n)s)\b[?!]?\s*[:,}]|['\"](?:%(n)s)['\"]"
+                          % {"n": "|".join(map(re.escape, forms))})
+        for caller in callers:
+            files: dict[str, list[int]] = {}
+            code: dict[tuple[str, int], str] = {}
+            if entity:
+                files = _entity_field_lines(os.path.join(base, caller), entity, forms, used)
+            else:
+                for path, line, text in _grep_word(os.path.join(base, caller), forms):
+                    if used.search(text):
+                        files.setdefault(path, []).append(line)
+            if not files:
+                continue
+            for path, line, text in _grep_word(os.path.join(base, caller), forms):
+                code[path, line] = text.strip()[:140]
+            shown = sorted(files, key=lambda x: bool(re.search(r"tests?/|\.(?:spec|test)\.", x)))
+            literal = [f"`{caller}/{x}:{n}` → `{code[x, n]}`" for x in shown for n in files[x] if code.get((x, n))][:8]
+            line = (f"- ⚠️ El campo `{name}` {f'(de `{entity}`) ' if entity else ''}ya no existe en este proyecto y `{caller}`{_sibling_note(root, caller)}, "
+                    "que llama a su API, lo sigue usando: "
+                    + ", ".join(f"`{x}:{','.join(map(str, files[x][:4]))}`" for x in shown[:6]))
+            if len(shown) > 6:
+                line += f" (+{len(shown) - 6} más)"
+            findings.append(line + ". Cámbialo en el mismo trabajo, salvo donde sea otro dato con el mismo nombre."
+                            + "".join(f"\n  - {x}" for x in literal))
+    return findings[:12]
 
 
 def _containing_method(project: str, ref: str) -> str | None:
@@ -19188,10 +19736,17 @@ def _is_strategy_request(task: str) -> bool:
     if re.search(r"(?i)\b(?:fix|arregla|corrige|implementa|implement|refactor|"
                  r"modifica|modify|edit|editar)\b", text):
         return False
+    # "Rename the rating field to stars" and "a strategy class" are code, whatever the noun.
+    if re.search(r"(?i)\b(?:renam\w+|renombr\w+|fields?|campos?|columns?|columnas?|database|class(?:es)?|clases?|"
+                 r"m[eé]todos?|methods?|functions?|funci[oó]n(?:es)?|endpoints?|routes?|rutas?|services?|servicios?|"
+                 r"migrations?|migraci[oó]n(?:es)?)\b", text):
+        return False
     if re.search(r"(?i)\b[\w./-]+\.(?:py|tsx?|jsx?|php|go|java|rs|rb)\b", text):
         return False
-    return bool(re.search(r"(?i)\b(?:estrategia|strategy|roadmap|trending|"
-                          r"estrellas|stars|plan de lanzamiento|launch plan)\b", text))
+    # Stars alone may be a rating the project stores; stars somebody wants to get are a goal.
+    return bool(re.search(r"(?i)\b(?:estrategia|strategy|roadmap|trending|plan de lanzamiento|launch plan)\b"
+                          r"|\b(?:github|conseguir|consegui\w*|ganar|obtener|llegar|m[aá]s|get|getting|gain|earn|"
+                          r"grow|reach|more)\b[^.;\n]{0,30}\b(?:estrellas|stars)\b", text))
 
 
 # 2.1 — only an EXPLICIT DECLARATION switches a planner request to the no-code
@@ -19886,7 +20441,7 @@ async def analyze_implementation_task(
         # repeats it gets the same guide at once, for free.
         try:
             if novus_config.memory_enabled():
-                import novus_memory as _mem
+                import novus_engram as _mem
                 _por_f = [x for p in _projects_guia for x in _mem.files_warning(p, _hit.get("rutas", []))]
             else:
                 _por_f = []
@@ -19901,6 +20456,7 @@ async def analyze_implementation_task(
             compact=not full,
         ))
         _respuesta = _dedupe_repeated_blocks(_respuesta) if not full else _respuesta
+        _respuesta = _with_repo_locations(primary, _respuesta)
         _cid = _store_tool_context(
             "analyze_implementation_task", _norm_query(task),
             {"projects": list(_projects_guia), "full": bool(full)},
@@ -20081,10 +20637,13 @@ async def analyze_implementation_task(
         _defs = await asyncio.get_running_loop().run_in_executor(
             None, _definiciones_literales, primary, task)
         _res_c = []
+        _named_place = False
         _hits_por_nombre: dict[str, set] = {}
         if _res and primary in (_res.get("por_project") or {}):
             import task_resolver as _tr
             _dp = _tr.load_state(_get_table(), primary)
+            _top = (_res["por_project"][primary]["cands"] or [{}])[0].get("via") or ""
+            _named_place = "la tarea ocurre en" in _top or "declaración del campo" in _top
             for _c in _res["por_project"][primary]["cands"][:6]:
                 _ln, _b = _tr.definicion(_dp, _c["name"], _c["path"])
                 if not _ip.is_edit_symbol(_c["name"], (_b or "").split("\n", 1)[0], _c["path"]):
@@ -20105,7 +20664,9 @@ async def analyze_implementation_task(
         _vistos |= {c[1] for c in _cands}
         _cands += [c for c in _ip.update_candidates(feature_context, task)
                    if c[0] > 0 and c[1] not in _vistos]
-        _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
+        # A place the task names itself (a route, an operation, a field) is not up for debate.
+        if not _named_place:
+            _cands = _ip.prefer_domain_superset(_cands, _hits_por_nombre)
         _occurrences = _ip.call_occurrences(feature_context, task)
         _occurrence_notes = ("## 🔎 Ocurrencias de contexto (no son declaraciones)\n\n"
                              + "\n".join(f"- `{symbol}` — {kind} en `{ref}`"
@@ -20115,6 +20676,7 @@ async def analyze_implementation_task(
             primary, related_projects, task, project_impact)
         consumers = "NO_DATA: sin símbolo principal no se pueden listar consumidores."
         _sym = None
+        _route_files: list[str] = []
         if _cands:
             _sym = _cands[0][2].split(".")[-1]
             _clase = re.sub(r"\.\w+$", "", os.path.basename(_cands[0][1].rsplit(":", 1)[0]))
@@ -20134,11 +20696,14 @@ async def analyze_implementation_task(
                     consumers += "\nTests que lo ejercitan (actualizarlos): " + ", ".join(f"`{t}`" for t in _tst)
                 # Level 2: who calls the callers (confidence: inferred, because the
                 # method containing the call is deduced from the chunk covering it).
+                from task_resolver import _NOMBRES_GENERICOS as _tr_generic
                 _n2 = []
                 for _ref in _llam[:6]:
                     _padre = await asyncio.get_running_loop().run_in_executor(
                         None, _containing_method, primary, _ref)
-                    if _padre and _padre != _sym:
+                    # `create`/`update` are called on every class: matched by name alone they
+                    # listed callers of other objects as if they were consumers of this one.
+                    if _padre and _padre != _sym and _padre not in _tr_generic:
                         _l2, _t2 = await asyncio.get_running_loop().run_in_executor(
                             None, _literal_consumers, primary, _padre, _ref.rsplit(":", 1)[0])
                         _n2 += [(_padre, r) for r in _l2[:5]]
@@ -20167,7 +20732,23 @@ async def analyze_implementation_task(
                 if _cc:
                     consumers += "\nContratos de la firma (DTOs/tipos):\n" + "\n".join(f"- {x}" for x in _cc)
                 _rem = await asyncio.get_running_loop().run_in_executor(
-                    None, _remote_consumers, primary, _sym)
+                    None, _remote_consumers, primary, _sym, _cands[0][1].rsplit(":", 1)[0])
+                # Routes the task writes literally: their callers count even when the
+                # wording leads the ranking to another symbol.
+                import task_resolver as _tr_routes
+                _state = _tr_routes.load_state(_get_table(), primary) or {}
+                _literal = _tr_routes.literal_routes(_state, task)
+                _moved = _tr_routes._named_route(_state, task)
+                if _moved and not _literal:
+                    # The task describes the endpoint and writes only its new route.
+                    _literal = [(_moved["verb"], _moved["route"])]
+                if _literal:
+                    _callers = _consumers_of_routes(primary, _literal)
+                    _rem = list(dict.fromkeys(
+                        [*_callers, *_routes_written_elsewhere(primary, _literal, _callers), *_rem]))
+                if _moved:
+                    _route_files = list(dict.fromkeys(
+                        [_moved["path"], *(f"{pr}/{fi.split(' (')[0]}" for pr, fi, _como in _rem)]))
                 if _rem:
                     consumers += ("\nConsumidores en OTROS proyectos del endpoint de `" + _sym
                                   + "` (literal del índice: llamadas HTTP y rutas de gateway):\n"
@@ -20175,12 +20756,22 @@ async def analyze_implementation_task(
                     for pr, _fi, _como in _rem:
                         if pr not in (related_projects or []) and pr != primary:
                             related_projects = (related_projects or []) + [pr]
-                    if project_impact.startswith("No se encontró una relación HTTP directa"):
+                    if project_impact.startswith(_NO_HTTP_RELATION):
                         project_impact = ""     # the index does have consumers: the notice contradicted them
                     project_impact = (project_impact + "\n" + "\n".join(
                         f"📂 {pr}:\n      ➜ atiende {primary}: ({como})" for pr, _fi, como in _rem)).strip("\n")
+                if project_impact.startswith(_NO_HTTP_RELATION):
+                    project_impact = await asyncio.get_running_loop().run_in_executor(
+                        None, _module_callers_notice, primary, _fich) or project_impact
             except Exception as _e:
                 consumers = f"CONTEXTO PARCIAL: la búsqueda de consumidores falló ({_e}); no asumir que no hay."
+        if project_impact.startswith(_NO_HTTP_RELATION):
+            # No edit point was found (or its search failed): the relation still exists.
+            try:
+                project_impact = await asyncio.get_running_loop().run_in_executor(
+                    None, _module_callers_notice, primary, "") or project_impact
+            except Exception:  # noqa: BLE001 - the notice is additional evidence, never a failure
+                pass
         _evid = {}
         if _res:
             _top = max((v["evidencia"] for v in _res["por_project"].values()), default=0) or 1
@@ -20318,6 +20909,27 @@ async def analyze_implementation_task(
                             0, f"{_collab}:1", os.path.basename(_collab))
             except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
                 _mcp_log(f"EDIT_SET_COLLABORATORS_SKIP project={primary} error={_e}")
+            try:
+                import task_resolver as _tr_store
+                _storage = _tr_store.storage_change(
+                    _tr_store.load_state(_get_table(), primary), task,
+                    (((_res or {}).get("por_project") or {}).get(primary) or {}).get("cands"))
+            except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+                _mcp_log(f"PLAN_STORAGE_SKIP project={primary} error={_e}")
+                _storage = ([], [])
+            try:
+                # The agent rarely lists the consumers: the index already knows which
+                # projects call this one, and a renamed field breaks them too.
+                _linked = await _discover_related_projects(primary)
+                _uses = _tr_store.field_uses(
+                    _get_table(), list(dict.fromkeys([primary, *(valid_projects or []), *_linked])), task,
+                    [c for v in ((_res or {}).get("por_project") or {}).values() for c in v.get("cands") or []],
+                    callers=lambda owner: _module_callers(primary, owner))
+            except Exception as _e:  # noqa: BLE001 — an unreadable index cannot break the guide
+                _mcp_log(f"PLAN_FIELD_USES_SKIP project={primary} error={_e}")
+                _uses = {}
+            related_projects = list(dict.fromkeys(
+                [*(related_projects or []), *(p for p in _uses.get("uses") or {} if p != primary)])) or None
             plan = _ip.plantilla(task, primary, feature_context,
                                  _consumers_entrega, test_paths,
                                  _reuse_entrega, _test_plan_entrega,
@@ -20325,7 +20937,8 @@ async def analyze_implementation_task(
                                  related_projects, candidatos=_cands, reglas=_rules, evidencia=_evid,
                                  impact_tecnico="## ⚙️" in (_secciones or ""),
                                  file_candidates=_file_cands,
-                                  test_evidence_context=_secciones or "")
+                                  test_evidence_context=_secciones or "",
+                                  almacenamiento=_storage, usos=_uses, ruta=_route_files)
 
         status = "LISTO PARA EMPEZAR"
         if "TIMEOUT" in feature_context or "Error subquery" in feature_context:
@@ -20336,7 +20949,7 @@ async def analyze_implementation_task(
             _routes = list(dict.fromkeys(re.findall(r"`([\w./\-]+\.\w+)(?::\d+)?`", _secciones or "")))[:60]
             _rutas_guia = _routes
             if novus_config.memory_enabled():
-                import novus_memory as _mem
+                import novus_engram as _mem
                 _by_file = [x for p in [primary] + (related_projects or []) for x in _mem.files_warning(p, _routes)]
             else:
                 _by_file = []
@@ -20380,7 +20993,8 @@ async def analyze_implementation_task(
             plan, task, _cands, _file_cands)
         _action_block = _immediate_action_block(
             primary, _action_sym, _edit_paths,
-            literal_text=_secciones or feature_context or "")
+            literal_text=_secciones or feature_context or "",
+            projects=related_projects)
         _action_lead = f"{_action_block}\n\n" if _action_block else ""
         _body = (
             f"{_action_lead}"
@@ -20497,6 +21111,7 @@ async def analyze_implementation_task(
                                      compact=_compact_pack))
         _respuesta = (_dedupe_repeated_blocks(_respuesta)
                       if _compact_pack else _respuesta)
+        _respuesta = _with_repo_locations(primary, _respuesta)
         _cid = _store_tool_context(
             "analyze_implementation_task", _norm_query(task),
             {"projects": list(_projects_guia), "full": bool(full)},
@@ -20527,7 +21142,7 @@ _GUIDE_CACHE_FIELDS = ("cuerpo", "estado", "rutas")
 # miss. F3 adds compact default delivery with a separate `:full` key: old
 # uncapped entries must miss so they are not served as compact. No public
 # NOVUS_VER bump, no purge, no model call, no reindex.
-_GUIDE_SEMANTICS_REVISION = "routes-handler-parse-v1-compact-v1-edit-set-bodies-v3-edit-set-collaborators-v1-action-first-v1-action-crosscheck-v1"
+_GUIDE_SEMANTICS_REVISION = "routes-handler-parse-v1-compact-v1-edit-set-bodies-v3-edit-set-collaborators-v1-action-first-v2-action-crosscheck-v1-named-operation-v1-storage-v1-callers-v3-route-home-v1-field-uses-v6-laravel-routes-v1-inline-routes-v1-route-text-v1-literal-routes-v2-edit-set-owner-v1-described-routes-v3-field-type-owner-v1-code-not-strategy-v1"
 
 
 def _guide_cache_key(task: str, projects: list[str]) -> str:
@@ -21160,7 +21775,7 @@ async def _task_memory(project_list: list[str], text_value: str) -> str:
     if not novus_config.memory_enabled():
         return ""
     try:
-        import novus_memory as _mem
+        import novus_engram as _mem
     except Exception:
         return ""
     partes = []
@@ -21230,7 +21845,7 @@ async def _engram_seeds(project: str, feature: str,
     if not novus_config.memory_enabled():
         return [], []
     try:
-        import novus_memory as _mem
+        import novus_engram as _mem
     except Exception:  # noqa: BLE001 - no Engram installed means no seeds
         return [], []
     try:
@@ -21242,7 +21857,8 @@ async def _engram_seeds(project: str, feature: str,
     titles: list[str] = []
     checked: dict[str, bool] = {}
     for entry in entries:
-        if entry.get("kind") not in ("task", "decision"):
+        # Free-form memories are many: one shared word is not evidence to bias a search.
+        if entry.get("native") or entry.get("kind") not in ("task", "decision"):
             continue
         title = entry.get("title") or ""
         if not title:
@@ -21317,15 +21933,7 @@ async def _business_rule_seeds(project: str, feature: str,
     seeds. Ranking is a token overlap with the feature (no LLM): deterministic,
     and a rule that shares nothing does not seed anything.
     """
-    tokens = set()
-    if novus_config.memory_enabled():
-        try:
-            import novus_memory as _mem
-            tokens = _mem._tokens(feature) if hasattr(_mem, "_tokens") else set()
-        except Exception:  # noqa: BLE001 - no Engram helper: local tokenizer
-            tokens = set()
-    if not tokens:
-        tokens = {t for t in re.findall(r"[a-z0-9áéíóúüñ]{4,}", (feature or "").lower())}
+    tokens = {t for t in re.findall(r"[a-z0-9áéíóúüñ]{4,}", (feature or "").lower())}
     if not tokens:
         return [], []
     try:
@@ -21566,87 +22174,6 @@ def _filter_unrelated_domain(chunks: list[dict], seed_paths: list[str],
     return related
 
 
-@mcp.tool(annotations=_hints(False))
-@_i18n.in_language
-async def remember(kind: str, title: str, project: str | None = None, detail: str = "",
-                   status: str | None = None, plan: str | None = None, until: str | None = None,
-                   why: str | None = None, rule: str | None = None, role: str | None = None,
-                   with_project: str | None = None, replace: bool = False,
-                   files: list[str] | str | None = None) -> str:
-    """Stores an entry in the project's memory (Engram) and returns its status.
-
-    Args:
-        kind: entry type: "task", "decision", "convention" or "relation".
-        title: entry title. For tasks, the same project and title identify the
-            same entry.
-        project: optional project name; defaults to the current folder's name.
-        detail: optional reason or detail for decisions and tasks.
-        status: task status: pending, in_progress, done, postponed or cancelled.
-        plan: optional plan or phase associated with a task.
-        until: optional YYYY-MM-DD date for postponement or expiry.
-        why: optional reason for postponement.
-        rule: optional convention rule enforced by review_change (for example
-            lang=en, order=first, case=camelCase, verb.delete=remove, table_lang=es,
-            table_case=snake_case, table_plural=plural, col_lang=en,
-            col_case=snake_case, fk=<entity>_id, route_case=kebab-case,
-            file_case=kebab-case; several separated by ";").
-        role: optional relation label for kind="relation" (back, front, gateway,
-            worker, ...).
-        with_project: optional other project for kind="relation".
-        replace: True drops a conflicting previous rule when saving a convention.
-        files: optional files, folders or globs linked to the entry; matches are
-            reported by review_change and analyze_implementation_task.
-
-    Returns:
-        Confirmation with the stored entry, or a notice when project memory is
-        disabled ([memory] enabled = true to enable it), Engram is unavailable,
-        or the entry conflicts with existing memory. On conflict nothing is saved
-        and the response reports the clash."""
-    if not novus_config.memory_enabled():
-        return _memory_disabled_message()
-    import novus_memory as _mem
-    proj = project or os.path.basename(os.getcwd())
-    try:
-        ref = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: _mem.save(proj, kind, title, detail, status=status or "", plan=plan or "",
-                                       until=until or "", why=why or "", rule=rule or "", role=role or "",
-                                       files=", ".join(files) if isinstance(files, list) else (files or ""),
-                                       replace=replace, **{"with": with_project or ""}))
-    except _mem.Contradiccion as e:
-        return (f"⚠️ No se guardó: contradice la memoria de `{proj}`. {e}. Pregunta al usuario cuál vale; "
-                "si es la nueva, vuelve a llamar con replace=True.")
-    except (ValueError, RuntimeError) as e:
-        return f"⚠️ No se guardó: {e}"
-    return f"🧠 Guardado en la memoria de `{proj}` ({kind}: {title}) {ref}."
-
-
-@mcp.tool(annotations=_hints(False, destructive=True))
-@_i18n.in_language
-async def forget(kind: str, title: str, project: str | None = None) -> str:
-    """Removes an entry from the project's memory (Engram).
-
-    Args:
-        kind: entry type: "task", "decision", "convention" or "relation".
-        title: entry title to remove.
-        project: optional project name; defaults to the current folder's name.
-
-    Returns:
-        Confirmation with the removed entry, or a notice when nothing matches,
-        project memory is disabled ([memory] enabled = true to enable it), or the
-        store raises an error. A task that was abandoned can instead be stored
-        with status="cancelled" to keep the change history."""
-    if not novus_config.memory_enabled():
-        return _memory_disabled_message()
-    import novus_memory as _mem
-    proj = project or os.path.basename(os.getcwd())
-    try:
-        n = await asyncio.get_running_loop().run_in_executor(None, _mem.forget, proj, kind, title)
-    except Exception as e:
-        return f"⚠️ No se pudo forget: {e}"
-    return (f"🧠 Olvidado de la memoria de `{proj}` ({kind}: {title})." if n
-            else f"⚠️ No hay nada en la memoria de `{proj}` que se parezca a ({kind}: {title}).")
-
-
 _WARMING: set[asyncio.Task] = set()
 
 
@@ -21666,48 +22193,6 @@ def _warm_subtask_guides(project: str, queries: list[str]) -> None:
     task = asyncio.get_running_loop().create_task(_run())
     _WARMING.add(task)
     task.add_done_callback(_WARMING.discard)
-
-
-@mcp.tool(annotations=_hints(True))
-@_i18n.in_language
-async def project_memory(project: str | None = None, query: str | None = None) -> str:
-    """Returns the project's memory stored in Engram.
-
-    Includes tasks grouped by state, decisions, user conventions and relations
-    between projects. Returns the stored entries with their state and metadata,
-    or a notice when project memory is disabled ([memory] enabled = true to
-    enable it) or Engram is not installed.
-
-    Args:
-        project: optional project name; defaults to the current folder's name.
-        query: optional text filter; returns only entries matching the query."""
-    if not novus_config.memory_enabled():
-        return _memory_disabled_message()
-    import novus_memory as _mem
-    proj = project or os.path.basename(os.getcwd())
-    if not _mem.available():
-        return ("⚠️ Engram no está instalado: no hay memoria entre chats. "
-                "https://github.com/Gentleman-Programming/engram")
-    proposito = await asyncio.get_running_loop().run_in_executor(None, _project_purpose, proj)
-    body_value = await asyncio.get_running_loop().run_in_executor(None, _mem.state, proj, query)
-    if proposito:
-        body_value = body_value.replace("\n", f"\n🎯 {proposito}\n", 1)   # right after the title: the purpose first
-    return body_value
-
-
-def _project_purpose(project: str) -> str:
-    """The PROPOSITO line of the project's conventions chunk (what the indexer inferred when
-        indexing it: what it is and who it is for). '' if the project is not indexed or does not carry it.
-
-    """
-    try:
-        rows = (_get_table().search()
-                 .where(f"project = '{project.replace(chr(39), '')}' AND type = 'conventions'")
-                 .select(["text"]).limit(1).to_list())
-        m = re.search(r"PROPOSITO:\s*(.+)", rows[0]["text"] or "") if rows else None
-        return m.group(1).strip() if m else ""
-    except Exception:
-        return ""
 
 
 def _name_block(project: str) -> str:
@@ -22341,6 +22826,249 @@ def _validate_review_root(root, project: str | None = None) -> str:
     return canonical
 
 
+def _review_old_text(root: str, rel: str) -> str | None:
+    """Old text of `rel` from git, using the same base as `_changed_lines`.
+
+    Uncommitted changes compare against HEAD; a clean tree compares against the
+    merge-base(@{upstream}, HEAD) or the parent of the last commit touching it.
+    None when the file is new/untracked or git is unavailable.
+    """
+    def g(*args):
+        try:
+            r = subprocess.run(["git", *args], cwd=root, capture_output=True,
+                               text=True, check=False)
+        except Exception:  # noqa: BLE001 - broken Git must not break review
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    diff = g("diff", "--name-only", "HEAD", "--", rel)
+    if diff is None:
+        return None
+    if diff.strip():
+        return g("show", f"HEAD:./{rel}")
+    active = g("diff", "--name-only", "-z", "HEAD", "--")
+    if active is None:
+        return g("show", f"HEAD:./{rel}")
+    if active:
+        return g("show", f"HEAD:./{rel}")
+    base = g("merge-base", "@{upstream}", "HEAD")
+    if base is not None and base.strip():
+        return g("show", f"{base.strip()}:./{rel}")
+    commit = g("log", "-1", "--format=%H", "--", rel)
+    if commit is None or not commit.strip():
+        return None
+    return g("show", f"{commit.strip()}^:./{rel}")
+
+
+def _review_deleted_paths(root: str) -> list[str]:
+    """Tracked files deleted in the working tree, relative to `root`."""
+    try:
+        r = subprocess.run(
+            ["git", "diff", "--name-only", "--diff-filter=D", "--relative",
+             "HEAD", "--", "."],
+            cwd=root, capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            return []
+        return [line.strip() for line in r.stdout.splitlines() if line.strip()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _review_changed_sources(root: str, exclude: set[str]) -> dict[str, str]:
+    """Other changed/untracked source files of the repo, as route evidence only.
+
+    Supported code extensions only, at most 200 files, ignoring files over 1 MB.
+    """
+    def g(*args):
+        try:
+            r = subprocess.run(["git", *args], cwd=root, capture_output=True,
+                               text=True, check=False)
+        except Exception:  # noqa: BLE001 - broken Git must not break review
+            return []
+        if r.returncode != 0:
+            return []
+        return [line.strip() for line in r.stdout.splitlines() if line.strip()]
+
+    try:
+        import index_project as _ip
+        code_exts = {str(ext).lower() for ext in _ip.LANG_MAP}
+    except Exception:  # noqa: BLE001 - fall back to the static source list
+        code_exts = set(_SOURCE_EXTENSIONS)
+    candidates = (g("diff", "--name-only", "--relative", "HEAD", "--", ".")
+                  + g("ls-files", "-o", "--exclude-standard"))
+    seen: set[str] = set()
+    out: dict[str, str] = {}
+    for rel in candidates:
+        if rel in exclude or rel in seen:
+            continue
+        if os.path.splitext(rel)[1].lower() not in code_exts:
+            continue
+        seen.add(rel)
+        abs_p = os.path.join(root, rel)
+        try:
+            if os.path.getsize(abs_p) > 1_000_000:
+                continue
+            with open(abs_p, encoding="utf-8", errors="ignore") as fh:
+                out[rel] = fh.read()
+        except OSError:
+            continue
+        if len(out) >= 200:
+            break
+    return out
+
+
+def _review_route_findings(root: str, proj: str, archivos: dict[str, str],
+                           missing_items: list[str]) -> list[str]:
+    """Route-consumer findings for a review, including other changed repo files
+    as evidence that a route still exists."""
+    _route_new = {rel: txt for rel, txt in archivos.items()}
+    _route_rels = list(archivos)
+    for pth in missing_items:
+        abs_p = pth if os.path.isabs(pth) else os.path.join(root, pth)
+        rel = os.path.relpath(abs_p, root) if abs_p.startswith(root) else pth
+        if rel not in _route_rels:
+            _route_rels.append(rel)
+    for rel in _review_deleted_paths(root):
+        if rel not in _route_rels:
+            _route_rels.append(rel)
+    _route_old: dict[str, str] = {}
+    for rel in _route_rels:
+        old_txt = _review_old_text(root, rel)
+        if old_txt is not None:
+            _route_old[rel] = old_txt
+    _also_new = _review_changed_sources(root, set(_route_new))
+    out = route_consumer_findings(proj, _route_old, _route_new, also_new=_also_new, root=root)
+    return _removed_symbol_findings(proj, _route_old, {**_also_new, **_route_new}, root) + out
+
+
+def _removed_symbol_findings(proj: str, old: dict[str, str], new: dict[str, str], root: str) -> list[str]:
+    """Methods the change removed and this project still calls. Never breaks a review."""
+    try:
+        import task_resolver as _tr
+        return _tr.removed_symbol_findings(_tr.load_state(_get_table(), proj) or {}, old, new, root)
+    except Exception as _e:  # noqa: BLE001
+        _mcp_log(f"removed symbol check failed: {type(_e).__name__}")
+        return []
+
+
+_TS_DEPENDENTS_MAX = 40
+
+
+def broken_dependents(old: dict[str, str], new: dict[str, str], root: str) -> list[str]:
+    """Compiler errors the change causes in TypeScript files it did not touch.
+
+    The compiler runs on the edited files, and a file that uses something they removed is not
+    among them: a renamed field compiled "clean" with every reader broken. Only errors that
+    name an identifier the change removed count, so old errors of the project never appear.
+    """
+    def ts(path: str) -> bool:
+        return path.endswith((".ts", ".tsx")) and not path.endswith(".d.ts")
+
+    words = re.compile(r"[A-Za-z_$][\w$]{2,}")
+    alive = {w for text in new.values() for w in words.findall(text)}
+    gone = {w for path, text in old.items() if ts(path) for w in words.findall(text)} - alive
+    if not gone:
+        return []
+    listed = subprocess.run(["git", "ls-files", "-z", "--", "*.ts", "*.tsx"], cwd=root,
+                            capture_output=True, text=True, check=False).stdout.split("\0")
+    groups: dict[str, list[str]] = {}
+    for rel in listed:
+        if not rel or not ts(rel) or rel in old or rel in new:
+            continue
+        path = os.path.join(root, rel)
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as fh:
+                if gone.isdisjoint(words.findall(fh.read())):
+                    continue
+        except OSError:
+            continue
+        groups.setdefault(_detect_project_root(path) or root, []).append(path)
+    out = []
+    for base, paths in groups.items():
+        paths = paths[:_TS_DEPENDENTS_MAX]
+        spec = _verifier_for_typescript(paths[0], base)
+        bridge = (spec or {}).get("cleanup")
+        if not spec or not bridge:
+            continue
+        with open(bridge, encoding="utf-8") as fh:
+            config = json.load(fh)
+        config["files"] = paths
+        with open(bridge, "w", encoding="utf-8") as fh:
+            json.dump(config, fh)
+        done = _run_verifier_sync(spec["cmd"], base, bridge)
+        if isinstance(done, str):
+            continue
+        wanted = {os.path.realpath(p): os.path.relpath(p, root) for p in paths}
+        for line in (done.stdout or "").splitlines():
+            m = re.match(r"(\S.*?)\((\d+),\d+\): error (TS\d+): (.*)", line)
+            rel = wanted.get(os.path.realpath(os.path.join(base, m.group(1)))) if m else None
+            if rel and gone & set(re.findall(r"'([\w$]+)'", m.group(4))):
+                out.append(f"- ❌ `{rel}:{m.group(2)}`: este cambio rompe su compilación — {m.group(3)}: {m.group(4)}")
+    return out[:20]
+
+
+def _review_broken_dependents(root: str, files: dict[str, str]) -> list[str]:
+    """`broken_dependents` for the working tree against HEAD."""
+    old = {rel: text for rel in [*files, *_review_deleted_paths(root)]
+           if (text := _review_old_text(root, rel)) is not None}
+    return broken_dependents(old, {**_review_changed_sources(root, set(files)), **files}, root)
+
+
+def _only_this_change(result: str, changed: set[int] | None) -> str:
+    """The output of a linter without the style findings of lines the change did not touch.
+
+    Twenty old warnings hide what the change really broke, and send the agent to rewrite code
+    nobody asked about. An undefined name or a syntax error stays: a change breaks those far away.
+    Compilers are left alone for the same reason.
+    """
+    tool = re.search(r"tool=(ruff|eslint)\b", result)
+    if changed is None or not tool or "VERIFY_FAILED" not in result:
+        return result
+    head, _, body = result.partition("\n")
+    if tool.group(1) == "ruff":
+        blocks = re.split(r"(?m)^(?=(?:[A-Z]+\d+|invalid-syntax)\b[^\n]*\n\s+--> )", body)
+        place, always = re.compile(r"-->\s*\S+?:(\d+):\d+"), re.compile(r"F\d|E9|invalid-syntax")
+    else:
+        blocks = re.split(r"(?m)^(?=\s+\d+:\d+\s+(?:error|warning)\b)", body)
+        place, always = re.compile(r"^\s+(\d+):\d+"), re.compile(r"[\s\S]*(?:no-undef|Parsing error|import/)")
+    findings = blocks[1:]
+    if not findings:
+        return result
+    mine = [b for b in findings if always.match(b) or not (m := place.search(b)) or int(m.group(1)) in changed]
+    old = len(findings) - len(mine)
+    if not old:
+        return result
+    note = f"{old} aviso(s) del linter en líneas que este cambio no tocó: no son parte de él."
+    if not mine:
+        return re.sub(r" \| rc=\d+", "", head).replace("🔴 [VERIFY_FAILED", "✅ [VERIFY_OK") + f"\nSin errores en las líneas cambiadas. {note}"
+    # The summary of the linter ("Found 12 errors") counted the ones left out.
+    mine[-1] = re.split(r"(?m)^(?:Found \d+ error|✖ \d+ problem|⚠️ Corregir)", mine[-1])[0]
+    return head + "\n" + blocks[0] + "".join(mine).rstrip() + "\n\n" + note
+
+
+def _without_repeated_skips(results: list[str]) -> list[str]:
+    """Explain each distinct VERIFY_SKIP once and list the other files in one line.
+
+    A missing compiler repeats the same six lines for every changed file and
+    pushes the findings out of the reader's sight.
+    """
+    out: list[str] = []
+    first: dict[str, int] = {}
+    others: dict[str, list[str]] = {}
+    for result in results:
+        head, _, body = result.strip().partition("\n")
+        if "VERIFY_SKIP" in head and body:
+            if body in first:
+                file = re.search(r"file=([^|\]]+)", head)
+                others.setdefault(body, []).append(os.path.basename(file.group(1).strip()) if file else head)
+                continue
+            first[body] = len(out)
+        out.append(result.strip())
+    for body, files in others.items():
+        out[first[body]] += "\nLo mismo para: " + ", ".join(f"`{f}`" for f in files) + "."
+    return out
+
+
 @mcp.tool(annotations=_hints(False))
 @_with_directive
 @_i18n.in_language
@@ -22403,17 +23131,34 @@ async def review_change(paths: list[str] | str, project: str | None = None,
     _record_telemetry("review_change", proj)
     archivos: dict[str, str] = {}
     missing_items = []
+    requested_rels: list[str] = []
     for pth in paths or []:
         abs_p = pth if os.path.isabs(pth) else os.path.join(root, pth)
         rel = os.path.relpath(abs_p, root) if abs_p.startswith(root) else pth
+        requested_rels.append(rel)
         try:
             with open(abs_p, encoding="utf-8", errors="ignore") as fh:
                 archivos[rel] = fh.read()
         except OSError:
             missing_items.append(pth)
     if not archivos:
-        return ("⚠️ No se pudo leer ninguno de los ficheros indicados: "
-                + ", ".join(missing_items) + " [REVIEW_INCOMPLETE]")
+        deleted = set(_review_deleted_paths(root))
+        all_deleted = bool(missing_items and requested_rels
+                           and all(rel in deleted for rel in requested_rels))
+        if not all_deleted:
+            return ("⚠️ No se pudo leer ninguno de los ficheros indicados: "
+                    + ", ".join(missing_items) + " [REVIEW_INCOMPLETE]")
+        try:
+            _deleted_findings = _review_route_findings(root, proj, {}, missing_items)
+        except Exception as _e:  # noqa: BLE001 - route check must not break review
+            _mcp_log(f"route consumer check failed: {type(_e).__name__}")
+            _deleted_findings = []
+        _deleted_cab = f"# Revisión del cambio — {proj}\n\n"
+        if _deleted_findings:
+            return (_deleted_cab + "## Patrón y reglas del proyecto\n\n"
+                    + "\n".join(_deleted_findings) + "\n")
+        return (_deleted_cab + "- ✅ Ningún otro repositorio indexado llama a las rutas "
+                "eliminadas.\n")
     incompletos: list[str] = []
     hallazgos: list[str] = []
     try:
@@ -22424,7 +23169,7 @@ async def review_change(paths: list[str] | str, project: str | None = None,
     else:
         try:
             resultado = await asyncio.get_running_loop().run_in_executor(
-                None, _tr.revisar, tabla, proj, archivos)
+                None, _tr.revisar, tabla, proj, archivos, root)
             if not isinstance(resultado, list):
                 raise TypeError("task_resolver returned a non-list")
             hallazgos = resultado
@@ -22475,6 +23220,19 @@ async def review_change(paths: list[str] | str, project: str | None = None,
             return any(ln <= c < sig for c in toc)
         return ln in toc
     hallazgos = [h for h in hallazgos if _in_change(h)]
+    # Routes removed/renamed that other indexed projects still call: not tied to
+    # a changed line in this file, so they are appended after the line filter.
+    _route_findings: list[str] = []
+    try:
+        _route_findings = _review_route_findings(root, proj, archivos, missing_items)
+    except Exception as _e:  # noqa: BLE001 - route check must not break review
+        _mcp_log(f"route consumer check failed: {type(_e).__name__}")
+    hallazgos = hallazgos + _route_findings
+    try:
+        hallazgos = hallazgos + await asyncio.get_running_loop().run_in_executor(
+            None, _review_broken_dependents, root, archivos)
+    except Exception as _e:  # noqa: BLE001 - never breaks a review
+        _mcp_log(f"dependents check failed: {type(_e).__name__}")
     # The compiler/linter runs here too: one tool to call after editing, not two.
     verif = []
     for rel in archivos:
@@ -22486,7 +23244,7 @@ async def review_change(paths: list[str] | str, project: str | None = None,
             incompletos.append("verificador falló para al menos un archivo")
             v = (f"⚠️ [VERIFY_SKIP | file={rel} | reason=verifier_error]\n"
                  "_el verificador falló antes de completar la comprobación._\n")
-        verif.append(v)
+        verif.append(_only_this_change(v, cambiadas.get(rel)))
     verify_skips = [rel for rel, v in zip(archivos, verif) if "VERIFY_SKIP" in v]
     if not hallazgos:
         if not incompletos and not missing_items and not verify_skips:
@@ -22502,13 +23260,22 @@ async def review_change(paths: list[str] | str, project: str | None = None,
         motivos.append("faltan archivos por leer")
     motivos.extend(incompletos)
     if verify_skips:
-        motivos.append("VERIFY_SKIP en " + ", ".join(f"`{r}`" for r in verify_skips)
+        motivos.append("VERIFY_SKIP en " + ", ".join(f"`{r}`" for r in verify_skips[:3])
+                       + (f" (+{len(verify_skips) - 3})" if len(verify_skips) > 3 else "")
                        + " (verificación no ejecutada)")
     if motivos:
         cab += ("⚠️ [REVIEW_INCOMPLETE] " + "; ".join(motivos)
                 + ". Resultado parcial: no es una aprobación global.\n")
     cab += "\n"
-    text_value = (cab + "## Compilación / linter\n\n" + "\n".join(v.strip() for v in verif)
+    # What breaks in another repository goes first: at the end of the list small models miss it.
+    pending = [h for h in hallazgos if h in _route_findings
+               and ("llaman desde otros repos" in h or "que llama a su API" in h)]
+    if pending:
+        hallazgos = [h for h in hallazgos if h not in pending and not h.startswith("- ✅")] or ["- ✅ Nada más que señalar en este proyecto."]
+        cab += ("## 🚨 El cambio no está terminado: falta otro repositorio\n\n"
+                "Edítalo ahora, aunque esté fuera de esta carpeta: no es un seguimiento para después.\n\n"
+                + "\n".join(pending) + "\n\n")
+    text_value = (cab + "## Compilación / linter\n\n" + "\n".join(_without_repeated_skips(verif))
              + "\n\n## Patrón y reglas del proyecto\n\n" + "\n".join(hallazgos) + "\n")
     # Saved probe: run it automatically and count a failure as a review failure.
     requested_probe = str(probe).strip() if probe is not None else ""
@@ -22584,6 +23351,11 @@ async def review_change(paths: list[str] | str, project: str | None = None,
             text_value += f"\n_Intento {attempts}._\n"
     except Exception as _e:  # noqa: BLE001 - attempt counting must not break a review
         _mcp_log(f"review attempt counting failed: {_e}")
+    if pending:      # a long review ends far from its first lines: what is missing is also the last thing read
+        missing_repos = dict.fromkeys(x for h in pending for x in re.findall(r"\(en `(\.\./[^`]+)`\)", h))
+        text_value += ("\n🚨 **Falta por hacer:** " + (", ".join(f"`{x}`" for x in missing_repos) or "otro repositorio")
+                       + ". Aplica allí los cambios del principio de esta revisión y vuelve a ejecutarla antes de terminar. "
+                       "Si no puedes escribir ahí, di que el cambio está incompleto y qué líneas faltan.\n")
     return text_value
 
 
@@ -23213,7 +23985,7 @@ def _context_runtime_scope(projects, *, layer: str = "local",
     Only local metadata is read: index stamps/status, output config, deadline
     signature, non-secret embedding provider/model, permissions and git state.
     Memory is the real content fingerprint when ``novus_config.memory_enabled()``
-    is true (``novus_memory.fingerprint``), and the constant ``"disabled"``
+    is true (``novus_engram.fingerprint``), and the constant ``"disabled"``
     marker with zero Engram/SQLite access when it is not.
     """
     import getpass
@@ -23285,8 +24057,8 @@ def _context_runtime_scope(projects, *, layer: str = "local",
         memory_enabled = getattr(novus_config, "memory_enabled", None)
         if callable(memory_enabled) and memory_enabled():
             try:
-                import novus_memory as _novus_memory
-                memory = _novus_memory.fingerprint(proj_list)
+                import novus_engram as _novus_engram
+                memory = _novus_engram.fingerprint(proj_list)
             except Exception:
                 memory = "enabled"
     except Exception:
@@ -23492,10 +24264,9 @@ def _with_context_id_line(text: str, context_id: str | None) -> str:
     """Append the neutral context line without touching the evidence body."""
     if not context_id:
         return text
-    return (
-        f"{text}\n\n[Caché local · estado: almacenado] "
-        f"context_id: {context_id}"
-    )
+    label = ("[Caché local · estado: almacenado]" if _language_output() == "es"
+             else "[Local cache · state: stored]")
+    return f"{text}\n\n{label} context_id: {context_id}"
 
 
 def _cache_miss_json(context_id, reason: str, missing=None, foundation=None,

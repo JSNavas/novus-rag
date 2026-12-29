@@ -1,4 +1,4 @@
-"""Explicit deadlines only: Novus imposes no deadline on a model response.
+"""Explicit deadlines only: Novus Rag imposes no deadline on a model response.
 
 The configured model is allowed to answer for as long as it needs. Neither the
 MCP query path nor the indexer wraps a model call in ``asyncio.wait_for`` and
@@ -84,7 +84,7 @@ def explicit(section: str, key: str, env: str | None = None,
 
     Environment wins, then project TOML > workspace > user config (the same
     precedence as novus_config). ``novus_config.DEFAULTS`` is deliberately NOT
-    consulted: absence of configuration must mean "no Novus deadline", not a
+    consulted: absence of configuration must mean "no Novus Rag deadline", not a
     hidden finite default. A malformed or non-positive value also means no
     deadline rather than a traceback. One shared parser serves every deadline.
     """

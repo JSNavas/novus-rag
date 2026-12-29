@@ -41,7 +41,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(M, "_get_table", lambda: None)
     monkeypatch.setattr(M, "_changed_lines", lambda *a, **k: {1})
 
-    def task_revisar(table, proj, archivos):
+    def task_revisar(table, proj, archivos, *_a, **_k):
         calls["task"].append((proj, dict(archivos)))
         return ["- ✅ sin hallazgos"]
 
@@ -250,7 +250,7 @@ def test_static_checks_severities_and_changed_lines_are_preserved(env, monkeypat
             return "[VERIFY_FAILED]\nbad.py(1,1): error TS1005"
         return "[VERIFY_OK]"
 
-    def task(table, proj, archivos):
+    def task(table, proj, archivos, *_a, **_k):
         env.calls["task"].append((proj, dict(archivos)))
         return [
             "- ⚠️ `bad.py:1` — patrón de nombres: usa `editarUsuario`",

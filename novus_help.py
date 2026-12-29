@@ -9,58 +9,132 @@ import novus_config
 from _version import NOVUS_RAG_VERSION
 from novus_banner import display
 
+# Spanish placeholders in the command column are translated once for every entry
+# when the menu is rendered in English.
+EN_PLACEHOLDERS = {
+    "[proyecto]": "[project]",
+    "<pregunta>": "<question>",
+    "<tarea>": "<task>",
+    "<fichero>": "<file>",
+    "[consulta]": "[query]",
+    "<clave>": "<key>",
+    "RUTA": "PATH",
+    "<cliente>": "<client>",
+    "<destino>": "<destination>",
+    "<directorio>": "<directory>",
+    "DESTINO": "DESTINATION",
+    "[rutas]": "[paths]",
+}
+
 # (command, description es, description en) per section. Single source: if a subcommand is added to
 # the CLI, it is added here and shows up in both languages.
 SECCIONES = [
     (("Uso diario", "Daily use"), [
-        ("novus-rag help", "mostrar este menú de comandos", "show this command menu"),
-        ("novus-rag sync [proyecto] [--force|--wait|--no-hints]", "indexar el proyecto y la rama actuales", "index the current project and branch"),
-        ("novus-rag update", "actualizar solo los archivos cambiados", "update only the changed files"),
-        ('novus-rag ask "<pregunta>"', "respuestas libres sobre el proyecto con el índice + LLM",
-         "free questions about the project with the index + LLM"),
-        ('novus-rag task "<tarea>" -p a,b', "dónde cambiar el código para una tarea (lo mismo que ve el agente)",
-         "where to change the code for a task (what the agent sees)"),
-        ("novus-rag review [paths|--staged]", "revisar compilador y patrones del proyecto (lo que hace el pre-commit)",
-         "check the compiler and the project's patterns (what the pre-commit does)"),
-        ("novus-rag review-checks", "las comprobaciones de la revisión: cuáles están activas y las reglas propias",
-         "the review checks: which are on, and your own rules"),
-        ("novus-rag review-msg <fichero>", "revisar el mensaje de commit contra el estilo del repo (hook commit-msg)",
-         "check a commit message against the repo's style (the commit-msg hook)"),
-        ("novus-rag memory [consulta]", "memoria: show|add|done|forget|close-merged|push-state",
-         "memory: show|add|done|forget|close-merged|push-state"),
-        ("novus-rag relang <ext>", "reprocesar un lenguaje (tras cambiar su extractor)", "reprocess one language (after changing its extractor)"),
-        ("novus-rag graph", "rehacer el grafo y sus comunidades", "rebuild the graph and its communities"),
-        ("novus-rag watch", "actualizar el índice mientras editas", "keep the index updated while you edit"),
-        ("novus-rag list", "proyectos, ramas y chunks de la base activa", "projects, branches and chunks in the active base"),
+        ("novus-rag demo [--dir <directorio>]",
+         "probarlo en un proyecto de ejemplo, sin claves",
+         "try it on a sample project, no keys"),
+        ("novus-rag init [--defaults] [--no-skill]",
+         "primer uso real: asistente de idioma, LLM y claves",
+         "first real use: language, LLM and keys"),
+        ("novus-rag sync [proyecto] [--force|--wait|--no-hints|--structure-only]",
+         "indexar este proyecto (necesita `init` antes)",
+         "index this project (needs `init` first)"),
+        ("novus-rag status [proyecto] [--all]",
+         "¿está listo este proyecto? (--all: todo el detalle)",
+         "is this project ready? (--all: every detail)"),
+        ("novus-rag mcp-config <cliente> [--home] [--no-skill]",
+         "registrar el MCP en tu cliente (claude, codex…)",
+         "register the MCP in your client (claude, codex…)"),
+        ('novus-rag task "<tarea>" -p a,b',
+         "dónde cambiar el código para una tarea",
+         "where to change the code for a task"),
+        ('novus-rag ask "<pregunta>" [-p a,b]',
+         "preguntar sobre el proyecto con el índice + LLM",
+         "ask about the project with the index + LLM"),
+        ("novus-rag review [--staged | --base <ref>] [rutas]",
+         "revisar compilador y patrones sin llamar al modelo",
+         "check compiler and patterns with no model calls"),
+        ("novus-rag help",
+         "mostrar este menú de comandos",
+         "show this command menu"),
+        ("novus-rag update",
+         "actualizar solo los archivos cambiados",
+         "update only the changed files"),
+        ("novus-rag review-checks",
+         "comprobaciones de la revisión y reglas propias",
+         "review checks and your own rules"),
+        ("novus-rag review-msg <fichero>",
+         "revisar un mensaje de commit contra el estilo",
+         "check a commit message against the repo style"),
+        ("novus-rag relang <ext>",
+         "reprocesar extensiones tras cambiar su extractor",
+         "reprocess extensions after changing their extractor"),
+        ("novus-rag graph",
+         "rehacer el grafo y sus comunidades",
+         "rebuild the graph and its communities"),
+        ("novus-rag watch",
+         "actualizar el índice mientras editas",
+         "keep the index updated while you edit"),
+        ("novus-rag list",
+         "proyectos, ramas y chunks de la base activa",
+         "projects, branches and chunks in the active base"),
     ]),
     (("Configuración", "Configuration"), [
-        ("novus-rag status", "configuración efectiva, herramientas y claves", "effective configuration, tools and keys"),
-        ("novus-rag telemetry [show|reset|record]", "telemetría local del cumplimiento del contrato del RAG", "local telemetry of RAG contract compliance"),
-        ("novus-rag init [--defaults] [--no-skill]", "assistant: idioma, proveedor, claves, embeddings; --no-skill desactiva la skill (se recuerda)", "wizard: language, provider, keys, embeddings; --no-skill disables the skill (remembered)"),
-        ("novus-rag config show | get <clave> | set <clave> <v>", "leer o cambiar un valor de la configuración", "read or change a configuration value"),
-        ("novus-rag config set accounts.account N", "fijar cuenta de OpenCode para LLM y embeddings (o NOVUS_ACCOUNT=N)", "pin the OpenCode account for LLM and embeddings (or NOVUS_ACCOUNT=N)"),
-        ("novus-rag config set accounts.mode pinned", "usar siempre esa cuenta, sin rotación (auto la rota)", "always use that account, no rotation (auto rotates)"),
-        ("novus-rag config --exclude|--remove RUTA", "añadir/quitar una ruta de [index] exclude del proyecto", "add/remove a path in the project's [index] exclude"),
-        ("novus-rag hooks install|status|uninstall|repo", "hooks globales o del propio proyecto (revisión y reindexado)", "global or per-repo git hooks (review and re-index)"),
-        ("novus-rag indexed [--any-branch]", "¿está indexado este proyecto y rama? (lo usan los hooks)", "is this project and branch indexed? (used by the hooks)"),
-        ("novus-rag mcp-config <cliente> [--home] [--no-skill]", "registro del MCP (claude, codex, opencode, cursor, antigravity, gemini…); instala la skill por defecto en clientes compatibles; --no-skill no la instala (se recuerda)", "MCP registration (claude, codex, opencode, cursor, antigravity, gemini…); installs the skill by default for compatible clients; --no-skill skips install (remembered)"),
-        ("novus-rag skill install --to <destination>",
-         "copiar la skill a la carpeta de destino exacta (sin subdirectorio; no reescribe copias idénticas y conserva el contenido personalizado)",
-         "copy the skill to the exact destination folder (no subdirectory added; identical copies are not rewritten and customized content is preserved)"),
-        ("novus-rag eval", "tests y evaluaciones (control de regresiones)", "tests and evaluations (regression check)"),
-        ("novus-rag doctor", "verifica el entorno (Python, venvs, repomix, graphify, Ollama, .env) y muestra el estado de la skill por cliente (solo lectura)", "check the environment (Python, venvs, repomix, graphify, Ollama, .env) and show the skill state per client (read-only)"),
-        ("novus-rag demo [--dir NEW_DIRECTORY]", "crea una demo aislada en un directorio nuevo y la analiza con tus proveedores configurados (puede consumir cuota)", "create an isolated demo in a new directory and analyze it with your configured providers (provider charges may apply)"),
+        ("novus-rag config show | get <clave> | set <clave> <v>",
+         "leer o cambiar un valor de la configuración",
+         "read or change a configuration value"),
+        ("novus-rag config set accounts.account N",
+         "fijar la cuenta de OpenCode para LLM y embeddings",
+         "pin the OpenCode account for LLM and embeddings"),
+        ("novus-rag config set accounts.mode pinned",
+         "usar siempre esa cuenta, sin rotación (auto rota)",
+         "always use that account, no rotation (auto rotates)"),
+        ("novus-rag config --exclude|--remove RUTA",
+         "añadir o quitar una ruta de [index] exclude",
+         "add or remove a path in [index] exclude"),
+        ("novus-rag telemetry [show|reset|record] [--kind K] [--project P]",
+         "telemetría local del cumplimiento del contrato",
+         "local telemetry of RAG contract compliance"),
+        ("novus-rag hooks install|status|uninstall|repo",
+         "hooks de git globales o del proyecto",
+         "global or per-repo git hooks"),
+        ("novus-rag indexed [--any-branch]",
+         "¿está indexado este proyecto y rama?",
+         "is this project and branch indexed?"),
+        ("novus-rag skill install --to <destino>",
+         "copiar la skill a la carpeta de destino exacta",
+         "copy the skill to the exact destination folder"),
+        ("novus-rag eval",
+         "tests y evaluaciones del proyecto",
+         "project tests and evaluations"),
+        ("novus-rag doctor",
+         "revisar el entorno y el estado de la skill",
+         "check the environment and skill state"),
     ]),
     (("Mantenimiento", "Maintenance"), [
-        ("novus-rag restart [--cliente PID]", "detener el MCP (se relanza en la próxima consulta)", "stop the MCP (it restarts on the next query)"),
-        ("novus-rag stats", "tokens del pack actual", "tokens of the current pack"),
-        ("novus-rag clean", "borrar artefactos locales del proyecto", "delete local project artifacts"),
-        ("novus-rag clean-cache", "borrar cachés sin tocar el índice", "delete caches, keep the index"),
-        ("novus-rag clean-db --yes", "DESTRUCTIVO: borrar la base activa", "DESTRUCTIVE: delete the active base"),
+        ("novus-rag restart [--cliente PID]",
+         "detener el MCP (se relanza en la próxima consulta)",
+         "stop the MCP (it restarts on the next query)"),
+        ("novus-rag stats",
+         "tokens del pack actual",
+         "tokens of the current pack"),
+        ("novus-rag clean",
+         "borrar artefactos locales del proyecto",
+         "delete local project artifacts"),
+        ("novus-rag clean-cache",
+         "borrar cachés sin tocar el índice",
+         "delete caches, keep the index"),
+        ("novus-rag clean-db --yes",
+         "DESTRUCTIVO: borrar la base activa",
+         "DESTRUCTIVE: delete the active base"),
     ]),
     (("Grafo y empaquetado", "Graph and packing"), [
-        ("novus-rag graph-build", "extraer el grafo con graphify", "extract the graph with graphify"),
-        ("novus-rag pack [--dry-run]", "generar el pack (o ver qué entraría)", "build the pack (or preview it)"),
+        ("novus-rag graph-build",
+         "extraer el grafo con graphify",
+         "extract the graph with graphify"),
+        ("novus-rag pack [--dry-run]",
+         "generar el pack (o ver qué entraría)",
+         "build the pack (or preview it)"),
     ]),
 ]
 
@@ -70,14 +144,28 @@ TEXTS = {
         "footer": ("Ejecuta los comandos de indexación desde el directorio del proyecto, en la rama que quieras\n"
                    "indexar. Configuración: ~/.novus-rag/config.toml (idioma: [output] language = \"es\" | \"en\")."),
         "usage": "Uso: novus-rag [comando]   ·   novus-rag <comando> --help",
+        "reference": "Referencia completa: https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMMANDS.md",
     },
     "en": {
         "tagline": "Your code and knowledge index",
         "footer": ("Run the indexing commands from the project directory, on the branch you want to index.\n"
                    "Configuration: ~/.novus-rag/config.toml (language: [output] language = \"es\" | \"en\")."),
         "usage": "Usage: novus-rag [command]   ·   novus-rag <command> --help",
+        "reference": "Full reference: https://github.com/JSNavas/novus-rag/blob/main/docs/COMMANDS.md",
     },
 }
+
+COMMAND_WIDTH = 46
+DESCRIPTION_INDENT = 2 + COMMAND_WIDTH + 1
+
+
+def command_for_language(cmd: str, lang: str) -> str:
+    """Localize the command-column placeholders once for every menu entry."""
+    if lang != "en":
+        return cmd
+    for es, en in EN_PLACEHOLDERS.items():
+        cmd = cmd.replace(es, en)
+    return cmd
 
 
 def main() -> int:
@@ -88,13 +176,19 @@ def main() -> int:
         return 2
     display()
     print(f"  {t['tagline']}   {NOVUS_RAG_VERSION}\n")
-    width = max(len(c) for _s, cmds in SECCIONES for c, _es, _en in cmds) + 2
     for (title_es, title_en), cmds in SECCIONES:
         print(f"{title_es if lang == 'es' else title_en}:")
         for cmd, es, en in cmds:
-            print(f"  {cmd.ljust(width)}{es if lang == 'es' else en}")
+            command = command_for_language(cmd, lang)
+            description = es if lang == "es" else en
+            if len(command) <= COMMAND_WIDTH:
+                print(f"  {command.ljust(COMMAND_WIDTH)} {description}")
+            else:
+                print(f"  {command}")
+                print(f"{' ' * DESCRIPTION_INDENT}{description}")
         print()
     print(t["footer"])
+    print(t["reference"])
     return 0
 
 

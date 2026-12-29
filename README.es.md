@@ -1,263 +1,214 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/novus-rag-full.png" alt="Novus Rag" width="300">
+<img src="https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/novus-rag-full.png" alt="Novus Rag" width="260">
 
-**Mira qué afecta un cambio de código —rutas, llamadores, tablas y reglas— antes de que tu agente de IA edite.**
+### Tu agente de IA no conoce tu proyecto. Por eso lo rompe.
 
-[![PyPI v11.9.251](https://img.shields.io/badge/pypi-v11.9.251-blue)](https://pypi.org/project/novus-rag/11.9.251/)
-[![Python 3.12–3.15](https://img.shields.io/badge/python-3.12--3.15-blue)](https://pypi.org/project/novus-rag/)
-[![CI publish — tests + release](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
+Novus Rag le da la imagen completa antes de escribir una línea: cómo funciona todo, dónde editar, qué depende de ello y qué reglas seguir. Así puede planificar como si hubiera creado el proyecto.
+
+**RAG + servidor MCP para Claude Code, Codex, Cursor, OpenCode y más**
+
+[![PyPI](https://img.shields.io/pypi/v/novus-rag)](https://pypi.org/project/novus-rag/)
+[![CI](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml/badge.svg)](https://github.com/JSNavas/novus-rag/actions/workflows/publish.yml)
 [![Licencia: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
-[![MCP](https://img.shields.io/badge/MCP-stdio-purple)](https://github.com/JSNavas/novus-rag/blob/main/docs-es/MCP-TOOLS.md)
-[![M8ven Verified](https://m8ven.ai/badge/mcp/jsnavas-novus-rag-wghvtf?variant=verified&v=c81f916bb0d52ce2077ae91c55080582)](https://m8ven.ai/mcp/jsnavas-novus-rag-wghvtf?s=readme)
+
+[Inicio rápido](#inicio-rápido) · [Úsalo con tu agente](#úsalo-con-tu-agente) · [Qué detecta](#qué-detecta) · [Docs](#documentación) · [English](https://github.com/JSNavas/novus-rag/blob/main/README.md)
 
 </div>
 
+<div align="center">
 
-Novus Rag es un servidor MCP y CLI que construye un mapa estructural local de tus repositorios para **OpenCode, Codex, Claude Code, Cursor, Antigravity, Pi, Gentle Shell, Gemini y Claude Desktop**. Conserva tu flujo de trabajo y devuelve dependencias reales, cadenas de rutas entre repositorios, escrituras en base de datos, reglas de negocio documentadas, convenciones medidas del proyecto y evidencia `path:line`. `review_change` aplica esas convenciones medidas a las ediciones y detecta incumplimientos aunque la compilación pase.
+<img src="https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-plan-review.gif" alt="Instalar, configurar e indexar; después, la misma tarea sin y con Novus Rag: solo, el agente busca fichero a fichero y su plan olvida el cliente web; con Novus Rag pregunta una vez y planifica los dos repositorios; al final, una revisión detecta dos reglas del proyecto incumplidas y el agente las corrige" width="860">
 
-Es una herramienta técnica neutral y tu cliente decide cuándo llamarla. La skill `novus-rag` incluida se instala por defecto en clientes compatibles. La memoria opt-in opcional de [Engram](https://github.com/Gentleman-Programming/engram), desactivada por defecto, recupera tareas aplazadas y decisiones arquitectónicas de sesiones anteriores. README en inglés: [README.md](https://github.com/JSNavas/novus-rag/blob/main/README.md). Salta al [Inicio rápido](#inicio-rápido).
+<sub>Grabaciones reales de terminal en una tienda de ejemplo, con las esperas acortadas y las respuestas de Novus Rag en extracto. Una ejecución por lado; <a href="https://github.com/JSNavas/novus-rag/blob/main/docs-es/BENCHMARK.md">las mediciones repetidas están aquí</a>.</sub>
 
-```mermaid
-flowchart LR
-  FE["Frontend\n(Vue / React / Remix)"] -->|"Llamada HTTP"| GW["API Gateway\n(KrakenD)"]
-  GW -->|"Ruta pública"| API["Servicio Backend\n(NestJS / Symfony / Laravel)"]
-  API -->|"Escrituras y esquema"| DB["Tablas y Migraciones"]
-  DOCS["Reglas de Negocio\n(docs/)"] --> MAP
-  AST["AST + Convenciones\n(tree-sitter + LanceDB)"] --> MAP
-  FE & GW & API & DB --> MAP["Novus Rag MCP\n(1 llamada · mapa path:line)"]
-  MAP --> AGENT["Agente de Código IA"]
-```
+</div>
 
-![Novus Rag: instalación limpia, índice aislado y una tarea MCP real de OpenCode](https://raw.githubusercontent.com/JSNavas/novus-rag/main/docs/img/demo-en-clean.gif)
+## Qué hace
 
-*Grabación aislada previa al lanzamiento (`uv tool install novus-rag` → `init` → `doctor` → `sync --wait` → `status` → llamada real `analyze_implementation_task` en OpenCode); esperas recortadas. Consulta [docs-es/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md) para el evaluador offline de citas.*
+Un agente que no conoce tu proyecto adivina: edita el fichero equivocado, olvida un consumidor o rompe algo que funcionaba. Novus Rag le da antes la imagen completa.
 
-## En qué somos mejores
+| | |
+|---|---|
+| **Conocimiento** | Indexa cómo funciona tu proyecto: rutas, llamadas, tablas, reglas de negocio, tests, resúmenes y convenciones, en todos tus repositorios. |
+| **Planificar con contexto** | Antes de un cambio, el agente recibe los ficheros que debe editar, los patrones que debe seguir y lo que el cambio puede afectar, con `ruta:línea`. |
+| **Evitar regresiones** | Muestra los llamadores, los tests y los consumidores de otros repositorios antes de editar, y los vuelve a comprobar después. |
+| **Convenciones y buenas prácticas** | Revisa el resultado contra las reglas medidas en tu propio código. |
 
-- **Impacto entre repositorios:** sigue un cambio desde una pantalla Vue/React, pasando por un gateway KrakenD, hasta el handler del backend, sus tablas y sus reglas de negocio.
-- **Cadena completa de rutas:** llamada del frontend → ruta pública del gateway → ruta del backend → handler, con evidencia `path:line`.
-- **Base de datos y reglas:** qué tablas lee o escribe un cambio, el esquema/migraciones y las reglas de negocio documentadas que lo condicionan.
-- **Convenciones medidas del proyecto:** patrones de nombres, capas, logging, validación y DTOs extraídos de tu código real.
-- **Memoria entre sesiones:** decisiones y tareas aplazadas recuperadas entre sesiones con la memoria opcional de Engram.
-- **Modelos pequeños con mejor contexto:** entrega a modelos rápidos o baratos el mapa arquitectónico de entrada en vez de pagar por redescubrirlo con shell.
-- **Preguntas normales, sin sintaxis especial:** pregunta en lenguaje natural; Novus resuelve la intención y devuelve el mapa con `path:line`, sin keywords ni `type_filter`.
-
-No es un buscador genérico de código ni un trazador en ejecución: el mapa es estático y depende de un índice fresco. Para un repositorio pequeño y aislado puede bastar leer directamente; el valor se multiplica con varios repositorios, rutas, tablas y convenciones.
+Todo parte de un índice de tu proyecto: `novus-rag sync`.
 
 ## Inicio rápido
 
-**Requisitos:** [`uv`](https://docs.astral.sh/uv/), `git`, Python **3.12–3.15** y un cliente MCP (macOS y Linux). **OpenCode es el cliente y proveedor recomendado** (una cuenta cubre LLM y embeddings Gemini 3072d); sin clave interactiva, `init --defaults` configura el perfil local gratuito `nomic-local` (Ollama + `nomic-embed-text`).
+Requiere macOS o Linux, Python 3.12–3.15, [`uv`](https://docs.astral.sh/uv/) y `git`.
 
-**Instalar desde PyPI (sin clonar):**
+### Pruébalo
 
 ```bash
 uv tool install novus-rag
-novus-rag init
-novus-rag doctor
-novus-rag mcp-config opencode     # recomendado
-novus-rag mcp-config codex        # Codex
-novus-rag mcp-config claude       # Claude Code
-novus-rag mcp-config antigravity  # Antigravity
-novus-rag mcp-config pi           # Pi (pi.dev) y Gentle Shell
-# otros clientes: cursor, gemini, claude-desktop
-cd /ruta/a/tu-proyecto && novus-rag sync
-novus-rag list
-novus-rag ask "¿qué afecta cambiar el endpoint de pedidos?"
+novus-rag demo                          # sin claves; no indexa nada tuyo
 ```
 
-> Si tu `python3` por defecto queda fuera de 3.12–3.15, fija uno con `uv tool install --python 3.15 novus-rag` (o `3.13`/`3.14`).
-
-`novus-rag list` también muestra el tamaño de la base activa en GiB y su ruta. `novus-rag mcp-config` instala la skill `novus-rag` incluida por defecto en clientes compatibles (`codex`, `claude`, `opencode`); `--no-skill` la omite. Para usar una sola cuenta para LLM y embeddings, fija `novus-rag config set accounts.mode pinned` y `accounts.account N`; en modo `auto`, ambos rotan a la siguiente cuenta ante el primer error de cuota.
-
-**O desde el código fuente (desarrollo):**
+### Úsalo en tu proyecto
 
 ```bash
-git clone https://github.com/JSNavas/novus-rag.git
-cd novus-rag && ./install.sh
-novus-rag mcp-config opencode     # recomendado
-novus-rag mcp-config codex        # Codex
-novus-rag mcp-config claude       # Claude Code
-novus-rag mcp-config antigravity  # Antigravity
-novus-rag mcp-config pi           # Pi (pi.dev) y Gentle Shell
-cd /ruta/a/tu-proyecto && novus-rag sync
+novus-rag init                          # LLM y embeddings, locales o alojados
+cd tu-proyecto && novus-rag sync        # lo indexa: conocimiento y contexto
+novus-rag mcp-config claude             # muestra cómo conectar tu agente (o codex, cursor…)
 ```
 
-`sync` es progresivo: el índice estructural (AST, esquema, rutas, reglas) queda consultable en torno a un minuto (`READY`), mientras resúmenes, comunidades del grafo y convenciones continúan en segundo plano (`COMPLETE`). Consulta el avance en cualquier momento con `novus-rag status`.
+`novus-rag init` es necesario: `sync` necesita un LLM para los resúmenes de ficheros y embeddings para la búsqueda semántica, y ambos pueden correr en local con Ollama. `sync` se detiene antes de indexar y dice cuál falta.
 
-## Pruébalo sin tocar tu instalación
+**Puedes empezar en menos de un minuto.** `sync` lee primero la estructura (rutas, llamadas, tablas, código) y avisa con `Listo`; tu agente ya puede usarlo. El resto sigue en segundo plano y las respuestas mejoran hasta el 100 %, donde la calidad es máxima. `novus-rag status` te dice por dónde va.
 
-Ejecuta la demo aislada integrada (genera `bench-api` + `bench-web`, los indexa en un directorio temporal usando tus proveedores configurados y lanza una tarea real):
+| Primer `sync` | Listo para usar | Completo |
+|---|:---:|:---:|
+| API de la tienda de ejemplo, 94 ficheros | 5 s | minuto y medio |
+| [NestJS](https://github.com/nestjs/nest), 788 ficheros indexados | 49 s | 10 minutos |
 
-```bash
-novus-rag demo
-```
+<sub>Una ejecución de cada uno, con modelos de OpenCode. Es solo la primera vez: después solo se lee lo que cambió.</sub>
 
-O haz una instalación limpia manual en un directorio temporal sin escribir nada en `~/.novus-rag` ni en tu índice actual (ver [docs-es/INSTALL.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/INSTALL.md#demo-como-usuario-nuevo)):
+Después dile a tu agente cuándo usarlo. Conectarlo no basta: en nuestras pruebas el agente lo llamó por su cuenta en solo 2 de 24 ejecuciones.
 
-```bash
-root=$(mktemp -d)
-uv venv "$root/venv"
-uv pip install --python "$root/venv/bin/python" novus-rag
-export NOVUS_HOME="$root/home" NOVUS_RAG_DB="$root/db"
-mkdir -p "$NOVUS_HOME"
-cd /ruta/a/tu-proyecto
-"$root/venv/bin/novus-rag" init
-"$root/venv/bin/novus-rag" sync --wait
-"$root/venv/bin/novus-rag" ask "¿dónde está la lógica de facturación?"
-```
+| | Cómo | Cuándo conviene |
+|---|---|---|
+| **Siempre** (recomendado) | Añade una línea al `AGENTS.md` o `CLAUDE.md` de tu proyecto | Quieres que cada cambio se planifique con el proyecto entero a la vista, sin acordarte de pedirlo |
+| **Solo a veces** | Nómbralo en la petición: «Planifícalo primero con Novus Rag y luego…» | Lo quieres para cambios complejos, y que los pequeños sigan siendo más rápidos y baratos |
 
-## Salida real (ejecución MCP capturada)
-
-Respuesta real registrada en [docs/evidence/shipment-compare/answer-with-rag.txt](https://github.com/JSNavas/novus-rag/blob/main/docs/evidence/shipment-compare/answer-with-rag.txt) para *"Expose the shipment status and tracking number in the order detail, through the gateway"* entre `bench-web`, `bench-gateway` y `bench-api` (ver también [docs/examples/demo-impact-answer.md](https://github.com/JSNavas/novus-rag/blob/main/docs/examples/demo-impact-answer.md)):
+La línea para `AGENTS.md`, que dio el mismo resultado que pedirlo cada vez [en nuestras pruebas](https://github.com/JSNavas/novus-rag/blob/main/docs-es/BENCHMARK.md):
 
 ```text
-Main symbol:
-OrdersController.getOrderShipment in bench-api/src/modules/orders/orders.controller.ts — handler for GET /orders/{id}/shipment, reusing ShipmentsService.getOrderShipment.
-
-Gateway route:
-GET /orders/{id}/shipment in bench-gateway/krakend.json:6, already configured but with no backend behind it.
-
-Frontend call:
-getOrder() in bench-web/src/api/orders.ts:16, consumed by src/views/orders/OrderDetail.vue.
-
-Files to change:
-- bench-api/src/modules/orders/orders.controller.ts (add handler)
-- bench-api/src/modules/orders/orders.module.ts (import shipment module if service injected)
-- bench-api/src/modules/shipments/shipments.service.ts
-- bench-api/src/modules/shipments/shipments.repository.ts
-- bench-gateway/krakend.json
-- bench-web/src/api/orders.ts
-- bench-web/src/views/orders/OrderDetail.vue
-
-Gap:
-bench-api declares no route for GET /orders/{id}/shipment, so the gateway call has no backend equivalent; Shipment.status and trackingNumber exist in the shipments table but are not surfaced through any order-detail contract.
+Plan every change with Novus Rag before editing, and review the result with it before finishing.
 ```
 
-Para una edición, `review_change(paths, project=None, root=None, probe=None)` se ejecuta de forma independiente. Ejecuta el compilador/linter del proyecto y revisa nombres, seguridad, llamadores y tests sin tocar sobre una raíz validada, sin registro externo. Con `probe` o una sonda guardada `__voluntary__` también ejecuta la sonda, añade `## Sonda de la tarea` (`✅ SONDA OK` / `❌ SONDA FALLIDA`) e informa cuántos fallos consecutivos hubo sin tope ni bloqueo de reintentos, así que el cliente decide si reintenta. El resultado puede ser `REVIEW_INCOMPLETE` cuando se omitieron, saltaron o fallaron comprobaciones, y un `VERIFY_OK` local es por fichero y nunca aprobación global. No guarda planes ni registros externos ni escribe memoria. `verify_task(probe=None, checks=None, project=None, root=None)` es una sonda ejecutable voluntaria sin plan ni acceso a memoria. Devuelve PASS/FAIL/SKIP o un error exacto, `SKIP` no es `PASS` y un fallo nunca bloquea reintentos. Las herramientas de análisis pueden devolver un `context_id` para `get_cached_context(context_id, sections=None, symbols=None, max_tokens=None)`.
-
-<!-- mcp-name: io.github.JSNavas/novus-rag -->
-
-## Benchmark
-
-### Benchmark público reproducible
-
-Un A/B independiente sobre tres repositorios públicos fijados —`nestjs/nest` (MIT, `b60a70f`), `pallets/flask` (BSD-3-Clause, `49943b5`) y `fastify/fastify` (MIT, `45a7975`)— hace preguntas normales sin rutas de archivo; el otro brazo usa `rg` y abre hasta cinco ficheros completos.
-
-| Métrica (11 preguntas simples) | Con Novus Rag | Sin RAG |
-|---|---:|---:|
-| Marcadores acertados | **44 / 44** | 39 / 44 |
-| Tokens de entrada | **48.035** | 256.775 |
-| Tokens de entrada + salida | **82.183** | 293.712 |
-
-Los tokens los informa el proveedor en corridas de replicación con el mismo protocolo; los commits fijados, los comandos exactos y los límites están en [evaluation/novus-ab/RESULTS.md](https://github.com/JSNavas/novus-rag/blob/main/evaluation/novus-ab/RESULTS.md). La ganancia es conocimiento entregado en una respuesta en vez de lecturas repetidas; los tokens de salida fueron similares y no se promete aceleración universal.
-
-<details>
-<summary><b>Protocolo, límites y evidencia</b></summary>
-
-- Una pregunta en lenguaje natural por tarea, sin rutas de archivo; ambos brazos usan el mismo modelo, los mismos marcadores literales y el mismo prompt. El brazo con RAG hace una llamada a `search_novus_knowledge` sobre un índice aislado ya construido; el brazo sin RAG usa `rg` y abre hasta cinco ficheros completos.
-- Los marcadores son subcadenas sin distinguir mayúsculas: verifican que la respuesta nombra los símbolos y el flujo correctos, no que todas las frases sean ciertas. Los cambios de redacción afectan la recuperación; se publica la corrida estable. El tiempo de reloj incluye la latencia del proveedor y varió mucho, así que no se promete aceleración universal; la ventaja medida es leer menos y mayor recuerdo de marcadores en el monorepo.
-- La contabilidad de tokens viene de corridas de replicación con las mismas preguntas, modelo, línea base y cuenta, y es más ruidosa que los marcadores estables (un caso de ruta de NestJS no devolvió contexto en la replicación). No se afirman cifras de coste porque el proveedor no informa precios. Los commits fijados, comandos, prompts y evidencia cruda son públicos en [evaluation/novus-ab/RESULTS.md](https://github.com/JSNavas/novus-rag/blob/main/evaluation/novus-ab/RESULTS.md).
-
-</details>
-
-## Trabajo entre proyectos
-
-El índice sigue llamadas HTTP y tablas compartidas entre repositorios —desde pantallas frontend, pasando por un API gateway, hasta el handler backend y su esquema—, señalando qué proyecto es dueño de cada operación y cuál la consume. La memoria opcional de Engram añade las decisiones detrás de esa frontera.
-
-## Qué viene de dónde
-
-| Fuente | Qué aporta | ¿Necesita LLM? |
-|---|---|---|
-| Índice estructural (AST + grafo) | dependencias, rutas, tablas, llamadores, cuerpos literales, patrones de nombres | No |
-| Pasada LLM | resúmenes de ficheros, convenciones, secciones de reglas de negocio | Sí |
-| [Engram](https://github.com/Gentleman-Programming/engram) (opcional) | tareas y su estado, decisiones, convenciones del usuario, relaciones entre proyectos | No |
-
-Los hechos literales siempre llevan `path:line`, lo inferido por un modelo va marcado como tal y las reglas de usuario en Engram ganan sobre los patrones medidos. Solo sale de tu máquina lo enviado a los endpoints configurados de LLM/embeddings (y ambos pueden ejecutarse en local). Ver [SECURITY.md](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md).
-
-## Frescura y confianza
-
-El índice describe una rama commiteada, no cambios sin commitear, y cada cabecera indica qué rama y commit usó:
-
-| Situación | Qué dice la respuesta | Qué hacer |
-|---|---|---|
-| Índice en la punta de la rama | RAG fresco | confiar |
-| Ficheros sin commitear en la rama indexada | RAG fresco + lista de ficheros | releer solo esos ficheros antes de editar |
-| Otra rama | otra rama, verificada contra el índice | usarla como referencia |
-| La punta se movió sin reindexar | respuesta desde el commit indexado, con aviso y ambos commits (`[mcp] stale_policy`) | `novus-rag update` o `sync` (nunca reindexes desde una tarea; avisa a la persona usuaria) |
-
-Un `git push` confirmado dispara una actualización automática en segundo plano mediante el hook instalado; registra el avance en `.novus-reindex.log` y se pausa con un mensaje claro si el disco no puede sostener una reescritura. Tras cada escritura el indexador poda las versiones antiguas de LanceDB, así que las actualizaciones repetidas no acumulan fragmentos.
-
-## Cuándo usarlo
-
-Úsalo en bases de código con dependencias reales entre módulos o servicios, reglas documentadas o convenciones que los agentes rompen con frecuencia —sobre todo en tareas repetidas donde el índice y la memoria ya están listos. Para repositorios pequeños y uniformes o ediciones puntuales, leer directamente es más rápido.
-
-## Stacks y límites
-
-Validado con tareas reales: NestJS, Symfony, Laravel (+ DDD), Remix, Vue y KrakenD. También indexados, pero aún sin validar con la misma batería: Next.js, React Router 7, React, Angular, Nuxt, Svelte, Express, Fastify, Python y Rust.
-
-Matriz completa de soporte: [docs-es/STACKS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/STACKS.md). Novus Rag es un analizador estático (AST + grafo + docs), no un compilador ni un trazador en ejecución.
-
-## Actualizar
+Después del cambio, comprueba el resultado:
 
 ```bash
-uv tool upgrade novus-rag
-novus-rag doctor
-novus-rag restart   # reinicia los servidores MCP en tus clientes
+novus-rag review                        # revisa tus cambios sin commitear
 ```
 
-Desde un checkout del repositorio, ejecuta `git pull && ./install.sh`. Usa `novus-rag update` para actualizaciones normales de código, o `novus-rag sync` si cambió el modelo de embeddings o formato del índice. Ni las consultas ni la indexación imponen plazos artificiales al modelo por defecto; ver [docs-es/OPERATIONS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/OPERATIONS.md) y [docs-es/TIMEOUTS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/TIMEOUTS.md).
+Para ejecutarlo en cada commit, usa `novus-rag hooks install`. Instala hooks globales de git; `novus-rag hooks uninstall` los elimina.
 
-## Avanzado
+`novus-rag review` no hace llamadas a ningún LLM y también funciona en un proyecto sin indexar, solo con comprobaciones locales. Ver [instalación y proveedores](https://github.com/JSNavas/novus-rag/blob/main/docs-es/INSTALL.md).
 
-<details>
-<summary><b>MCP neutral y la skill novus-rag</b></summary>
+En GitHub, la acción oficial `JSNavas/novus-rag@v11.9.252` revisa pull requests sin clave y publica un único comentario que actualiza. [GitHub Action](https://github.com/JSNavas/novus-rag/blob/main/action.yml)
 
-El MCP es una herramienta técnica neutral. Devuelve evidencia del índice como `ruta:línea` con estado de frescura y caché, un `context_id`, filtros `sections`/`symbols`, `max_tokens`, motivos estables de `CACHE_MISS` y GAP con la consulta pendiente exacta. El recurso preferente es la skill `novus-rag` versionada desde una fuente única en inglés para la skill, el brief `client-brief.md`, las instrucciones, las descripciones MCP y `novus_rag_contract` por sección cuando falte o esté desfasada. Las guías humanas siguen en ES/EN y los mensajes a la persona usuaria en su idioma. Configurar clientes compatibles (`codex`, `claude`, `opencode`) instala la skill por defecto sin sobrescribir personalizaciones ni modificar tus flujos. `novus-rag skill install --to <destino>` exporta la copia exacta a una carpeta de destino nueva. Una skill previa con contenido distinto nunca se sobrescribe. Los clientes sin skills usan `novus_rag_contract()` como respaldo (sin argumentos devuelve el overview y `section='all'` el manual completo) y las versiones desfasadas se detectan como obsoletas. La instalación nunca se ejecuta en un postinstall ni al arrancar el MCP y nunca edita `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, configuraciones personalizadas de clientes ni tu skill personal.
+## Úsalo con tu agente
 
-Los límites operativos 15/5/2 y la delegación pertenecen al cliente o a T3, nunca al MCP ni a la skill NOVUS. Las secciones antiguas `[workflow]` y `[executors]` siguen cargando pero se ignoran con un aviso visible. La plantilla nueva no las escribe y se conservan `[llm]`/`[embeddings]` y los modos de consulta.
+Novus Rag también es un servidor MCP:
 
-</details>
+```bash
+novus-rag mcp-config claude            # o codex, opencode, cursor, antigravity, gemini, claude-desktop, pi
+```
 
-<details>
-<summary><b>Detalles de la memoria (Engram)</b></summary>
+| Cuándo | Herramienta | Qué recibe el agente |
+|---|---|---|
+| Antes de editar | `analyze_implementation_task` | Ficheros relevantes, rutas, tablas, reglas de negocio y consumidores en otros repos indexados |
+| Al explorar | `analyze_feature` | Un mapa de la funcionalidad, con código literal y `path:line` |
+| Después de editar | `review_change` | La misma revisión que el CLI, con un aviso cuando otro repo indexado sigue usando una ruta o un campo que quitaste |
 
-Engram guarda tareas y su estado, aplazamientos, decisiones, convenciones del usuario y relaciones entre proyectos. La memoria del proyecto es opt-in. `[memory] enabled = false` es el valor por defecto y, mientras está desactivada, hay acceso cero a Engram (sin lectura, escritura, subproceso, binario ni SQLite). Actívala explícitamente con `[memory] enabled = true` (`novus-rag init` pregunta, desactivada por defecto en una instalación nueva). Los datos antiguos quedan intactos, el reindexado es independiente, los hooks de memoria no hacen nada mientras está desactivada y el estado se ve en `novus-rag status` y `novus-rag doctor`. Cuando está activada y decides usarla, Novus Rag puede leerla y escribirla con `remember`, `forget` y `project_memory` (opcional `brew install gentleman-programming/tap/engram`). Ver [docs-es/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ENGRAM.md).
+Tu agente decide cuándo llamarlas: [dile cuándo](#úsalo-en-tu-proyecto). [Todas las herramientas](https://github.com/JSNavas/novus-rag/blob/main/docs-es/MCP-TOOLS.md)
 
-</details>
+## Mira el impacto entre repositorios
+
+Indexa tu frontend, gateway y backend, y Novus Rag los enlaza a través de sus llamadas HTTP:
+
+```mermaid
+flowchart LR
+  A["Pantalla Vue"] --> B["Cliente API"] --> C["Ruta KrakenD"] --> D["Handler NestJS"] --> E["Tabla de base de datos"]
+```
+
+Antes de editar, esto muestra consumidores en otros repositorios indexados. `review`, `review --base` y `review_change` también avisan cuando un cambio elimina o renombra una ruta HTTP que llama otro repositorio indexado, indicando repositorio, fichero y función. Hacen lo mismo con un campo que eliminas o renombras y que sigue usando un repositorio que llama a esta API. Son avisos y no bloquean. Límites: solo se comprueban repositorios indexados, y solo rutas y llamadas que Novus Rag puede leer.
+
+## Qué detecta
+
+Después del cambio, Novus Rag lo revisa:
+
+```text
+$ novus-rag review
+
+❌ orders.service.ts:58     `eliminarPedido` does not follow the pattern:
+                            Spanish verb; the project names in English → `deleteOrder`
+❌ orders.controller.ts:47  uses `any`; the project is strongly typed
+⚠️ orders.service.ts:59     query in the service; in this project queries go in the repository
+```
+
+<sub>Salida de ejemplo, recortada.</sub>
+
+Nadie escribió esas reglas. Novus Rag las midió en el código existente.
+
+| | Ejemplos |
+|---|---|
+| **Tus convenciones** | Nombres de métodos, ficheros, tablas, columnas y rutas que rompen el patrón propio del proyecto |
+| **Tu arquitectura** | Consultas fuera de la capa de repositorio, acceso a datos en controladores, loggers saltados |
+| **Impacto olvidado** | Llamadores y tests existentes que el cambio dejó sin tocar, y ficheros TypeScript que rompió sin abrirlos |
+| **Código arriesgado** | SQL construido con valores, webhooks sin verificar, precios tomados del cliente, claves filtradas |
+| **Tus propias reglas** | Cualquier patrón que añadas a la configuración |
+
+También ejecuta el compilador o linter de tu proyecto cuando está instalado. Solo se juzgan las líneas cambiadas, así que el código antiguo no inunda el informe.
+
+Ejecuta `novus-rag review-checks` para ver todas las comprobaciones, o [desactiva checks y añade los tuyos](https://github.com/JSNavas/novus-rag/blob/main/docs-es/REVIEW.md).
+
+## ¿Sirve de verdad?
+
+Pedimos cambios que tocan una API y el cliente web que la llama: renombrar un campo, quitar otro, mover un endpoint. Primero en la tienda de ejemplo que crea `novus-rag demo` y después en seis repositorios públicos de autores distintos: tres API (NestJS, FastAPI y Laravel), cada una con un cliente web (Vue, React y Next.js). Nadie le dijo al agente que el cliente web también se veía afectado.
+
+| Cambios completos, API **y** cliente web | ¿Alguien le habló al agente del cliente web? | Tienda de ejemplo | Proyectos públicos |
+|---|:---:|:---:|:---:|
+| Modelo pequeño **con Novus Rag** | No | **12 de 12** | **52 de 54** |
+| El mismo modelo pequeño, sin Novus Rag | No | 0 de 12 | 0 de 54 |
+| Un modelo mayor de la misma familia, sin Novus Rag | No | 0 de 12 | 0 de 54 |
+| El mismo modelo pequeño, sin Novus Rag | Sí, una persona le escribió dónde está | 10 de 12 | 11 de 54 |
+
+**Si no le dices al agente que otro proyecto depende de este, no se entera. Con Novus Rag, sí.** Sin él y sin que nadie les avisara, ni DeepSeek V4.1 Flash ni el mayor, DeepSeek V4 Pro, tocaron nunca el cliente web. Con los dos repositorios indexados, el modelo pequeño recibe el archivo y la función exactos de cada llamada.
+
+[Todos los resultados están publicados](https://github.com/JSNavas/novus-rag/blob/main/docs-es/BENCHMARK.md#lo-mismo-en-repositorios-públicos), con [el script para repetirlo](https://github.com/JSNavas/novus-rag/blob/main/evaluation/cross-repo/README.md).
+
+Puedes decírselo tú al agente cuando ya conoces la conexión y te acuerdas de mencionarla. Novus Rag es para las que no conoces, olvidaste o nunca escribiste: las lee del código. En la tienda, incluso avisado, el agente se dejó la migración de la base de datos en 2 de 12 cambios; con Novus Rag, en ninguno.
+
+Un cambio usó alrededor del doble de tokens del agente y tardó más (10 segundos más en la tienda, un minuto y medio en los proyectos públicos) que el mismo modelo sin Novus Rag, que nunca lo terminó. Para responder preguntas sobre el código fue al revés: 3,6 veces menos tokens en tres proyectos de código abierto. Un cambio pequeño dentro de un solo repositorio no lo necesita. Son mediciones pequeñas: [método, coste y límites](https://github.com/JSNavas/novus-rag/blob/main/docs-es/BENCHMARK.md).
+
+## ¿Es para ti?
+
+**Buena opción** si los agentes escriben código en un proyecto con convenciones establecidas, varias capas o varios repositorios.
+
+**Probablemente no** si el proyecto es diminuto o recién nacido: todavía no hay patrón que medir.
+
+| | Comprueba reglas genéricas | Aprende las convenciones de tu proyecto | Mapea impacto entre repos |
+|---|:---:|:---:|:---:|
+| Linter | ✅ | Las escribes tú | — |
+| `AGENTS.md` / `CLAUDE.md` | — | Las escribes tú | — |
+| **Novus Rag** | ✅ | ✅ | ✅ |
+
+Novus Rag complementa tu linter, compilador y tests. No los sustituye.
+
+**¿Y otras herramientas que indexan código para agentes?** Responden preguntas sobre el código: [CodeGraph](https://github.com/colbymchenry/codegraph) y [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) construyen un grafo de llamadas y muestran qué puede afectar un cambio, [Serena](https://github.com/oraios/serena) busca y edita por símbolos, y [Claude Context](https://github.com/zilliztech/claude-context) busca por significado. Novus Rag parte de la tarea: describes el cambio y el agente recibe qué editar en cada repositorio, las reglas de negocio que documentaste y las convenciones medidas en tu código. Después revisa el resultado contra ellas. Si solo necesitas encontrar código o seguir llamadas, un grafo es más ligero y no necesita un LLM.
+
+<sub>Según el README de cada proyecto, diciembre de 2026. No los hemos medido contra Novus Rag.</sub>
+
+## Stacks soportados
+
+**Validado con tareas reales:** NestJS, Laravel, Symfony, Remix, Vue y KrakenD, en proyectos propios del autor. Son privados, por eso no hay enlace.
+
+**Indexado, con menos validación:** Next.js, React, Angular, Nuxt, Svelte, Express, Fastify, Django, Go (Gin), Python y Rust.
+
+No todas las comprobaciones aplican a todos los stacks. [Matriz completa de soporte](https://github.com/JSNavas/novus-rag/blob/main/docs-es/STACKS.md)
+
+## Privacidad
+
+El índice se queda en tu máquina. El texto solo se envía a los proveedores de LLM y embeddings que configures, y ambos pueden ejecutarse en local. [Detalles de seguridad](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md)
 
 ## Documentación
 
-| Doc | Qué encontrarás |
-|---|---|
-| [docs-es/INSTALL.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/INSTALL.md) | Requisitos, proveedores, registro del MCP, verificación, problemas comunes |
-| [docs-es/OPERATIONS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/OPERATIONS.md) | Flujo diario, frescura y hooks de git, configuración por capas, exclusiones |
-| [docs-es/STACKS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/STACKS.md) | Stacks y lenguajes soportados |
-| [docs-es/COMMANDS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMMANDS.md) | Referencia de comandos |
-| [docs-es/ARCHITECTURE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ARCHITECTURE.md) | Componentes, tipos de chunk, los seis pilares, pipeline, detección de stack |
-| [docs-es/MCP-TOOLS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/MCP-TOOLS.md) | Las doce tools, modos y catálogo de intents |
-| [docs-es/ORCHESTRATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ORCHESTRATION.md) | El workflow retirado del planificador y notas de compatibilidad |
-| [evaluation/novus-ab/RESULTS.md](https://github.com/JSNavas/novus-rag/blob/main/evaluation/novus-ab/RESULTS.md) | Benchmark público A/B reproducible, protocolo, contabilidad de tokens y límites |
-| [docs-es/AGENT-CONTRACT.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/AGENT-CONTRACT.md) | El contrato que sigue cada agente, marcas de garantía |
-| [docs-es/INTERNALS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/INTERNALS.md) | Protección contra cuelgues, cachés versionadas |
-| [docs-es/ENGRAM.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ENGRAM.md) | Memoria opt-in entre sesiones (Engram) |
-| [docs-es/DECISIONS.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/DECISIONS.md) | Los porqués no obvios, con mediciones |
-| [docs-es/COMPARATIVE.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMPARATIVE.md) | Criterios de adopción, comparación honesta con `rg`, contabilidad de tokens |
-| [docs-es/EVALUATION.md](https://github.com/JSNavas/novus-rag/blob/main/docs-es/EVALUATION.md) | Evaluador offline y reglas de verdad fundamental |
-
-## Compatibilidad
-
-- Python 3.12–3.15 · macOS y Linux
-- Cualquier cliente compatible con MCP por stdio. `novus-rag mcp-config` cubre `claude`, `codex`, `opencode`, `antigravity`, `pi`, `cursor`, `gemini` y `claude-desktop`. Pi y Gentle Shell comparten el mismo registro `pi`.
+[Finalidad](https://github.com/JSNavas/novus-rag/blob/main/docs-es/PURPOSE.md) · [Instalación](https://github.com/JSNavas/novus-rag/blob/main/docs-es/INSTALL.md) · [Revisión](https://github.com/JSNavas/novus-rag/blob/main/docs-es/REVIEW.md) · [Operación](https://github.com/JSNavas/novus-rag/blob/main/docs-es/OPERATIONS.md) · [Comandos](https://github.com/JSNavas/novus-rag/blob/main/docs-es/COMMANDS.md) · [Herramientas MCP](https://github.com/JSNavas/novus-rag/blob/main/docs-es/MCP-TOOLS.md) · [Arquitectura](https://github.com/JSNavas/novus-rag/blob/main/docs-es/ARCHITECTURE.md) · [Benchmarks y límites](https://github.com/JSNavas/novus-rag/blob/main/docs-es/BENCHMARK.md)
 
 ## Contribuir
 
-Se agradecen bug reports con una tarea reproducible y PRs para nuestros [issues abiertos `good first issue`](https://github.com/JSNavas/novus-rag/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Ver [CONTRIBUTING.md](https://github.com/JSNavas/novus-rag/blob/main/CONTRIBUTING.md) y [SECURITY.md](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md).
+¿Encontraste un falso positivo o una infracción que se escapó? [Abre un issue](https://github.com/JSNavas/novus-rag/issues) con un ejemplo pequeño. Para añadir un stack, empieza por un [good first issue](https://github.com/JSNavas/novus-rag/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) y la [guía de contribución](https://github.com/JSNavas/novus-rag/blob/main/CONTRIBUTING.md).
 
-## Créditos
+Si Novus Rag detecta algo que tu agente se dejó, una ⭐ ayuda a que más gente lo encuentre.
 
-Novus Rag se apoya en [Graphify](https://github.com/Graphify-Labs/graphify) (Apache-2.0, grafo de dependencias AST local y comunidades Louvain) y opcionalmente en [Engram](https://github.com/Gentleman-Programming/engram) (memoria entre sesiones). Ninguno es obligatorio.
+## Créditos y licencia
 
-## Licencia
+Construido con [Graphify](https://github.com/Graphify-Labs/graphify). Publicado bajo la [licencia MIT](https://github.com/JSNavas/novus-rag/blob/main/LICENSE).
 
-[MIT](https://github.com/JSNavas/novus-rag/blob/main/LICENSE)
+<!-- mcp-name: io.github.JSNavas/novus-rag -->

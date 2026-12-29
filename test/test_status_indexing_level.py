@@ -81,27 +81,39 @@ def _base_state():
 
 
 def test_status_shows_level_per_pillar(capsys, monkeypatch):
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
+    monkeypatch.setattr(_cfg_mod, "output_language", lambda: "en")
     write_index_state("p", "b", phase="background",
                       pillars=_base_state()["pillars"], pid=999999)
     monkeypatch.setattr(novus_cli, "_require_branch", lambda: "b")
     monkeypatch.setattr(novus_cli, "_continuation_viva", lambda p, r: False)
-    rc = novus_cli.cmd_status(type("A", (), {"proyecto": "p"}))
+    rc = novus_cli.cmd_status(type("A", (), {"proyecto": "p", "all": True}))
     output = capsys.readouterr().out
     assert rc == 0
     assert "[Index level] p | branch b" in output
-    assert "Structural" in output and "done" in output
-    assert "Summaries: 7/20" in output
+    assert "Structural (AST, schema, business): complete" in output
+    assert "Summaries: 7/20 — in progress" in output
+    assert "Graph: in progress" in output
+    assert "Conventions: pending" in output
     # pid 999999 is not alive and there is no real continuation: it must warn to resume.
-    assert "Resume" in output or "resume" in output or "STOPPED" in output
+    assert "indexing stopped at" in output
+    assert "Run novus-rag sync to resume." in output
 
 
 def test_status_without_state_does_not_blow_up(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
+    monkeypatch.setattr(_cfg_mod, "output_language", lambda: "en")
     monkeypatch.setenv("HOME", str(tmp_path))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    monkeypatch.chdir(repo)
     monkeypatch.setattr(novus_cli, "_require_branch", lambda: "main")
     rc = novus_cli.cmd_status(type("A", (), {"proyecto": "sin-state"}))
     output = capsys.readouterr().out
     assert rc == 0
-    assert "No progressive sync state" in output
+    assert "📊 sin-state — not indexed. Go to its folder and run: novus-rag sync" in output
+    assert "No progressive sync state" not in output
 
 
 # ── progressive cmd_sync: contract ───────────────────────────────────────────
@@ -109,6 +121,8 @@ def test_status_without_state_does_not_blow_up(tmp_path, monkeypatch, capsys):
 @pytest.fixture
 def isolated_sync(monkeypatch, tmp_path):
     """cmd_sync with no real effects: no real clean/graph/pack/indexer/hooks."""
+    monkeypatch.setenv("NOVUS_OUTPUT_LANGUAGE", "en")
+    monkeypatch.setattr(_cfg_mod, "output_language", lambda: "en")
     import novus_pack
     calls = {"clean": 0, "indexer": [], "purges": 0}
     monkeypatch.setattr(novus_cli, "cmd_clean", lambda: None)
@@ -152,7 +166,7 @@ def test_sync_wait_blocks_and_purges(isolated_sync, capsys, monkeypatch):
     assert isolated_sync["indexer"] == [["p", "--progressive", "--wait"]]
     output = capsys.readouterr().out
     assert "you can start working now" not in output
-    assert "Purge" in output
+    assert "Run `novus-rag sync` to complete it." in output      # nothing keeps running after --wait
 
 
 def test_sync_indexer_failure_returns_1(isolated_sync, capsys, monkeypatch):

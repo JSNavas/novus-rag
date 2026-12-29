@@ -20,7 +20,6 @@ def test_ask_does_not_expose_provider_error_body(monkeypatch):
 
     monkeypatch.setattr(novus_mcp, "_get_table", lambda: object())
     monkeypatch.setattr(novus_mcp, "_latest_branch", branch)
-    monkeypatch.setattr(novus_mcp, "_task_memory", memory)
     monkeypatch.setattr(novus_cli, "_ask_candidates", candidates)
     monkeypatch.setattr(novus_cli, "_git_diff_inflight", lambda: "")
     monkeypatch.setattr(llm, "complete", fail)

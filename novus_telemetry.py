@@ -415,15 +415,14 @@ def summary(project=None, project_dir=None, as_text=True):
     ratio = (reviews / edits) if edits else None
 
     warnings = []
-    # NOTE: the "contrato no seguido" prefix is kept because test/test_telemetry.py asserts it.
     if edits > 0 and reviews == 0:
-        warnings.append("contrato no seguido: there were edits (filesystem signal) but no review_change")
-    if edits > 0 and ratio is not None and ratio < 0.5:
-        warnings.append("few sessions with review_change after editing: check the agent's workflow")
+        warnings.append("there were edits but no review_change: ask your agent to run it after editing")
+    elif ratio is not None and ratio < 0.5:
+        warnings.append("few edits were reviewed: ask your agent to run review_change after editing")
     # FS signals present but no RAG calls at all.
     total_tools = sum(v["count"] for v in tools.values())
     if edits > 0 and total_tools == 0:
-        warnings.append("contrato no seguido: filesystem exploration without a single call to the RAG")
+        warnings.append("there was activity in this project without a single call to Novus Rag")
 
     result = {
         "enabled": enabled(project_dir),

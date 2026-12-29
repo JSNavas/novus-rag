@@ -1,6 +1,6 @@
 """A guide build in progress is awaited without a deadline; cancellation wins.
 
-The old 180 s wait_for was a Novus-imposed limit on a model-backed build. It is
+The old 180 s wait_for was a limit imposed by Novus Rag on a model-backed build. It is
 gone: the shared future is awaited under shield so the build survives one
 caller's cancellation, while that caller still sees CancelledError instead of a
 second guide being started in a cancelled task.
@@ -39,9 +39,16 @@ def guide_build_stubs(monkeypatch):
     monkeypatch.setattr(M, "_read_guide_cache", cache.get)
     monkeypatch.setattr(M, "_save_guide_cache", lambda k, v: cache.__setitem__(k, v))
     monkeypatch.setattr(M, "_GUIA_EN_CURSO", {})
-    monkeypatch.setattr(M, "_task_memory", empty)
     monkeypatch.setattr(M, "_implementation_cross_project_context", empty)
     monkeypatch.setattr(M, "_definiciones_literales", lambda p, t: [])
+    async def no_plan(*a, **k):
+        return None
+
+    async def no_existing(*a, **k):
+        return None, ""
+
+    monkeypatch.setattr(M, "_existing_plan_notice", no_plan)
+    monkeypatch.setattr(M, "_existing_implementation_scan", no_existing)
     monkeypatch.setattr(_tr, "resolve_symbol", lambda table, projects, task: None)
     monkeypatch.setattr(_tr, "sections", lambda table, res, primary, projects, task: "")
     monkeypatch.setattr(llm, "complete", fake_complete)
@@ -153,13 +160,20 @@ def test_guide_wait_has_no_deadline_and_propagates_cancellation(monkeypatch):
     async def empty_coro(*args, **kwargs):
         return ""
 
-    monkeypatch.setattr(M, "_task_memory", empty_coro)
     monkeypatch.setattr(M, "analyze_feature", empty_coro)
     monkeypatch.setattr(M, "_implementation_cross_project_context", empty_coro)
     monkeypatch.setattr(M, "_implementation_test_plan", lambda ctx: "")
     monkeypatch.setattr(M, "_implementation_reuse_notes", lambda ctx: "")
     monkeypatch.setattr(M, "_implementation_project_role", lambda project, impact: "")
     monkeypatch.setattr(M, "_definiciones_literales", lambda project, task: [])
+    async def no_plan(*a, **k):
+        return None
+
+    async def no_existing(*a, **k):
+        return None, ""
+
+    monkeypatch.setattr(M, "_existing_plan_notice", no_plan)
+    monkeypatch.setattr(M, "_existing_implementation_scan", no_existing)
 
     def fake_resolver(table, projects, task):
         primary = projects[0] if projects else "example-app"

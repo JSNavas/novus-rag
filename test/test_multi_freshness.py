@@ -449,15 +449,6 @@ def test_cached_notice_does_not_depend_on_the_retrieval_worktree(monkeypatch, tm
     assert "verificada solo para" not in out
 
 
-def test_multi_cache_tag_changes_with_the_index(monkeypatch):
-    monkeypatch.setattr(M, "_index_stamp", lambda projects: "first")
-    first = M._engram_cache_tag(["alpha", "beta"], "auto", query="mapa de pagos")
-    monkeypatch.setattr(M, "_index_stamp", lambda projects: "second")
-    second = M._engram_cache_tag(["alpha", "beta"], "auto", query="mapa de pagos")
-    assert first != second
-    assert "-idx-first" in first and "-idx-second" in second
-
-
 # --- a legacy baked claim is dropped on read, never delivered twice ---
 
 _LEGACY_CLAIM_NOTICE_ES = (

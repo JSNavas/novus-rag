@@ -39,7 +39,7 @@ def _multi_answer(size_a: int = 55_000, size_b: int = 55_000) -> str:
         "📂 Proyectos: ['A', 'B']\n"
         + _project_block("A", size_a)
         + _project_block("B", size_b)
-        + "\n🌉 CROSS-PROJECT CALLS (HTTP outbound detectado)\n"
+        + "\n🌉 CROSS-PROJECT CALLS (llamadas HTTP salientes)\n"
         + "  GET /api/players FROM A TO B\n" * 200
     )
 

@@ -50,7 +50,7 @@ def env(tmp_path, monkeypatch):
                         lambda name, proj: calls["telemetry"].append((name, proj)))
     monkeypatch.setattr(M, "_get_table", lambda: object())
 
-    def task_revisar(table, proj, archivos):
+    def task_revisar(table, proj, archivos, *_a, **_k):
         calls["task"].append((proj, dict(archivos)))
         return ["- ✅ sin hallazgos"]
 
@@ -70,7 +70,7 @@ def env(tmp_path, monkeypatch):
 
 
 def test_review_complete_positive_keeps_verify_ok_and_findings(env, monkeypatch):
-    def task(_table, _proj, _archivos):
+    def task(_table, _proj, _archivos, *_a, **_k):
         env.calls["task"].append(True)
         return ["- ⚠️ `a.py:1` — regla del proyecto"]
 
@@ -113,7 +113,7 @@ def test_review_qa_failure_with_compiler_ok_is_incomplete_not_clean(env, monkeyp
 
 
 def test_review_qa_failure_keeps_resolver_findings_and_line_evidence(env, monkeypatch):
-    def task(_table, _proj, _archivos):
+    def task(_table, _proj, _archivos, *_a, **_k):
         env.calls["task"].append(True)
         return ["- ❌ `a.py:1` — regla del proyecto con ruta:línea"]
 
@@ -167,7 +167,7 @@ def test_review_index_failure_without_findings_does_not_claim_clean(env, monkeyp
 
 
 def test_review_resolver_failure_continues_qa_and_verify(env, monkeypatch):
-    def task_boom(_table, _proj, _archivos):
+    def task_boom(_table, _proj, _archivos, *_a, **_k):
         env.calls["task"].append(True)
         raise RuntimeError(SECRET)
 
@@ -188,7 +188,7 @@ def test_review_resolver_failure_continues_qa_and_verify(env, monkeypatch):
 
 
 def test_review_unindexed_resolver_response_is_incomplete_not_clean(env, monkeypatch):
-    def task(_table, proj, _archivos):
+    def task(_table, proj, _archivos, *_a, **_k):
         env.calls["task"].append(True)
         return [f"- ⚠️ `{proj}` no está indexado: no hay reglas contra las que revisar."]
 
@@ -303,7 +303,7 @@ def test_review_clean_repo_keeps_findings_from_last_touching_commit(env, monkeyp
     _git(repo, "add", "other.py")
     _git(repo, "commit", "-qm", "touch other only")
 
-    def task(_table, _proj, _archivos):
+    def task(_table, _proj, _archivos, *_a, **_k):
         env.calls["task"].append(True)
         return [
             "- ⚠️ `a.py:2` — hallazgo en el último commit que tocó a.py",
@@ -344,7 +344,7 @@ def test_review_git_failure_preserves_finding_and_verify_ok(env, monkeypatch):
     _git(repo, "add", "a.py")
     _git(repo, "commit", "-qm", "root")
 
-    def task(_table, _proj, _archivos):
+    def task(_table, _proj, _archivos, *_a, **_k):
         env.calls["task"].append(True)
         return ["- ⚠️ `a.py:1` — hallazgo con Git caído"]
 
@@ -355,3 +355,34 @@ def test_review_git_failure_preserves_finding_and_verify_ok(env, monkeypatch):
     assert "`a.py:1` — hallazgo con Git caído" in out
     assert "[VERIFY_OK]" in out
     assert "- ✅ Sin hallazgos" not in out
+
+
+def test_a_repeated_skip_is_explained_once_and_every_file_stays_listed():
+    skip = "⚠️ [VERIFY_SKIP | file={} | reason=verifier_not_installed]\nInstall TypeScript.\nNot verified."
+    other = "⚠️ [VERIFY_SKIP | file=c.py | reason=verifier_not_installed]\nInstall ruff."
+    failed = "❌ [VERIFY_FAILED | file=d.ts]\nerror TS1"
+    text = "\n".join(M._without_repeated_skips(
+        [skip.format("a.ts"), skip.format("b.ts"), other, failed, failed]))
+    assert text.count("Install TypeScript.") == 1 and "Install ruff." in text
+    assert "file=a.ts" in text and "Lo mismo para: `b.ts`." in text and "file=c.py" in text
+    assert text.count("error TS1") == 2, "real failures are never merged"
+
+
+def test_a_linter_reports_only_the_lines_of_the_change():
+    old = "UP006 Use `list`\n --> a.py:13:11\n  |\n13 | x: List[str]\n\n"
+    undefined = "F821 Undefined name `User`\n --> a.py:40:5\n  |\n40 | User()\n\n"
+    head = "🔴 [VERIFY_FAILED | stack=python | file=a.py | tool=ruff | rc=1]\n\n"
+    only_old = M._only_this_change(head + old + "Found 1 error.\n", {5})
+    assert only_old.startswith("✅ [VERIFY_OK") and "UP006" not in only_old and "1 aviso(s)" in only_old
+    mixed = M._only_this_change(head + old + undefined + "Found 2 errors.\n", {5})
+    assert "VERIFY_FAILED" in mixed and "F821" in mixed and "UP006" not in mixed and "Found 2" not in mixed
+    assert "UP006" in M._only_this_change(head + old, {13})
+    compiler = head.replace("ruff", "tsc") + "a.ts(13,1): error TS2339: x"
+    assert M._only_this_change(compiler, {5}) == compiler
+
+
+def test_a_change_written_as_a_search_is_sent_to_the_guide():
+    assert M._change_request_note("rename body field of comments to text in database")
+    assert M._change_request_note("mueve el endpoint /user a /me")
+    assert not M._change_request_note("where is the body field of comments removed?")
+    assert not M._change_request_note("comments repository")

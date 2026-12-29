@@ -18,7 +18,7 @@ import ast
 import re
 
 # Keywords and control-flow words that can never be a declared symbol in the
-# stacks Novus indexes. A dotted class.method keeps its method's name checked.
+# stacks Novus Rag indexes. A dotted class.method keeps its method's name checked.
 _PY_NON_SYMBOLS = {
     "except", "try", "raise", "finally", "import", "from", "return", "pass",
     "yield", "assert", "with", "as", "if", "elif", "else", "for", "while",

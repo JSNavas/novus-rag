@@ -33,9 +33,9 @@ def main(filtros: list[str]) -> int:
         guia = None
         res = []
         for e in c["esperados"]:
-            cands = r["por_proyecto"].get(e["project"], {}).get("cands", [])
+            cands = r["por_project"].get(e["project"], {}).get("cands", [])
             hit = any(e["fichero"].lower() in x["path"].lower() for x in cands[:12])
-            if not hit and e["project"] in r["por_proyecto"]:
+            if not hit and e["project"] in r["por_project"]:
                 if guia is None:
                     prim = r["orden"][0] if r["orden"] else e["project"]
                     guia = tr.sections(t, r, prim, c["projects"], c["task"]).lower()

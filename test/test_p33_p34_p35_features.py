@@ -111,8 +111,6 @@ def test_feature_report_carries_business_fallback_when_fast_path_is_empty(monkey
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _as_awaitable(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _as_awaitable({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _as_awaitable(([], [])))
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _as_awaitable(""))
-    monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(M, "_business_rule_seeds", lambda *a, **k: _as_awaitable(([], [])))
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
 

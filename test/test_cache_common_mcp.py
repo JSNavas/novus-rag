@@ -16,7 +16,6 @@ import pytest
 import novus_config as C
 import novus_context_cache as cc
 import novus_mcp as M
-import novus_memory
 
 CID_RE = r"(ctx_[0-9a-f]{64})"
 
@@ -64,7 +63,6 @@ def _hermetic_common(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_HOME", str(home))
     monkeypatch.setenv("NOVUS_CONTEXT_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("USER", "tester")
-    monkeypatch.setattr(C, "memory_enabled", lambda: False)
     monkeypatch.setattr(C, "output_language", lambda: "es")
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)
@@ -75,11 +73,9 @@ def _hermetic_common(monkeypatch, tmp_path):
     cc.reset_counters()
     M._clear_worktrees_cache()
     M._ANALYZE_FEATURE_CACHE.clear()
-    novus_memory._CACHE.clear()
     yield tmp_path
     M._ANALYZE_FEATURE_CACHE.clear()
     M._clear_worktrees_cache()
-    novus_memory._CACHE.clear()
     cc.reset_counters()
 
 
@@ -321,8 +317,6 @@ def _wire_feature(monkeypatch, search_counter, version=7):
     monkeypatch.setattr(M, "_nearest_indexed", lambda *a, **k: _await(""))
     monkeypatch.setattr(M, "_index_header_stamp", lambda *a, **k: _await({}))
     monkeypatch.setattr(M, "_kw_sin_match", lambda *a, **k: _await(([], [])))
-    monkeypatch.setattr(M, "_task_memory", lambda *a, **k: _await(""))
-    monkeypatch.setattr(M, "_engram_seeds", lambda *a, **k: _await(([], [])))
 
 
 def test_five_concurrent_analyze_tools_generate_once(monkeypatch, worktrees):
@@ -366,7 +360,6 @@ def test_five_concurrent_analyze_tools_generate_once(monkeypatch, worktrees):
 
     monkeypatch.setattr(M, "_existing_plan_notice", _plan_notice)
     monkeypatch.setattr(M, "_existing_implementation_scan", _impl_scan)
-    monkeypatch.setattr(M, "_task_memory", _memory)
     monkeypatch.setattr(M, "_replace_unretrieved_gaps", _identity)
     monkeypatch.setattr(M, "_save_guide_cache", lambda *a, **k: None)
     monkeypatch.setattr(M, "_read_guide_cache", lambda key: {
@@ -547,78 +540,6 @@ def test_same_git_status_different_content_and_head_change_invalidate(monkeypatc
 
 
 # ---------------------------------------------------------------------------
-# Memory fingerprint: active content hash vs disabled zero access
-# ---------------------------------------------------------------------------
-
-
-def _memory_db(path):
-    conn = sqlite3.connect(path)
-    conn.execute(
-        "CREATE TABLE observations (id INTEGER PRIMARY KEY, project TEXT, type TEXT, "
-        "title TEXT, content TEXT, topic_key TEXT, updated_at TEXT, deleted_at TEXT)")
-    conn.commit()
-    return conn
-
-
-def test_memory_fingerprint_active_change_and_disabled_zero_access(
-        monkeypatch, worktrees):
-    monkeypatch.chdir(worktrees["wt1"])
-    monkeypatch.setattr(C, "memory_enabled", lambda: False)
-
-    def _boom(*a, **k):
-        raise AssertionError("Engram/SQLite must not be touched when disabled")
-
-    real_connect = sqlite3.connect
-    monkeypatch.setattr(novus_memory, "_db_path", _boom)
-    monkeypatch.setattr(novus_memory, "_run_engram", _boom)
-    monkeypatch.setattr(novus_memory.sqlite3, "connect", _boom)
-    assert novus_memory.fingerprint(["proj"]) == "disabled"
-    assert novus_memory.fingerprint(["proj"]) == "disabled"
-    scope_off = M._context_runtime_scope(["proj"])
-    assert scope_off["memory"] == "disabled"
-    assert cc.scope_fingerprint(scope_off) == cc.scope_fingerprint(
-        M._context_runtime_scope(["proj"]))
-    monkeypatch.setattr(novus_memory.sqlite3, "connect", real_connect)
-
-    # Active memory: real content changes invalidate immediately, even with
-    # a 30s read cache populated and two writes within the same second.
-    db = worktrees["wt1"] / "engram-sentinel.db"
-    conn = _memory_db(str(db))
-    conn.execute(
-        "INSERT INTO observations (id, project, type, title, content, topic_key, "
-        "updated_at, deleted_at) VALUES (1, 'proj', 'task', 'Order flow', "
-        "'STATUS: pending\\n\\nfirst body', 'novus/proj/task/order-flow', "
-        "'2026-01-01', NULL)")
-    conn.commit()
-    conn.close()
-
-    monkeypatch.setattr(C, "memory_enabled", lambda: True)
-    monkeypatch.setattr(novus_memory, "_db_path", lambda: str(db))
-    assert novus_memory.read("proj")  # populate the 30s _CACHE
-    fp1 = novus_memory.fingerprint(["proj"])
-    assert fp1.startswith("sha256:")
-    scope_mem = M._context_runtime_scope(["proj"])
-    assert scope_mem["memory"] == fp1
-    cid = cc.save_context(
-        query="memory query", params={"k": 1}, contract_version="c1",
-        config_version=M.NOVUS_VER, scope=scope_mem,
-        sections={"answer": {"content": "memory content", "citations": []}},
-        symbols={})
-    assert cid
-
-    conn = sqlite3.connect(db)
-    conn.execute("UPDATE observations SET content = ? WHERE id = 1",
-                 ("STATUS: pending\n\nsecond body with more content",))
-    conn.commit()
-    conn.close()
-    fp2 = novus_memory.fingerprint(["proj"])
-    assert fp2 != fp1
-    miss = json.loads(asyncio.run(M.get_cached_context(cid)))
-    assert miss["status"] == "CACHE_MISS"
-    assert miss["reason"] == "MEMORY_CHANGED"
-
-
-# ---------------------------------------------------------------------------
 # Explicit warmup without plans/tickets/orchestrator
 # ---------------------------------------------------------------------------
 
@@ -731,8 +652,6 @@ def test_evidence_circuits_counts_and_miss_without_implicit_work(
         monkeypatch.setattr(M, "_search_novus_knowledge_inner", _boom)
         monkeypatch.setattr(M, "get_embedding_async", _boom)
         monkeypatch.setattr(M.llm, "complete", _boom)
-        monkeypatch.setattr(M, "_task_memory", _boom)
-        monkeypatch.setattr(M, "_engram_seeds", _boom)
         miss = json.loads(await M.get_cached_context("ctx_" + "0" * 64))
         assert miss["status"] == "CACHE_MISS"
         assert miss["reason"] == "UNKNOWN_CONTEXT"

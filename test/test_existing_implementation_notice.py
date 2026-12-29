@@ -263,7 +263,6 @@ def _cache_hit(monkeypatch, weak):
         return ""
 
     monkeypatch.setattr(M, "_existing_implementation_scan", _scan)
-    monkeypatch.setattr(M, "_task_memory", _memory)
     monkeypatch.setattr(M, "_read_guide_cache", lambda key: {
         "cuerpo": "# Guía de implementación — proj\n\n<<NOVUS_MEMORIA>>texto<<NOVUS_ESTADO>>",
         "estado": "listo",

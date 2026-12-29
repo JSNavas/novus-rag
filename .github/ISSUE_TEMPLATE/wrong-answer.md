@@ -16,6 +16,6 @@ labels: wrong-answer
 **What the right answer was**
 <!-- The files and methods that actually had to change -->
 
-**`novus-rag status`**
+**`novus-rag status --all`**
 ```
 ```

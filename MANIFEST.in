@@ -5,6 +5,6 @@ prune scripts
 include novus_deadlines.py
 include requirements.txt
 include requirements-dev.txt
-recursive-include evaluation *.py *.json *.md
-include docs/EVALUATION.md
-include docs-es/EVALUATION.md
+recursive-include evaluation *.py *.json *.md *.php
+include docs/internals/EVALUATION.md
+include docs-es/internals/EVALUATION.md

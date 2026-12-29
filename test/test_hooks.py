@@ -4,7 +4,6 @@ import subprocess
 
 import pytest
 
-import memory
 import novus_cli
 import novus_hooks
 
@@ -30,10 +29,11 @@ def _read_text_file(ruta):
         return f.read()
 
 
-def test_pre_push_saves_state_and_never_blocks(git_aislado):
+def test_hooks_never_call_novus_rag_memory(git_aislado):
     novus_hooks.instalar(lambda *a: None)
-    txt = _read_text_file(os.path.join(novus_hooks.dir_global(), "pre-push"))
-    assert "memory push-state" in txt and "|| true" in txt and "indexed --any-branch" in txt
+    for h in novus_hooks.HOOKS:
+        txt = _read_text_file(os.path.join(novus_hooks.dir_global(), h))
+        assert "memory" not in txt, h
 
 
 def test_install_sets_our_dir_chains_and_uninstalls_cleanly(git_aislado):
@@ -79,35 +79,6 @@ def test_added_lines_come_from_the_diff(tmp_path, monkeypatch):
     (r / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
     _git("add", "a.py", cwd=r)
     assert novus_cli._added_lines(str(r), staged=True) == {"a.py": {2, 3}}
-
-
-def test_merge_closes_only_clearly_matching_tasks(tmp_path, monkeypatch):
-    import novus_config
-    home = tmp_path / "home"
-    home.mkdir()
-    config = home / "config.toml"
-    config.write_text("[memory]\nenabled = true\n", encoding="utf-8")
-    monkeypatch.setenv("NOVUS_HOME", str(home))
-    monkeypatch.delenv("NOVUS_WORKSPACE", raising=False)
-    monkeypatch.setattr(novus_config, "USER_CONFIG", str(config))
-    monkeypatch.setattr(novus_config, "WORKSPACES_DIR", str(home / "workspaces"))
-    novus_config.load_state.cache_clear()
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gc"))
-    leidas = [{"kind": "task", "title": "Exportar facturas a CSV", "status": "in_progress"},
-              {"kind": "task", "title": "Cambiar el logo", "status": "in_progress"},
-              {"kind": "task", "title": "Exportar facturas a PDF", "status": "pending"}]
-    monkeypatch.setattr(memory, "read", lambda p: leidas)
-    guardadas = []
-    monkeypatch.setattr(memory, "save", lambda p, k, t, d="", **c: guardadas.append((t, c)))
-    r = tmp_path / "r"
-    r.mkdir()
-    _git("init", "-q", cwd=r)
-    _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "init", cwd=r)
-    _git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty",
-         "-m", "feat: exportar las facturas a CSV desde el listado", cwd=r)
-    assert memory.close_on_merge("p", "HEAD~1..HEAD", cwd=str(r)) == ["Exportar facturas a CSV"]
-    assert guardadas[0][1]["status"] == "done" and guardadas[0][1]["commit"]
 
 
 def test_postmerge_can_be_turned_off_per_repo(git_aislado):
@@ -234,10 +205,10 @@ def test_review_and_push_hooks_are_inert_when_project_is_not_indexed(tmp_path, m
                             capture_output=True, text=True, check=False)
     assert result.returncode == 0
     calls = log.read_text()
-    # pre-commit, commit-msg and the memory half of pre-push ask --any-branch;
-    # the watcher half asks for the indexed branch only.
-    assert calls.count("cli indexed --any-branch") == 3
+    # pre-commit and commit-msg ask --any-branch; the pre-push watcher asks
+    # for the indexed branch only.
     assert calls.count("cli indexed\n") == 1
+    assert calls.count("cli indexed --any-branch") == 2
     assert "review" not in calls and "watch-push" not in calls
 
 
@@ -251,7 +222,7 @@ def test_repo_hooks_work_without_global_and_respect_foreign_hooks(git_aislado):
     assert pc.startswith("#!/bin/sh\necho lint") and "review --staged" in pc
     assert 'if [ -z "$(git config --get core.hooksPath)" ]; then' in pc
     pm = (r / ".git" / "hooks" / "post-merge").read_text()
-    assert "novus-rag repo guard" in pm and "close-merged" in pm
+    assert "novus-rag repo guard" in pm and "close-merged" not in pm
     novus_hooks.instalar_repo(str(r), lambda *_: None)          # idempotent
     assert (r / ".git" / "hooks" / "pre-commit").read_text().count("novus-rag pre-commit >>>") == 1
 

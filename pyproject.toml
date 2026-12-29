@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "novus-rag"
-version = "11.9.251"
-description = "The brain and the memory for your AI agents: a structural map of your projects, served over MCP."
+version = "11.9.252"
+description = "A RAG that gives coding agents the knowledge and context of your project, so they plan and edit as if they had built it."
 readme = "README.md"
 requires-python = ">=3.12,<3.16"
 license = "MIT"
 authors = [{ name = "JSNavas" }]
-keywords = ["mcp", "rag", "code-intelligence", "ai-agents", "ast", "lancedb"]
+keywords = ["mcp", "rag", "code-intelligence", "ai-agents", "ast", "lancedb", "mcp-server", "context-engineering", "ai-coding", "coding-agent", "semantic-search", "code-search", "developer-tools"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -67,11 +67,15 @@ py-modules = [
     "body_parts",
     "conftest",
     "history",
+    "http_clients",
+    "laravel_routes",
+    "route_prefixes",
     "i18n",
+    "i18n_cli",
+    "i18n_guide",
     "implementation_plan",
     "index_project",
     "llm",
-    "memory",
     "naming",
     "novus_banner",
     "novus_cli",
@@ -81,6 +85,7 @@ py-modules = [
     "novus_demo",
     "novus_deadlines",
     "novus_embeddings",
+    "novus_engram",
     "novus_excludes",
     "novus_glossary",
     "novus_help",
@@ -88,7 +93,6 @@ py-modules = [
     "novus_index_state",
     "novus_list",
     "novus_mcp",
-    "novus_memory",
     "novus_pack",
     "novus_probes",
     "novus_routes",

@@ -53,7 +53,6 @@ def _hermetic(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVUS_HOME", str(home))
     monkeypatch.setenv("NOVUS_CONTEXT_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("USER", "tester")
-    monkeypatch.setattr(C, "memory_enabled", lambda: False)
     monkeypatch.setattr(C, "output_language", lambda: "es")
     monkeypatch.setattr(M, "_record_telemetry", lambda *a, **k: None)
     monkeypatch.setattr(M, "_mcp_log", lambda *a, **k: None)

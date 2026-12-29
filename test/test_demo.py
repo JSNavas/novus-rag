@@ -27,6 +27,10 @@ def test_demo_wiring(monkeypatch, tmp_path):
     assert len(tasks) == 1
     assert tasks[0][1] == str(dest)
     assert any("bench-api,bench-web" in " ".join(c[0]) for c in tasks)
+    reviews = [c for c in llamadas if "review" in c[0]]
+    assert len(reviews) == 1
+    assert reviews[0][1] == str(dest / "bench-api")
+    assert any("user.email=bench@example.com" in " ".join(c[0]) for c in llamadas)
 
 
 def test_demo_fails_when_indexing_fails(monkeypatch, tmp_path):
@@ -101,10 +105,10 @@ def test_demo_isolates_all_child_data_and_never_polls_other_processes(monkeypatc
     for _cmd, kwargs in calls:
         env = kwargs["env"]
         for key in ("NOVUS_HOME", "NOVUS_RAG_DB", "NOVUS_RAG_HASHES",
-                    "NOVUS_EMBED_CACHE", "NOVUS_SUMMARIZER_CACHE", "NOVUS_ENGRAM_DB",
+                    "NOVUS_EMBED_CACHE", "NOVUS_SUMMARIZER_CACHE",
                     "NOVUS_MCP_LOG"):
             assert Path(env[key]).is_relative_to(dest)
-        assert env["ENGRAM_DATA_DIR"] == str(dest / ".novus-rag" / "engram")
+        assert "NOVUS_ENGRAM_DB" not in env and "ENGRAM_DATA_DIR" not in env
     syncs = [cmd for cmd, _ in calls if "sync" in cmd]
     assert all("--wait" in cmd for cmd in syncs)
     assert os.environ["NOVUS_RAG_DB"] == str(tmp_path / "production-db")
@@ -255,3 +259,46 @@ def test_demo_spawn_failure_is_sanitized(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "Could not start demo step" in output
     assert "/Users/example" not in output and "private-engine" not in output
+
+
+def test_demo_review_exit_one_is_expected_and_not_a_demo_failure(monkeypatch, tmp_path):
+    dest = tmp_path / "demo"
+
+    def fake_call(cmd, *args, **kwargs):
+        if "review" in cmd:
+            return 1
+        return 0
+
+    monkeypatch.setattr(novus_cli.subprocess, "call", fake_call)
+
+    assert novus_cli.cmd_demo(argparse.Namespace(dir=str(dest))) == 0
+
+
+def test_demo_never_uses_the_providers_of_the_user(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(novus_cli.cfg, "output_language", lambda: "en")
+    monkeypatch.setattr(novus_cli, "_proveedores_listos", lambda: None)   # providers are ready
+    runs = []
+    monkeypatch.setattr(novus_cli, "_run_demo",
+                        lambda cmd, *a, **k: runs.append((cmd, k["env"])) or 0)
+    monkeypatch.setattr(novus_cli, "_ensure_demo_git", lambda *a: 0)
+    monkeypatch.setattr(novus_cli, "_apply_demo_fault", lambda *a: None)
+    assert novus_cli.cmd_demo(argparse.Namespace(dir=str(tmp_path / "demo"))) == 0
+    assert "no keys and no model calls" in capsys.readouterr().out
+    assert all(env["NOVUS_STRUCTURE_ONLY"] == "1" for _cmd, env in runs)
+    syncs = [cmd for cmd, _env in runs if "sync" in cmd]
+    assert syncs and all("--structure-only" in cmd for cmd in syncs)
+
+
+def test_demo_fault_method_is_sql_injected_and_flagged(tmp_path):
+    service = tmp_path / "bench-api" / "src" / "modules" / "orders" / "orders.service.ts"
+    service.parent.mkdir(parents=True)
+    service.write_text("export class OrdersService {\n  async getOrder(id: number) { return id; }\n}\n",
+                       encoding="utf-8")
+    assert novus_cli._apply_demo_fault(str(tmp_path)) is True
+    text = service.read_text(encoding="utf-8")
+    assert "buscarPedidos(status: any)" in text
+    assert "SELECT * FROM orders WHERE status = '${status}'" in text
+    assert text.rstrip().endswith("}")
+    import qa_review
+    findings = qa_review.revisar(str(tmp_path), {"src/modules/orders/orders.service.ts": text}, rama=True)
+    assert any("SQL con valores pegados" in h for h in findings)

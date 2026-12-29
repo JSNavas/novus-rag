@@ -1,4 +1,4 @@
-"""Retired workflow toggles: no workflow gates remain; only [memory] governs memory."""
+"""Retired workflow toggles: no workflow gates remain and memory belongs to Engram."""
 import asyncio
 
 import novus_config
@@ -33,8 +33,8 @@ def test_legacy_workflow_flags_do_not_gate_memory_or_review(monkeypatch, tmp_pat
             '[output]\nlanguage = "en"\n'
             '[workflow]\nmode = "evidence"\nplans = false\nreviews = false\n'
             'probes = false\nmemory = false\nhooks = false\n')
-    for coro in (M.remember("task", "x"), M.forget("task", "x"), M.project_memory("p")):
-        assert "disabled" in asyncio.run(coro).lower()
+    for name in ("remember", "forget", "project_memory"):
+        assert not hasattr(M, name)
     assert novus_config.memory_enabled() is False
 
     workspace = tmp_path / "ws"
@@ -85,22 +85,6 @@ def test_verify_task_stays_voluntary_with_legacy_workflow_evidence(monkeypatch, 
     monkeypatch.setattr(M, "_project_ui_kind", _ui)
     out = asyncio.run(M.verify_task("ticket"))
     assert "desactiv" not in out.lower() and "disabled" not in out.lower()
-    assert "sonda" in out.lower()
-    novus_config.load_state.cache_clear()
-
-
-def test_only_memory_section_controls_remember(monkeypatch, tmp_path):
-    config = _config(monkeypatch, tmp_path, "[workflow]\nmemory = true\n")
-    assert novus_config.memory_enabled() is False
-    assert "disabled" in asyncio.run(M.remember("task", "algo")).lower()
-
-    config.write_text("[workflow]\nmemory = true\n[memory]\nenabled = true\n", encoding="utf-8")
-    novus_config.load_state.cache_clear()
-    assert novus_config.memory_enabled() is True
-    import novus_memory
-
-    monkeypatch.setattr(novus_memory, "save", lambda *a, **k: "#1")
-    out = asyncio.run(M.remember("task", "algo", project="p"))
-    assert "Guardado" in out or "Saved" in out
-    assert "disabled" not in out.lower()
+    assert "probe" in out.lower()
+    assert "not defined yet" in out.lower()
     novus_config.load_state.cache_clear()

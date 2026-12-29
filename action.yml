@@ -1,0 +1,50 @@
+name: Novus Rag Review
+description: Run Novus Rag's project-aware review on a pull request and keep one updated comment. No LLM key or Ollama required.
+branding:
+  icon: check-circle
+  color: purple
+inputs:
+  version:
+    description: novus-rag version to install
+    required: false
+    default: "11.9.252"
+  base:
+    description: Base ref or SHA to review against (defaults to the pull request base SHA)
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  comment:
+    description: Post or update the review comment on pull request events
+    required: false
+    default: "true"
+  fail-on-findings:
+    description: Fail the job when the review reports findings (review exit code 1)
+    required: false
+    default: "true"
+  github-token:
+    description: Token used to post or update the pull request comment
+    required: false
+    default: ${{ github.token }}
+outputs:
+  exit-code:
+    description: Exit code returned by novus-rag review
+    value: ${{ steps.review.outputs.exit-code }}
+  report-path:
+    description: Path to the generated markdown report
+    value: ${{ steps.review.outputs.report-path }}
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+    - name: Run Novus Rag review
+      id: review
+      shell: bash
+      env:
+        NOVUS_ACTION_VERSION: ${{ inputs.version }}
+        NOVUS_ACTION_BASE: ${{ inputs.base }}
+        NOVUS_ACTION_COMMENT: ${{ inputs.comment }}
+        NOVUS_ACTION_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        NOVUS_ACTION_PR_NUMBER: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: bash "$GITHUB_ACTION_PATH/.github/actions/novus-review/run.sh"

@@ -177,9 +177,17 @@ def test_mixed_route_makes_no_llm_call_including_the_business_variant(
     assert "### 🗄️ TABLAS DB" in out or "no se inventan secciones" in out
     assert calls.count("business_variant") == 0
     assert calls.count("summarizer") == 0
-    # There were no business_rule rows in the context (docs are excluded from
-    # code queries), so none is invented either.
+    # The nearest documented rule comes from a local search: literal text, no model.
+    assert "🧠 BUSINESS RULES RELACIONADAS" in out
+    assert _RULE["text"] in out
+
+
+def test_mixed_route_without_documented_rules_invents_none(monkeypatch, tmp_path):
+    calls = _install_fakes(monkeypatch, tmp_path, lambda where: [])
+    out = _run_without_warnings(M._search_novus_knowledge_inner(
+        "compras consumibles créditos sin keyword", "auto"))
     assert "🧠 BUSINESS RULES RELACIONADAS" not in out
+    assert not calls
 
 
 def test_mixed_route_preserves_business_evidence_already_in_context(
@@ -199,7 +207,7 @@ def test_mixed_route_preserves_business_evidence_already_in_context(
     assert "Error Crítico" not in out
     assert "🧠 BUSINESS RULES RELACIONADAS" in out
     assert _RULE["text"] in out
-    assert "no ejecuta la variante LLM" in out
+    assert "sin variante LLM" in out
     assert calls.count("business_variant") == 0
     assert calls.count("summarizer") == 0
 

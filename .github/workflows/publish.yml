@@ -115,3 +115,122 @@ jobs:
           else
             gh release create "v${VERSION}" dist/* --target "${{ github.sha }}" --title "v${VERSION}" --generate-notes
           fi
+
+  mcp-registry:
+    needs: test-and-publish
+    if: github.repository == 'JSNavas/novus-rag'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC — MCP Registry publishing
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate server.json versions match pyproject.toml
+        id: manifest
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import tomllib
+          from pathlib import Path
+          from urllib.parse import quote
+
+          project_version = tomllib.loads(
+              Path("pyproject.toml").read_text(encoding="utf-8")
+          )["project"]["version"]
+          manifest = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          root_version = manifest.get("version")
+          packages = manifest.get("packages") or []
+          package_versions = [package.get("version") for package in packages]
+          if root_version != project_version:
+              raise SystemExit(
+                  f"server.json version {root_version!r} != pyproject.toml {project_version!r}"
+              )
+          if not packages:
+              raise SystemExit("server.json has no packages")
+          for index, package_version in enumerate(package_versions):
+              if package_version != project_version:
+                  raise SystemExit(
+                      f"server.json packages[{index}].version {package_version!r} != "
+                      f"pyproject.toml {project_version!r}"
+                  )
+          name = manifest["name"]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"version={project_version}\n")
+              output.write(f"encoded_name={quote(name, safe='')}\n")
+          PY
+
+      - name: Check MCP registry for this exact version
+        id: registry
+        env:
+          ENCODED_NAME: ${{ steps.manifest.outputs.encoded_name }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+        run: |
+          set -euo pipefail
+          URL="https://registry.modelcontextprotocol.io/v0.1/servers/${ENCODED_NAME}/versions/${VERSION}"
+          BODY="/tmp/mcp-registry-version.json"
+          STATUS="$(curl -sS --max-time 30 -o "$BODY" -w '%{http_code}' "$URL")"
+          echo "MCP registry GET $URL -> HTTP $STATUS"
+          case "$STATUS" in
+            200)
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              echo "MCP registry already has novus-rag ${VERSION}; nothing to publish."
+              ;;
+            404)
+              echo "published=false" >> "$GITHUB_OUTPUT"
+              echo "MCP registry does not have novus-rag ${VERSION}; will publish."
+              ;;
+            *)
+              cat "$BODY" || true
+              echo "Unexpected HTTP ${STATUS} from MCP registry at $URL" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Wait for PyPI release
+        if: steps.registry.outputs.published != 'true'
+        env:
+          VERSION: ${{ steps.manifest.outputs.version }}
+        run: |
+          set -euo pipefail
+          export URL="https://pypi.org/pypi/novus-rag/${VERSION}/json"
+          if ! timeout 10m bash -c '
+            set -euo pipefail
+            while true; do
+              STATUS="$(curl --max-time 10 -sS -o /dev/null -w "%{http_code}" "$URL" || true)"
+              if [ "$STATUS" = "200" ]; then
+                echo "PyPI has novus-rag ${VERSION}."
+                exit 0
+              fi
+              echo "Waiting for $URL (HTTP $STATUS)..."
+              sleep 10
+            done
+          '; then
+            echo "PyPI did not return HTTP 200 for novus-rag ${VERSION} within 10 minutes." >&2
+            exit 1
+          fi
+
+      - name: Download and verify mcp-publisher v1.8.45
+        if: steps.registry.outputs.published != 'true'
+        run: |
+          set -euo pipefail
+          URL="https://github.com/modelcontextprotocol/registry/releases/download/v1.8.45/mcp-publisher_linux_amd64.tar.gz"
+          SHA256="bc5788bfe84a5766eaed844a17116c12dc4ea1e90d840fa2fa723f7561d05a83"
+          curl -fsSL -o mcp-publisher.tar.gz "$URL"
+          echo "${SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher.tar.gz
+          chmod +x ./mcp-publisher
+
+      - name: Login to MCP registry with GitHub OIDC
+        if: steps.registry.outputs.published != 'true'
+        run: |
+          set -euo pipefail
+          ./mcp-publisher login github-oidc
+
+      - name: Publish server.json to MCP registry
+        if: steps.registry.outputs.published != 'true'
+        run: |
+          set -euo pipefail
+          ./mcp-publisher publish

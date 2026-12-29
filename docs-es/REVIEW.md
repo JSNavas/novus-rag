@@ -120,7 +120,7 @@ El hook `pre-commit` ejecuta `novus-rag review --staged` en cualquier rama de un
 
 En un checkout limpio `novus-rag review --staged` no revisa nada y sale con `0`: compara solo con el índice de Git o `HEAD`, nunca con la rama base. Para revisar una rama, también en un HEAD separado como en CI, ejecuta `novus-rag review --base <ref>`: compara la rama actual con la base mediante su merge-base, incluyendo cambios confirmados y sin confirmar.
 
-La acción oficial `JSNavas/novus-rag@v11.9.252` no necesita clave. Indexa el merge-base con `novus-rag sync --structure-only` (solo estructura, sin modelos) en un worktree temporal, ejecuta `review --base` y publica un único comentario en la pull request que actualiza en ejecuciones posteriores. En pull requests desde forks el token es de solo lectura, así que publicar el comentario falla con un aviso; la revisión sigue corriendo y su resultado está en el resumen del job y en las salidas. Entradas: `version`, `base`, `comment`, `fail-on-findings`, `github-token`; salidas: `exit-code`, `report-path`. Un workflow mínimo:
+La acción oficial `JSNavas/novus-rag@v11.9.253` no necesita clave. Indexa el merge-base con `novus-rag sync --structure-only` (solo estructura, sin modelos) en un worktree temporal, ejecuta `review --base` y publica un único comentario en la pull request que actualiza en ejecuciones posteriores. En pull requests desde forks el token es de solo lectura, así que publicar el comentario falla con un aviso; la revisión sigue corriendo y su resultado está en el resumen del job y en las salidas. Entradas: `version`, `base`, `comment`, `fail-on-findings`, `github-token`; salidas: `exit-code`, `report-path`. Un workflow mínimo:
 
 ```yaml
 name: Novus Rag Review
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: JSNavas/novus-rag@v11.9.252
+      - uses: JSNavas/novus-rag@v11.9.253
 ```
 
 Un clon superficial no puede calcular el merge-base: usa `fetch-depth: 0` en `actions/checkout`. `--base` sale con `2` cuando la referencia no existe o el clon es demasiado superficial. En ejecuciones manuales, instala `novus-rag` y deja disponible el índice del proyecto para las convenciones medidas; sin él, las comprobaciones locales siguen corriendo y la revisión avisa de que el proyecto no está indexado. `VERIFY_SKIP` no hace fallar el comando, así que en CI instala el compilador/linter y lee la salida.
@@ -162,5 +162,5 @@ El contador tras una revisión fallida es local e informativo (fallos consecutiv
 
 - Los llamadores se buscan solo dentro del proyecto revisado. Una ruta HTTP eliminada o renombrada se comprueba contra consumidores en otros repositorios indexados y se avisa indicando el repositorio, el fichero y la función; no bloquea. Solo se comprueban repositorios indexados, y solo rutas y llamadas que Novus Rag puede leer. Para rastrear consumidores antes de editar, usa `analyze_implementation_task` con `projects`.
 - No sustituye al compilador, al linter ni a tus tests; los complementa.
-- Un proyecto nuevo no tiene patrón que medir hasta estar indexado; los nombres ya indexados no se rejuzgan, y solo se comprueban los definidos en líneas cambiadas.
+- Un proyecto nuevo no tiene patrón que medir hasta estar indexado; los nombres ya indexados no se rejuzgan, y solo se comprueban los definidos en líneas cambiadas. No se juzgan los nombres de los ficheros de prueba ni el código escrito dentro de cadenas.
 - Informa de patrones medidos y heurísticas, no de garantías de detección; no promete ninguna tasa de detección.

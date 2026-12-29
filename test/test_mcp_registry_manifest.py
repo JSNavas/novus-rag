@@ -1,6 +1,9 @@
 """Offline regression checks for the MCP registry manifest (server.json)."""
+import ast
 import json
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -50,6 +53,31 @@ def test_manifest_package_pypi_version_and_transport():
     assert package["identifier"] == "novus-rag"
     assert package["version"] == version
     assert package["transport"] == {"type": "stdio"}
+
+
+def test_manifest_arguments_start_the_server():
+    """What a registry client runs must answer the MCP handshake, not print the help."""
+    arguments = [a["value"] for a in _manifest()["packages"][0]["packageArguments"]]
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"}}}
+    done = subprocess.run([sys.executable, str(ROOT / "novus_cli.py"), *arguments],
+                          input=json.dumps(hello) + "\n", capture_output=True, text=True,
+                          check=True, timeout=120)
+    first = json.loads(done.stdout.splitlines()[0])
+    assert first["id"] == 1 and "tools" in first["result"]["capabilities"], done.stderr[-500:]
+
+
+def test_every_tool_writes_its_four_hints_in_the_source():
+    """Directories read the hints from the source, without running it."""
+    tree = ast.parse((ROOT / "novus_mcp.py").read_text(encoding="utf-8"))
+    tools = [d for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+             for d in f.decorator_list if isinstance(d, ast.Call) and ast.unparse(d.func) == "mcp.tool"]
+    assert tools
+    for tool in tools:
+        hints = {k.arg: k.value for k in tool.keywords[0].value.keywords}
+        assert set(hints) == {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"}
+        assert all(isinstance(v, ast.Constant) for v in hints.values())
 
 
 def test_manifest_name_matches_readme_mcp_name():

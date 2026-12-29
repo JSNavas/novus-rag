@@ -14,6 +14,7 @@ translates them by exact replacement.
 """
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter
 
@@ -31,7 +32,11 @@ ACTIONS: dict[str, dict[str, tuple[str, ...]]] = {
     "save": {"en": ("save", "upsert", "persist"), "es": ("save", "persistir")},
     "validate": {"en": ("validate", "check", "verify", "review"),
                  "es": ("validar", "verificar", "comprobar", "chequear", "revisar")},
-    "send": {"en": ("send", "notify", "emit", "publish"), "es": ("enviar", "notificar", "emitir", "publicar")},
+    # Four actions, not one: emitting a progress event is not publishing a record nor sending an email.
+    "send": {"en": ("send",), "es": ("enviar",)},
+    "notify": {"en": ("notify",), "es": ("notificar",)},
+    "emit": {"en": ("emit",), "es": ("emitir",)},
+    "publish": {"en": ("publish",), "es": ("publicar",)},
     "calculate": {"en": ("calculate", "compute"), "es": ("calcular", "computar")},
     "process": {"en": ("process", "handle", "execute", "run"), "es": ("procesar", "manejar", "ejecutar")},
 }
@@ -61,6 +66,23 @@ _STRIP_ACCENTS = str.maketrans("áéíóúñ", "aeioun")
 _IGNORE = {"constructor", "__construct", "__init__", "main", "index", "handle", "render", "setup",
            "ngOnInit", "ngOnDestroy", "onModuleInit", "toString", "toJSON", "up", "down", "boot",
            "register", "run", "invoke", "__call", "__get", "__set", "mounted", "created", "data"}
+# Listed verbs that are just as often nouns at the end of a name: `storage_change` is a change. `update` or
+# `delete` are not here: `orderUpdate` still has its verb in the wrong place.
+_ALSO_NOUNS = {"change", "list", "query", "review", "search", "patch", "check", "run", "alta", "baja"}
+# Compounds that open a noun phrase: `change_request_note` is a note about a change request.
+_NOUN_PAIRS = {("change", "request"), ("change", "log"), ("change", "set"), ("query", "string"), ("query", "param"),
+               ("query", "params"), ("query", "builder"), ("query", "plan"), ("query", "text"), ("list", "item"),
+               ("list", "items"), ("list", "view"), ("search", "param"), ("search", "params"), ("search", "result"),
+               ("search", "results"), ("search", "index"), ("search", "term"), ("review", "request"),
+               ("patch", "notes"), ("process", "id"), ("run", "id"), ("store", "id"), ("store", "name")}
+# Names that already start with a verb, or with the command they wrap: their last word is the object.
+# `prepare_review` prepares a review and `git_show` runs `git show`.
+_OTHER_FIRST = {"prepare", "merge", "build", "make", "parse", "format", "render", "apply", "set", "reset", "start",
+                "stop", "open", "close", "enable", "disable", "init", "ensure", "require", "allow", "skip", "wait",
+                "schedule", "trigger", "finish", "cancel", "retry", "convert", "map", "filter", "sort",
+                "sync", "write", "print", "log", "count", "mark", "clear", "clean", "copy", "move", "split", "join",
+                "is", "has", "can", "should", "will", "did", "on", "before", "after", "to", "from", "with", "use",
+                "git", "docker", "npm", "gh", "pip", "kubectl", "curl"}
 MINIMUM = 8  # below this many methods with a known verb there is no pattern worth enforcing
 
 
@@ -149,13 +171,26 @@ def _compose(verb: str, rest: list[str], order: str, case: str) -> str:
     return cap if case == "PascalCase" else cap[:1].lower() + cap[1:]
 
 
+def _noun_phrase(a: dict, pat: dict) -> bool:
+    """The listed verb is not what the function does, so there is no verb to judge.
+
+    Only in the project's own language, and only when verbs go first: where the project writes
+    `orderUpdate`, the last word is the verb.
+    """
+    if a["lang"] != pat["lang"] or pat["order"] != "first":
+        return False
+    if a["order"] == "first":
+        return (a["verb"], a["rest"][0]) in _NOUN_PAIRS
+    return a["verb"] in _ALSO_NOUNS or a["rest"][0] in _OTHER_FIRST
+
+
 def review_name(nombre: str, pat: dict) -> list[str]:
     """What breaks the pattern in one NEW method name, with a suggested name when possible.
 
     NOTE: Spanish name and arguments kept: task_resolver.py and tests call it.
     """
     a = analyze(nombre)
-    if not a or not pat:
+    if not a or not pat or _noun_phrase(a, pat):
         return []
     failures, suggested_verb, suggested_order = [], a["verb"], a["order"]
     if pat["lang_share"] >= _FIRM and a["lang"] != pat["lang"]:
@@ -285,6 +320,42 @@ def definidos(texto: str, path: str = "") -> list[tuple[str, int]]:
         if n not in _NOT_A_NAME:
             out.append((n, texto.count("\n", 0, m.start(1)) + 1))
     return out
+
+
+# ── Code written inside a string ──────────────────────────────────────────
+_GRAMMAR = {".py": "python", ".ts": "typescript", ".tsx": "tsx", ".js": "javascript", ".jsx": "javascript",
+            ".mjs": "javascript", ".cjs": "javascript"}
+
+
+def without_embedded_code(texto: str, path: str, declarations=()) -> str:
+    """The file with the strings that hold somebody else's code blanked out, line by line.
+
+    A generator, a demo or a test writes `@Get('/users')` or `$table->string('name')` inside a
+    string: this file declares neither a route nor a column. SQL stays, since a program does run it
+    from a string. Without a grammar for the file, the text is returned as it is.
+    """
+    rxs = [*_RX_NEW_ROUTE, *(rx for rx in _RX_NEW_TABLE + _RX_NEW_COLUMN if rx not in _RX_SQL),
+           _RX_PROP_TYPEORM, *declarations]
+    grammar = _GRAMMAR.get(os.path.splitext(path)[1])
+    if not grammar or not any(rx.search(texto) for rx in rxs):
+        return texto
+    try:
+        from tree_sitter_language_pack import get_parser
+        source = texto.encode("utf-8")
+        pending = [get_parser(grammar).parse(source).root_node]
+    except (ImportError, AttributeError, LookupError, TypeError, ValueError, RuntimeError, OSError):
+        return texto
+    out, last = [], 0
+    while pending:
+        node = pending.pop()
+        if node.type not in ("string", "template_string"):
+            pending.extend(reversed(node.children))
+            continue
+        body = source[node.start_byte:node.end_byte].decode("utf-8", "replace")
+        if any(rx.search(body) for rx in rxs):
+            out += [source[last:node.start_byte].decode("utf-8", "replace"), re.sub(r"[^\n]", " ", body)]
+            last = node.end_byte
+    return "".join(out) + source[last:].decode("utf-8", "replace")
 
 
 # ── Database naming: tables and columns ───────────────────────────────────
@@ -479,6 +550,7 @@ _RX_NEW_COLUMN = [
     re.compile(r"ADD COLUMN\s+[`\"']?(\w+)[`\"']?", re.IGNORECASE),
     re.compile(r"(\w+)\s*=\s*(?:db\.)?Column\("),
 ]
+_RX_SQL = [rx for rx in _RX_NEW_TABLE + _RX_NEW_COLUMN if rx.pattern.startswith(("CREATE TABLE", "ADD COLUMN"))]
 # TypeORM property without an explicit name: the property IS the column.
 _RX_PROP_TYPEORM = re.compile(r"@(?:Column|CreateDateColumn|UpdateDateColumn|DeleteDateColumn)\((?:(?!name\s*:)[^)])*\)\s*\n\s*(\w+)\s*[!?]?:")
 

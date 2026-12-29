@@ -66,15 +66,8 @@ from novus_telemetry import LatencyTracker, latency_summary, record_latency
 # MCP tool hints. Hosts use them to warn before a destructive call, and some
 # directories reject tools that do not declare all four explicitly. They must
 # describe the REAL handler: a "read" tool that writes its local cache/log is
-# not read-only.
-def _hints(read: bool, write_cache: bool = False, *, destructive: bool = False,
-           open_world: bool = False, idempotent: bool = True) -> ToolAnnotations:
-    return ToolAnnotations(
-        readOnlyHint=read and not write_cache,
-        destructiveHint=destructive,
-        idempotentHint=idempotent,
-        openWorldHint=open_world,
-    )
+# not read-only. They are written out in every decorator so that a scanner that
+# only reads the source sees them too.
 
 # Stdio defense: ensure stdout/stderr do not stay block-buffered when
 # the MCP runs under a pipe (Claude Code extension). Without this, small
@@ -9489,7 +9482,8 @@ def _change_request_note(query: str) -> str:
             "ficheros que hay que editar, también los de otros repositorios. Una búsqueda no los reúne.\n\n")
 
 
-@mcp.tool(annotations=_hints(False, True, open_world=True))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 @_with_directive
 @_i18n.in_language
 async def search_novus_knowledge(query: str, type_filter: str = "auto",
@@ -9592,7 +9586,8 @@ async def search_novus_knowledge(query: str, type_filter: str = "auto",
     return _change_request_note(query) + _compact_mcp_answer(answer)
 
 
-@mcp.tool(annotations=_hints(True))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 def novus_latency_summary(name: str | None = None, project: str | None = None,
                           as_text: bool = False) -> str:
     """Local latency and context measurements recorded for RAG tool calls.
@@ -10100,7 +10095,8 @@ async def _nearest_indexed(project: str, query: str, limit: int = 60) -> str:
     return "\n".join(out)
 
 
-@mcp.tool(annotations=_hints(True))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 async def novus_rag_contract(section: str | None = None) -> str:
     """Returns the current novus-rag skill manual as the operational reference.
 
@@ -10135,7 +10131,8 @@ async def novus_rag_contract(section: str | None = None) -> str:
     return contract_text(wanted, "en")
 
 
-@mcp.tool(annotations=_hints(False, True))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 @_i18n.in_language
 async def list_indexed_projects() -> str:
     """Lists the projects indexed in the RAG with their indexed branches.
@@ -20214,7 +20211,8 @@ async def _existing_implementation_notice(project: str, task: str) -> str | None
     notice, _warning = await _existing_implementation_scan(project, task)
     return notice
 
-@mcp.tool(annotations=_hints(True))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 async def get_cached_context(context_id: str,
                              sections: list[str] | None = None,
                              symbols: list[str] | None = None,
@@ -20355,7 +20353,8 @@ async def get_cached_context(context_id: str,
             context_id, "UNKNOWN_CONTEXT", max_tokens=budget_limit)
 
 
-@mcp.tool(annotations=_hints(False, True, open_world=True))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 @_with_directive
 @_i18n.in_language
 @_single_flight_tool(
@@ -22642,7 +22641,8 @@ def _bump_review_attempt(key: str, failed: bool) -> int:
         return count
 
 
-@mcp.tool(annotations=_hints(False))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 @_with_directive
 @_i18n.in_language
 async def verify_task(probe: str | None = None, checks: list[dict] | dict | None = None,
@@ -23069,7 +23069,8 @@ def _without_repeated_skips(results: list[str]) -> list[str]:
     return out
 
 
-@mcp.tool(annotations=_hints(False))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 @_with_directive
 @_i18n.in_language
 async def review_change(paths: list[str] | str, project: str | None = None,
@@ -24391,7 +24392,8 @@ async def _analyze_literal_bundle(feature_name: str, project: str,
     return "\n\n---\n\n".join(rendered), n_rows
 
 
-@mcp.tool(annotations=_hints(False, True, open_world=True))
+@mcp.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
 @_with_directive
 @_i18n.in_language
 @_single_flight_tool(

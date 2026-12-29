@@ -7,15 +7,21 @@
     "url": "https://github.com/JSNavas/novus-rag",
     "source": "github"
   },
-  "version": "11.9.252",
+  "version": "11.9.253",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "novus-rag",
-      "version": "11.9.252",
+      "version": "11.9.253",
       "transport": {
         "type": "stdio"
-      }
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
     }
   ]
 }

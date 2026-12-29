@@ -3533,6 +3533,15 @@ def cmd_demo(_a=None) -> int:
     return 0
 
 
+def cmd_mcp(_a=None) -> int:
+    """Run the MCP server over stdio. A client that only knows the package name starts it with
+    `uvx novus-rag mcp`; nothing may be printed here, stdout is the protocol channel."""
+    server = [cfg.python_exe(), "-u", os.path.join(REPO, "novus_mcp.py")]
+    if os.name == "nt":      # execv on Windows detaches from the parent and breaks the pipes
+        return subprocess.call(server)
+    os.execv(server[0], server)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="novus-rag", description="NOVUS RAG — project knowledge and context for your AI agents")
     sub = ap.add_subparsers(dest="cmd")
@@ -3592,6 +3601,7 @@ def main(argv=None) -> int:
     te.add_argument("--project", default=None); te.set_defaults(f=cmd_telemetry)
     sub.add_parser("list").set_defaults(f=cmd_list_projects)
     sub.add_parser("eval").set_defaults(f=cmd_eval)
+    sub.add_parser("mcp", help="run the MCP server over stdio").set_defaults(f=cmd_mcp)
     m = sub.add_parser("mcp-config"); m.add_argument("cliente")
     m.add_argument("--home", help="HOME of a second account of the client (e.g. a 2nd OpenCode)")
     m.add_argument("--no-skill", action="store_true",

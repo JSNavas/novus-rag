@@ -1,5 +1,16 @@
 # Changelog
 
+## [11.9.253] — 2026-12-29
+
+- **`review`, `review_change` and the GitHub Action no longer block correct code.** These were reported as ❌ and are not errors:
+  - Code written inside a string (a generator, a demo, a template): its routes, tables and columns are not the ones of this file, and its SQL is not run here. The SQL your program does run from a string is still checked.
+  - Names in test files: a test double carries the name of what it replaces, and a test may create any table. The compiler, the debug leftovers and the rest of the checks still run on tests.
+  - Names whose last word is a noun (`storage_change`, `order_list`) or that already start with another verb (`merge_insert`, `prepare_review`). `order_update` is still reported where the project writes the verb first.
+  - `emit`, `publish`, `notify` and `send` are four actions, so none is suggested in place of another.
+- **The server starts from the MCP registry.** `novus-rag mcp` runs it over stdio and the registry entry uses it. Before, a client that installed Novus Rag from the registry ran `novus-rag` alone, which prints the help. Clients configured with `mcp-config` were not affected and need no change.
+- [PRIVACY.md](PRIVACY.md) says what stays on your machine, what is sent and to whom, and how to delete it.
+- The README shows the command that connects each agent, including Pi and Gentle Shell.
+
 ## [11.9.252] — 2026-12-28
 
 **Upgrading from 11.9.251**

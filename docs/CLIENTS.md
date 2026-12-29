@@ -25,6 +25,8 @@ Skill installation never runs in a postinstall or at MCP startup, and never edit
 
 **Use `novus-rag mcp-config <client>`** and let it print the exact interpreter and server paths for your install. The manual `PY`/`SRV` examples below are for a repo clone (`install.sh`); with `uv tool install` / `uvx` there is no repo checkout and no local venv — uv keeps the environment under `~/.local/share/uv/tools/novus-rag/`. The native packer is the only packer; no Node.js or Repomix is needed.
 
+A client that installs from the MCP registry, or that only accepts a package, can use `uvx` as the command and `novus-rag mcp` as the arguments. Run `novus-rag init` once before the first query.
+
 ## When your agent uses it
 
 Connecting the server does not make the agent call it. Choose one way:

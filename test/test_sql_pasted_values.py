@@ -12,7 +12,7 @@ import qa_review
     "cur.execute(\"SELECT id FROM users WHERE id = \" + uid)",
 ])
 def test_pasted_values_are_reported(line):
-    assert qa_review._SQL_WORD.search(line) and any(rx.search(line) for rx in qa_review._SQL_PASTE)
+    assert qa_review.pastes_sql(line, "src/users.py")
 
 
 @pytest.mark.parametrize("line", [
@@ -22,4 +22,4 @@ def test_pasted_values_are_reported(line):
     "cur.execute(\"SELECT id FROM users WHERE id = ?\", [uid])",
 ])
 def test_sentences_and_parameters_are_not(line):
-    assert not (qa_review._SQL_WORD.search(line) and any(rx.search(line) for rx in qa_review._SQL_PASTE))
+    assert not any(qa_review.pastes_sql(line, f) for f in ("src/users.py", "src/users.ts"))

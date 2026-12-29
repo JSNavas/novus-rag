@@ -26,6 +26,8 @@ personal.
 
 **Usa `novus-rag mcp-config <cliente>`** y deja que imprima el intérprete y la ruta del servidor exactos para tu instalación. Los ejemplos manuales `PY`/`SRV` de abajo son para un clon del repo (`install.sh`); con `uv tool install` / `uvx` no hay checkout ni venv local: uv guarda el entorno en `~/.local/share/uv/tools/novus-rag/`. El empaquetador nativo es el único empaquetador; no hace falta Node.js ni Repomix.
 
+Un cliente que instale desde el registro MCP, o que solo acepte un paquete, puede usar `uvx` como comando y `novus-rag mcp` como argumentos. Ejecuta `novus-rag init` una vez antes de la primera consulta.
+
 ## Cuándo lo usa tu agente
 
 Conectar el servidor no hace que el agente lo llame. Elige una forma:

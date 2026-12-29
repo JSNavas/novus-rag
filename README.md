@@ -90,7 +90,7 @@ To run it on every commit, use `novus-rag hooks install`. This installs global g
 
 `novus-rag review` makes no LLM calls and also works in a project that is not indexed, with local checks only. See [installation and providers](https://github.com/JSNavas/novus-rag/blob/main/docs/INSTALL.md).
 
-On GitHub, the official action `JSNavas/novus-rag@v11.9.252` reviews pull requests with no key and posts one comment it updates. [GitHub Action](https://github.com/JSNavas/novus-rag/blob/main/action.yml)
+On GitHub, the official action `JSNavas/novus-rag@v11.9.253` reviews pull requests with no key and posts one comment it updates. [GitHub Action](https://github.com/JSNavas/novus-rag/blob/main/action.yml)
 
 ## Use it with your agent
 
@@ -205,7 +205,7 @@ Not every check applies to every stack. [Full support matrix](https://github.com
 
 ## Privacy
 
-The index stays on your machine. Text is sent only to the LLM and embedding providers you configure, and both can run locally. [Security details](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md)
+The index stays on your machine. Text is sent only to the LLM and embedding providers you configure, and both can run locally. [Privacy policy](https://github.com/JSNavas/novus-rag/blob/main/PRIVACY.md) · [Security details](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md)
 
 ## Documentation
 

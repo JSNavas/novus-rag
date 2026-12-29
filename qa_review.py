@@ -21,6 +21,7 @@ import subprocess
 import sys
 
 import i18n
+import naming
 
 _CODE = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php", ".go", ".rb", ".java", ".kt", ".vue")
 _TESTS = re.compile(r"(\.(spec|test|stories|e2e)\.|/tests?/|/e2e/|__tests__/|/storybook/|/fixtures?/|test_\w+\.py$)")
@@ -62,6 +63,11 @@ _SQL_PASTE = [
     re.compile(r"(?i)\"[^\"]*\b(select|insert|update|delete|where)\b[^\"]*\"\s*%\s*\(?\w"),
     re.compile(r"(?i)'[^']*\b(select|insert|update|delete|where)\b[^']*'\s*%\s*\(?\w"),
 ]
+# Only JavaScript writes `…${x}…`; in any other file a backtick is text.
+_SQL_TEMPLATE = _SQL_PASTE[0]
+_JS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
+# A string that writes a program (`f"const query = `SELECT …"`) holds SQL that this file never runs.
+_WRITES_CODE = re.compile(r"\b(?:const|let|var)\s+\w+\s*=|\$\w+\s*=|\breturn\b|\.\w+\(")
 _TLS_OFF = re.compile(r"rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0|verify\s*=\s*False|"
                       r"CURLOPT_SSL_VERIFYPEER\s*,\s*(false|0)|InsecureSkipVerify\s*:\s*true")
 _EVAL = re.compile(r"(?<![\w.])eval\s*\(|new\s+Function\s*\(")
@@ -85,6 +91,20 @@ def _looks_like_key(assignment: str) -> bool:
     v = m.group(1) if m else ""
     return (len(v) >= 16 and re.fullmatch(r"[A-Za-z0-9_\-+/=]+", v) is not None
             and re.search(r"\d", v) is not None and re.search(r"[A-Za-z]", v) is not None)
+
+
+def pastes_sql(line: str, path: str) -> bool:
+    """Whether this line of code builds SQL by pasting values into the text."""
+    if not _SQL_WORD.search(line):
+        return False
+    for rx in _SQL_PASTE:
+        if rx is _SQL_TEMPLATE and not path.endswith(_JS):
+            continue
+        for m in rx.finditer(line):
+            sql = _SQL_WORD.search(m.group(0))
+            if not sql or not _WRITES_CODE.search(m.group(0)[:sql.start()]):
+                return True
+    return False
 
 
 def _is_comment(line: str) -> bool:
@@ -191,7 +211,7 @@ def revisar(root: str, files: dict[str, str], rama: bool = False) -> list[str]:
                 for var in rx.findall(line):
                     new_env.setdefault(var, i)
             # B
-            if not is_test and _SQL_WORD.search(line) and any(rx.search(line) for rx in _SQL_PASTE):
+            if not is_test and pastes_sql(line, rel):
                 out.append(f"- ❌ `{rel}:{i}` SQL con valores pegados al texto: usa parámetros (`?`, `$1`, "
                            f"`:name`). → `{s}`")
             if not is_test and _TLS_OFF.search(line):
@@ -518,6 +538,7 @@ def review_routes(files: dict[str, str]) -> list[str]:
     for rel, text in files.items():
         if not rel.endswith(_CODE) or _TESTS.search("/" + rel):
             continue
+        text = naming.without_embedded_code(text, rel, (_ROUTE_DEF,))
         whole = text
         rate_limit_in_file = bool(_RATE_LIMIT.search(whole))
         protected_route = bool(re.search(r"(?i)@UseGuards|router\.use\([^)]*auth|requireAuth|authenticate|auth:sanctum|"

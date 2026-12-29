@@ -90,7 +90,7 @@ Para ejecutarlo en cada commit, usa `novus-rag hooks install`. Instala hooks glo
 
 `novus-rag review` no hace llamadas a ningún LLM y también funciona en un proyecto sin indexar, solo con comprobaciones locales. Ver [instalación y proveedores](https://github.com/JSNavas/novus-rag/blob/main/docs-es/INSTALL.md).
 
-En GitHub, la acción oficial `JSNavas/novus-rag@v11.9.252` revisa pull requests sin clave y publica un único comentario que actualiza. [GitHub Action](https://github.com/JSNavas/novus-rag/blob/main/action.yml)
+En GitHub, la acción oficial `JSNavas/novus-rag@v11.9.253` revisa pull requests sin clave y publica un único comentario que actualiza. [GitHub Action](https://github.com/JSNavas/novus-rag/blob/main/action.yml)
 
 ## Úsalo con tu agente
 
@@ -205,7 +205,7 @@ No todas las comprobaciones aplican a todos los stacks. [Matriz completa de sopo
 
 ## Privacidad
 
-El índice se queda en tu máquina. El texto solo se envía a los proveedores de LLM y embeddings que configures, y ambos pueden ejecutarse en local. [Detalles de seguridad](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md)
+El índice se queda en tu máquina. El texto solo se envía a los proveedores de LLM y embeddings que configures, y ambos pueden ejecutarse en local. [Política de privacidad](https://github.com/JSNavas/novus-rag/blob/main/PRIVACY.es.md) · [Detalles de seguridad](https://github.com/JSNavas/novus-rag/blob/main/SECURITY.md)
 
 ## Documentación
 

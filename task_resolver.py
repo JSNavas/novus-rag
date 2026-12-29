@@ -3350,6 +3350,9 @@ def duplicate_fields(texto: str) -> list[tuple[int, str, str]]:
     return out
 
 
+_TEST_FILE = re.compile(r"\.(spec|test|e2e)\.|/(tests?|__tests__|e2e)/|/test_\w+\.py$|_test\.(py|go)$|/conftest\.py$")
+
+
 def revisar(table, project: str, archivos: dict[str, str],
             project_dir: str | None = None) -> list[str]:
     """Compares the edited files with the project's majority rules and
@@ -3396,7 +3399,10 @@ def revisar(table, project: str, archivos: dict[str, str],
         if rel not in conocidos:
             for f in _naming.review_file(rel, P["ficheros"]):
                 hallazgos.append(f"- ❌ {f}")
-        tablas_n, cols_n = _naming.bd_nuevas(texto)
+        # The project's own names: not the ones a test invents, nor code kept inside a string.
+        is_test = bool(_TEST_FILE.search("/" + rel))
+        declared = "" if is_test else _naming.without_embedded_code(texto, rel)
+        tablas_n, cols_n = _naming.bd_nuevas(declared)
         for t, ln in tablas_n:
             if t not in tablas_existentes:
                 for f in _naming.review_table(t, P["bd"]):
@@ -3404,19 +3410,19 @@ def revisar(table, project: str, archivos: dict[str, str],
         for c, ln in cols_n:
             for f in _naming.review_column(c, P["bd"]):
                 hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
-        for c, ln in _naming.booleanas_nuevas(texto):
+        for c, ln in _naming.booleanas_nuevas(declared):
             for f in _naming.revisar_booleana(c, P["booleanas"]):
                 hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
-        for r, ln in _naming.new_routes(texto):
+        for r, ln in _naming.new_routes(declared):
             for f in _naming.review_route(r, P["rutas"]):
                 hallazgos.append(f"- ❌ `{rel}:{ln}` {f}")
         pat = pats.get(_naming.familia(path)) or pats.get("other")
-        if pat:
+        # In a test file the names are not the project's to choose: the runner names the tests and a
+        # double carries the name of what it replaces (`merge_insert`).
+        if pat and not is_test:
             for nombre, linea in _naming.definidos(texto, path):
                 if nombre in existentes:
                     continue  # already in the index: renaming it is a different change
-                if nombre.startswith(("test_", "Test")) and re.search(r"(\.(spec|test)\.|(^|/)tests?/|test_\w+\.py$)", rel):
-                    continue  # the test runner names tests, not the project's pattern
                 for f in _naming.review_name(nombre, pat):
                     hallazgos.append(f"- ❌ `{rel}:{linea}` {f}")
         if ".dto." in path:

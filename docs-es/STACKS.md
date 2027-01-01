@@ -27,7 +27,8 @@ Se detectan y se indexan con el extractor de su lenguaje, o con uno dedicado cua
 
 | Stack | Se detecta por |
 |---|---|
-| Next.js | `next` en `package.json`. La separación App Router vs Pages Router se sigue en la [issue #3](https://github.com/JSNavas/novus-rag/issues/3) |
+| Next.js Pages Router (`nextjs`) | `next` en `package.json` o `next.config.js`, `.mjs` o `.ts`, sin punto de entrada de App Router |
+| Next.js App Router (`nextjs-app`) | Los mismos indicadores de Next.js más un archivo `layout` o `page` en `app/` o `src/app/` (`.tsx`, `.ts`, `.jsx`, `.js`). Se conservan ambos árboles de rutas en proyectos mixtos. El índice estructural lee las exportaciones con nombre GET, POST, PUT, PATCH y DELETE de `route.ts` y `route.js`, omite los grupos de rutas y conserva segmentos dinámicos como `[id]`. |
 | Go (Gin) | `go.mod` que contiene `github.com/gin-gonic/gin`. Extractor dedicado ([PR #9](https://github.com/JSNavas/novus-rag/pull/9)) y plantilla de pack para `*.go`, `go.mod`, `go.sum`, `cmd/`, `internal/`, `pkg/`, `api/` |
 | React Router 7 | `@react-router/{dev,node,serve}` |
 | React (Vite/CRA) | `react` / `react-dom` |

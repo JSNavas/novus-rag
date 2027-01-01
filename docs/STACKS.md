@@ -28,7 +28,8 @@ tickets yet.
 
 | Stack | Detected by |
 |---|---|
-| Next.js | `next` in `package.json`. App Router vs Pages Router split is tracked in [issue #3](https://github.com/JSNavas/novus-rag/issues/3) |
+| Next.js Pages Router (`nextjs`) | `next` in `package.json` or `next.config.js`, `.mjs` or `.ts`, without an App Router entry point |
+| Next.js App Router (`nextjs-app`) | Same Next.js markers plus a `layout` or `page` file in `app/` or `src/app/` (`.tsx`, `.ts`, `.jsx`, `.js`). Mixed projects keep both route trees. The structural index reads named GET, POST, PUT, PATCH and DELETE exports in `route.ts` and `route.js`, omits route groups and preserves dynamic segments like `[id]`. |
 | Go (Gin) | `go.mod` containing `github.com/gin-gonic/gin`. Dedicated extractor ([PR #9](https://github.com/JSNavas/novus-rag/pull/9)) and pack template for `*.go`, `go.mod`, `go.sum`, `cmd/`, `internal/`, `pkg/`, `api/` |
 | React Router 7 | `@react-router/{dev,node,serve}` |
 | React (Vite/CRA) | `react` / `react-dom` |

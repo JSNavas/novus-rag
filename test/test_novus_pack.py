@@ -22,6 +22,52 @@ def test_nestjs(tmp_path):
     assert "NestJS" in labels and inc[:2] == ["src/**/*", "package.json"]
 
 
+@pytest.mark.parametrize("files, stack", [
+    (["app/layout.tsx"], "nextjs-app"),
+    (["app/page.tsx", "pages/legacy.tsx"], "nextjs-app"),
+    (["src/app/page.jsx"], "nextjs-app"),
+    (["pages/index.tsx"], "nextjs"),
+    (["pages/index.tsx", "app/utils.ts"], "nextjs"),
+])
+def test_nextjs_router(tmp_path, monkeypatch, files, stack):
+    import index_project
+
+    root = _mk(tmp_path, {
+        "package.json": json.dumps({"dependencies": {"next": "15", "react": "19"}}),
+        **{path: "export default function Page() { return null; }" for path in files},
+    })
+    assert pk.detect_stack(root)[0] == stack
+    monkeypatch.chdir(tmp_path)
+    assert index_project.detect_stack() == stack
+    assert set(files) <= dict(pk.pack_files(root)).keys()
+
+
+@pytest.mark.parametrize("config", ["next.config.js", "next.config.mjs", "next.config.ts"])
+def test_nextjs_config_without_dependency(tmp_path, monkeypatch, config):
+    import index_project
+
+    root = _mk(tmp_path, {
+        config: "export default {};",
+        "app/layout.tsx": "export default function Layout() { return null; }",
+        "app/api/items/route.ts": "export function GET() { return Response.json([]); }",
+        "middleware.ts": "export function middleware() {}",
+    })
+    monkeypatch.chdir(tmp_path)
+    assert pk.detect_stack(root)[0] == index_project.detect_stack() == "nextjs-app"
+    assert {config, "app/api/items/route.ts", "middleware.ts"} <= dict(pk.pack_files(root)).keys()
+
+
+def test_react_app_directory_does_not_imply_nextjs(tmp_path, monkeypatch):
+    import index_project
+
+    root = _mk(tmp_path, {
+        "package.json": json.dumps({"dependencies": {"react": "19"}}),
+        "app/layout.tsx": "export default function Layout() { return null; }",
+    })
+    monkeypatch.chdir(tmp_path)
+    assert pk.detect_stack(root)[0] == index_project.detect_stack() == "react"
+
+
 def test_laravel_and_vendored_dependency(tmp_path):
     files = {"composer.json": json.dumps({"repositories": [{"type": "path", "url": "./nova"}]}),
              "app/A.php": "x", "routes/web.php": "x"}

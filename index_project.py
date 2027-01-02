@@ -4910,10 +4910,10 @@ def is_module_scope_declarator(node) -> bool:
 
 
 def extract_all_chunks(path: str, content: str, lang: str | None,
-                       routers: route_prefixes.Routers | None = None) -> dict:
+                       routers: route_prefixes.Routers | None = None, stack: str = "generic") -> dict:
     """`routers` gives the prefix other files put on the routes of this one."""
     if lang != 'vue':
-        return _extract_all_chunks_impl(path, content, lang, routers)
+        return _extract_all_chunks_impl(path, content, lang, routers, stack)
     _blank, _lang_script, _initial, _stop = _vue_a_script(content)
     if _lang_script is None:
         # An SFC without <script> is template only: chunk by lines.
@@ -4944,7 +4944,7 @@ def extract_all_chunks(path: str, content: str, lang: str | None,
 
 
 def _extract_all_chunks_impl(path: str, content: str, lang: str | None,
-                             routers: route_prefixes.Routers | None = None) -> dict:
+                             routers: route_prefixes.Routers | None = None, stack: str = "generic") -> dict:
     """
     A single AST walk that fills ALL pillars of the file.
 
@@ -6477,6 +6477,9 @@ def _extract_all_chunks_impl(path: str, content: str, lang: str | None,
 
     routes = []
     routers = routers or route_prefixes.Routers()
+    if stack == "nextjs-app" and lang in _AST_ROUTE_LANGS:
+        for line, verb, url in _extractors.nextjs_app.route_handlers(path, tree.root_node):
+            routes.append((line, verb, url, "", "", source_lines[line - 1].strip()))
     _python = routers.python_routes(path, content) if lang == "python" else None
     if _python is not None:
         _line_starts = [0]
@@ -7171,7 +7174,7 @@ async def process_file(path, content, project_name, branch, table, hashes, stack
             # novus-rag update) sees it as changed and asks for its summary.
             # If the process dies midway, what was inserted has its chunk and
             # the pending work resumes — it never starts over from zero.
-            extracted = extract_all_chunks(path, content, lang, _project_routers())
+            extracted = extract_all_chunks(path, content, lang, _project_routers(), stack)
             outbound_calls = _outbound_http_calls(path, content, extracted.get("cross_calls", []))
             for call in outbound_calls:
                 destination = call.get("destination", "")
@@ -8577,7 +8580,10 @@ async def index_conventions(project_name, branch, table, file_matches, stack="ge
     # code. And it is exactly what the agent needs to avoid inventing the
     # naming of a new component.
     _IS_FRONTEND = stack in ("react", "nextjs", "angular")
-    if _IS_FRONTEND:
+    if stack == "nextjs-app":
+        buckets = _extractors.nextjs_app.convention_buckets(candidates)
+        quota = dict.fromkeys(buckets, 1)
+    elif _IS_FRONTEND:
         buckets = {"component": [], "hook": [], "api": [], "page": [],
                    "util": [], "type": [], "server": [], "other": []}
         for p, c in candidates:
@@ -9062,8 +9068,8 @@ def detect_stack() -> str:
         return "nestjs"
     if os.path.exists("angular.json"):
         return "angular"
-    if os.path.exists("next.config.js") or os.path.exists("next.config.ts"):
-        return "nextjs"
+    if _extractors.nextjs_app.has_config():
+        return _extractors.nextjs_app.router_stack()
     if os.path.exists("package.json"):
         try:
             with open("package.json") as f:
@@ -9072,7 +9078,7 @@ def detect_stack() -> str:
             if "@nestjs/core" in deps:
                 return "nestjs"
             if "next" in deps:
-                return "nextjs"
+                return _extractors.nextjs_app.router_stack()
             if "@angular/core" in deps:
                 return "angular"
             # P2.20 — Remix and React Router 7 before generic react.

@@ -96,6 +96,37 @@ def test_replaces_the_model_no_tests_line(tmp_path):
     assert "NAMING_CLASES: OrdersService" in output
 
 
+def test_nextjs_app_samples_special_files_and_client_entry(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    files = [(f"src/app/item{i}/page.tsx", "export default function Item() {}") for i in range(12)]
+    entries = {
+        "src/app/layout.tsx": "export default function Layout() {}",
+        "src/app/feed/route.ts": "export function GET() {}",
+        "src/app/loading.tsx": "export default function Loading() {}",
+        "src/app/error.tsx": "'use client'; export default function Error() {}",
+        "src/app/not-found.tsx": "export default function NotFound() {}",
+        "components/Button.tsx": '"use client"; export default function Button() {}',
+    }
+    samples = []
+
+    async def complete(sample_text, **kwargs):
+        samples.append(sample_text)
+        return _Answer("IDIOMA_VARIABLES: inglés\nIDIOMA_FUNCIONES: inglés\n"
+                       "ESTRUCTURA_RUTAS: src/app\nROUTE_HANDLERS: GET en feed/route.ts\n"
+                       "BOUNDARY_SERVER: Button.tsx\nMANEJO_ERRORES: error.tsx")
+
+    async def embedding(_text):
+        return [0.0] * ip.EMBED_DIM
+
+    monkeypatch.setattr(ip.llm, "complete", complete)
+    monkeypatch.setattr(ip, "get_embedding_async", embedding)
+    asyncio.run(ip.index_conventions("demo", "main", None, files + list(entries.items()),
+                                    stack="nextjs-app", records_sink=[]))
+    assert samples and all(path in samples[0] for path in entries)
+    assert "page.tsx" in samples[0]
+    assert samples[0].count("// ") == 10
+
+
 def test_final_chunk_carries_the_evidence(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _spec_with_jest(tmp_path)

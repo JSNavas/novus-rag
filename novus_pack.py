@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 
+from extractors import nextjs_app
 from i18n import (
     print_i18n as print,
 )
@@ -249,11 +250,15 @@ def detect_stack(root: str = ".") -> tuple[str, str]:
         return "go", "Go (Gin) project detected"
 
     d = _deps(root)
+    if "@nestjs/core" in d:
+        return "nestjs", "🟢 Estructura: NestJS Detectado"
+    if "next" in d or nextjs_app.has_config(root):
+        stack = nextjs_app.router_stack(root)
+        label = "▲ Estructura: Next.js Detectado"
+        return stack, label + (" (App Router)" if stack == "nextjs-app" else "")
     if not d:
         return "", ""
     markers = [
-        ("nestjs", "🟢 Estructura: NestJS Detectado", lambda: "@nestjs/core" in d),
-        ("nextjs", "▲ Estructura: Next.js Detectado", lambda: "next" in d),
         ("remix", "💿 Estructura: Remix Detectado", lambda: bool(d & {"@remix-run/dev", "@remix-run/node", "@remix-run/react", "@remix-run/serve"})),
         ("react-router", "⚛️ Estructura: React Router 7 Detectado", lambda: bool(d & {"@react-router/dev", "@react-router/node", "@react-router/serve"})),
         ("nuxt", "💚 Estructura: Nuxt Detectado", lambda: "nuxt" in d),
@@ -337,12 +342,15 @@ def _template(root: str, stack: str, label: str) -> tuple[list[str], str]:
         for f in ("react-router.config.ts", "remix.config.js", "vite.config.ts"):
             if E(f): inc.append(f)
         inc.append("package.json")
-    elif stack == "nextjs":
+    elif stack in ("nextjs", "nextjs-app"):
         for d_ in ("app", "pages", "src", "components", "lib"):
             if E(d_): inc.append(f"{d_}/**/*")
-        for f in ("next.config.js", "next.config.mjs"):
+        for f in nextjs_app.CONFIG_FILES:
             if E(f): inc.append(f)
-        inc.append("package.json")
+        if stack == "nextjs-app":
+            for f in ("middleware.ts", "middleware.js", "proxy.ts", "proxy.js"):
+                if E(f): inc.append(f)
+        if E("package.json"): inc.append("package.json")
     elif stack == "nuxt":
         for d_ in ("pages", "components", "composables", "server"):
             if E(d_): inc.append(f"{d_}/**/*")

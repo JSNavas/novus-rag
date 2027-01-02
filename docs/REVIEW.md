@@ -120,7 +120,7 @@ The `pre-commit` hook runs `novus-rag review --staged` on any branch of an index
 
 In a clean checkout `novus-rag review --staged` reviews nothing and exits `0`: it compares only with the Git index or `HEAD`, never with the base branch. To review a branch, including on a detached HEAD as in CI, run `novus-rag review --base <ref>`: it compares the current branch with the base through their merge base, covering committed and uncommitted changes.
 
-The official action `JSNavas/novus-rag@v11.9.253` needs no key. It indexes the merge base with `novus-rag sync --structure-only` (structure only, no models) in a temporary worktree, runs `review --base`, and posts one pull request comment that it updates on later runs. On pull requests from forks the token is read-only, so posting the comment fails with a warning; the review still runs and its result is in the job summary and outputs. Inputs: `version`, `base`, `comment`, `fail-on-findings`, `github-token`; outputs: `exit-code`, `report-path`. A minimal workflow:
+The official action `JSNavas/novus-rag@v11.9.254` needs no key. It indexes the merge base with `novus-rag sync --structure-only` (structure only, no models) in a temporary worktree, runs `review --base`, and posts one pull request comment that it updates on later runs. On pull requests from forks the token is read-only, so posting the comment fails with a warning; the review still runs and its result is in the job summary and outputs. Inputs: `version`, `base`, `comment`, `fail-on-findings`, `github-token`; outputs: `exit-code`, `report-path`. A minimal workflow:
 
 ```yaml
 name: Novus Rag Review
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: JSNavas/novus-rag@v11.9.253
+      - uses: JSNavas/novus-rag@v11.9.254
 ```
 
 A shallow clone cannot compute the merge base: use `fetch-depth: 0` in `actions/checkout`. `--base` exits `2` when the ref does not exist or the clone is too shallow. For manual runs, install `novus-rag` and make the project index available for measured conventions; without one, local checks still run and the review warns that the project is not indexed. `VERIFY_SKIP` does not make the command fail, so in CI install the compiler/linter and read the output.

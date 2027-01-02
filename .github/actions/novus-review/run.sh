@@ -10,7 +10,7 @@ warn() {
   echo "::warning::$*" >&2
 }
 
-VERSION="${NOVUS_ACTION_VERSION:-11.9.253}"
+VERSION="${NOVUS_ACTION_VERSION:-11.9.254}"
 BASE="${NOVUS_ACTION_BASE:-}"
 COMMENT="${NOVUS_ACTION_COMMENT:-true}"
 FAIL_ON_FINDINGS="${NOVUS_ACTION_FAIL_ON_FINDINGS:-true}"
@@ -19,7 +19,7 @@ PR_NUMBER="${NOVUS_ACTION_PR_NUMBER:-}"
 REPOSITORY="${GITHUB_REPOSITORY:-${NOVUS_ACTION_REPOSITORY:-}}"
 
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([A-Za-z0-9._+-]*)$ ]]; then
-  fail "Invalid version input: '$VERSION'. Expected a novus-rag version such as 11.9.253."
+  fail "Invalid version input: '$VERSION'. Expected a novus-rag version such as 11.9.254."
 fi
 if ! [[ "$BASE" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ "$BASE" == *".."* ]]; then
   fail "Invalid base input: '$BASE'. Expected a git commit SHA or ref name."

@@ -1,5 +1,12 @@
 # Changelog
 
+## [11.9.254] — 2027-01-02
+
+- **Next.js App Router is a first-class stack.** Projects with `next` (or `next.config.js` / `.mjs` / `.ts`) and an `app/` or `src/app/` entry point (`layout` or `page`) are detected as `nextjs-app`; Pages Router projects stay `nextjs`, and mixed projects keep both route trees. Run `novus-rag sync` again in each Next.js project to re-detect it and index the new chunks.
+  - A dedicated extractor covers route handlers, Server Components, the `"use client"` boundary, `loading.tsx`/`error.tsx`/`not-found.tsx` and fetching.
+  - Named `GET`, `POST`, `PUT`, `PATCH` and `DELETE` exports in `route.ts`/`route.js` are indexed as routes (aliases, re-exports and destructured handlers included); route groups are omitted from the URL and dynamic segments are preserved.
+  - The pack includes `next.config.js`, `next.config.mjs` and `next.config.ts`, plus `middleware`/`proxy` for App Router projects.
+
 ## [11.9.253] — 2026-12-29
 
 - **`review`, `review_change` and the GitHub Action no longer block correct code.** These were reported as ❌ and are not errors:

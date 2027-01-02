@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_VERSION = "11.9.253"
+EXPECTED_VERSION = "11.9.254"
 EXPECTED_SKILL_VERSION = "1.2.1"
 SKILL_REFERENCES = (
     "queries",
@@ -383,7 +383,7 @@ tmp = Path(os.environ["NOVUS_TEST_TMP"]).resolve()
 assert Path(novus_cli.__file__).resolve().is_relative_to(site)
 
 dist = metadata.distribution("novus-rag")
-assert dist.version == "11.9.253", dist.version
+assert dist.version == "11.9.254", dist.version
 entries = [
     (ep.name, ep.value)
     for ep in dist.entry_points

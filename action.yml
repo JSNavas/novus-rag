@@ -7,7 +7,7 @@ inputs:
   version:
     description: novus-rag version to install
     required: false
-    default: "11.9.253"
+    default: "11.9.254"
   base:
     description: Base ref or SHA to review against (defaults to the pull request base SHA)
     required: false

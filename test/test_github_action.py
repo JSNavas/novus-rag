@@ -208,7 +208,7 @@ def _run_action(tmp_path: Path, repo: Path, base: str, overrides: dict | None = 
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
         "GITHUB_EVENT_NAME": "pull_request",
         "GITHUB_REPOSITORY": "JSNavas/novus-rag",
-        "NOVUS_ACTION_VERSION": "11.9.253",
+        "NOVUS_ACTION_VERSION": "11.9.254",
         "NOVUS_ACTION_BASE": base,
         "NOVUS_ACTION_COMMENT": "true",
         "NOVUS_ACTION_FAIL_ON_FINDINGS": "true",
@@ -255,8 +255,8 @@ def test_creates_comment_and_report(tmp_path):
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     logs = Path(env["FAKE_LOG"]).read_text(encoding="utf-8")
-    assert Path(env["FAKE_UV_SPEC_FILE"]).read_text().strip() == "novus-rag==11.9.253"
-    assert logs.startswith("uv tool install novus-rag==11.9.253")
+    assert Path(env["FAKE_UV_SPEC_FILE"]).read_text().strip() == "novus-rag==11.9.254"
+    assert logs.startswith("uv tool install novus-rag==11.9.254")
     assert "sync --structure-only --wait --no-hints" in logs
     assert "review --base " + base in logs
     assert "NOVUS_OUTPUT_LANGUAGE=en" in logs
@@ -427,7 +427,7 @@ def test_malicious_base_rejected(tmp_path, bad_base):
 def test_malicious_version_rejected(tmp_path):
     repo, base, _head = _make_repo(tmp_path)
     proc, env = _run_action(tmp_path, repo, base, {
-        "NOVUS_ACTION_VERSION": "11.9.253; touch pwned",
+        "NOVUS_ACTION_VERSION": "11.9.254; touch pwned",
     })
     assert proc.returncode != 0
     assert not Path(env["FAKE_LOG"]).exists()

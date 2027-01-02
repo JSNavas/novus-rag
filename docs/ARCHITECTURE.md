@@ -178,7 +178,8 @@ folders (what each level of support means: [STACKS.md](STACKS.md)):
 | Laravel | `composer.json` (+ `app/` and `routes/`) |
 | Symfony | `composer.json` + `src/`, `config/` and `templates/` |
 | NestJS | `@nestjs/core` (or `nest-cli.json` / `nestjs.json`) |
-| Next.js | `next` (or `next.config.js` / `next.config.ts`) |
+| Next.js Pages Router (`nextjs`) | `next` (or `next.config.js` / `.mjs` / `.ts`) without an `app/` or `src/app/` `layout` or `page` |
+| Next.js App Router (`nextjs-app`) | Same Next.js markers plus a `layout` or `page` file in `app/` or `src/app/` |
 | Remix | `@remix-run/{dev,node,react,serve}` |
 | **React Router 7** | `@react-router/{dev,node,serve}` |
 | Nuxt | `nuxt` |
